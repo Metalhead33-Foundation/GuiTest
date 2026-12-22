@@ -743,6 +743,31 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 	if (matches(tokens[0], options, "parallax")) {
 		if (!need(1) || !number(0, script.heightScale))
 			return;
+		for (std::size_t index = 1; index < arguments.size(); ++index) {
+			const std::string& token = arguments[index].text;
+			if (Elv::Util::equalsIgnoreCaseAscii(token, "silhouette")) {
+				script.parallaxSilhouetteClip = true;
+			} else if (Elv::Util::equalsIgnoreCaseAscii(token, "curved")) {
+				script.parallaxCurvedHorizon = true;
+			} else if (Elv::Util::equalsIgnoreCaseAscii(token, "selfShadow")) {
+				if (++index >= arguments.size() || !number(index, script.parallaxSelfShadow))
+					return;
+			} else if (Elv::Util::equalsIgnoreCaseAscii(token, "steps")) {
+				float steps = float(script.parallaxSteps);
+				if (++index >= arguments.size() || !number(index, steps))
+					return;
+				script.parallaxSteps = std::clamp<std::uint32_t>(
+					static_cast<std::uint32_t>(std::max(steps, 1.0f)), 1u, 64u);
+			} else if (Elv::Util::equalsIgnoreCaseAscii(token, "curvature")) {
+				if (index + 2 >= arguments.size()
+					|| !number(++index, script.parallaxCurvature.x)
+					|| !number(++index, script.parallaxCurvature.y))
+					return;
+			} else {
+				fail("unknown parallax option '" + token + "'");
+				return;
+			}
+		}
 		return;
 	}
 	if (matches(tokens[0], options, "detail")) {
@@ -1630,6 +1655,11 @@ material.scatterStrength = script.scatterStrength;
 material.multiscatterColourFactor = script.multiscatterColourFactor;
 material.scatterAnisotropy = script.scatterAnisotropy;
 	material.heightScale = script.heightScale;
+	material.parallaxSilhouetteClip = script.parallaxSilhouetteClip;
+	material.parallaxCurvedHorizon = script.parallaxCurvedHorizon;
+	material.parallaxCurvature = script.parallaxCurvature;
+	material.parallaxSelfShadow = script.parallaxSelfShadow;
+	material.parallaxSteps = script.parallaxSteps;
 	material.detail.strength = script.detailStrength;
 	material.detail.scale = script.detailScale;
 	material.detail.quality = script.detailQuality;
@@ -2122,8 +2152,23 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 			   << formatFloat(script.multiscatterColourFactor.b) << ' '
 			   << formatFloat(script.scatterAnisotropy) << '\n';
 	}
-	if (script.heightScale != 0.0f)
-		output << "\tparallax " << formatFloat(script.heightScale) << '\n';
+	if (script.heightScale != 0.0f || script.parallaxSilhouetteClip
+		|| script.parallaxCurvedHorizon || script.parallaxSelfShadow != 0.0f
+		|| script.parallaxSteps != 16u || script.parallaxCurvature != glm::vec2(0.0f)) {
+		output << "\tparallax " << formatFloat(script.heightScale);
+		if (script.parallaxSteps != 16u)
+			output << " steps " << script.parallaxSteps;
+		if (script.parallaxSelfShadow != 0.0f)
+			output << " selfShadow " << formatFloat(script.parallaxSelfShadow);
+		if (script.parallaxCurvature != glm::vec2(0.0f))
+			output << " curvature " << formatFloat(script.parallaxCurvature.x) << ' '
+				   << formatFloat(script.parallaxCurvature.y);
+		if (script.parallaxSilhouetteClip)
+			output << " silhouette";
+		if (script.parallaxCurvedHorizon)
+			output << " curved";
+		output << '\n';
+	}
 	const std::size_t detailSlot = static_cast<std::size_t>(TextureSlot::Detail);
 	const TextureBinding& detailBinding = script.textures[detailSlot];
 	if (detailBinding.isBound()) {

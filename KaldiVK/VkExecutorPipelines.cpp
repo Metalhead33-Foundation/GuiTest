@@ -216,12 +216,14 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 		stage.pName = "main";
 		stages.push_back(stage);
 	}
-	VkVertexInputBindingDescription vertexBinding {};
+	std::vector<VkVertexInputBindingDescription> vertexBindings;
 	std::vector<VkVertexInputAttributeDescription> attributes;
 	if (!object.attributes.empty() && object.stride != 0) {
-		vertexBinding.binding = 0;
-		vertexBinding.stride = static_cast<std::uint32_t>(object.stride);
-		vertexBinding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+		Kld::VertexDescriptor descriptor {};
+		descriptor.stride = object.stride;
+		descriptor.descriptors = object.attributes;
+		descriptor.instanceStride = object.instanceStride;
+		vertexBindings = toVkVertexBindings(descriptor);
 		for (std::size_t location = 0; location < object.attributes.size(); ++location) {
 			const VkFormat format = translateToVkFormat(object.attributes[location].type);
 			if (format == VK_FORMAT_UNDEFINED) {
@@ -231,7 +233,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 			}
 			VkVertexInputAttributeDescription attribute {};
 			attribute.location = static_cast<std::uint32_t>(location);
-			attribute.binding = 0;
+			attribute.binding = object.attributes[location].step
+						    == Kld::VertexStepMode::Instance
+				? 1u
+				: 0u;
 			attribute.format = format;
 			attribute.offset = static_cast<std::uint32_t>(object.attributes[location].offset);
 			attributes.push_back(attribute);
@@ -239,8 +244,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	}
 	VkPipelineVertexInputStateCreateInfo vertexInput {};
 	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-	vertexInput.vertexBindingDescriptionCount = attributes.empty() ? 0 : 1;
-	vertexInput.pVertexBindingDescriptions = attributes.empty() ? nullptr : &vertexBinding;
+	vertexInput.vertexBindingDescriptionCount =
+		attributes.empty() ? 0 : static_cast<std::uint32_t>(vertexBindings.size());
+	vertexInput.pVertexBindingDescriptions =
+		vertexBindings.empty() ? nullptr : vertexBindings.data();
 	vertexInput.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
 	vertexInput.pVertexAttributeDescriptions = attributes.empty() ? nullptr : attributes.data();
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly {};
@@ -420,8 +427,18 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 	}
 	if (op.vertexInput != nullptr) {
 		object.stride = op.vertexInput->stride;
+		object.instanceStride = op.vertexInput->instanceStride;
 		object.attributes.assign(op.vertexInput->descriptors.begin(),
 					op.vertexInput->descriptors.end());
+		const bool hasInstances = std::any_of(object.attributes.begin(), object.attributes.end(),
+						      [](const Kld::AttributeDescriptor& attribute) {
+							      return attribute.step
+								     == Kld::VertexStepMode::Instance;
+						      });
+		if (hasInstances && object.instanceStride == 0) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "an instance attribute needs a non-zero VertexDescriptor::instanceStride");
+		}
 	}
 	// Vulkan fixes the patch size at pipeline creation, so it is validated here rather than per
 	// draw: a value above 32 is outside both the HAL and the specification.
@@ -664,14 +681,115 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	VkTextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// An array texture is a texture, not an image: a compute kernel writes it through its
+		// storage usage, so the lookup falls through to the texture table.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	if (object->samples != VK_SAMPLE_COUNT_1_BIT) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "a multisampled image cannot be bound as a storage image");
 	}
-	boundStorageImages_[op.slot] = BoundImage { op.image, op.mipLevel, op.layer, op.access, true };
+	if ((object->usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the image was not created with STORAGE usage");
+	}
+	if (!op.layered && object->imageType == VK_IMAGE_TYPE_2D && op.layer >= object->layers) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the storage image layer is outside the array");
+	}
+	if (op.mipLevel >= object->levels) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the storage image mip level is outside the chain");
+	}
+	boundStorageImages_[op.slot] =
+		BoundImage { op.image, op.mipLevel, op.layer, op.access, true, op.layered };
 	return Kld::HalOk;
+}
+
+VkImageView CommandExecutor::layeredMipView(VkTextureObject& object, std::uint8_t mipLevel)
+{
+	// The high bit separates layered views from single-slice keys in the shared cache.
+	const std::uint32_t key = 0x80000000u | std::uint32_t(mipLevel);
+	for (const auto& entry : object.sliceViews) {
+		if (entry.first == key) {
+			return entry.second;
+		}
+	}
+	VkImageViewCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	info.image = object.image;
+	info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+	info.format = object.format;
+	info.subresourceRange.aspectMask = object.aspect;
+	info.subresourceRange.baseMipLevel = mipLevel;
+	info.subresourceRange.levelCount = 1;
+	info.subresourceRange.baseArrayLayer = 0;
+	info.subresourceRange.layerCount = object.layers;
+	VkImageView view = VK_NULL_HANDLE;
+	if (vkCreateImageView(context_.device(), &info, nullptr, &view) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	object.sliceViews.emplace_back(key, view);
+	return view;
+}
+
+VkImageView CommandExecutor::mipView3D(VkTextureObject& object, std::uint8_t mipLevel)
+{
+	// The high bit pattern is distinct from sliceView's `(mip << 16) | layer` and the layered
+	// 2D-array key (`0x80000000 | mip`).
+	const std::uint32_t key = 0x40000000u | std::uint32_t(mipLevel);
+	for (const auto& entry : object.sliceViews) {
+		if (entry.first == key) {
+			return entry.second;
+		}
+	}
+	VkImageViewCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	info.image = object.image;
+	info.viewType = VK_IMAGE_VIEW_TYPE_3D;
+	info.format = object.format;
+	info.subresourceRange.aspectMask = object.aspect;
+	info.subresourceRange.baseMipLevel = mipLevel;
+	info.subresourceRange.levelCount = 1;
+	info.subresourceRange.baseArrayLayer = 0;
+	info.subresourceRange.layerCount = 1;
+	VkImageView view = VK_NULL_HANDLE;
+	if (vkCreateImageView(context_.device(), &info, nullptr, &view) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	object.sliceViews.emplace_back(key, view);
+	return view;
+}
+
+VkImageView CommandExecutor::sliceView(VkTextureObject& object, std::uint8_t mipLevel,
+		std::uint16_t layer)
+{
+	const std::uint32_t key = (std::uint32_t(mipLevel) << 16) | std::uint32_t(layer);
+	for (const auto& entry : object.sliceViews) {
+		if (entry.first == key) {
+			return entry.second;
+		}
+	}
+	VkImageViewCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	info.image = object.image;
+	info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	info.format = object.format;
+	info.subresourceRange.aspectMask = object.aspect;
+	info.subresourceRange.baseMipLevel = mipLevel;
+	info.subresourceRange.levelCount = 1;
+	info.subresourceRange.baseArrayLayer = std::min<std::uint32_t>(layer,
+		object.layers > 0 ? object.layers - 1 : 0);
+	info.subresourceRange.layerCount = 1;
+	VkImageView view = VK_NULL_HANDLE;
+	if (vkCreateImageView(context_.device(), &info, nullptr, &view) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	object.sliceViews.emplace_back(key, view);
+	return view;
 }
 
 Kld::HalStatus CommandExecutor::bindVertexBuffer(const Kld::OpBindVertexBuffer& op)
@@ -926,9 +1044,41 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 						}
 						if (kind == 4 && slotIndex < 32
 						    && boundStorageImages_[slotIndex].valid) {
-							if (VkTextureObject* bound = image(
-								boundStorageImages_[slotIndex].image)) {
-								info.imageView = bound->view;
+							const BoundImage& imageState = boundStorageImages_[slotIndex];
+							VkTextureObject* bound = image(imageState.image);
+							if (bound == nullptr) {
+								bound = texture(imageState.image);
+							}
+							if (bound != nullptr) {
+								// A 3D storage image needs a 3D view; a nonzero mip needs its own
+								// view so it cannot alias mip 0. A single 2D slice needs a 2D
+								// view; a layered array bind needs a 2D_ARRAY one-mip view.
+								if (bound->imageType == VK_IMAGE_TYPE_3D) {
+									if (imageState.mipLevel == 0) {
+										info.imageView = bound->view;
+									} else {
+										const VkImageView mip = mipView3D(*bound,
+											imageState.mipLevel);
+										info.imageView = mip != VK_NULL_HANDLE ? mip
+											: bound->view;
+									}
+								} else if (!imageState.layered) {
+									if (bound->layers > 1 || imageState.mipLevel != 0) {
+										const VkImageView slice = sliceView(*bound,
+											imageState.mipLevel, imageState.layer);
+										info.imageView = slice != VK_NULL_HANDLE ? slice
+											: bound->view;
+									} else {
+										info.imageView = bound->view;
+									}
+								} else if (bound->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY) {
+									const VkImageView layered = layeredMipView(*bound,
+										imageState.mipLevel);
+									info.imageView = layered != VK_NULL_HANDLE ? layered
+										: bound->view;
+								} else {
+									info.imageView = bound->view;
+								}
 							}
 						}
 					}

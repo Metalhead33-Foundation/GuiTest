@@ -24,6 +24,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMorphTarget.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Kaldi/KldVertexFormat.hpp>
 #include <glm/glm.hpp>
@@ -70,6 +71,24 @@ struct GltfMeshOptions {
 MH_LOTTE_API std::optional<Gfx::MeshData> buildPrimitive(
 	const GltfAsset& asset, std::uint32_t meshIndex, std::uint32_t primitiveIndex,
 	const GltfMeshOptions& options = {}, std::string* error = nullptr);
+
+/**
+ * @brief Reads one primitive's morph targets into a @ref Lotte::Gfx::MorphTargetSet.
+ * @param asset Imported document; must have its buffer bytes.
+ * @param meshIndex Index into @ref GltfAsset::meshes.
+ * @param primitiveIndex Index into the mesh's primitives.
+ * @param output Receives the targets and the mesh's default weights; cleared first.
+ * @param error Optional sink for a one-sentence reason on failure.
+ * @return True when the primitive has no targets or every target was read; false on a malformed
+ *         target accessor (the output is empty then).
+ *
+ * POSITION/NORMAL/TANGENT target accessors map to `MorphTarget`'s position/normal/tangent arrays
+ * in the same vertex order @ref buildPrimitive uses (the base POSITION accessor's count). The
+ * mesh's `weights` become the initial target weights; a missing weight is zero.
+ */
+MH_LOTTE_API bool buildMorphTargetSet(const GltfAsset& asset, std::uint32_t meshIndex,
+		std::uint32_t primitiveIndex, Gfx::MorphTargetSet& output,
+		std::string* error = nullptr);
 
 /**
  * @brief Builds every primitive of one mesh.

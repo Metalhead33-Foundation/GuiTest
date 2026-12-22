@@ -44,6 +44,7 @@ TEST_CASE("VkUtil maps Euphemy formats onto Vulkan formats", "[format][vulkan]")
 	CHECK(Vk::translateToVkFormat(Format::RGB8U) == VK_FORMAT_R8G8B8_UNORM);
 	CHECK(Vk::translateToVkFormat(Format::RGBA8U) == VK_FORMAT_R8G8B8A8_UNORM);
 	CHECK(Vk::translateToVkFormat(Format::BGRA8U) == VK_FORMAT_B8G8R8A8_UNORM);
+	CHECK(Vk::translateToVkFormat(Format::RGB10A2U) == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
 	CHECK(Vk::translateToVkFormat(Format::B_DXT1) == VK_FORMAT_BC1_RGB_UNORM_BLOCK);
 	CHECK(Vk::translateToVkFormat(Format::B_DXT5) == VK_FORMAT_BC3_UNORM_BLOCK);
 
@@ -63,6 +64,36 @@ TEST_CASE("VkUtil reports depth and stencil aspects", "[format][vulkan]")
 	CHECK(Vk::toVkAspectMask(Format::DEPTH_COMPONENT32F) == VK_IMAGE_ASPECT_DEPTH_BIT);
 	CHECK(Vk::toVkAspectMask(Format::DEPTH32F_STENCIL8) ==
 		  (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT));
+}
+
+TEST_CASE("The Vulkan surface-format choice takes ten bits only when asked",
+	  "[format][vulkan]")
+{
+	const std::vector<VkSurfaceFormatKHR> offered {
+		{ VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+		{ VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+		{ VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+	};
+	// Default: the 8-bit entry whose colour space is sRGB-encoded, not the SRGB format variant.
+	CHECK(Vk::chooseSurfaceFormat(offered, false) == 1);
+	// Opt-in: the ten-bit entry.
+	CHECK(Vk::chooseSurfaceFormat(offered, true) == 2);
+
+	// A surface without the 10-bit format falls back to the 8-bit pair for either request.
+	const std::vector<VkSurfaceFormatKHR> eightBitOnly {
+		{ VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+	};
+	CHECK(Vk::chooseSurfaceFormat(eightBitOnly, false) == 0);
+	CHECK(Vk::chooseSurfaceFormat(eightBitOnly, true) == 0);
+
+	// A ten-bit entry in another colour space does not qualify, and an empty list answers -1.
+	const std::vector<VkSurfaceFormatKHR> wrongSpace {
+		{ VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+		  static_cast<VkColorSpaceKHR>(VK_COLOR_SPACE_SRGB_NONLINEAR_KHR + 1) },
+	};
+	CHECK(Vk::chooseSurfaceFormat(wrongSpace, true) == -1);
+	CHECK(Vk::chooseSurfaceFormat(wrongSpace, false) == -1);
+	CHECK(Vk::chooseSurfaceFormat(std::span<const VkSurfaceFormatKHR>(), false) == -1);
 }
 
 TEST_CASE("VkUtil maps Kaldi vertex formats and builds attribute descriptions", "[format][vulkan]")
@@ -94,6 +125,40 @@ TEST_CASE("VkUtil maps Kaldi vertex formats and builds attribute descriptions", 
 	CHECK(translated[0].offset == 0);
 	CHECK(translated[1].location == 1);
 	CHECK(translated[1].offset == 12);
+
+	// A descriptor with only per-vertex attributes declares one binding, input rate VERTEX.
+	const std::vector<VkVertexInputBindingDescription> single = Vk::toVkVertexBindings(descriptor);
+	REQUIRE(single.size() == 1);
+	CHECK(single[0].binding == 0);
+	CHECK(single[0].inputRate == VK_VERTEX_INPUT_RATE_VERTEX);
+
+	// An instance attribute moves to binding 1 with the instance stride and input rate INSTANCE.
+	std::vector<Kld::AttributeDescriptor> instanced = attributes;
+	Kld::AttributeDescriptor shell = attribute("TEXCOORD", Kld::PrimitiveType::F32x1, 0);
+	shell.SemanticIndex = 3;
+	shell.step = Kld::VertexStepMode::Instance;
+	instanced.push_back(shell);
+	Kld::VertexDescriptor withInstance {};
+	withInstance.stride = 20;
+	withInstance.descriptors = instanced;
+	withInstance.instanceStride = 4;
+	const std::vector<VkVertexInputBindingDescription> bindings = Vk::toVkVertexBindings(withInstance);
+	REQUIRE(bindings.size() == 2);
+	CHECK(bindings[0].binding == 0);
+	CHECK(bindings[0].stride == 20);
+	CHECK(bindings[0].inputRate == VK_VERTEX_INPUT_RATE_VERTEX);
+	CHECK(bindings[1].binding == 1);
+	CHECK(bindings[1].stride == 4);
+	CHECK(bindings[1].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE);
+	const std::vector<VkVertexInputAttributeDescription> perInstance =
+		Vk::toVkVertexAttributes(withInstance);
+	REQUIRE(perInstance.size() == 3);
+	CHECK(perInstance[0].binding == 0);
+	CHECK(perInstance[1].binding == 0);
+	CHECK(perInstance[2].binding == 1);
+	CHECK(perInstance[2].location == 2);
+	CHECK(perInstance[2].format == VK_FORMAT_R32_SFLOAT);
+	CHECK(perInstance[2].offset == 0);
 }
 
 TEST_CASE("VkUtil maps sampler state, usage and synchronisation metadata", "[format][vulkan]")
@@ -128,6 +193,7 @@ TEST_CASE("D3DUtil maps Euphemy formats onto DXGI formats", "[format][direct3d]"
 	CHECK(D3D::translateToDxgiFormat(Format::RGBA8U) == DXGI_FORMAT_R8G8B8A8_UNORM);
 	CHECK(D3D::translateToDxgiFormat(Format::BGRA8U) == DXGI_FORMAT_B8G8R8A8_UNORM);
 	CHECK(D3D::translateToDxgiFormat(Format::RGBA16F) == DXGI_FORMAT_R16G16B16A16_FLOAT);
+	CHECK(D3D::translateToDxgiFormat(Format::RGB10A2U) == DXGI_FORMAT_R10G10B10A2_UNORM);
 	CHECK(D3D::translateToDxgiFormat(Format::DEPTH24_STENCIL8) == DXGI_FORMAT_D24_UNORM_S8_UINT);
 	CHECK(D3D::translateToDxgiFormat(Format::B_DXT5) == DXGI_FORMAT_BC3_UNORM);
 

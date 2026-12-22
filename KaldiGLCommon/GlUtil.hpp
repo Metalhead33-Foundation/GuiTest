@@ -157,8 +157,10 @@ GLbitfield toGlMapBits(Kld::BufferMapAccess access, bool entireBuffer);
  * The attribute location is the index inside `Kld::VertexDescriptor::descriptors`:
  * the GL and Vulkan backends address attributes by location, while
  * `Kld::AttributeDescriptor::SemanticName`/`SemanticIndex` exist for the
- * Direct3D input-layout model. Use one `VertexDescriptor` per bound vertex
- * array object; multi-stream descriptors are not represented by Kaldi yet.
+ * Direct3D input-layout model. Attributes with `step == Kld::VertexStepMode::Instance` set
+ * `glVertexAttribDivisor(index, 1)` so one element advances per instance; every other attribute
+ * keeps divisor `0`. The instance stream is bound by the caller through the currently bound
+ * `GL_ARRAY_BUFFER` (the classic path has no explicit binding index).
  *
  * Integer attributes use `glVertexAttribIPointer()` unless they are marked
  * normalized; double attributes use `glVertexAttribLPointer()` on desktop GL.
@@ -176,16 +178,18 @@ bool applyVertexDescriptor(const Kld::VertexDescriptor& vertexDescriptor);
  * `glVertexAttribPointer` path (and therefore captures whatever buffer happens
  * to be bound to `GL_ARRAY_BUFFER`, with a per-attribute stride), this overload
  * uses `glVertexAttribFormat` + `glVertexAttribBinding` from GL 4.3 / ES 3.1.
- * Every attribute is associated with the vertex buffer binding @p binding
- * (normally 0), so `glBindVertexBuffer(binding, buffer, offset, stride)` can
- * supply the buffer, base offset, stride and divisor at draw time - which is
- * exactly what `Kld::OpBindVertexBuffer` describes.
+ * Per-vertex attributes are associated with the vertex buffer binding @p binding
+ * (normally 0) and attributes with `step == Kld::VertexStepMode::Instance` with
+ * `binding + 1`, so `glBindVertexBuffer(binding, buffer, offset, stride)` and
+ * `glVertexBindingDivisor(binding + 1, 1)` can supply the per-vertex and
+ * per-instance streams at draw time - which is exactly what `Kld::OpBindVertexBuffer`
+ * describes when the instance stream is bound at binding 1 with divisor 1.
  *
  * This is the model the command executor uses. Call it with a VAO bound; no
  * `GL_ARRAY_BUFFER` binding is required.
  *
  * @param vertexDescriptor Vertex layout; attribute locations are vector indices.
- * @param binding Vertex buffer binding index the attributes are attached to.
+ * @param binding Base vertex buffer binding index the per-vertex attributes are attached to.
  * @return @c false when an attribute uses a primitive type the current dialect
  *         cannot express (64-bit components on GLES).
  */

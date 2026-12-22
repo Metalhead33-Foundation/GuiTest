@@ -28,8 +28,8 @@ unix:!macx:system(pkg-config --exists xkbcommon) {
 unix:!macx:system(pkg-config --exists xcb xcb-keysyms) {
     PKGCONFIG += xcb xcb-keysyms
     DEFINES += MH_SEPHA_HAS_XCB
-    SOURCES += Platform/SphXcbWindow.cpp Platform/SphXcbClipboard.cpp
-    HEADERS += Platform/SphXcbWindow.hpp Platform/SphXcbClipboard.hpp
+    SOURCES += Platform/SphXcbWindow.cpp Platform/SphXcbClipboard.cpp Platform/SphXcbXim.cpp
+    HEADERS += Platform/SphXcbWindow.hpp Platform/SphXcbClipboard.hpp Platform/SphXcbXim.hpp
 }
 
 unix:!macx:system(pkg-config --exists xcb-randr) {
@@ -60,17 +60,17 @@ unix:!macx:system(pkg-config --exists x11) {
 # and VK_KHR_win32_surface take. No extra library: user32 comes with the platform.
 win32 {
     DEFINES += MH_SEPHA_HAS_WIN32
-    SOURCES += Platform/SphWin32Window.cpp Platform/SphWin32Clipboard.cpp Platform/SphWin32Drag.cpp
-    HEADERS += Platform/SphWin32Window.hpp Platform/SphWin32Clipboard.hpp Platform/SphWin32Drag.hpp Platform/SphWin32Text.hpp
-    LIBS += -limm32 -lshell32 -lole32 -luuid
+    SOURCES += Platform/SphWin32Window.cpp Platform/SphWin32Clipboard.cpp Platform/SphWin32Drag.cpp Platform/SphWin32PlatformServices.cpp
+    HEADERS += Platform/SphWin32Window.hpp Platform/SphWin32Clipboard.hpp Platform/SphWin32Drag.hpp Platform/SphWin32Text.hpp Platform/SphWin32PlatformServices.hpp
+    LIBS += -limm32 -lshell32 -lole32 -luuid -lcomdlg32
 }
 
 # Cocoa. Objective-C++ (NSWindow and NSEvent), so the file is an `OBJECTIVE_SOURCES` entry and
 # the only one in the module that needs a framework.
 macx {
     DEFINES += MH_SEPHA_HAS_COCOA
-    OBJECTIVE_SOURCES += Platform/SphCocoaWindow.mm Platform/SphCocoaClipboard.mm
-    HEADERS += Platform/SphCocoaWindow.hpp Platform/SphCocoaClipboard.hpp
+    OBJECTIVE_SOURCES += Platform/SphCocoaWindow.mm Platform/SphCocoaClipboard.mm Platform/SphCocoaPlatformServices.mm
+    HEADERS += Platform/SphCocoaWindow.hpp Platform/SphCocoaClipboard.hpp Platform/SphCocoaPlatformServices.hpp
 }
 
 # Android. The activity owns the surface: this backend wraps a borrowed `ANativeWindow` and the
@@ -128,6 +128,26 @@ unix:!macx:system(pkg-config --exists wayland-client wayland-egl xkbcommon wayla
         fractionalscalecode.variable_out = SOURCES
         QMAKE_EXTRA_COMPILERS += fractionalscalecode
     }
+
+    # Text input works through `zwp_text_input_v3`, an unstable protocol in wayland-protocols;
+    # generate it when the installed protocol set carries the XML.
+    TEXT_INPUT_XML = $$WAYLAND_PROTOCOLS_DIR/unstable/text-input/text-input-unstable-v3.xml
+    exists($$TEXT_INPUT_XML) {
+        DEFINES += MH_SEPHA_HAS_TEXT_INPUT
+        textinputheader.input = TEXT_INPUT_XML
+        textinputheader.output = ${QMAKE_FILE_IN_BASE}-client-protocol.h
+        textinputheader.commands = wayland-scanner client-header ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+        textinputheader.CONFIG += no_link target_predeps
+        textinputheader.variable_out = HEADERS
+        QMAKE_EXTRA_COMPILERS += textinputheader
+
+        textinputcode.input = TEXT_INPUT_XML
+        textinputcode.output = ${QMAKE_FILE_IN_BASE}-protocol.c
+        textinputcode.commands = wayland-scanner private-code ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+        textinputcode.CONFIG += no_link target_predeps
+        textinputcode.variable_out = SOURCES
+        QMAKE_EXTRA_COMPILERS += textinputcode
+    }
 }
 
 unix:!macx:!android {
@@ -137,6 +157,11 @@ unix:!macx:!android {
         PKGCONFIG += xrandr
         DEFINES += MH_SEPHA_HAS_XRANDR
     }
+}
+
+unix:!macx:system(pkg-config --exists xcb-imdkit) {
+    PKGCONFIG += xcb-imdkit
+    DEFINES += MH_SEPHA_HAS_IMDKIT
 }
 
 unix:!macx:system(pkg-config --exists dbus-1) {
@@ -149,6 +174,8 @@ SOURCES += \
     SphWindowFactory.cpp \
     Platform/SphNullWindow.cpp \
     Platform/SphPlatformServices.cpp \
+    Platform/SphPlatformServicesFactory.cpp \
+    Platform/SphAndroidPlatformServices.cpp \
     Access/SphAtSpi.cpp \
     Access/SphAtSpiDbus.cpp \
     Platform/SphClipboard.cpp \
@@ -166,6 +193,7 @@ HEADERS += \
     Platform/SphX11Keysyms.hpp \
     Platform/SphNullWindow.hpp \
     Platform/SphPlatformServices.hpp \
+    Platform/SphAndroidPlatformServices.hpp \
     Access/SphAtSpi.hpp \
     Access/SphAtSpiDbus.hpp \
     Platform/SphClipboard.hpp \

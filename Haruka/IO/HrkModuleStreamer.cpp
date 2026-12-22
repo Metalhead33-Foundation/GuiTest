@@ -13,8 +13,9 @@ Euph::Media::Audio::ModuleRenderer& ModuleStreamer::getModuleRenderer()
 	return moduleRenderer;
 }
 
-ModuleStreamer::ModuleStreamer(Elv::Io::uDevice&& fileDev, FrameCount ringCapacityFrames, std::pmr::memory_resource* memRes)
-	: RingBufferedStreamer(ringCapacityFrames, memRes), moduleRenderer(std::move(fileDev))
+ModuleStreamer::ModuleStreamer(Elv::Io::uDevice&& fileDev, FrameCount ringCapacityFrames,
+	AudioMemoryBudget* budget)
+	: RingBufferedStreamer(ringCapacityFrames, budget), moduleRenderer(std::move(fileDev))
 {}
 
 bool ModuleStreamer::isValid() const

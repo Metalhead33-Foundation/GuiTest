@@ -1,5 +1,5 @@
 {
-    "//": "Post-chain capture: enable [Graphics] bDof=true and/or bWboit=true in overwrite/config.ini, start the scene, capture and quit. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/post_effects.json --out /tmp/post-effects",
+    "//": "Post-chain capture: enable [Graphics] bDof=true and/or bWboit=true in overwrite/config.ini (uWboitLayers=2 or 3 for the stochastic layered WBOIT, optionally with sAntiAliasing=taa), start the scene, capture and quit. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/post_effects.json --out /tmp/post-effects",
     "steps": [
         { "wait": 10 },
         { "move": [320, 150] },

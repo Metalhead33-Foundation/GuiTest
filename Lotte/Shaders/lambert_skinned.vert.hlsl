@@ -12,6 +12,10 @@
 // matrix, and the world position answers the fragment shader's view vector.
 
 [[vk::binding(0, 3)]] StructuredBuffer<float4> skinColumns : register(t0);
+[[vk::binding(4, 2)]] cbuffer ObjectConstants : register(b4) {
+    column_major float4x4 objectModel;
+    float4 objectTint;
+};
 
 [[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
@@ -32,6 +36,16 @@
     float4 pointShadowParameters;
     float4 alphaTestParameters;
     float4 worldOrigin; // xyz floating-origin translation added back to local positions
+    float4 probeBoundsMin; // xyz probe grid minimum, w 1 when a probe grid is bound
+    float4 probeBoundsMax; // xyz probe grid maximum
+    float4 probeCounts;    // xyz probe counts; a zero count disables the probe lookup
+    float4 shadowAtlas;    // x/y cascade atlas columns/rows, z spot columns, w point columns
+    float4 shadowQuality;  // x PCF grid size, y spot rows, z point rows, w filter mode
+    float4 shadowFilterParameters; // PCSS: lightSize, blockerRadius, samples, maxPenumbra; VSM: minVariance, bleed
+    float4 spotShadowArrayParameters[4];
+    column_major float4x4 spotShadowViewProjections[4];
+    float4 pointShadowArrayParameters[4];
+    column_major float4x4 pointShadowViewProjections[24];
 };
 
 struct VsInput {
@@ -61,10 +75,12 @@ VsOutput main(VsInput input) {
                         + paletteMatrix(input.joints.y) * input.weights.y
                         + paletteMatrix(input.joints.z) * input.weights.z
                         + paletteMatrix(input.joints.w) * input.weights.w;
-    const float4 world = mul(skin, float4(input.position, 1.0)) + float4(worldOrigin.xyz, 0.0);
+    const float4x4 combined = mul(objectModel, skin);
+    const float4 world = mul(combined, float4(input.position, 1.0))
+                       + float4(worldOrigin.xyz, 0.0);
     output.position = mul(viewProjection, world);
-    output.normal = normalize(mul((float3x3)skin, input.normal));
-    output.colour = input.colour;
+    output.normal = normalize(mul((float3x3)combined, input.normal));
+    output.colour = input.colour * objectTint;
     output.worldPosition = world.xyz;
     return output;
 }

@@ -34,6 +34,7 @@ SOURCES +=  \
     Core/HrkProxyPlayable.cpp \
     Core/HrkResampler.cpp \
     Core/HrkSoundPlayer.cpp \
+    IO/HrAudioBudget.cpp \
     IO/HrHrtfDataset.cpp \
     IO/HrkWaveMetadata.cpp \
     FX/HrkBiquadFilter.cpp \
@@ -73,6 +74,7 @@ HEADERS += \
     Core/HrkProxyPlayable.hpp \
     Core/HrkResampler.hpp \
     Core/HrkSoundPlayer.hpp \
+    IO/HrAudioBudget.hpp \
     IO/HrHrtfDataset.hpp \
     IO/HrkWaveMetadata.hpp \
     FX/HrkAudioEffect.hpp \

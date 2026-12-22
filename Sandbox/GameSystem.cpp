@@ -27,7 +27,9 @@
 #include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
 #include <Lotte/Text/LteRichText.hpp>
+#include <algorithm>
 #include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
 #include <cmath>
@@ -368,6 +370,10 @@ void GameSystem::startGraphics()
 		// against, and it has no device-memory pool of its own to exhaust. The configuration still
 		// selects another one (`libKaldiVK.so`, `libKaldiGLES.so`) when it names one.
 		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiGL.so"));
+	// 10-bit output is an opt-in (`[Graphics] bTenBitOutput`): forwarded to the backend as
+	// `MhRenderingDeviceCreationInfo::tenBitOutput`, which only a backend whose surface offers a
+	// ten-bit format honours (`HalCapabilities::presentationFormat` reports what was got).
+	settings.tenBitOutput = config.getBool("Graphics", "bTenBitOutput", false);
 	// The configuration parses numbers in base 10, so the packed colour travels as a
 	// string: "0xAARRGGBB" or "AARRGGBB", whichever reads better in the ini file.
 	const std::string clearColorText { config.getString("Graphics", "sClearColor", "0xFF102030") };
@@ -398,6 +404,14 @@ void GameSystem::startGraphics()
 			static_cast<unsigned>(packedColor));
 		Sandbox::log("[shadercache] backend artefact store: %s",
 			kaldi->hasShaderCache() ? "attached" : "not available");
+		if (kaldi->device() != nullptr) {
+			const Kld::HalCapabilities& capabilities = kaldi->device()->capabilities();
+			Sandbox::log("Presentation: %s, ten-bit storage images: %s (bTenBitOutput=%s)",
+				capabilities.presentationFormat == Kld::TextureFormat::RGB10A2U
+					? "RGB10A2U (10-bit)" : "8-bit",
+				capabilities.supportsTenBitStorageImage ? "supported" : "not supported",
+				settings.tenBitOutput ? "true" : "false");
+		}
 		Lotte::Gui::KaldiGuiRendererSettings guiSettings;
 		guiSettings.viewportWidth = std::uint16_t(width);
 		guiSettings.viewportHeight = std::uint16_t(height);
@@ -1634,7 +1648,7 @@ void GameSystem::handleMouseButtonEvent(const Sph::MouseButtonEvent& event)
 	if (event.pressed && event.button == Sph::MouseButton::Left && sceneState == SceneState::Playing
 		&& sceneView && sceneView->isReady()) {
 		const Sandbox::GltfSceneView::PickResult hit =
-			sceneView->pick(cursorPosition, glm::fvec2(sceneView->size()));
+			sceneView->select(cursorPosition, glm::fvec2(sceneView->size()));
 		if (hit.hit) {
 			Sandbox::log("Pick: node '%s' material '%s' primitive %u distance %.2f at %.2f %.2f %.2f",
 				hit.node.c_str(), hit.material.c_str(), hit.primitive, double(hit.distance),
@@ -1933,7 +1947,42 @@ bool GameSystem::startScene(const std::string& sceneName)
 		const bool proceduralTerrain = proceduralEnabled && proceduralRecipe == "terrain";
 		const bool proceduralMaterial = proceduralEnabled || proceduralTerrain;
 		const bool wboit = config.getBool("Graphics", "bWboit", false);
+		// `uWboitLayers`: 1 plain WBOIT, 2..3 stochastic layered WBOIT (`kWboitMaxLayers`).
+		const std::uint32_t wboitLayersValue = config.getUInteger("Graphics", "uWboitLayers", 1);
+		const std::uint8_t wboitLayers = static_cast<std::uint8_t>(
+			std::clamp<std::uint32_t>(wboitLayersValue, 1u, Lotte::Material::kWboitMaxLayers));
 		const bool dof = config.getBool("Graphics", "bDof", false);
+		const bool grass = config.getBool("Graphics", "bGrass", false);
+		const bool water = config.getBool("Graphics", "bWater", false) || scene.waterViewer;
+		const bool motionBlur = config.getBool("Graphics", "bMotionBlur", false);
+		const bool probes = config.getBool("Graphics", "bProbes", false);
+		const bool fog = config.getBool("Graphics", "bFog", false);
+		// `EXT_mesh_gpu_instancing` is honoured by default; `bInstanced=0` draws a node once at
+		// its own transform, which is the A/B for a capture.
+		const bool instanced = config.getBool("Graphics", "bInstanced", true);
+		// `uSsaoVariant`: 0 the default spiral, 1 HBAO, 2 SAO, 3 GTAO (`SsaoVariant`).
+		const std::uint32_t ssaoVariantValue = config.getUInteger("Graphics", "uSsaoVariant", 0);
+		const Lotte::Gfx::SsaoVariant ssaoVariant =
+			ssaoVariantValue == 1 ? Lotte::Gfx::SsaoVariant::Hbao
+			: ssaoVariantValue == 2 ? Lotte::Gfx::SsaoVariant::Sao
+			: ssaoVariantValue == 3 ? Lotte::Gfx::SsaoVariant::Gtao
+			: Lotte::Gfx::SsaoVariant::DepthDifference;
+		// `uShadowQuality`: 0 Low (512/2x2), 1 Medium (1024/3x3), 2 High (2048/5x5).
+		// Medium is the default because Sponza's three long cascades need more than 512 texels each.
+		const std::uint32_t shadowQualityValue = config.getUInteger("Graphics", "uShadowQuality", 1);
+		const Lotte::Gfx::ShadowQualityTier shadowQuality =
+			shadowQualityValue == 1 ? Lotte::Gfx::ShadowQualityTier::Medium
+			: shadowQualityValue == 2 ? Lotte::Gfx::ShadowQualityTier::High
+			: Lotte::Gfx::ShadowQualityTier::Low;
+		// `uShadowFilter`: 0 PCF, 1 PCSS, 2 VSM.
+		const std::uint32_t shadowFilterValue = config.getUInteger("Graphics", "uShadowFilter", 0);
+		const Lotte::Gfx::ShadowFilterMode shadowFilter =
+			shadowFilterValue == 1 ? Lotte::Gfx::ShadowFilterMode::Pcss
+			: shadowFilterValue == 2 ? Lotte::Gfx::ShadowFilterMode::Vsm
+			: Lotte::Gfx::ShadowFilterMode::Pcf;
+		// `uProbeBounces`: diffuse probe-grid bounces; the update clamps to its ceiling.
+		const std::uint32_t probeBounces = config.getUInteger("Graphics", "uProbeBounces", 2u);
+		const bool lensFlare = config.getBool("Graphics", "bLensFlare", false);
 		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
 		if (proceduralRecipe == "brick")
 			proceduralParams = Lotte::Procedural::proceduralParams(
@@ -1956,7 +2005,8 @@ bool GameSystem::startScene(const std::string& sceneName)
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
-			proceduralTerrain, wboit, dof);
+			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
+			ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

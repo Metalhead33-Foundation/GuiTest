@@ -500,6 +500,15 @@ struct OpCreateTexture3D {
 	uint16_t depth;
 	/** @brief Documents the pixels declaration. */
 	const void* pixels; // nullptr if you just want to reserve space
+	/**
+	 * @brief `IMAGE_USAGE_*` bitmask; `0` is a sampled-only 3D texture.
+	 *
+	 * `IMAGE_USAGE_STORAGE` makes the 3D texture a compute target (`OpBindStorageImage` on the
+	 * whole volume); backends that need a creation-time usage flag (Vulkan and both Direct3D
+	 * backends) translate it, while GL records it for validation. Transfer usage is added by
+	 * the backends unconditionally, so `IMAGE_USAGE_SAMPLED` is the default meaning.
+	 */
+	uint32_t usage;
 	// Same problems as with OpCreateTexture1D
 };
 /** @brief Cube texture face selector. */
@@ -563,6 +572,14 @@ struct OpCreateTexture2DArray {
 	uint16_t layers;
 	/** @brief Documents the pixels declaration. */
 	const void* pixels;
+	/**
+	 * @brief `IMAGE_USAGE_*` bitmask; `0` is a sampled-only array.
+	 *
+	 * Transfer usage is added by the backends unconditionally, so `IMAGE_USAGE_SAMPLED` is the
+	 * default meaning and `IMAGE_USAGE_STORAGE` is what makes an array or 3D texture a compute
+	 * target (`OpBindStorageImage` on its layers/volume).
+	 */
+	uint32_t usage;
 };
 /** @brief Uploads a rectangular region into one 2D array texture layer. */
 struct OpUpdateTexture2DArray {
@@ -714,7 +731,14 @@ struct OpCreateMultisampledImage2D {
 	/** @brief Documents the usage declaration. */
 	uint32_t usage;
 };
-/** @brief Resolves a rectangular region from a multisampled image into a single-sample image. */
+/**
+ * @brief Resolves a rectangular region from a multisampled image into a single-sample image.
+ *
+ * Colour formats use the backend's colour resolve; depth/stencil formats resolve sample zero
+ * into the single-sample destination (the portable resolve semantics; no averaging is implied).
+ * A depth/stencil resolve is a whole-subresource operation, matching the D3D and Vulkan
+ * resolve APIs and the framebuffer use case.
+ */
 struct OpResolveImage2D {
 	/** @brief Documents the source declaration. */
 	HandleId source;
@@ -1327,14 +1351,23 @@ struct OpBindStorageBuffer {
 struct OpBindStorageImage {
 	/** @brief Documents the slot declaration. */
 	uint32_t slot;
-	/** @brief Documents the image declaration. */
+	/** @brief Image or texture handle; an array texture must have STORAGE usage. */
 	HandleId image;
-	/** @brief Documents the mipLevel declaration. */
+	/** @brief Mip level bound (`0` for a compute target). */
 	uint8_t mipLevel;
-	/** @brief Documents the layer declaration. */
+	/** @brief 2D array slice bound when `layered` is false; ignored when it is true. */
 	uint16_t layer;
 	/** @brief Documents the access declaration. */
 	StorageAccess access;
+	/**
+	 * @brief True to bind the whole 2D array as a layered view (`RWTexture2DArray`), false to bind
+	 *        the single 2D slice @ref layer as a `RWTexture2D`.
+	 *
+	 * The slice form writes a 2D array one layer at a time; the layered form is what a kernel
+	 * whose output is declared `RWTexture2DArray` binds. Both are ignored by images that have no
+	 * array layers.
+	 */
+	bool layered;
 };
 
 /** @brief Binds a vertex buffer range. */

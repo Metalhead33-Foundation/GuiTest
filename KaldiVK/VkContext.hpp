@@ -52,6 +52,15 @@ struct ContextConfig {
 	int32_t preferredDeviceIndex = -1;
 	/** @brief Give discrete GPUs a bonus during automatic selection. */
 	bool preferDiscreteGpu = true;
+	/**
+	 * @brief Prefer a 10-bit swapchain (`VK_FORMAT_A2B10G10R10_UNORM_PACK32`) when the surface offers one.
+	 *
+	 * Off by default. `probeCapabilities` and `createSwapchainObjects` both select the format through
+	 * `Vk::chooseSurfaceFormat` with this flag, so `HalCapabilities::presentationFormat` names the
+	 * format the swapchain actually gets - `RGB10A2U` when requested and offered, the 8-bit
+	 * RGBA/BGRA pair otherwise.
+	 */
+	bool tenBitOutput = false;
 };
 
 /**

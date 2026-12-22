@@ -15,9 +15,9 @@ the raw tagged-union API and the object-oriented facade side by side, with a com
 textured triangle, and explains the retirement, lifetime and threading contracts.
 
 **Status: all five backends implement the command queue.** The command vocabulary (103
-opcodes), the HAL 1.0/1.1/1.2/1.3 contract, and the header-only recording facade are usable
+opcodes), the HAL 1.0/1.1/1.2/1.3/1.4 contract, and the header-only recording facade are usable
 today. `KaldiGL`, `KaldiGLES`, `KaldiVK`, `KaldiD3D11` and `KaldiD3D12` implement
-`processCommandQueue()` and probe `HalCapabilities` (all report HAL 1.3; the GL family and
+`processCommandQueue()` and probe `HalCapabilities` (all report HAL 1.4; the GL family and
 Vulkan backends are validated on this host, and the Direct3D 11/12 executors are compiled and
 exercised on Linux through DXVK Native / vkd3d-proton as documented in
 [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md)). The Direct3D
@@ -32,7 +32,7 @@ SDK/hardware run.
 | `KldHal.hpp` | `HalVersion`/`KaldiHalVersion1_0`, `HalCapabilities`, `HalStatusCode`, `HalStatus` |
 | `KldDevice.hpp` | The abstract backend submission interface `Device` |
 | `KldCommandBuffer.hpp` | Header-only recording facade: `HandleStorage` (one id pool for every kind), `CommandDispatcher`, `OopFacade` proxies, `mergeCommandBuffers`, `DeferredDestroyQueue`; documented in [docs/graphics/KALDI_TUTORIAL.md](../docs/graphics/KALDI_TUTORIAL.md) |
-| `KldVertexFormat.hpp` | `PrimitiveType`, `AttributeDescriptor`, `VertexDescriptor` |
+| `KldVertexFormat.hpp` | `PrimitiveType`, `VertexStepMode`, `AttributeDescriptor`, `VertexDescriptor` (two streams: per-vertex binding 0 with `stride`, per-instance binding 1 with `instanceStride`) |
 | `KldNativeWindow.hpp` | `WindowSystem` (X11, Xcb, Wayland, Win32, Android, Cocoa), `SystemWindowInfo` - the backend-neutral window descriptor a *host* fills and every backend (EGL/GLX/WGL/D3D/Vulkan) reads. Kaldi links no windowing library of any kind |
 | `KldConfig.hpp` | Configuration contract: `ContextPurpose`, `DeviceConfig`, `ConfigField`, `ConfigReader`, `ConfigProvider`, and the field-reading helpers that clamp values |
 | `KaldiLib.h` | C ABI shared with dynamically loaded backends (device creation, renderer name, version, last error) |
@@ -141,6 +141,8 @@ Parallel recording support is deliberately conservative. A shared `HandleAllocat
 
 Any renderer that builds clip-space positions itself - a 2D UI whose vertices are pixels, or a 3D projection matrix - must consult this value. Assuming one convention makes the same vertex data render vertically flipped on the other backend; that is exactly what happened to Lotte's first cursor draw on Vulkan while the OpenGL path was already correct. The field is zero-initialised to `Up`, so a consumer that never sees a probed device keeps the pre-1.2 assumption.
 
+HAL 1.4 (`KaldiHalVersion1_4`) adds the two facts a ten-bit output needs: `HalCapabilities::presentationFormat` (the default framebuffer's texel format - `INVALID` means "not reported", treat it as `RGBA8U`; `RGB10A2U` is ten bits per channel) and `HalCapabilities::supportsTenBitStorageImage` (whether `RGB10A2U` can be bound as a storage image, which the compute post chain needs). The request side is `DeviceConfig::tenBitOutput` / `MhRenderingDeviceCreationInfo::tenBitOutput`. Only the Vulkan backend selects a ten-bit swapchain (`Vk::chooseSurfaceFormat`: `VK_FORMAT_A2B10G10R10_UNORM_PACK32` with `SRGB_NONLINEAR`); the GL family and both Direct3D backends translate the format (`GlUtil`, `D3DUtil`) but report an 8-bit presentation, so the flag degrades cleanly.
+
 ## Facade model
 
 `KldCommandBuffer.hpp` provides a thin client-side object-oriented facade over the VM command interface. `Kld::CommandBuffer` owns command storage with `std::pmr::vector<GfxOp>`, allocates local monotonic `HandleId` values starting at `1`, and submits spans to `Kld::Device`. Resource proxy classes are move-only RAII wrappers; when an owning wrapper is destroyed, it appends the matching destroy operation to its command buffer.
@@ -199,6 +201,7 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [x] Explore and document future thread-safe command recording options.
 - [x] Add low-level transfer and readback commands with POD callback payloads.
 - [x] Add cube maps, 2D texture arrays, multisampled images, resolve commands, storage bindings, and instanced draws as HAL primitives.
+- [x] Array textures take an `IMAGE_USAGE_*` mask on `OpCreateTexture2DArray` (`IMAGE_USAGE_STORAGE` makes the layers compute-writable), and `OpBindStorageImage` binds one array slice (`layer`) or the whole array as a layered view (`layered`) on every backend. 3D textures take the same `IMAGE_USAGE_*` mask on `OpCreateTexture3D` (`IMAGE_USAGE_STORAGE` makes the volume compute-writable as `RWTexture3D` while remaining sampleable as `Texture3D`) and `OpBindStorageImage` binds the volume on every backend.
 - [x] Add command-buffer facade helpers for transfer/readback and advanced resource commands.
 - [x] Define Kaldi HAL versioning and backend-reported v1.0 capability limits.
 - [x] Define portable backend status reporting for initialization, unsupported baselines, invalid commands/handles/states, allocation failures, swapchain loss, and shader/pipeline creation failures.

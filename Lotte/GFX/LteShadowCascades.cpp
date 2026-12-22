@@ -1,5 +1,8 @@
 #include <Lotte/GFX/LteShadowCascades.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
 #include <algorithm>
+#include <stdexcept>
 
 namespace Lotte {
 namespace Gfx {
@@ -178,6 +181,62 @@ std::vector<Cascade> computeCascades(const CascadeView& view, const glm::vec3& l
 		start = finish;
 	}
 	return cascades;
+}
+
+PixelRect cascadeShadowAtlasTile(std::uint32_t cascade, std::uint16_t tileSize) noexcept
+{
+	if (cascade >= CascadeShadowAtlasColumns || tileSize == 0)
+		return PixelRect {};
+	const float edge = static_cast<float>(tileSize);
+	return PixelRect { static_cast<float>(cascade) * edge, 0.0f, edge, edge };
+}
+
+CascadeShadowAtlas CascadeShadowAtlas::create(ResourceFactory& factory, std::uint16_t tileSize,
+		std::uint32_t cascadeCount, std::uint32_t columns)
+{
+	if (tileSize == 0 || cascadeCount == 0 || cascadeCount > CascadeShadowAtlasColumns)
+		throw std::invalid_argument("CascadeShadowAtlas: tile size and cascade count must be valid");
+	const std::uint32_t resolvedColumns = std::clamp(columns, 1u, cascadeCount);
+	const std::uint32_t resolvedRows = (cascadeCount + resolvedColumns - 1u) / resolvedColumns;
+	RenderTargetDescription description;
+	description.width = static_cast<std::uint16_t>(tileSize * resolvedColumns);
+	description.height = static_cast<std::uint16_t>(tileSize * resolvedRows);
+	description.colorFormat = Kld::TextureFormat::RGBA8U;
+	description.depth = true;
+	description.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	description.sampleable = true;
+	description.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
+	description.clearDepth = 1.0f;
+
+	CascadeShadowAtlas atlas;
+	atlas.target_ = RenderTarget::create(factory, description);
+	atlas.tileSize_ = tileSize;
+	atlas.cascadeCount_ = cascadeCount;
+	atlas.columns_ = resolvedColumns;
+	atlas.rows_ = resolvedRows;
+	return atlas;
+}
+
+PixelRect CascadeShadowAtlas::tile(std::uint32_t cascade) const noexcept
+{
+	if (!isValid() || cascade >= cascadeCount_)
+		return PixelRect {};
+	const std::uint32_t column = cascade % columns_;
+	const std::uint32_t row = cascade / columns_;
+	const float edge = static_cast<float>(tileSize_);
+	return PixelRect { static_cast<float>(column) * edge, static_cast<float>(row) * edge,
+			   edge, edge };
+}
+
+void CascadeShadowAtlas::applyTo(FrameUniforms& frame) const noexcept
+{
+	if (!isValid())
+		return;
+	frame.shadowAtlas = glm::fvec4(static_cast<float>(columns_), static_cast<float>(rows_),
+			static_cast<float>(SpotShadowAtlasColumns),
+			static_cast<float>(PointShadowArrayColumns));
+	frame.shadowQuality.y = static_cast<float>(SpotShadowAtlasRows);
+	frame.shadowQuality.z = static_cast<float>(PointShadowArrayRows);
 }
 
 } // namespace Gfx

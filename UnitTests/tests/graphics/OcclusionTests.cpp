@@ -12,6 +12,7 @@
 #include <Lotte/GFX/LteOcclusion.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
+#include <span>
 #include <vector>
 
 namespace {
@@ -100,6 +101,34 @@ TEST_CASE("occlusion: the mip chain keeps the farthest depth", "[lotte][occlusio
 	REQUIRE(reverse.build(reverseDepth));
 	REQUIRE(reverse.conservativeDepth(1, 0, 0) == Catch::Approx(0.25f));
 	REQUIRE(reverse.conservativeDepth(2, 0, 0) == Catch::Approx(0.25f));
+}
+
+TEST_CASE("occlusion: the mip chain keeps the nearest depth too", "[lotte][occlusion]")
+{
+	// The same build fills both channels: the nearest is the min over the tile, the farthest the
+	// max - the value a Hi-Z ray march reads against the one the occlusion test reads.
+	HierarchicalDepthBuffer buffer(4, 4, DepthPolarity::ZeroIsNear);
+	std::vector<float> depth(16, 0.9f);
+	depth[5] = 0.5f;
+	REQUIRE(buffer.build(depth));
+	REQUIRE(buffer.nearestDepth(0, 1, 1) == Catch::Approx(0.5f));
+	REQUIRE(buffer.nearestDepth(1, 0, 0) == Catch::Approx(0.5f));
+	REQUIRE(buffer.conservativeDepth(1, 0, 0) == Catch::Approx(0.9f));
+	REQUIRE(buffer.nearestDepth(2, 0, 0) == Catch::Approx(0.5f));
+	// A tile the near texel does not touch keeps its own depth in both channels.
+	REQUIRE(buffer.nearestDepth(1, 1, 1) == Catch::Approx(0.9f));
+
+	// Reverse-Z mirrors the polarity: the nearest is the larger value.
+	HierarchicalDepthBuffer reverse(4, 4, DepthPolarity::ZeroIsFar);
+	std::vector<float> reverseDepth(16, 0.1f);
+	reverseDepth[5] = 0.75f;
+	REQUIRE(reverse.build(reverseDepth));
+	REQUIRE(reverse.nearestDepth(1, 0, 0) == Catch::Approx(0.75f));
+	REQUIRE(reverse.conservativeDepth(1, 0, 0) == Catch::Approx(0.1f));
+
+	// Out-of-range reads answer zero, like `conservativeDepth`.
+	CHECK(buffer.nearestDepth(9, 0, 0) == 0.0f);
+	CHECK(buffer.nearestDepth(0, 9, 0) == 0.0f);
 }
 
 TEST_CASE("occlusion: a box behind the wall is hidden, and the hole keeps it visible",
@@ -239,6 +268,27 @@ frustum, nullptr, std::span<const Elv::Util::Aabb>(boxes),
 	REQUIRE(plain == 2u);
 	REQUIRE(frustumOnly[0] == 0u);
 	REQUIRE(frustumOnly[1] == 1u);
+}
+
+TEST_CASE("occlusion: cullBoxes accepts a per-candidate verdict list", "[lotte][occlusion]")
+{
+	const glm::mat4 camera = orthographicCamera();
+	const Elv::Util::Frustum frustum =
+		Elv::Util::Frustum::fromViewProjection(camera, Elv::Util::ClipDepthRange::ZeroToOne);
+	const std::vector<Elv::Util::Aabb> boxes {
+		boxAt(-0.5f, -0.5f, 0.5f, 0.5f, 0.2f, 0.25f), // 0: in the frustum, no verdict
+		boxAt(-0.5f, -0.5f, 0.5f, 0.5f, 0.8f, 0.85f), // 1: in the frustum, occluded
+		boxAt(2.0f, 2.0f, 2.5f, 2.5f, 0.2f, 0.25f),   // 2: outside the frustum
+		boxAt(-0.5f, -0.5f, 0.5f, 0.5f, 0.2f, 0.25f), // 3: in the frustum, no verdict entry
+	};
+	const std::vector<std::uint8_t> verdicts { 0u, 1u, 0u };
+	std::vector<std::uint32_t> visible(boxes.size(), 99u);
+	const std::size_t count = Lotte::Gfx::cullBoxes(frustum,
+		std::span<const std::uint8_t>(verdicts), std::span<const Elv::Util::Aabb>(boxes),
+		std::span<std::uint32_t>(visible));
+	REQUIRE(count == 2u);
+	CHECK(visible[0] == 0u);
+	CHECK(visible[1] == 3u);
 }
 
 TEST_CASE("QueryOcclusionGate records the Kaldi query sequence and resolves its callback",

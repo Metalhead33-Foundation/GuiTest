@@ -43,8 +43,9 @@ struct BlurSettings {
 /**
  * @brief Records a horizontal and vertical separable blur through two ping-pong targets.
  *
- * The pass owns two sampleable `RGBA16F` render targets. `record()` leaves the result in
- * `resultImage()`; both passes use `grade.fullscreen` and `blur.frag`.
+ * The pass owns two sampleable `RGBA16F` render targets (storage-capable, so the compute
+ * shader writes them directly). `record()` leaves the result in `resultImage()`; both passes
+ * are dispatches of `blur.comp`.
  */
 class MH_LOTTE_API BlurPass {
 public:
@@ -88,7 +89,7 @@ private:
 	static_assert(sizeof(Uniforms) == 32, "the blur block must stay one 32-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	PingPong<RenderTarget> targets_;
 	Buffer horizontalUniforms_;

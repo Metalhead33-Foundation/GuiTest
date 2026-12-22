@@ -262,7 +262,11 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 	// Explicit swapchains are a validated view of the context's own swap chain, exactly as in
 	// the GL backend.
 	capabilities.supportsExplicitSwapchains = true;
-	capabilities.version = Kld::KaldiHalVersion1_3;
+	// Ten-bit output (HAL 1.4): not offered here, for the same reason as the Direct3D 11 backend -
+	// the swap chain and its back-buffer format belong to the context, and this probe does not
+	// promise a ten-bit one; `presentationFormat` stays `INVALID` and `supportsTenBitStorageImage`
+	// false while `D3DUtil` translates `RGB10A2U` to `DXGI_FORMAT_R10G10B10A2_UNORM` already.
+	capabilities.version = Kld::KaldiHalVersion1_4;
 	// BeginEvent/EndEvent are part of the command-list interface (PIX markers).
 	capabilities.supportsDebugLabels = true;
 	capabilities.supportsTextureCompression =

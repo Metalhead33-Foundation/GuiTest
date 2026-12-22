@@ -307,6 +307,9 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 		// without them is a validation error and leaves the extension without its guaranteed
 		// entry points.
 		const auto enableDeviceExtension = [&deviceExtensions, this](const char* name) {
+			if (hasDeviceExtension(name)) {
+				return;
+			}
 			deviceExtensions.push_back(name);
 			deviceExtensions_.emplace_back(name);
 		};
@@ -350,6 +353,27 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 			}
 			if (shadingRateAvailable) {
 				for (const char* name : kShadingRateExtensions) {
+					enableDeviceExtension(name);
+				}
+			}
+			// Depth/stencil resolve is the Vulkan counterpart of the portable
+			// `OpResolveImage2D` depth path. It is a Vulkan 1.2 feature (extension on 1.0/1.1),
+			// so it is enabled only when the complete prerequisite set is advertised; callers
+			// that need it check `hasDeviceExtension("VK_KHR_depth_stencil_resolve")` and get
+			// `UnsupportedBaseline` on older devices.
+			static constexpr const char* kDepthResolveExtensions[] = {
+				"VK_KHR_maintenance2",
+				"VK_KHR_multiview",
+				"VK_KHR_create_renderpass2",
+				"VK_KHR_depth_stencil_resolve"
+			};
+			bool depthResolveAvailable = true;
+			for (const char* name : kDepthResolveExtensions) {
+				depthResolveAvailable = depthResolveAvailable
+					&& deviceExtensionAvailable(physicalDevice_, name);
+			}
+			if (depthResolveAvailable) {
+				for (const char* name : kDepthResolveExtensions) {
 					enableDeviceExtension(name);
 				}
 			}

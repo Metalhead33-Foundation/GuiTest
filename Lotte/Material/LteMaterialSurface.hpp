@@ -27,6 +27,7 @@
  * |---|---|---|
  * | the parameters | `MaterialDescription`, `MaterialFeature` (`LteMaterialModel.hpp`) | a second material property struct |
  * | the base BRDF | `shadePbr`, `MaterialSample`, `SurfaceInputs`, `LightSet` (`LteShading.hpp`) | a second shading entry point |
+ * | the shell layers, strand mask and AO | `ShellSettings`, `shellOffset`, `shellOpacity`, `shellLayerOffset`, `shellStrandCoverage`, `shellAmbientOcclusion`, `shellShade` (`LteShell.hpp`, re-included here) | a second shell model in the surface header |
  * | the lobes' building blocks | `ggxAlpha`, `distributionGgx`, `visibilitySmithGgx`, `fresnelSchlick`, `shadingNormal` | a second GGX |
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  * | vectors | `glm` | a hand-rolled vector type |
@@ -37,6 +38,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteShading.hpp>
+#include <Lotte/Material/LteShell.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -254,21 +256,40 @@ struct MaterialSurfaceSample {
 }
 
 
-/** @brief Settings for the bounded steep parallax / POM march. */
+/**
+ * @brief Settings for the bounded steep parallax / SPOM march.
+ *
+ * The four SPOM extras are opt-in: @ref silhouetteClip carves the outline, @ref curvedHorizon
+ * bends the height field by @ref curvature and clips rays that pass the horizon,
+ * @ref selfShadowStrength runs the short light-side horizon march, and every result carries the
+ * marched hit's tangent-space depth in `ParallaxResult::depth`.
+ */
 struct ParallaxSettings {
 	std::uint32_t steps = 16;      ///< March iterations, clamped to `[1, 64]`.
 	float heightScale = 0.05f;     ///< Height displacement in tangent-space metres.
 	bool silhouetteClip = false;   ///< Clip fragments whose shifted UV leaves `[0, 1]^2`.
 	float selfShadowStrength = 0.0f; ///< Light-side horizon self-shadow strength.
 	float tolerance = 1e-4f;       ///< Convergence tolerance.
+	/// @brief Enable curved-surface horizon clipping (per-material switch).
+	bool curvedHorizon = false;
+	/**
+	 * @brief Per-axis height-field curvature (`1/metres` or normalized UV units).
+	 *
+	 * A positive component bends the field below the tangent plane by
+	 * `0.5 * curvature * delta^2`; it is exact for a cylinder when one axis is zero. A ray
+	 * whose bent height drops below zero has passed the horizon and clips when
+	 * @ref curvedHorizon is set.
+	 */
+	glm::fvec2 curvature { 0.0f, 0.0f };
 };
 
 /** @brief Result of one bounded parallax march. */
 struct ParallaxResult {
 	glm::fvec2 uv { 0.0f };  ///< Shifted UV, clamped unless @ref clipped is set.
 	float height = 0.0f;     ///< Height sampled at the shifted coordinate.
+	float depth = 0.0f;      ///< Marched hit depth along the normal, in tangent-space metres.
 	float occlusion = 1.0f;  ///< Occlusion/self-shadow factor in `[0, 1]`.
-	bool clipped = false;    ///< True when silhouette clipping discards the fragment.
+	bool clipped = false;    ///< True when silhouette or curved-horizon clipping discards.
 };
 
 /**
@@ -277,19 +298,23 @@ struct ParallaxResult {
  * @param uv Base texture coordinate.
  * @param tangentView View direction in tangent space (`+z` out of the surface).
  * @param heightAt Height sampler; called at most `settings.steps + 2` times.
- * @param settings Step bound, displacement and clipping options.
- * @return Shifted UV, sampled height, occlusion and silhouette flag.
+ * @param settings Step bound, displacement, clipping and curvature options.
+ * @param tangentLight Light direction in tangent space for self-shadowing; top-down by default.
+ * @return Shifted UV, sampled height, tangent-space hit depth, occlusion and clip flag.
  *
  * A zero height returns the base coordinate unchanged, matching @ref parallaxOffset. Otherwise
  * the coordinate is iterated to `uv' = uv + (view.xy / max(view.z, 0.1)) * h(uv') * heightScale`,
  * bounded by @ref ParallaxSettings::steps; a short light-side horizon check gives the
- * self-shadow factor when @ref ParallaxSettings::selfShadowStrength is positive.
+ * self-shadow factor when @ref ParallaxSettings::selfShadowStrength is positive. When
+ * @ref ParallaxSettings::curvedHorizon is set, the sampled height is bent down by
+ * `0.5 * (curvature.x * dx^2 + curvature.y * dy^2)` and a ray that passes the horizon clips.
  */
 template <typename HeightAt>
 [[nodiscard]] ParallaxResult parallaxOcclusion(const glm::fvec2& uv,
 						const glm::fvec3& tangentView,
 						HeightAt&& heightAt,
-						const ParallaxSettings& settings = {})
+						const ParallaxSettings& settings = {},
+						const glm::fvec3& tangentLight = glm::fvec3(0.0f, 0.0f, 1.0f))
 {
 	ParallaxResult result;
 	result.uv = uv;
@@ -301,6 +326,19 @@ template <typename HeightAt>
 	const float depth = std::max(tangentView.z, 0.1f);
 	const glm::fvec2 slope(tangentView.x / depth, tangentView.y / depth);
 	const std::uint32_t steps = std::clamp<std::uint32_t>(settings.steps, 1u, 64u);
+	const auto bentHeight = [&](const glm::fvec2& coordinate, bool& horizonClip) {
+		float sample = Elv::Util::clamp01(heightAt(coordinate));
+		if (settings.curvedHorizon) {
+			const glm::fvec2 delta = coordinate - uv;
+			sample -= 0.5f * (settings.curvature.x * delta.x * delta.x
+					  + settings.curvature.y * delta.y * delta.y);
+			if (sample < 0.0f) {
+				horizonClip = true;
+				sample = 0.0f;
+			}
+		}
+		return Elv::Util::clamp01(sample);
+	};
 	float height = Elv::Util::clamp01(heightAt(uv));
 	if (height <= 0.0f) {
 		result.height = 0.0f;
@@ -308,7 +346,13 @@ template <typename HeightAt>
 	}
 	glm::fvec2 shifted = uv + slope * (height * scale);
 	for (std::uint32_t step = 0; step < steps; ++step) {
-		const float sampled = Elv::Util::clamp01(heightAt(shifted));
+		bool horizonClip = false;
+		const float sampled = bentHeight(shifted, horizonClip);
+		if (horizonClip) {
+			result.clipped = true;
+			result.occlusion = 0.0f;
+			return result;
+		}
 		const float next = height + 0.5f * (sampled - height);
 		const glm::fvec2 nextUv = uv + slope * (next * scale);
 		const bool converged = std::abs(next - height) <= settings.tolerance
@@ -318,6 +362,7 @@ template <typename HeightAt>
 		if (converged) break;
 	}
 	result.height = height;
+	result.depth = height * scale;
 	result.uv = shifted;
 	const bool outside = shifted.x < 0.0f || shifted.x > 1.0f || shifted.y < 0.0f
 		|| shifted.y > 1.0f;
@@ -326,12 +371,16 @@ template <typename HeightAt>
 		if (settings.silhouetteClip) {
 			result.clipped = true;
 			result.occlusion = 0.0f;
+			result.depth = 0.0f;
 			return result;
 		}
 	}
 	result.occlusion = 1.0f;
 	if (settings.selfShadowStrength > 0.0f) {
-		const glm::fvec3 light = glm::normalize(glm::fvec3(tangentView.x, tangentView.y, 1.0f));
+		glm::fvec3 light = tangentLight;
+		if (glm::length(light) <= 1e-6f)
+			light = glm::fvec3(0.0f, 0.0f, 1.0f);
+		light = glm::normalize(light);
 		const glm::fvec2 lightSlope(light.x / std::max(light.z, 0.1f),
 					    light.y / std::max(light.z, 0.1f));
 		const std::uint32_t shadowSteps = std::min(steps, 8u);
@@ -340,46 +389,14 @@ template <typename HeightAt>
 			const float t = float(step) / float(shadowSteps);
 			const glm::fvec2 sampleUv = glm::clamp(result.uv + lightSlope * (t * scale),
 							      glm::fvec2(0.0f), glm::fvec2(1.0f));
-			if (Elv::Util::clamp01(heightAt(sampleUv)) > result.height + t * 0.25f)
+			bool horizonClip = false;
+			const float sampleHeight = bentHeight(sampleUv, horizonClip);
+			if (!horizonClip && sampleHeight > result.height + t * 0.25f)
 				occluded = std::max(occluded, t);
 		}
 		result.occlusion = Elv::Util::clamp01(1.0f - occluded * settings.selfShadowStrength);
 	}
 	return result;
-}
-
-/** @brief Shell-texture presentation settings for fur/foliage style layers. */
-struct ShellSettings {
-	std::uint32_t layers = 8; ///< Number of shell layers; outermost is `layers - 1`.
-	float thickness = 0.05f;  ///< Total normal-direction thickness of the shell stack.
-	float density = 0.5f;     ///< Density of the shell volume; scales coverage.
-};
-
-/** @brief World-space offset of shell @p layer along @p normal. */
-[[nodiscard]] inline glm::vec3 shellOffset(const glm::vec3& normal, std::uint32_t layer,
-					   std::uint32_t layerCount, float thickness) noexcept
-{
-	if (layerCount <= 1u) return glm::vec3(0.0f);
-	const float t = float(std::min(layer, layerCount - 1u)) / float(layerCount - 1u);
-	return normal * (std::max(thickness, 0.0f) * t);
-}
-
-/**
- * @brief Shell coverage from a volume-height sample.
- * @param heightSample Height/volume sample in `[0, 1]`.
- * @param layer Shell index, @param layerCount Total shell layers.
- * @param settings Shell density and stack shape.
- * @return Opacity in `[0, 1]`; lower layers retain more volume than outer tips.
- */
-[[nodiscard]] inline float shellOpacity(float heightSample, std::uint32_t layer,
-					std::uint32_t layerCount,
-					const ShellSettings& settings = {}) noexcept
-{
-	if (layerCount <= 1u) return 0.0f;
-	const float layerFraction = float(layer) / float(layerCount - 1u);
-	const float volume = Elv::Util::clamp01(heightSample);
-	const float density = std::max(settings.density, 0.0f);
-	return Elv::Util::clamp01((volume * density) - layerFraction * (1.0f - volume));
 }
 
 /** @brief Per-channel IORs produced by the dispersion parameter. */

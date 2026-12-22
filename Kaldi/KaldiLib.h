@@ -50,6 +50,15 @@ typedef struct MhRenderingDeviceCreationInfo_t {
 	 * is why it is a creation flag and not a pipeline state.
 	 */
 	bool targetIndependentRaster;
+	/**
+	 * @brief Ask for a 10-bit presentation where the backend and the surface offer it.
+	 *
+	 * The opt-in for the 10-bit output (`docs/graphics/RENDERING_ROADMAP.md` §5.7): a backend that
+	 * can present ten bits per channel picks that format for its swapchain, and reports what it
+	 * actually got through `Kld::HalCapabilities::presentationFormat`. `false` keeps the 8-bit
+	 * default on every backend, and a backend that cannot present ten bits ignores the flag.
+	 */
+	bool tenBitOutput;
 } MhRenderingDeviceCreationInfo;
 
 // --- Function Pointer Typedefs for Dynamic Loading ---

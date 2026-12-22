@@ -63,21 +63,6 @@ std::vector<glm::fvec3> separablePass(std::span<const glm::fvec3> source, std::u
 	return result;
 }
 
-void setTargetViewport(CommandBuffer& commands, const RenderTarget& target,
-					   const ClipSpaceConventions& conventions)
-{
-	const float height = static_cast<float>(target.height());
-	const PixelRect viewport = conventions.halRect(
-		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
-	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
-							  0.0f, 1.0f);
-}
-
-void recordFullscreenDraw(CommandBuffer& commands)
-{
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
-}
-
 } // namespace
 
 float effectiveBlurSigma(const BlurSettings& settings) noexcept
@@ -111,18 +96,22 @@ BlurPass BlurPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.conventions_ = conventions;
 
 	struct Layout {
+		Kld::ShaderBinaryDescriptor shader {};
 		std::array<Kld::SampledTextureBindingLayout, 1> textures { {
 			Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-				Kld::ShaderStage::Fragment },
+				Kld::ShaderStage::Compute },
 		} };
 		std::array<Kld::SamplerBindingLayout, 1> samplers { {
-			Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+			Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 		} };
 		std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-			Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Fragment },
+			Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Compute },
+		} };
+		std::array<Kld::StorageImageBindingLayout, 1> images { {
+			Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+				Kld::ShaderStage::Compute, 1 },
 		} };
 		Kld::PipelineBindingLayout binding {};
-		std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
 	};
 	auto layout = std::make_shared<Layout>();
 	layout->binding.sampledTextures = layout->textures.data();
@@ -131,14 +120,13 @@ BlurPass BlurPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	layout->binding.samplerCount = 1;
 	layout->binding.uniformBuffers = layout->uniforms.data();
 	layout->binding.uniformBufferCount = 1;
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("blur.frag");
-	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-	layout->binaries[1] =
-		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = 1;
+	const EmbeddedShader& compute = embeddedShader("blur.comp");
+	layout->shader = compute.descriptor();
 	factory.retain(layout);
-	pass.pipeline_ = factory.createPipeline("LotteBlur", layout->binaries.data(), 2, nullptr,
-											&layout->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteBlur", &layout->shader,
+												&layout->binding);
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 
@@ -175,16 +163,24 @@ void BlurPass::record(Kld::HandleId source)
 		throw std::logic_error("BlurPass: the pass is invalid");
 	auto recordOne = [&](const RenderTarget& target, Kld::HandleId input, const Buffer& uniforms) {
 		CommandBuffer& commands = factory_->commands();
-		RenderPassScope scope = target.beginPass(commands);
-		setTargetViewport(commands, target, conventions_);
-		commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindComputePipeline,
+			{ .opBindComputePipeline = { pipeline_.id() } } });
 		commands.push({ Kld::Opcode::BindTexture,
 			{ .opBindTexture = { 0, input, Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 		commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 0, uniforms.id(), 0,
 				static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-		recordFullscreenDraw(commands);
+		target.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+		const std::uint32_t groupsX = (std::uint32_t(target.width()) + 7u) / 8u;
+		const std::uint32_t groupsY = (std::uint32_t(target.height()) + 7u) / 8u;
+		commands.push({ Kld::Opcode::DispatchCompute,
+			{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+		recordImageBarrier(commands, target.colorImage().id(),
+			Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+			Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 	};
 	recordOne(targets_.write(), source, horizontalUniforms_);
 	targets_.swap();

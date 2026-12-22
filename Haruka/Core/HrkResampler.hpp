@@ -38,7 +38,7 @@ private:
 	std::pmr::vector<float> buffer; // Size: (inChannels*outChannels)+(inChannels*frameCount)? Why? Because start contains the matrix. Starting offset of the scratch memory is at (inChannels*outChannels).
 public:
 	/** @brief Creates a resampler with fixed channel count, speed, and quality mode. */
-	Resampler(FrameCount bufferSize, ChannelCount channels, float speed = 1.0f, ResampleType resampleType = ResampleType::SINC_FASTEST, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	Resampler(FrameCount bufferSize, ChannelCount channels, float speed = 1.0f, ResampleType resampleType = ResampleType::SINC_FASTEST, AudioMemoryBudget* budget = nullptr);
 	/** @brief Resamples the proxied playable into `output`. */
 	FrameCount outputTo(Output& output) override;
 };

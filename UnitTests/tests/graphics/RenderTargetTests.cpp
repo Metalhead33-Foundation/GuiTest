@@ -81,6 +81,43 @@ TEST_CASE("A render target creates two images and a framebuffer", "[rendertarget
 	CHECK((image->opt.opCreateImage2D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
 }
 
+TEST_CASE("A render target can attach an externally owned depth image",
+		"[rendertarget][gfx]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(64, 32);
+	description.depth = false;
+	description.externalDepth = 4242;
+	const Lotte::Gfx::RenderTarget target = Lotte::Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	CHECK(target.description().depth);
+	CHECK(target.description().externalDepth == 4242);
+	CHECK(target.depthImage().id() == 0);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	// Only the colour image is created; the depth attachment is the caller's.
+	CHECK(countOps(ops, Kld::Opcode::CreateImage2D) == 1);
+	const Kld::GfxOp* framebuffer = findOp(ops, Kld::Opcode::CreateFramebuffer);
+	REQUIRE(framebuffer != nullptr);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachmentCount == 2);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachments[1].image == 4242);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachments[1].role
+		== Kld::FramebufferAttachmentRole::Depth);
+
+	{
+		Lotte::Gfx::RenderPassScope pass =
+			target.beginPass(commands, Lotte::Gfx::RenderPassOptions { true, false });
+	}
+	const std::vector<Kld::GfxOp> passOps = writeOps(commands);
+	const Kld::GfxOp* begin = findOp(passOps, Kld::Opcode::BeginRenderPass);
+	REQUIRE(begin != nullptr);
+	const Kld::RenderPassDescriptor* descriptor = begin->opt.opBeginRenderPass.descriptor;
+	REQUIRE(descriptor != nullptr);
+	CHECK(descriptor->depthStencilAttachment.enabled);
+	CHECK(descriptor->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Load);
+}
+
 TEST_CASE("A render target creates a colour and normal framebuffer for MRT",
 		"[rendertarget][gfx][mrt]")
 {
@@ -235,4 +272,260 @@ TEST_CASE("A render target refuses an empty description", "[rendertarget][gfx]")
 	Lotte::Gfx::RenderTarget empty;
 	CHECK_FALSE(empty.isValid());
 	CHECK_THROWS(empty.beginPass(commands));
+}
+
+TEST_CASE("A multisampled render target creates MS attachments and resolves colour",
+		"[rendertarget][msaa][gfx]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(64, 32);
+	description.colorFormat = Kld::TextureFormat::RGBA16F;
+	description.extraColorFormats.push_back(Kld::TextureFormat::RGBA16F);
+	description.samples = 4;
+
+	const Lotte::Gfx::RenderTarget target =
+		Lotte::Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	CHECK(target.samples() == 4);
+	CHECK(target.isMultisampled());
+	CHECK(target.colorAttachmentCount() == 2);
+	CHECK(target.colorImage().id() != target.multisampledColorImage().id());
+	CHECK(target.colorImage(1).id() != target.multisampledColorImage(1).id());
+
+	const std::vector<Kld::GfxOp> createOps = writeOps(commands);
+	// Two multisampled colour attachments and the multisampled depth attachment.
+	CHECK(countOps(createOps, Kld::Opcode::CreateMultisampledImage2D) == 3);
+	// One single-sample resolve image per colour attachment plus the depth resolve image.
+	CHECK(countOps(createOps, Kld::Opcode::CreateImage2D) == 3);
+	CHECK(target.depthImage().id() != target.multisampledDepthImage().id());
+
+	const Kld::GfxOp* framebuffer = findOp(createOps, Kld::Opcode::CreateFramebuffer);
+	REQUIRE(framebuffer != nullptr);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachmentCount == 3);
+	const auto& attachments = framebuffer->opt.opCreateFramebuffer.attachments;
+	CHECK(attachments[0].image == target.multisampledColorImage(0).id());
+	CHECK(attachments[1].image == target.multisampledColorImage(1).id());
+	CHECK(attachments[2].image == target.multisampledDepthImage().id());
+
+	target.resolve(commands);
+	const std::vector<Kld::GfxOp> resolveOps = writeOps(commands);
+	CHECK(countOps(resolveOps, Kld::Opcode::ResolveImage2D) == 3);
+	const Kld::GfxOp* resolve = findOp(resolveOps, Kld::Opcode::ResolveImage2D);
+	REQUIRE(resolve != nullptr);
+	CHECK(resolve->opt.opResolveImage2D.source == target.multisampledColorImage(0).id());
+	CHECK(resolve->opt.opResolveImage2D.destination == target.colorImage(0).id());
+	CHECK(resolve->opt.opResolveImage2D.width == 64u);
+	CHECK(resolve->opt.opResolveImage2D.height == 32u);
+	std::vector<Kld::OpResolveImage2D> resolves;
+	for (const Kld::GfxOp& op : resolveOps) {
+		if (op.opcode == Kld::Opcode::ResolveImage2D) {
+			resolves.push_back(op.opt.opResolveImage2D);
+		}
+	}
+	REQUIRE(resolves.size() == 3);
+	CHECK(resolves[2].source == target.multisampledDepthImage().id());
+	CHECK(resolves[2].destination == target.depthImage().id());
+	CHECK(resolves[2].width == 64u);
+	CHECK(resolves[2].height == 32u);
+
+	// A single-sample target needs no resolve command.
+	Lotte::Gfx::RenderTargetDescription singleDescription = descriptionFor(8, 8);
+	singleDescription.samples = 1;
+	singleDescription.depth = false;
+	const Lotte::Gfx::RenderTarget single =
+		Lotte::Gfx::RenderTarget::create(factory, singleDescription);
+	CHECK_FALSE(single.isMultisampled());
+	const std::size_t before = writeOps(commands).size();
+	single.resolve(commands);
+	CHECK(writeOps(commands).size() == before);
+}
+
+TEST_CASE("A multisampled render target validates its description", "[rendertarget][msaa][gfx]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(16, 16);
+
+	description.samples = 0;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+	description.samples = 3;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+	description.samples = 128;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+
+	description.samples = 4;
+	description.externalDepth = 4242;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+	description.externalDepth = 0;
+	description.mipLevels = 2;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+}
+
+TEST_CASE("A storage target records its image and an explicit image barrier", "[rendertarget][storage]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::StorageTarget::create(factory, Lotte::Gfx::StorageTargetDescription {}));
+
+	Lotte::Gfx::StorageTargetDescription description;
+	description.width = 16;
+	description.height = 8;
+	Lotte::Gfx::StorageTarget target = Lotte::Gfx::StorageTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	CHECK(target.width() == 16);
+	CHECK(target.height() == 8);
+	CHECK(target.format() == Kld::TextureFormat::RGBA16F);
+	CHECK(target.imageHandle() != 0);
+
+	target.bindStorage(0, Kld::StorageAccess::WriteOnly);
+	Lotte::Gfx::recordImageBarrier(commands, target.imageHandle(),
+			Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+			Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::CreateImage2D) == 1u);
+	const Kld::GfxOp* create = findOp(ops, Kld::Opcode::CreateImage2D);
+	REQUIRE(create != nullptr);
+	CHECK((create->opt.opCreateImage2D.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+	CHECK((create->opt.opCreateImage2D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
+
+	const Kld::GfxOp* bind = findOp(ops, Kld::Opcode::BindStorageImage);
+	REQUIRE(bind != nullptr);
+	CHECK(bind->opt.opBindStorageImage.slot == 0u);
+	CHECK(bind->opt.opBindStorageImage.image == target.imageHandle());
+	CHECK(bind->opt.opBindStorageImage.access == Kld::StorageAccess::WriteOnly);
+
+	const Kld::GfxOp* barrier = findOp(ops, Kld::Opcode::ImageBarrier);
+	REQUIRE(barrier != nullptr);
+	CHECK(barrier->opt.opImageBarrier.image == target.imageHandle());
+	CHECK(barrier->opt.opImageBarrier.oldState == Kld::ResourceState::ShaderWrite);
+	CHECK(barrier->opt.opImageBarrier.newState == Kld::ResourceState::ShaderRead);
+	CHECK(barrier->opt.opImageBarrier.sourceStages == Kld::PIPELINE_STAGE_COMPUTE_SHADER);
+	CHECK(barrier->opt.opImageBarrier.destinationStages == Kld::PIPELINE_STAGE_FRAGMENT_SHADER);
+	CHECK(barrier->opt.opImageBarrier.sourceAccess == Kld::ACCESS_SHADER_WRITE);
+	CHECK(barrier->opt.opImageBarrier.destinationAccess == Kld::ACCESS_SHADER_READ);
+
+	Lotte::Gfx::StorageTarget empty;
+	CHECK_FALSE(empty.isValid());
+	CHECK_THROWS(empty.bindStorage(0));
+}
+
+TEST_CASE("A storage array records its layers, its layered bind and its slice bind",
+		  "[rendertarget][array]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::StorageTextureArray::create(factory,
+		Lotte::Gfx::StorageTextureArrayDescription {}));
+	Lotte::Gfx::StorageTextureArrayDescription emptyLayers;
+	emptyLayers.width = 8;
+	emptyLayers.height = 8;
+	emptyLayers.layers = 0;
+	CHECK_THROWS(Lotte::Gfx::StorageTextureArray::create(factory, emptyLayers));
+
+	Lotte::Gfx::StorageTextureArrayDescription description;
+	description.width = 16;
+	description.height = 8;
+	description.layers = 4;
+	description.mipLevels = 3;
+	Lotte::Gfx::StorageTextureArray array =
+		Lotte::Gfx::StorageTextureArray::create(factory, description);
+	REQUIRE(array.isValid());
+	CHECK(array.width() == 16);
+	CHECK(array.height() == 8);
+	CHECK(array.layers() == 4);
+	CHECK(array.format() == Kld::TextureFormat::RGBA32F);
+	CHECK(array.imageHandle() != 0);
+
+	array.bindStorage(0, Kld::StorageAccess::ReadWrite);
+	array.bindStorageLayer(1, 2, Kld::StorageAccess::WriteOnly);
+	CHECK_THROWS(array.bindStorageLayer(1, 4));
+	array.bindStorageMip(3, 2, Kld::StorageAccess::WriteOnly);
+	CHECK_THROWS(array.bindStorageMip(3, 3));
+	Lotte::Gfx::recordBindStorageImage(commands, array.imageHandle(), 2, 0, true,
+		Kld::StorageAccess::WriteOnly);
+	Lotte::Gfx::recordImageBarrier(commands, array.imageHandle(),
+		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::CreateTexture2DArray) == 1u);
+	const Kld::GfxOp* create = findOp(ops, Kld::Opcode::CreateTexture2DArray);
+	REQUIRE(create != nullptr);
+	CHECK(create->opt.opCreateTexture2DArray.layers == 4);
+	CHECK(create->opt.opCreateTexture2DArray.mipLevels == 3);
+	CHECK((create->opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+	CHECK((create->opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
+
+	std::vector<Kld::GfxOp> binds;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindStorageImage) {
+			binds.push_back(op);
+		}
+	}
+	REQUIRE(binds.size() == 4u);
+	// The whole-array bind is layered; the slice bind names layer 2 and is not layered.
+	CHECK(binds[0].opt.opBindStorageImage.slot == 0u);
+	CHECK(binds[0].opt.opBindStorageImage.layered);
+	CHECK(binds[0].opt.opBindStorageImage.access == Kld::StorageAccess::ReadWrite);
+	CHECK(binds[1].opt.opBindStorageImage.slot == 1u);
+	CHECK(binds[1].opt.opBindStorageImage.layered == false);
+	CHECK(binds[1].opt.opBindStorageImage.layer == 2u);
+	CHECK(binds[2].opt.opBindStorageImage.slot == 3u);
+	CHECK(binds[2].opt.opBindStorageImage.layered);
+	CHECK(binds[2].opt.opBindStorageImage.mipLevel == 2u);
+	CHECK(binds[3].opt.opBindStorageImage.slot == 2u);
+	CHECK(binds[3].opt.opBindStorageImage.layered);
+
+	Lotte::Gfx::StorageTextureArray invalid;
+	CHECK_FALSE(invalid.isValid());
+	CHECK_THROWS(invalid.bindStorage(0));
+	CHECK_THROWS(invalid.bindStorageMip(0, 0));
+	CHECK_THROWS(invalid.bindStorageLayer(0, 0));
+}
+
+TEST_CASE("A storage 3D texture records its volume, usage and storage bind",
+	  "[rendertarget][volume]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::StorageTexture3D::create(factory,
+		Lotte::Gfx::StorageTexture3DDescription {}));
+	Lotte::Gfx::StorageTexture3DDescription description;
+	description.width = 16;
+	description.height = 8;
+	description.depth = 24;
+	Lotte::Gfx::StorageTexture3D volume =
+		Lotte::Gfx::StorageTexture3D::create(factory, description);
+	REQUIRE(volume.isValid());
+	CHECK(volume.width() == 16);
+	CHECK(volume.height() == 8);
+	CHECK(volume.depth() == 24);
+	CHECK(volume.format() == Kld::TextureFormat::RGBA16F);
+	CHECK(volume.imageHandle() != 0);
+	volume.bindStorage(0, Kld::StorageAccess::WriteOnly);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::CreateTexture3D) == 1u);
+	const Kld::GfxOp* create = findOp(ops, Kld::Opcode::CreateTexture3D);
+	REQUIRE(create != nullptr);
+	CHECK(create->opt.opCreateTexture3D.width == 16);
+	CHECK(create->opt.opCreateTexture3D.height == 8);
+	CHECK(create->opt.opCreateTexture3D.depth == 24);
+	CHECK(create->opt.opCreateTexture3D.format == Kld::TextureFormat::RGBA16F);
+	CHECK((create->opt.opCreateTexture3D.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+	CHECK((create->opt.opCreateTexture3D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
+	const Kld::GfxOp* bind = findOp(ops, Kld::Opcode::BindStorageImage);
+	REQUIRE(bind != nullptr);
+	CHECK(bind->opt.opBindStorageImage.image == volume.imageHandle());
+	CHECK(bind->opt.opBindStorageImage.mipLevel == 0u);
+	CHECK(bind->opt.opBindStorageImage.access == Kld::StorageAccess::WriteOnly);
+	CHECK_FALSE(bind->opt.opBindStorageImage.layered);
+
+	Lotte::Gfx::StorageTexture3D invalid;
+	CHECK_FALSE(invalid.isValid());
+	CHECK_THROWS(invalid.bindStorage(0));
 }

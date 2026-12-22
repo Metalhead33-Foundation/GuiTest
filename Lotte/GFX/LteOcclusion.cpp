@@ -2,10 +2,11 @@
  * @file LteOcclusion.cpp
  * @brief The conservative depth pyramid and the occlusion-gate composition.
  *
- * The pyramid stores one value per texel per level: the *farthest* depth of that texel's
- * footprint under a conventional depth range, or the *nearest* under reverse-Z. Both cases
- * mean the same thing - "the last depth at which something was actually drawn here" - which
- * is what makes the test a proof rather than an estimate.
+ * The pyramid stores two values per texel per level, both from one 2x2 pass. The *farthest* depth
+ * of the footprint (the *nearest* under reverse-Z) is "the last depth at which something was
+ * actually drawn here" and makes an occlusion test a proof rather than an estimate; the *nearest*
+ * depth is its mirror image, the value a Hi-Z screen-space ray march reads to skip a tile the ray
+ * passes entirely in front of.
  */
 #include "LteOcclusion.hpp"
 #include <algorithm>
@@ -19,16 +20,28 @@ namespace Gfx {
 
 namespace {
 
-/// @brief Neutral element of the reduction: a value that occludes nothing.
+/// @brief Neutral element of the farthest reduction: a value that occludes nothing.
 float neutralDepth(DepthPolarity polarity) noexcept
 {
 	return polarity == DepthPolarity::ZeroIsNear ? 0.0f : 1.0f;
+}
+
+/// @brief Neutral element of the nearest reduction: the far end, so `nearer(neutral, x) == x`.
+float neutralNearestDepth(DepthPolarity polarity) noexcept
+{
+	return polarity == DepthPolarity::ZeroIsNear ? 1.0f : 0.0f;
 }
 
 /// @brief Reduces two depths to the conservative (farther) one.
 float fartherDepth(DepthPolarity polarity, float first, float second) noexcept
 {
 	return polarity == DepthPolarity::ZeroIsNear ? std::max(first, second) : std::min(first, second);
+}
+
+/// @brief Reduces two depths to the nearest one - the counterpart of @ref fartherDepth.
+float nearerDepth(DepthPolarity polarity, float first, float second) noexcept
+{
+	return polarity == DepthPolarity::ZeroIsNear ? std::min(first, second) : std::max(first, second);
 }
 
 /// @brief True when @p candidate is strictly farther than @p occluder.
@@ -58,14 +71,18 @@ void HierarchicalDepthBuffer::reset(std::uint32_t width, std::uint32_t height,
 	// The whole chain is allocated up front: `build` then only fills it, and a test never
 	// reallocates (which is what lets it run on several threads).
 	const float neutral = neutralDepth(polarity_);
-	levels_.push_back(
-		Level { width, height, std::vector<float>(std::size_t(width) * height, neutral) });
+	const float neutralNearest = neutralNearestDepth(polarity_);
+	levels_.push_back(Level { width, height,
+							  std::vector<float>(std::size_t(width) * height, neutral),
+							  std::vector<float>(std::size_t(width) * height, neutralNearest) });
 	while (levels_.back().width > 1 || levels_.back().height > 1) {
 		const Level& previous = levels_.back();
 		const std::uint32_t nextWidth = std::max(1u, previous.width / 2u);
 		const std::uint32_t nextHeight = std::max(1u, previous.height / 2u);
 		levels_.push_back(Level { nextWidth, nextHeight,
-								  std::vector<float>(std::size_t(nextWidth) * nextHeight, neutral) });
+								  std::vector<float>(std::size_t(nextWidth) * nextHeight, neutral),
+								  std::vector<float>(std::size_t(nextWidth) * nextHeight,
+													 neutralNearest) });
 	}
 }
 
@@ -74,25 +91,32 @@ bool HierarchicalDepthBuffer::build(std::span<const float> depth)
 	if (!isValid()) return false;
 	Level& base = levels_.front();
 	if (depth.size() != std::size_t(base.width) * base.height) return false;
-	std::copy(depth.begin(), depth.end(), base.depths.begin());
+	// Level 0 holds the image itself in both channels: the farthest and the nearest of a single
+	// texel are the texel.
+	std::copy(depth.begin(), depth.end(), base.farthest.begin());
+	std::copy(depth.begin(), depth.end(), base.nearest.begin());
 
 	for (std::size_t level = 1; level < levels_.size(); ++level) {
 		const Level& previous = levels_[level - 1];
 		Level& current = levels_[level];
 		for (std::uint32_t y = 0; y < current.height; ++y) {
 			for (std::uint32_t x = 0; x < current.width; ++x) {
-				float value = neutralDepth(polarity_);
+				float farthest = neutralDepth(polarity_);
+				float nearest = neutralNearestDepth(polarity_);
 				for (std::uint32_t offsetY = 0; offsetY < 2; ++offsetY) {
 					for (std::uint32_t offsetX = 0; offsetX < 2; ++offsetX) {
 						// Odd sizes repeat their last row/column instead of reading past it.
 						const std::uint32_t sourceX = std::min(previous.width - 1, x * 2 + offsetX);
 						const std::uint32_t sourceY = std::min(previous.height - 1, y * 2 + offsetY);
-						value = fartherDepth(
-							polarity_, value,
-							previous.depths[std::size_t(sourceY) * previous.width + sourceX]);
+						const std::size_t source =
+							std::size_t(sourceY) * previous.width + sourceX;
+						farthest = fartherDepth(polarity_, farthest, previous.farthest[source]);
+						nearest = nearerDepth(polarity_, nearest, previous.nearest[source]);
 					}
 				}
-				current.depths[std::size_t(y) * current.width + x] = value;
+				const std::size_t target = std::size_t(y) * current.width + x;
+				current.farthest[target] = farthest;
+				current.nearest[target] = nearest;
 			}
 		}
 	}
@@ -116,7 +140,16 @@ float HierarchicalDepthBuffer::conservativeDepth(std::uint32_t level, std::uint3
 	if (level >= levels_.size()) return 0.0f;
 	const Level& current = levels_[level];
 	if (x >= current.width || y >= current.height) return 0.0f;
-	return current.depths[std::size_t(y) * current.width + x];
+	return current.farthest[std::size_t(y) * current.width + x];
+}
+
+float HierarchicalDepthBuffer::nearestDepth(std::uint32_t level, std::uint32_t x,
+											std::uint32_t y) const noexcept
+{
+	if (level >= levels_.size()) return 0.0f;
+	const Level& current = levels_[level];
+	if (x >= current.width || y >= current.height) return 0.0f;
+	return current.nearest[std::size_t(y) * current.width + x];
 }
 
 OcclusionVerdict HierarchicalDepthBuffer::test(const Elv::Util::Aabb& bounds,
@@ -192,7 +225,7 @@ OcclusionVerdict HierarchicalDepthBuffer::test(const Elv::Util::Aabb& bounds,
 
 	for (std::uint32_t y = tileYBegin; y < tileYEnd; ++y) {
 		for (std::uint32_t x = tileXBegin; x < tileXEnd; ++x) {
-			const float occluder = current.depths[std::size_t(y) * current.width + x];
+			const float occluder = current.farthest[std::size_t(y) * current.width + x];
 			// One tile with a nearer depth and the candidate may poke through: keep it.
 			if (!isBehind(polarity_, candidateDepth, occluder)) return OcclusionVerdict::Visible;
 		}
@@ -347,6 +380,21 @@ std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const OcclusionGate* ga
 	for (std::size_t index = 0; index < limit; ++index) {
 		if (frustum.classify(boxes[index]) == Elv::Util::Visibility::Outside) continue;
 		if (useGate && gate->test(boxes[index]) == OcclusionVerdict::Occluded) continue;
+		visible[count++] = static_cast<std::uint32_t>(index);
+	}
+	return count;
+}
+
+std::size_t cullBoxes(const Elv::Util::Frustum& frustum,
+					  std::span<const std::uint8_t> verdicts,
+					  std::span<const Elv::Util::Aabb> boxes,
+					  std::span<std::uint32_t> visible) noexcept
+{
+	const std::size_t limit = std::min(boxes.size(), visible.size());
+	std::size_t count = 0;
+	for (std::size_t index = 0; index < limit; ++index) {
+		if (frustum.classify(boxes[index]) == Elv::Util::Visibility::Outside) continue;
+		if (index < verdicts.size() && verdicts[index] != 0u) continue;
 		visible[count++] = static_cast<std::uint32_t>(index);
 	}
 	return count;

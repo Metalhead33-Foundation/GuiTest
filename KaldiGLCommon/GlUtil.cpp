@@ -135,6 +135,7 @@ GLenum translateToInternalFormat(Format format) noexcept
 		case Format::RGB555: return GL_RGB5_A1;
 		case Format::RGB444: return GL_RGBA4;
 		case Format::RGBA444: return GL_RGBA4;
+		case Format::RGB10A2U: return GL_RGB10_A2;
 		case Format::DEPTH_COMPONENT16: return GL_DEPTH_COMPONENT16;
 		case Format::DEPTH_COMPONENT24: return GL_DEPTH_COMPONENT24;
 		case Format::DEPTH_COMPONENT32: return KALDIGL_GL_DESKTOP_ONLY(GL_DEPTH_COMPONENT32);
@@ -205,6 +206,10 @@ GLenum translateToFormat(Format format) noexcept
 		case Format::RGB555:
 		case Format::RGB444: return GL_RGB;
 		case Format::RGBA444: return GL_RGBA;
+		// 10-10-10-2 is uploaded and read back as four unsigned ints packed 2-10-10-10 reversed:
+		// R in the low ten bits, then G, B and the two-bit alpha in the top bits - the
+		// `R10G10B10A2` layout Vulkan and Direct3D name directly.
+		case Format::RGB10A2U: return GL_RGBA;
 		case Format::DEPTH_COMPONENT16:
 		case Format::DEPTH_COMPONENT24:
 		case Format::DEPTH_COMPONENT32:
@@ -241,6 +246,7 @@ GLenum translateToType(Format format) noexcept
 		case Format::RGB555: return GL_UNSIGNED_SHORT_5_5_5_1;
 		case Format::RGB444: return GL_UNSIGNED_SHORT_4_4_4_4;
 		case Format::RGBA444: return GL_UNSIGNED_SHORT_4_4_4_4;
+		case Format::RGB10A2U: return GL_UNSIGNED_INT_2_10_10_10_REV;
 		case Format::DEPTH_COMPONENT16: return GL_UNSIGNED_SHORT;
 		case Format::DEPTH_COMPONENT24:
 		case Format::DEPTH_COMPONENT32: return GL_UNSIGNED_INT;
@@ -528,6 +534,8 @@ bool applyVertexDescriptor(const Kld::VertexDescriptor& vertexDescriptor)
 			continue;
 #else
 			glVertexAttribLPointer(index, size, GL_DOUBLE, stride, offset);
+			glVertexAttribDivisor(index,
+					      attribute.step == Kld::VertexStepMode::Instance ? 1u : 0u);
 			glEnableVertexAttribArray(index);
 			continue;
 #endif
@@ -541,6 +549,7 @@ bool applyVertexDescriptor(const Kld::VertexDescriptor& vertexDescriptor)
 		} else {
 			glVertexAttribPointer(index, size, type, normalized ? GL_TRUE : GL_FALSE, stride, offset);
 		}
+		glVertexAttribDivisor(index, attribute.step == Kld::VertexStepMode::Instance ? 1u : 0u);
 		glEnableVertexAttribArray(index);
 	}
 	return supported;
@@ -591,7 +600,10 @@ bool applyVertexDescriptor(const Kld::VertexDescriptor& vertexDescriptor, GLuint
 		} else {
 			glVertexAttribFormat(index, size, type, normalized ? GL_TRUE : GL_FALSE, offset);
 		}
-		glVertexAttribBinding(index, binding);
+		// Per-instance attributes read the stream at binding + 1; its divisor 1 is set by the
+		// recorded `OpBindVertexBuffer{ binding = 1, instanceDivisor = 1 }`.
+		const bool instance = attribute.step == Kld::VertexStepMode::Instance;
+		glVertexAttribBinding(index, instance ? binding + 1u : binding);
 		glEnableVertexAttribArray(index);
 	}
 	return supported;

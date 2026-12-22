@@ -40,8 +40,8 @@ constexpr std::uint32_t spirvMagic = 0x07230203u;
 /**
  * @brief One module every renderer needs, and the stage it must be compiled for.
  *
- * The stage is written down rather than inferred from the name: `grade.fullscreen` is a *vertex*
- * module whose name carries no `.vert`, and inferring it made that one silently uncheckable.
+ * The stage is written down rather than inferred from the name: `smaa.resolve` is a *compute*
+ * module whose name carries no `.comp`, and inferring it made a stage silently uncheckable.
  */
 struct RequiredModule {
 	std::string_view name; ///< The name `embeddedShader()` is called with.
@@ -55,19 +55,69 @@ constexpr RequiredModule requiredModules[] = {
 	{ "gui.textured.frag", Kld::ShaderStage::Fragment },
 	{ "text.vert", Kld::ShaderStage::Vertex },
 	{ "text.frag", Kld::ShaderStage::Fragment },
-	// The Lambert surface pass and its skinned variant, plus the shadow depth-only pass.
+	// The Lambert surface pass, its hard-skinned and instanced vertex variants, and the shadow
+	// depth-only pass.
 	{ "lambert.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_instanced.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_morph.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_morph_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "lambert.frag", Kld::ShaderStage::Fragment },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_morph.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_morph_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "shadow.frag", Kld::ShaderStage::Fragment },
-	// The HDR chain: one fullscreen vertex stage and the fragment stages it feeds.
-	{ "grade.fullscreen", Kld::ShaderStage::Vertex },
-	{ "grade.composite", Kld::ShaderStage::Fragment },
-	{ "bloom.prefilter", Kld::ShaderStage::Fragment },
-	{ "bloom.downsample", Kld::ShaderStage::Fragment },
-	{ "bloom.combine", Kld::ShaderStage::Fragment },
-	{ "smaa.resolve", Kld::ShaderStage::Fragment },
+	// The framebuffer effects: every fullscreen post pass is a compute stage.
+	{ "grade.composite", Kld::ShaderStage::Compute },
+	{ "bloom.prefilter", Kld::ShaderStage::Compute },
+	{ "ibl.irradiance", Kld::ShaderStage::Compute },
+	{ "ibl.prefilter", Kld::ShaderStage::Compute },
+	{ "ibl.brdf", Kld::ShaderStage::Compute },
+	{ "fog.fill", Kld::ShaderStage::Compute },
+	{ "bloom.downsample", Kld::ShaderStage::Compute },
+	{ "bloom.combine", Kld::ShaderStage::Compute },
+	{ "smaa.edge", Kld::ShaderStage::Compute },
+	{ "smaa.weights", Kld::ShaderStage::Compute },
+	{ "smaa.resolve", Kld::ShaderStage::Compute },
+	{ "fxaa.resolve", Kld::ShaderStage::Compute },
+	{ "blur.comp", Kld::ShaderStage::Compute },
+	{ "taa.comp", Kld::ShaderStage::Compute },
+	{ "dof.comp", Kld::ShaderStage::Compute },
+	{ "bokeh_coc.comp", Kld::ShaderStage::Compute },
+	{ "bokeh_fill.comp", Kld::ShaderStage::Compute },
+	{ "bokeh_gather.comp", Kld::ShaderStage::Compute },
+	{ "bokeh_composite.comp", Kld::ShaderStage::Compute },
+	{ "exposure_histogram.comp", Kld::ShaderStage::Compute },
+	{ "exposure_adapt.comp", Kld::ShaderStage::Compute },
+	{ "shell.vert", Kld::ShaderStage::Vertex },
+	{ "shell.frag", Kld::ShaderStage::Fragment },
+	{ "grass_scatter.comp", Kld::ShaderStage::Compute },
+	{ "grass.vert", Kld::ShaderStage::Vertex },
+	{ "grass.frag", Kld::ShaderStage::Fragment },
+	{ "ocean_spectrum.comp", Kld::ShaderStage::Compute },
+	{ "ocean_evolve.comp", Kld::ShaderStage::Compute },
+	{ "ocean_fft.comp", Kld::ShaderStage::Compute },
+	{ "ocean_assemble.comp", Kld::ShaderStage::Compute },
+	{ "ocean_foam.comp", Kld::ShaderStage::Compute },
+	{ "water.vert", Kld::ShaderStage::Vertex },
+	{ "water.frag", Kld::ShaderStage::Fragment },
+	{ "grass_cull.comp", Kld::ShaderStage::Compute },
+	{ "grass_compact.comp", Kld::ShaderStage::Compute },
+	{ "grass_shadow.vert", Kld::ShaderStage::Vertex },
+	{ "grass_shadow.frag", Kld::ShaderStage::Fragment },
+	{ "shell_shadow.vert", Kld::ShaderStage::Vertex },
+	{ "shell_shadow.frag", Kld::ShaderStage::Fragment },
+	{ "motion_blur.comp", Kld::ShaderStage::Compute },
+	{ "lens_flare.comp", Kld::ShaderStage::Compute },
+	{ "velocity.comp", Kld::ShaderStage::Compute },
+	{ "wboit.resolve", Kld::ShaderStage::Compute },
+	{ "ssao.comp", Kld::ShaderStage::Compute },
+	{ "fog.comp", Kld::ShaderStage::Compute },
+	{ "transmission.resolve", Kld::ShaderStage::Compute },
+	{ "ssr.comp", Kld::ShaderStage::Compute },
+	{ "depth_hierarchy.comp", Kld::ShaderStage::Compute },
+	{ "decal.comp", Kld::ShaderStage::Compute },
+	{ "skybox.comp", Kld::ShaderStage::Compute },
 };
 
 } // namespace
@@ -148,6 +198,31 @@ TEST_CASE("The modules the renderers need are part of the build", "[shader][embe
 
 	CHECK(findEmbeddedShader("does.not.exist") == nullptr);
 	CHECK_THROWS_AS(embeddedShader("does.not.exist"), std::out_of_range);
+}
+
+TEST_CASE("The GL combined-sampler map keeps per-binding sampler units",
+	  "[shader][embedded][gl][sampler]")
+{
+	using namespace Lotte::Gfx;
+	const std::vector<GL::GlSamplerUnit> units =
+		GL::spirvSamplerUnits(embeddedShader("lambert.frag").descriptor());
+	const auto unitsFor = [&units](std::uint32_t samplerBinding) {
+		std::vector<std::uint32_t> result;
+		for (const GL::GlSamplerUnit& unit : units) {
+			if (unit.samplerBinding == samplerBinding) {
+				result.push_back(unit.textureUnit);
+			}
+		}
+		return result;
+	};
+	CHECK(unitsFor(0) == std::vector<std::uint32_t> { 0, 7, 8, 9, 11 });
+	CHECK(unitsFor(1) == std::vector<std::uint32_t> { 1 });
+	CHECK(unitsFor(3) == std::vector<std::uint32_t> { 3 });
+	CHECK(unitsFor(6) == std::vector<std::uint32_t> { 10, 12, 13, 14, 32 });
+	CHECK(unitsFor(7) == std::vector<std::uint32_t> { 17, 18, 19 });
+	CHECK(unitsFor(11) == std::vector<std::uint32_t> { 26, 29 });
+	CHECK(unitsFor(13) == std::vector<std::uint32_t> { 30 });
+	CHECK(unitsFor(15) == std::vector<std::uint32_t> { 33 });
 }
 
 TEST_CASE("A pipeline built from embedded modules keeps their words", "[shader][embedded]")

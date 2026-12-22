@@ -10,14 +10,19 @@ Direct3D 12 backend for the Kaldi graphics HAL (see [Kaldi](../Kaldi/README.md))
 through vkd3d-proton.** `D3D12::Device` owns a `D3D12::Context` (the `ID3D12Device`, its
 queue, swap chain, heaps and allocators), probes real capabilities through
 `D3D12::probeCapabilities()` / `probeFeatureReport()`, and submits commands to
-`D3D12::CommandExecutor`. On non-Windows hosts the windowed constructor throws and the
-device stays detached (`hasContext() == false`, no capabilities); the C ABI reports the
-reason through `kld_get_last_error_message()`.
+`D3D12::CommandExecutor`. On non-Windows hosts without the vkd3d-proton build outputs the
+windowed constructor throws and the device stays detached (`hasContext() == false`, no
+capabilities); the C ABI reports the reason through `kld_get_last_error_message()`.
 
-The Direct3D translation units remain gated behind `win32` in the shipping `.pro`; they
-compile and run on Linux against `extern/directx-headers` plus the Wine ABI shim as
-described in [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md).
-The headless probe covers context/device creation, capability/feature probes, offscreen
+The Direct3D translation units are compiled by the `win32` block of the `.pro` and, when the
+meson-built vkd3d-proton install exists under `build/`, by its `linux` block too: the same units
+compile against `extern/directx-headers`, the DXVK Native headers and the Wine ABI shim
+(`KALDI_D3D12_WINE_ABI`), with `KaldiD3DCommon/NativeWin32Shim.hpp` force-included and
+`MH_KALDI_D3D_NATIVE` defined, so the ordinary build compile-checks and links the whole backend.
+The native build always creates an offscreen context: the DXGI swap-chain handoff still crashes
+under vkd3d-proton, so the window descriptor is accepted and ignored. The headless probe of
+[`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md) covers
+context/device creation, capability/feature probes, offscreen
 render-pass clear/load/dont-care readback, explicit swapchain acquire/resize/present/destroy
 and RAII cleanup. Destroy commands retire COM objects after the frame fences that may still
 reference them. The extended headless probe also runs a mesh-shader pipeline, samples a
@@ -36,7 +41,7 @@ compiled without Position-Independent Code (`-fPIC`)
 |---|---|
 | qmake target | `KaldiD3D12` (`TEMPLATE = lib`, shared, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
-| Files | `KaldiD3D12Device.*`, `KldImplLib.h`, `D3D12Util.*`, `D3D12Capabilities.*` (win32 only), plus the shared sources from `KaldiD3DCommon` |
+| Files | `KaldiD3D12Device.*`, `KldImplLib.h`, `D3D12Util.*`, `D3D12Capabilities.*` (win32; also the Linux vkd3d-proton build), plus the shared sources from `KaldiD3DCommon` |
 | Depends on | Kaldi headers via `include(../Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency). The previous `-lspirv-cross-glsl` link was wrong: this backend emits HLSL. |
 | Platform | Windows (Direct3D 12); the portable `.so` stub target is still generated on other hosts |
 
@@ -85,6 +90,10 @@ Done:
 - [x] Validated the explicit swapchain contract and render-pass clear/load/dont-care readback on the
       offscreen context under vkd3d-proton; fixed the `probeFeatureReport()` declaration, the
       `probeCapabilities()` feature-level variable, and the `Device` executor teardown order.
+- [x] 3D textures with `IMAGE_USAGE_STORAGE` (`OpCreateTexture3D::usage`, `textureDesc(..., storage)`, `D3D12_UAV_DIMENSION_TEXTURE3D` descriptors with mip/`WSize`); syntax-checked on Linux against `extern/directx-headers`.
+- [x] Array textures with `IMAGE_USAGE_STORAGE` (`textureDesc(..., storage)`, `TEXTURE2D_ARRAY` UAV/SRV
+      descriptions) and layered/per-slice storage binding (`OpBindStorageImage::layered`); syntax-checked
+      on Linux against `extern/directx-headers` (`docs/graphics/DIRECT3D_NATIVE.md` §9).
 
 Open, each refused with its reason at run time until it lands:
 

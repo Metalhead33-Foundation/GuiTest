@@ -140,6 +140,33 @@ struct MH_UTIL_API Frustum {
 };
 
 /**
+ * @brief Reports whether an axis-aligned box intersects the clip volume, with an optional NDC
+ *        margin.
+ * @param viewProjection Combined view and projection matrix the GPU will use.
+ * @param box World-space box to test.
+ * @param ndcMargin Extra NDC extent added on **both sides of x and y** (`0` is the exact clip
+ *        volume, `0.2` makes the tested window `-1.2..1.2`); negative values are clamped to zero.
+ *        Near and far are never padded: clip `z` is still tested against `[0, 1]` (the `[0, 1]`
+ *        depth convention every Lotte projection uses).
+ * @return @c true when the box may intersect the padded clip volume.
+ *
+ * This is the clip-space twin of `Frustum::fromViewProjection`: the plane extraction is the
+ * world-space test, this is the test the *compute* culler performs, because a padded NDC window
+ * (the vote a GPU-driven scatter/cull uses so a box just off-screen still counts) cannot be
+ * expressed by moving perspective planes. The rule is conservative in the safe direction:
+ *
+ * - a box with a corner behind (or on) the eye plane (`clip.w <= 1e-6`) is **kept**;
+ * - a box is outside only when all eight corners are outside the *same* one of the six clip
+ *   half-spaces (that is the frustum's separating-plane test, evaluated from the projected
+ *   corners rather than from extracted planes).
+ *
+ * `Lotte/Shaders/clip_volume.hlsl` (`procClipBoxVisible`) transcribes the same rule for the GPU
+ * cull, and `UnitTests "[elvavena][frustum]"` pins both the margin and the behind-eye case.
+ */
+[[nodiscard]] MH_UTIL_API bool clipBoxVisible(const glm::mat4& viewProjection, const Aabb& box,
+		float ndcMargin = 0.0f) noexcept;
+
+/**
  * @brief Classifies a box against a frustum (the overload the generic culler finds by ADL).
  * @param frustum Frustum to test against.
  * @param box Box to classify.

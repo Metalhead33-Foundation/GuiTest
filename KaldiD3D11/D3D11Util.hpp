@@ -80,7 +80,9 @@ private:
 /**
  * @brief Builds a D3D11 input layout from a Kaldi vertex descriptor.
  *
- * Attributes are placed in input slot 0 with `D3D11_INPUT_PER_VERTEX_DATA`.
+ * Attributes are placed in input slot 0 with `D3D11_INPUT_PER_VERTEX_DATA`; an attribute with
+ * `Kld::VertexStepMode::Instance` goes to input slot 1 with `D3D11_INPUT_PER_INSTANCE_DATA` and
+ * `InstanceDataStepRate = 1` (the per-instance stream is bound at vertex binding 1).
  * The semantic name comes from `Kld::AttributeDescriptor::SemanticName`; when it
  * is empty (a GL/Vulkan-style location-only descriptor) @p fallbackSemantic is
  * used with the attribute index as semantic index.

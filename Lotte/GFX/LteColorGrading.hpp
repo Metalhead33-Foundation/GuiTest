@@ -36,6 +36,7 @@
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -76,6 +77,20 @@ enum class DitherMode : std::uint32_t {
 	BlueNoise = 2 ///< Deterministic interleaved-gradient blue-noise threshold.
 };
 
+/**
+ * @brief The precision of the target the composite writes, and therefore its dither step.
+ *
+ * One step of an 8-bit target is `1/255`; of a 10-bit target (`RGB10A2U`) `1/1023`. A dither
+ * tuned for 8 bits quantised into a 10-bit target is four times too coarse - visible as noise in
+ * smooth gradients - so the two travel together: the caller that chooses a 10-bit output target
+ * (`HdrChainDescription::outputFormat`, `HalCapabilities::presentationFormat`) sets the matching
+ * @ref DitherDepth here.
+ */
+enum class DitherDepth : std::uint32_t {
+	EightBit = 0, ///< 8-bit target (`RGBA8U`): the 255-step dither.
+	TenBit = 1    ///< 10-bit target (`RGB10A2U`): the 1023-step dither.
+};
+
 /** @brief The grade constants, in the layout the shader's uniform block expects. */
 struct GradeSettings {
 	/** @brief Multiplier applied to the HDR colour before the curve. */
@@ -92,6 +107,8 @@ struct GradeSettings {
 	bool dither = true;
 	/** @brief Dither pattern: ordered table (default) or deterministic blue-noise threshold. */
 	DitherMode ditherMode = DitherMode::Ordered;
+	/** @brief Precision of the dither's step: the target's own (@ref DitherDepth). */
+	DitherDepth ditherDepth = DitherDepth::EightBit;
 	/** @brief Film-grain amplitude in display-referred units; `0` disables it. */
 	float grain = 0.0f;
 	/** @brief Frame seed for the animated interleaved-gradient grain. */
@@ -103,13 +120,16 @@ struct GradeSettings {
 	 * @param lut Optional table; ignored unless @ref lutEnabled is set.
 	 * @param pixel Pixel coordinate for the ordered-dither and film-grain fetches.
 	 * @param frame Animation frame for the film-grain hash.
+	 * @param adaptedExposure Optional auto-exposure multiplier (`g` of the 1x1 exposure image the
+	 *        shader samples); when present the effective exposure is `exposure * *adaptedExposure`.
 	 * @return Display-referred colour in `[0, 1]`, dithered/grainy when enabled.
 	 */
 	[[nodiscard]] MH_LOTTE_API glm::fvec3 shade(
 		const glm::fvec3& hdr,
 		const Euph::Media::Image::Clut* lut = nullptr,
 		glm::ivec2 pixel = glm::ivec2(0),
-		std::uint32_t frame = 0) const;
+		std::uint32_t frame = 0,
+		std::optional<float> adaptedExposure = std::nullopt) const;
 };
 
 /**
@@ -139,14 +159,19 @@ public:
 
 	/** @brief True when the pipeline and the sampler exist. */
 	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
-	/** @brief The graphics pipeline handle the pass binds. */
+	/** @brief The compute pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
 
 	/**
-	 * @brief Records one composite draw.
+	 * @brief Records one composite dispatch.
 	 * @param scene Scene target: a texture, or a render target's colour image.
 	 * @param settings Grade constants; identical settings reuse the existing buffer.
+	 * @param destination Storage-capable destination image (a render target's colour image).
+	 * @param width Destination width in pixels; @param height Destination height in pixels.
 	 * @param lut 3D texture holding the colour cube; `0` binds the pass's identity fallback.
+	 * @param exposureImage Optional 1x1 `RGBA32F` image whose `g` is an auto-exposure multiplier
+	 *        (`AutoExposurePass::exposureImage()`); `0` binds the pass's neutral fallback and
+	 *        multiplies by `GradeSettings::exposure` alone.
 	 *
 	 * The cube edge is **not** a parameter: the shader reads it from the bound texture
 	 * (`GetDimensions`), so a size that disagrees with the table cannot shift the grade by half a
@@ -159,7 +184,9 @@ public:
 	 * Handing a second factory in here produced resources whose owning proxies outlived their
 	 * dispatcher, which is a use-after-free the first test run found the hard way.
 	 */
-	void record(Kld::HandleId scene, const GradeSettings& settings, Kld::HandleId lut = 0);
+	void record(Kld::HandleId scene, const GradeSettings& settings, Kld::HandleId destination,
+			std::uint16_t width, std::uint16_t height, Kld::HandleId lut = 0,
+			Kld::HandleId exposureImage = 0);
 
 private:
 	struct Uniforms {
@@ -178,13 +205,25 @@ private:
 		float grainFrame = 0.0f;
 		/// @brief 0 ordered, 1 blue-noise threshold.
 		float ditherMode = 0.0f;
+		/// @brief 1 samples the 1x1 exposure image at slot 2 and multiplies its `g` in.
+		float autoExposure = 0.0f;
+		/// @brief Reciprocal of the ordered table's quantiser: 1/2047 (8-bit) or 1/8191 (10-bit).
+		float ditherScale = 1.0f / 2047.0f;
+		/// @brief Blue-noise offset spacing: 1/255 (8-bit) or 1/1023 (10-bit).
+		float noiseStep = 1.0f / 255.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
-		float padding[2] { 0.0f, 0.0f };
+		float padding1 = 0.0f;
+		/// @brief Unused, keeps the block 16-byte aligned for the backends.
+		float padding2 = 0.0f;
+		/// @brief Unused, keeps `targetRect` at its 16-byte offset.
+		float padding3 = 0.0f;
+		/// @brief x/y one destination texel, z/w destination size.
+		glm::fvec4 targetRect { 0.0f, 0.0f, 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 48, "the grade block must stay one 48-byte uniform block");
+	static_assert(sizeof(Uniforms) == 80, "the grade block must stay one 80-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	/// @brief Identity 3D cube bound at slot 1 when no LUT is supplied (a declared binding
 	/// must always have a descriptor, even when the shader never samples it).
@@ -192,10 +231,17 @@ private:
 	/// @brief Backing store of `fallbackLut_`: the upload payload points into it, so it must
 	/// outlive submission exactly like the texture does.
 	std::optional<Euph::Media::Image::Clut> fallbackClut_;
+	/// @brief Neutral 1x1 exposure image bound at slot 2 when no auto exposure is supplied.
+	std::optional<Texture> fallbackExposure_;
+	/// @brief Backing store of `fallbackExposure_`: `r` 0.18 luminance, `g` 1 exposure.
+	std::array<float, 4> fallbackExposurePixels_ { 0.18f, 1.0f, 0.0f, 1.0f };
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
 	GradeSettings lastSettings_ {};
 	bool hasUniforms_ = false;
+	bool lastAutoExposure_ = false;
+	std::uint16_t lastWidth_ = 0;
+	std::uint16_t lastHeight_ = 0;
 	ClipSpaceConventions conventions_;
 };
 

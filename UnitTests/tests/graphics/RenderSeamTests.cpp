@@ -14,12 +14,14 @@
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteLod.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteOutlinePass.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Lotte/GFX/LteShadowCascades.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <vector>
 
 namespace {
@@ -69,6 +71,54 @@ private:
 };
 
 } // namespace
+
+TEST_CASE("A selection outline traces the mask's inner silhouette", "[ray][picking][outline]")
+{
+	const std::uint32_t width = 7;
+	const std::uint32_t height = 7;
+	std::vector<std::uint8_t> mask(width * height, 0u);
+	// A 3x3 selected block in the middle (x/y 2..4).
+	for (std::uint32_t y = 2; y <= 4; ++y)
+		for (std::uint32_t x = 2; x <= 4; ++x)
+			mask[std::size_t(y) * width + x] = 255u;
+	// The block's border is the silhouette; its centre is interior at thickness 1.
+	CHECK(outlineMaskEdge(mask, width, height, 2, 2, 1u));
+	CHECK(outlineMaskEdge(mask, width, height, 4, 4, 1u));
+	CHECK_FALSE(outlineMaskEdge(mask, width, height, 3, 3, 1u));
+	// A thicker outline reaches the centre.
+	CHECK(outlineMaskEdge(mask, width, height, 3, 3, 2u));
+	// A clear pixel next to the block is not part of the inner outline.
+	CHECK_FALSE(outlineMaskEdge(mask, width, height, 1, 1, 1u));
+	// Out-of-bounds counts as clear: a selected pixel touching the screen edge is outlined.
+	std::vector<std::uint8_t> edgeMask(width * height, 0u);
+	edgeMask[std::size_t(3) * width + 0] = 255u;
+	CHECK(outlineMaskEdge(edgeMask, width, height, 0, 3, 1u));
+
+	// The composite changes only the edge pixels, and the blend follows the opacity.
+	OutlineSettings settings;
+	settings.colour = glm::vec3(1.0f, 0.0f, 0.0f);
+	settings.opacity = 0.5f;
+	settings.thickness = 1u;
+	const glm::vec3 scene(0.2f, 0.4f, 0.6f);
+	CHECK(compositeOutline(scene, false, settings) == scene);
+	const glm::vec3 edge = compositeOutline(scene, true, settings);
+	CHECK(edge.r == Catch::Approx(0.6f));
+	CHECK(edge.g == Catch::Approx(0.2f));
+	CHECK(edge.b == Catch::Approx(0.3f));
+	// The full pixel reference agrees with the edge test at each position.
+	CHECK(outlinePixel(scene, mask, width, height, 2, 2, settings) == edge);
+	CHECK(outlinePixel(scene, mask, width, height, 3, 3, settings) == scene);
+	// Opacity is clamped to [0, 1] and thickness to [1, kOutlineMaxThickness].
+	settings.opacity = 5.0f;
+	CHECK(compositeOutline(scene, true, settings) == glm::vec3(1.0f, 0.0f, 0.0f));
+	settings.thickness = 0u;
+	CHECK(outlineThickness(settings) == 1u);
+	settings.thickness = 99u;
+	CHECK(outlineThickness(settings) == kOutlineMaxThickness);
+	// A short span is not a mask.
+	CHECK_FALSE(outlineMaskEdge(std::span<const std::uint8_t>(mask.data(), 3), width, height,
+		2, 2));
+}
 
 TEST_CASE("A ray meets a box at its entry face", "[ray][picking]")
 {
@@ -271,6 +321,18 @@ TEST_CASE("SSAO is one on a flat plane and darker next to a step", "[screenspace
 	CHECK(computeSaoOcclusion(plane, 16, 16, settings) == Catch::Approx(1.0f));
 	CHECK(computeGtaoOcclusion(plane, 16, 16, settings) == Catch::Approx(1.0f));
 	CHECK(computeGtaoOcclusion(stepped, 41, 32, settings) < 1.0f);
+
+	// The settings default to the spiral, and the dispatcher routes each variant to its own
+	// reference - the shader's `variantInfo.x` mirrors that table.
+	CHECK(settings.variant == SsaoVariant::DepthDifference);
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::DepthDifference)
+		  == Catch::Approx(computeOcclusion(stepped, 41, 32, settings)));
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::Hbao)
+		  == Catch::Approx(computeHbaoOcclusion(stepped, 41, 32, settings)));
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::Sao)
+		  == Catch::Approx(computeSaoOcclusion(stepped, 41, 32, settings)));
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::Gtao)
+		  == Catch::Approx(computeGtaoOcclusion(stepped, 41, 32, settings)));
 }
 
 TEST_CASE("The circle of confusion is zero at focus and clamped at infinity", "[screenspace][dof]")

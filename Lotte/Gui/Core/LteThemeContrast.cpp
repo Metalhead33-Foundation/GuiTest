@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Core/LteThemeContrast.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -71,8 +72,7 @@ float lineariseColourChannel(float channel) noexcept
 
 float relativeLuminance(const Text::Colour& colour) noexcept
 {
-	const glm::fvec3 linear = linearRgb(colour);
-	return 0.2126f * linear.r + 0.7152f * linear.g + 0.0722f * linear.b;
+	return Elv::Util::rec709Luminance(linearRgb(colour));
 }
 
 float contrastRatio(const Text::Colour& a, const Text::Colour& b) noexcept

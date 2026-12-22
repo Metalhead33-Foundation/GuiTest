@@ -1,10 +1,19 @@
 #include "KaldiD3D11Device.hpp"
 #include <stdexcept>
 #include <string>
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MH_KALDI_D3D_NATIVE)
 #include "D3D11Capabilities.hpp"
 #include "D3D11CommandExecutor.hpp"
 #include "D3D11Context.hpp"
+#endif
+#if defined(MH_KALDI_D3D_NATIVE)
+// DXVK Native: the `HWND` a Direct3D 11 context takes is a `dxvk_xcb_window`, not an XID, so the
+// window descriptor is turned into one here (`docs/graphics/DIRECT3D_NATIVE.md`).
+#include <wsi/native_xcb.h>
+#include <xcb/xcb.h>
+#include <cstdint>
+#include <cstdlib>
+#include <memory>
 #endif
 
 namespace {
@@ -18,18 +27,40 @@ Device::Device() = default;
 
 Device::Device(const Kld::SystemWindowInfo& window)
 {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(MH_KALDI_D3D_NATIVE)
 	(void)window;
 	throw std::runtime_error(
 		"KaldiD3D11: the Direct3D 11 backend is only available on Windows");
+#else
+#if defined(MH_KALDI_D3D_NATIVE)
+	// The swap chain keeps reading the XCB WSI struct for as long as it exists, so the device
+	// owns it next to the context.
+	if (window.system != Kld::WindowSystem::Xcb || window.display == nullptr || window.window == nullptr) {
+		throw std::invalid_argument("KaldiD3D11: the DXVK Native build needs an XCB window");
+	}
+	auto native = std::make_unique<dxvk_xcb_window>();
+	native->connection = static_cast<xcb_connection_t*>(window.display);
+	native->window = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(window.window));
+	// The client area is the drawable's own geometry: the window descriptor carries no extent.
+	const xcb_get_geometry_cookie_t cookie = xcb_get_geometry(native->connection, native->window);
+	if (xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(native->connection, cookie, nullptr)) {
+		native->width = geometry->width;
+		native->height = geometry->height;
+		std::free(geometry);
+	}
+	context_ = new Context(native.get());
 #else
 	if (window.window == nullptr) {
 		throw std::invalid_argument("KaldiD3D11: the window descriptor has no Win32 handle");
 	}
 	context_ = new Context(window.window);
+#endif
 	try {
 		capabilities_ = probeCapabilities(context_->device());
 		executor_ = new CommandExecutor(*context_, capabilities_);
+#if defined(MH_KALDI_D3D_NATIVE)
+		nativeWindow_ = native.release();
+#endif
 	} catch (...) {
 		delete executor_;
 		executor_ = nullptr;
@@ -42,13 +73,18 @@ Device::Device(const Kld::SystemWindowInfo& window)
 
 Device::~Device()
 {
-#ifdef _WIN32
-	// `Context` and `CommandExecutor` are only defined in a Windows translation unit, so the
+#if defined(_WIN32) || defined(MH_KALDI_D3D_NATIVE)
+	// `Context` and `CommandExecutor` are only defined in a backend translation unit, so the
 	// deletes have to live in the platform-specific branch. The executor goes first: it holds
 	// views into the device the context owns.
 	delete executor_;
 	delete context_;
 #endif
+#if defined(MH_KALDI_D3D_NATIVE)
+	// The context has released the swap chain, which held the only reference to the XCB struct.
+	delete static_cast<dxvk_xcb_window*>(nativeWindow_);
+#endif
+	nativeWindow_ = nullptr;
 	executor_ = nullptr;
 	context_ = nullptr;
 }
@@ -60,8 +96,8 @@ const Kld::HalCapabilities& Device::capabilities() const noexcept
 
 Kld::HalStatus Device::processCommandQueue(std::span<const Kld::GfxOp> commands)
 {
-#ifdef _WIN32
-	// `CommandExecutor` is only defined in a Windows translation unit.
+#if defined(_WIN32) || defined(MH_KALDI_D3D_NATIVE)
+	// `CommandExecutor` is only defined in a backend translation unit.
 	if (executor_ != nullptr) {
 		return executor_->process(commands);
 	}

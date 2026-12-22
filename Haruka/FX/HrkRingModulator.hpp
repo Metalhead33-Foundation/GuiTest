@@ -34,10 +34,10 @@ public:
 	 * @brief Creates a ring modulator for a channel count and sample rate.
 	 * @param channels Number of channel planes.
 	 * @param sampleRate Stream sample rate in Hz.
-	 * @param memRes Memory resource for the high-pass state.
+	 * @param budget Audio memory budget (null = default resource) for the high-pass state.
 	 */
 	RingModulator(ChannelCount channels, SampleRate sampleRate,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Multiplies the block by the carrier and high-passes the result. */
 	void process(const ModificationStream& stream) override;

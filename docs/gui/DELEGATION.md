@@ -154,6 +154,12 @@ replaced by QuickJS and WasmJIT, `JS::Delegate` becomes the Wasm call adapter an
 handwritten `.d.ts` surface becomes the WIT description. Neither the model nor the
 composite API has to change for that.
 
+The broader tooling, canonical-format and Qt form-editor ideas are recorded in
+[`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); they are directional and speculative. This
+section only names the delegation seam's part in that direction: extend the bridge toward
+JavaScript and WebAssembly, and decide what non-programmatic control-data file a form editor
+would emit before designing the editor itself.
+
 ## 7. References
 
 - [`../SCRIPTING.md`](../SCRIPTING.md) — the module layout and the TypeScript build.

@@ -37,10 +37,10 @@ public:
 	 * @brief Creates a chorus effect for a channel count and sample rate.
 	 * @param channels Number of channel planes.
 	 * @param sampleRate Stream sample rate in Hz.
-	 * @param memRes Memory resource for the delay line.
+	 * @param budget Audio memory budget (null = default resource) for the delay line.
 	 */
 	Chorus(ChannelCount channels, SampleRate sampleRate,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Writes the delayed, modulated wet signal for every channel plane. */
 	void process(const ModificationStream& stream) override;

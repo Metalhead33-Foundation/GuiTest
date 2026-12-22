@@ -6,6 +6,7 @@
  * selected, so no instance or device creation happens in this unit.
  */
 #include "VkCapabilities.hpp"
+#include "VkUtil.hpp"
 #include <vector>
 
 namespace Vk {
@@ -140,7 +141,42 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 	// framebuffer, unlike OpenGL/Direct3D. Renderers need this to orient their
 	// projections (HAL 1.2).
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Down;
-	capabilities.version = Kld::KaldiHalVersion1_3;
+	// Ten-bit output (HAL 1.4): the storage-image half asks the format's features directly, the
+	// presentation half asks the surface and picks through the same `chooseSurfaceFormat` the
+	// swapchain creation uses, so what is reported here is what the swapchain gets.
+	capabilities.supportsTenBitStorageImage = false;
+	capabilities.presentationFormat = Kld::TextureFormat::INVALID;
+	if (vkGetPhysicalDeviceFormatProperties != nullptr) {
+		VkFormatProperties properties {};
+		vkGetPhysicalDeviceFormatProperties(context.physicalDevice(),
+			VK_FORMAT_A2B10G10R10_UNORM_PACK32, &properties);
+		const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT
+			| VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+		capabilities.supportsTenBitStorageImage =
+			(properties.optimalTilingFeatures & needed) == needed;
+	}
+	if (vkGetPhysicalDeviceSurfaceFormatsKHR != nullptr && context.surface() != VK_NULL_HANDLE) {
+		std::uint32_t formatCount = 0;
+		if (vkGetPhysicalDeviceSurfaceFormatsKHR(context.physicalDevice(), context.surface(),
+				&formatCount, nullptr) == VK_SUCCESS && formatCount > 0) {
+			std::vector<VkSurfaceFormatKHR> formats(formatCount);
+			if (vkGetPhysicalDeviceSurfaceFormatsKHR(context.physicalDevice(), context.surface(),
+					&formatCount, formats.data()) == VK_SUCCESS) {
+				const int chosen = chooseSurfaceFormat(formats, context.config().tenBitOutput);
+				if (chosen >= 0) {
+					capabilities.presentationFormat =
+						formats[static_cast<std::size_t>(chosen)].format
+								== VK_FORMAT_A2B10G10R10_UNORM_PACK32
+							? Kld::TextureFormat::RGB10A2U
+							: (formats[static_cast<std::size_t>(chosen)].format
+									   == VK_FORMAT_B8G8R8A8_UNORM
+								   ? Kld::TextureFormat::BGRA8U
+								   : Kld::TextureFormat::RGBA8U);
+				}
+			}
+		}
+	}
+	capabilities.version = Kld::KaldiHalVersion1_4;
 
 	return capabilities;
 }

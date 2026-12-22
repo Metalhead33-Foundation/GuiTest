@@ -1,7 +1,10 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LtePortalConsumer.hpp>
+#include <Lotte/Material/LteLtc.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -30,7 +33,17 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 		left.pointViewProjection == right.pointViewProjection &&
 		left.pointShadowParameters == right.pointShadowParameters &&
 		left.alphaTestParameters == right.alphaTestParameters &&
-		left.worldOrigin == right.worldOrigin;
+		left.worldOrigin == right.worldOrigin &&
+		left.probeBoundsMin == right.probeBoundsMin &&
+		left.probeBoundsMax == right.probeBoundsMax &&
+		left.probeCounts == right.probeCounts &&
+		left.shadowAtlas == right.shadowAtlas &&
+		left.shadowQuality == right.shadowQuality &&
+		left.shadowFilterParameters == right.shadowFilterParameters &&
+		left.spotShadowArrayParameters == right.spotShadowArrayParameters &&
+		left.spotShadowViewProjections == right.spotShadowViewProjections &&
+		left.pointShadowArrayParameters == right.pointShadowArrayParameters &&
+		left.pointShadowViewProjections == right.pointShadowViewProjections;
 }
 
 /// @brief True when two surface blocks carry the same values.
@@ -82,7 +95,7 @@ struct ForwardPass::Layout {
 	 * same slot into one binding whose stage mask is the union - so "vertex and fragment" is spelled
 	 * as two rows, not as a mask the vocabulary does not have.
 	 */
-	std::array<Kld::UniformBufferBindingLayout, 5> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 7> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 										  Kld::ShaderStage::Vertex },
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
@@ -94,6 +107,10 @@ struct ForwardPass::Layout {
 										  Kld::ShaderStage::Fragment },
 		Kld::UniformBufferBindingLayout { 3, static_cast<std::uint32_t>(sizeof(MaterialSurfaceUniforms)),
 										  Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 5, static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+										  Kld::ShaderStage::Vertex },
 	} };
 	/**
 	 * @brief The shadow map's texture unit and its sampler, both read by the fragment stage.
@@ -133,11 +150,20 @@ struct ForwardPass::Layout {
 		// Environment cubemap for sky IBL.
 		Kld::SampledTextureBindingLayout { 10, Kld::TextureBindingType::TextureCube, 1,
 										   Kld::ShaderStage::Fragment },
-		// The first point light's six face maps, packed into one 3x2 atlas (`pointShadowAtlas`, the
-		// `Gfx::PointShadowAtlasColumns` x `Gfx::PointShadowAtlasRows` tile grid). Six separate
+		// The point-light face maps, packed into one multi-light 6x4 atlas (`pointShadowAtlas`, the
+		// `Gfx::PointShadowArrayColumns` x `Gfx::PointShadowArrayRows` tile grid). Separate
 		// bindings pushed the module over the 32-sampler fragment-stage ceiling every GL profile
 		// enforces; the atlas leaves the pass at `ForwardPassSampledTextureSlotCount` samplers.
 		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		// Precomputed IBL (`IblPrefilterPass` / `Material::CubemapEnvironment`): irradiance array,
+		// prefiltered array, BRDF LUT. `environmentParameters.x > 1.5` selects the set; the
+		// sky-cube approximation stays at slot 10 for `x == 1`.
+		Kld::SampledTextureBindingLayout { 12, Kld::TextureBindingType::ArrayTexture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 13, Kld::TextureBindingType::ArrayTexture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// Named extension texture slots: one binding per TextureSlot beyond the core five.
 		Kld::SampledTextureBindingLayout { 17, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
@@ -167,7 +193,9 @@ struct ForwardPass::Layout {
 	static_assert(ForwardPassSampledTextureSlotCount <= ForwardPassSampledTextureSlotLimit,
 		      "the forward shader cannot declare more sampled textures than a GL fragment "
 		      "stage has sampler units");
-	std::array<Kld::SamplerBindingLayout, 7> samplers { {
+	static_assert(ForwardPassSamplerSlotLimit == 16,
+		"the forward shader declares exactly the 16 sampler slots D3D11/12 allow per stage");
+	std::array<Kld::SamplerBindingLayout, ForwardPassSamplerSlotLimit> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 2, 1, Kld::ShaderStage::Fragment },
@@ -175,6 +203,15 @@ struct ForwardPass::Layout {
 		Kld::SamplerBindingLayout { 4, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 5, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 6, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 7, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 8, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 9, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 10, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 11, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 12, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 13, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 14, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 15, 1, Kld::ShaderStage::Fragment },
 	} };
 	/**
 	 * @brief The optional joint-palette storage block: one `mat4` per joint, read by the vertex
@@ -184,23 +221,44 @@ struct ForwardPass::Layout {
 	 * from; the actual bind uses the uploaded palette's full byte size.
 	 */
 	/**
-	 * @brief The declared storage blocks: the optional joint palette at slot 0, and the GPU
-	 * cluster counts/indices at slots 2 and 4.
+	 * @brief The declared storage blocks: the optional joint palette at slot 0, the per-instance
+	 * records at slot 1, and the GPU cluster counts/indices at slots 2 and 4.
 	 *
 	 * The cluster descriptors are always declared so one pipeline serves both the CPU-map and the
-	 * compute-list paths. A non-skinned pass binds a 1-word palette fallback at slot 0, which costs
-	 * one descriptor and no branch in the shader.
+	 * compute-list paths. A non-skinned pass binds a 1-word palette fallback at slot 0 and a
+	 * non-instanced pass an identity record fallback at slot 1, which costs one descriptor each
+	 * and no branch in the shader.
 	 */
-	std::array<Kld::StorageBufferBindingLayout, 3> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 7> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
 										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+		// The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per record,
+		// read by the vertex stage at `SV_InstanceID` (`lambert_instanced.vert.hlsl`).
+		Kld::StorageBufferBindingLayout { 1,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels
+									   * ForwardPassInstanceLimit),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		Kld::StorageBufferBindingLayout { 2,
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		// The LTC area-light table (`Material::ltcTableTexels`): two `float4` texels per
+		// 64 x 64 cell, read by the fragment stage through `ltc_quad.hlsl` (`lambert.frag`).
+		Kld::StorageBufferBindingLayout { 3,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * Material::LtcTable::Size
+						   * Material::LtcTable::Size * 2u),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 		Kld::StorageBufferBindingLayout { 4,
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
 						   * MaxPunctualLights),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		// The probe grid (`ProbeUpdatePass::probeBuffer()`): `float4` per probe, `ForwardPassProbeLimit`.
+		Kld::StorageBufferBindingLayout { 5,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		// Morph target texels (`UploadedMorphTargets`): vertex stage, only in morph pipelines.
+		Kld::StorageBufferBindingLayout { 6,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 	} };
 	/// @brief The layout the pipeline is created with.
 	Kld::PipelineBindingLayout binding {};
@@ -232,6 +290,11 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 													  Material::SurfaceFlag::Mirror)
 		|| Material::hasSurfaceFlag(material.surfaceFlags, Material::SurfaceFlag::Portal);
 	values.portal = glm::fvec4(portalSurface ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+	values.parallax = glm::fvec4(material.parallaxSilhouetteClip ? 1.0f : 0.0f,
+		material.parallaxCurvedHorizon ? 1.0f : 0.0f,
+		std::clamp(material.parallaxSelfShadow, 0.0f, 1.0f),
+		float(std::clamp<std::uint32_t>(material.parallaxSteps, 1u, 64u)));
+	values.curvature = glm::fvec4(material.parallaxCurvature, 0.0f, 0.0f);
 	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
 		const Material::TextureBinding& binding = material.textures[slot];
 		float scaleX = 1.0f;
@@ -255,6 +318,61 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	return values;
 }
 
+std::uint32_t forwardSamplerSlotFor(Material::TextureSlot slot) noexcept
+{
+	switch (slot) {
+	case Material::TextureSlot::BaseColour: return 1u;
+	case Material::TextureSlot::MetallicRoughness: return 2u;
+	case Material::TextureSlot::Normal: return 3u;
+	case Material::TextureSlot::Occlusion: return 4u;
+	case Material::TextureSlot::Emissive: return 5u;
+	case Material::TextureSlot::Clearcoat:
+	case Material::TextureSlot::ClearcoatRoughness:
+	case Material::TextureSlot::ClearcoatNormal: return 7u;
+	case Material::TextureSlot::SheenColour:
+	case Material::TextureSlot::SheenRoughness: return 8u;
+	case Material::TextureSlot::Transmission:
+	case Material::TextureSlot::Thickness: return 9u;
+	case Material::TextureSlot::Iridescence:
+	case Material::TextureSlot::IridescenceThickness: return 10u;
+	case Material::TextureSlot::Anisotropy:
+	case Material::TextureSlot::MultiscatterColour: return 11u;
+	case Material::TextureSlot::Specular:
+	case Material::TextureSlot::SpecularColour: return 12u;
+	case Material::TextureSlot::Detail: return 13u;
+	case Material::TextureSlot::Macro: return 14u;
+	case Material::TextureSlot::HeightMap: return 15u;
+	default: return 0u;
+	}
+}
+
+MaterialSamplerDescriptions materialSamplerDescriptions(
+	const Material::MaterialDescription& material) noexcept
+{
+	MaterialSamplerDescriptions result;
+	std::array<bool, ForwardPassSamplerSlotLimit> initialized {};
+	for (std::size_t index = 0; index < Material::TextureSlotCount; ++index) {
+		const auto slot = static_cast<Material::TextureSlot>(index);
+		const std::uint32_t binding = forwardSamplerSlotFor(slot);
+		if (binding == 0u || initialized[binding]) continue;
+		result.slots[binding] = Material::samplerFor(material, slot);
+		initialized[binding] = true;
+	}
+	// A shared family channel (for example clearcoat/clearcoatRoughness/clearcoatNormal) uses
+	// the sampler of the first bound slot in it; an unbound family keeps the override/default.
+	std::array<bool, ForwardPassSamplerSlotLimit> chosen {};
+	for (std::size_t index = 0; index < Material::TextureSlotCount; ++index) {
+		const auto slot = static_cast<Material::TextureSlot>(index);
+		const std::uint32_t binding = forwardSamplerSlotFor(slot);
+		if (binding == 0u || chosen[binding]) continue;
+		const Material::TextureBinding& texture = Material::textureAt(material, slot);
+		if (!texture.isBound()) continue;
+		result.slots[binding] = Material::samplerFor(material, texture);
+		chosen[binding] = true;
+	}
+	return result;
+}
+
 FrameUniforms frameUniformsOf(const Camera& camera, const Material::LightSet& lights) noexcept
 {
 	FrameUniforms frame;
@@ -267,6 +385,15 @@ FrameUniforms frameUniformsOf(const Camera& camera, const Material::LightSet& li
 	return frame;
 }
 
+FrameUniforms portalChildFrame(const FrameUniforms& parent, const PortalChildPass& pass) noexcept
+{
+	FrameUniforms frame = parent;
+	frame.viewProjection = pass.viewProjection;
+	if (pass.view != nullptr)
+		frame.cameraPosition = glm::fvec4(pass.view->eye, 0.0f);
+	return frame;
+}
+
 ForwardPass::ForwardPass() = default;
 ForwardPass::~ForwardPass() = default;
 ForwardPass::ForwardPass(ForwardPass&&) noexcept = default;
@@ -274,6 +401,24 @@ ForwardPass& ForwardPass::operator=(ForwardPass&&) noexcept = default;
 
 ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 				GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, skinned, false, false, cache);
+}
+
+ForwardPass ForwardPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+									   GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, false, true, false, cache);
+}
+
+ForwardPass ForwardPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+		bool skinned, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, skinned, false, true, cache);
+}
+
+ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+								bool instanced, bool morphing, GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ForwardPass: the pipeline has no shader binary");
@@ -283,6 +428,8 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
+	pass.instanced_ = instanced;
+	pass.morphing_ = morphing;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
@@ -290,8 +437,7 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	// the pointer. The span inside still points at `pass.pipeline_`, which outlives submission.
 	layout->vertexInput = pass.pipeline_.vertexInput();
 	layout->binding.uniformBuffers = layout->uniformBuffers.data();
-	layout->binding.uniformBufferCount =
-		static_cast<std::uint32_t>(layout->uniformBuffers.size());
+	layout->binding.uniformBufferCount = morphing ? 7u : 6u;
 	layout->binding.sampledTextures = layout->sampledTextures.data();
 	layout->binding.sampledTextureCount =
 		static_cast<std::uint32_t>(layout->sampledTextures.size());
@@ -300,8 +446,7 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	// The palette slot is harmless for an unskinned pass: a one-word fallback keeps the declared
 	// descriptor valid, and the vertex shader never selects it.
 	layout->binding.storageBuffers = layout->storageBuffers.data();
-	layout->binding.storageBufferCount =
-		static_cast<std::uint32_t>(layout->storageBuffers.size());
+	layout->binding.storageBufferCount = morphing ? 7u : 6u;
 	factory.retain(layout);
 
 	if (cache != nullptr) {
@@ -340,6 +485,15 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 		}
 		pass.environmentFallback_ = std::move(cube);
 	}
+	// One black 1x1x6 array keeps the precomputed IBL bindings valid when no set is supplied.
+	{
+		static const std::array<std::uint8_t, 6u * 4u> blackArray {
+			0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u,
+			0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u,
+		};
+		pass.environmentArrayFallback_ = factory.createTexture2DArray(
+			Kld::TextureFormat::RGBA8U, 1, 1, 6, blackArray.data());
+	}
 	// One-word storage-buffer descriptors keep the declared cluster/palette bindings valid when
 	// the caller has no compute producer or no skin palette.
 	pass.clusterCountsFallback_ = factory.createBuffer(
@@ -351,10 +505,40 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 		Kld::BUFFER_USAGE_STORAGE);
 	pass.paletteFallback_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
+	// One identity `InstanceRecord` in its texel form keeps the slot-1 binding valid for a pass
+	// that never declares the instanced vertex module.
+	{
+		const InstanceRecord identity {};
+		pass.instanceFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(
+			instanceTexels(std::span<const InstanceRecord>(&identity, 1)));
+		pass.instanceFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
+			Kld::BUFFER_USAGE_STORAGE, pass.instanceFallbackData_->data(),
+			pass.instanceFallbackData_);
+	}
+	// A zeroed probe grid keeps the slot-5 binding valid for callers that set no probe buffer;
+	// the shader's `probeBoundsMin.w`/`probeCounts.x` gate keeps the constant ambient term active.
+	pass.probeFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(ForwardPassProbeLimit,
+		glm::fvec4(0.0f));
+	pass.probeFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
+		Kld::BUFFER_USAGE_STORAGE, pass.probeFallbackData_->data(), pass.probeFallbackData_);
+	// The 64 x 64 LTC area-light table at storage slot 3: decoded from the bundled Heitz data,
+	// two `float4` texels per cell, so `lambert.frag` evaluates LTC without extra samplers.
+	pass.ltcTableData_ = std::make_shared<std::vector<glm::fvec4>>(Material::ltcTableTexels());
+	pass.ltcTableBuffer_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * pass.ltcTableData_->size()),
+		Kld::BUFFER_USAGE_STORAGE, pass.ltcTableData_->data(), pass.ltcTableData_);
 	// A zero-light block is the steady-state default for callers that never set one (the floor
 	// scene), and it gives every draw a valid `b2` binding.
 	pass.uploadLights(PunctualLightBlock {});
 	pass.uploadMaterialSurface(MaterialSurfaceUniforms {});
+	pass.uploadObject(ObjectUniforms {});
+	if (morphing) {
+		pass.morphFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)), Kld::BUFFER_USAGE_STORAGE);
+		pass.uploadMorphUniforms(MorphUniforms {});
+	}
 	return pass;
 }
 
@@ -395,6 +579,51 @@ void ForwardPass::setMaterialSurface(const MaterialSurfaceUniforms& materialSurf
 	uploadMaterialSurface(materialSurface);
 }
 
+void ForwardPass::setObjectUniforms(const ObjectUniforms& object)
+{
+	uploadObject(object);
+}
+
+void ForwardPass::uploadObject(const ObjectUniforms& object)
+{
+	if (hasObject_
+	    && std::memcmp(&object, &lastObject_, sizeof(ObjectUniforms)) == 0)
+		return;
+	objectData_ = std::make_shared<ObjectUniforms>(object);
+	objectBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, objectData_.get(), objectData_);
+	lastObject_ = object;
+	hasObject_ = true;
+}
+
+void ForwardPass::setMorphTargets(const UploadedMorphTargets* targets, std::uint32_t vertexBase)
+{
+	if (!morphing_)
+		return;
+	if (targets == nullptr || !targets->isValid()) {
+		morphBuffer_ = 0;
+		morphBytes_ = 0;
+		uploadMorphUniforms(MorphUniforms {});
+		return;
+	}
+	morphBuffer_ = targets->handle();
+	morphBytes_ = targets->byteSize();
+	uploadMorphUniforms(targets->uniforms(vertexBase));
+}
+
+void ForwardPass::uploadMorphUniforms(const MorphUniforms& morph)
+{
+	if (hasMorph_ && std::memcmp(&morph, &lastMorph_, sizeof(MorphUniforms)) == 0)
+		return;
+	morphUniformData_ = std::make_shared<MorphUniforms>(morph);
+	morphUniformBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, morphUniformData_.get(), morphUniformData_);
+	lastMorph_ = morph;
+	hasMorph_ = true;
+}
+
 void ForwardPass::uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
 {
 	if (hasMaterialSurface_ && sameMaterialSurface(lastMaterialSurface_, materialSurface))
@@ -423,7 +652,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
 	recordDraw(target, frame, surface, mesh, range, nullptr, shadows,
-		MaterialTextureHandles{}, options);
+		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -432,7 +661,8 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const MaterialTextureHandles& textures, const RenderPassOptions& options)
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadows, textures, options);
+	recordDraw(target, frame, surface, mesh, range, nullptr, shadows, textures,
+		MaterialSamplerDescriptions{}, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -442,7 +672,19 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 					 const MaterialTextureHandles& textures, const RenderPassOptions& options)
 {
 	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMaps, textures,
-		options);
+		MaterialSamplerDescriptions{}, options);
+}
+
+void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
+				 const Material::SurfaceConstants& surface, const MeshView& mesh,
+				 const MeshDrawRange& range,
+				 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				 const MaterialTextureHandles& textures,
+				 const MaterialSamplerDescriptions& samplers,
+				 const RenderPassOptions& options)
+{
+	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMaps, textures,
+		samplers, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -452,7 +694,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
 	recordDraw(target, frame, surface, mesh, range, nullptr, shadows,
-		MaterialTextureHandles{ baseColourTexture }, options);
+		MaterialTextureHandles{ baseColourTexture }, MaterialSamplerDescriptions{}, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -464,7 +706,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	// shadow pass too, which is a change to `ShadowPass`, not a second argument here.
 	const std::array<Kld::HandleId, 3> shadows { 0, 0, 0 };
 	recordDraw(target, frame, surface, mesh, range, &palette, shadows,
-		MaterialTextureHandles{}, options);
+		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
 }
 
 Kld::HandleId ForwardPass::shadowTexture(Kld::HandleId shadowDepthMap)
@@ -537,11 +779,28 @@ Kld::HandleId ForwardPass::blackTexture(Kld::HandleId texture)
 	return blackFallback_->id();
 }
 
+Kld::HandleId ForwardPass::samplerHandle(const Material::SamplerDescription& description)
+{
+	if (description == Material::defaultSampler) {
+		return baseSampler_.id();
+	}
+	for (const auto& entry : materialSamplers_) {
+		if (entry.first == description) {
+			return entry.second.id();
+		}
+	}
+	Sampler created = factory_->createSampler(description);
+	const Kld::HandleId id = created.id();
+	materialSamplers_.emplace_back(description, std::move(created));
+	return id;
+}
+
 void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 							 const Material::SurfaceConstants& surface, const MeshView& mesh,
 							 const MeshDrawRange& range, UploadedSkinPalette* palette,
 							 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 							 const MaterialTextureHandles& textures,
+							 const MaterialSamplerDescriptions& samplers,
 							 const RenderPassOptions& options)
 {
 	if (!isValid() || factory_ == nullptr) {
@@ -552,6 +811,15 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	}
 	if (palette != nullptr && !palette->isValid()) {
 		throw std::logic_error("ForwardPass: the skin palette has no storage buffer");
+	}
+	if (instanced_ && instanceBuffer_ == 0) {
+		throw std::logic_error("ForwardPass: the instanced pipeline has no instance buffer");
+	}
+	if (instanced_ && range.instanceCount > instanceCount_) {
+		throw std::logic_error("ForwardPass: the draw asks for more instances than were uploaded");
+	}
+	if (!instanced_ && range.instanceCount > 1) {
+		throw std::logic_error("ForwardPass: the pipeline was not created for instancing");
 	}
 	if (!mesh.isValid() || range.indexCount == 0) {
 		// Nothing to draw: opening a pass that would clear the target is a different decision from
@@ -626,6 +894,15 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	if (palette != nullptr) {
 		palette->recordUpdate(commands);
 	}
+	// A sampler cannot be created inside a render pass either. Resolve every material channel
+	// here, before the pass opens, with one cached Kaldi sampler per distinct description.
+	std::array<Kld::HandleId, ForwardPassSamplerSlotLimit> materialSamplerHandles {};
+	for (std::uint32_t slot = 0; slot < ForwardPassSamplerSlotLimit; ++slot) {
+		if (slot == 0u || slot == 6u) {
+			continue; // shadow and environment/IBL/portal are pass-owned fixed samplers
+		}
+		materialSamplerHandles[slot] = samplerHandle(samplers.slots[slot]);
+	}
 	RenderPassScope pass = target.beginPass(commands, options);
 
 	// Top-left pixels in, HAL rectangle out: the y flip is the convention object's job, never the
@@ -654,7 +931,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		commands.push({ Kld::Opcode::BindTexture,
 			{ .opBindTexture = { slot + 1u, maps[slot], Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindSampler,
-			{ .opBindSampler = { slot + 1u, baseSampler_.id() } } });
+			{ .opBindSampler = { slot + 1u, materialSamplerHandles[slot + 1u] } } });
 	}
 	for (std::uint32_t slot = 0; slot < extensionMaps.size(); ++slot) {
 		commands.push({ Kld::Opcode::BindTexture,
@@ -678,6 +955,13 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 32u, whiteTexture(textures.portal),
 							 Kld::TextureBindingType::Texture2D } } });
+	// Remaining material sampler channels 7..15 (clearcoat, sheen, transmission, iridescence,
+	// anisotropy/multiscatter, specular, detail, macro, height). The core channels 1..5 were
+	// bound beside their textures; channel 6 is the environment look below.
+	for (std::uint32_t slot = 7u; slot < ForwardPassSamplerSlotLimit; ++slot) {
+		commands.push({ Kld::Opcode::BindSampler,
+			{ .opBindSampler = { slot, materialSamplerHandles[slot] } } });
+	}
 	// Environment cubemap (slot 10) and its sampler (slot 6). A zero handle binds the pass's
 	// black cube; `environmentParameters.x` selects the fallback term, so the fetch is still valid.
 	const Kld::HandleId environment = environmentTexture_ != 0
@@ -685,9 +969,23 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 10, environment, Kld::TextureBindingType::TextureCube } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 6, environmentSampler_.id() } } });
-	// The point-shadow face atlas (slot 11): one 2D depth image holding the six 3x2 face
-	// tiles. Without an atlas the 1x1 "fully lit" fallback keeps the descriptor valid; the
-	// shader's `pointShadowParameters.x` gate decides whether it is sampled at all.
+	// Precomputed IBL (slots 12, 13, 14): the six-layer irradiance and prefiltered arrays and
+	// the BRDF LUT, all sampled with the environment sampler. Zero handles bind the pass's black
+	// array / black 1x1 fallback; `environmentParameters.x > 1.5` decides.
+	const Kld::HandleId irradiance = irradianceCube_ != 0 ? irradianceCube_
+		: environmentArrayFallback_.id();
+	const Kld::HandleId prefiltered = prefilteredCube_ != 0 ? prefilteredCube_
+		: environmentArrayFallback_.id();
+	const Kld::HandleId brdfLut = brdfLut_ != 0 ? brdfLut_ : blackFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 12u, irradiance, Kld::TextureBindingType::ArrayTexture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 13u, prefiltered, Kld::TextureBindingType::ArrayTexture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 14u, brdfLut, Kld::TextureBindingType::Texture2D } } });
+	// The multi-light point-shadow atlas (slot 11): one 2D depth image holding four 3x2 face
+	// blocks. Without an atlas the 1x1 "fully lit" fallback keeps the descriptor valid; the
+	// shader's per-slot `pointShadowArrayParameters[slot].x` gate decides whether it is sampled.
 	const Kld::HandleId pointAtlas = pointShadowAtlas_ != 0 ? pointShadowAtlas_ : depthFallback;
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 11u, pointAtlas, Kld::TextureBindingType::Texture2D } } });
@@ -711,6 +1009,14 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 					{ .opBindUniformBuffer = { 3, materialSurfaceBuffer_.id(), 0,
 									   static_cast<std::uint32_t>(
 										   sizeof(MaterialSurfaceUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 4, objectBuffer_.id(), 0,
+			static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
+	if (morphing_) {
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 5, morphUniformBuffer_.id(), 0,
+				static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+	}
 	if (palette != nullptr) {
 		commands.push({ Kld::Opcode::BindStorageBuffer,
 						{ .opBindStorageBuffer = { 0, palette->bufferHandle(), 0,
@@ -722,6 +1028,14 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 												   static_cast<std::uint32_t>(sizeof(glm::mat4)),
 												   Kld::StorageAccess::ReadOnly } } });
 	}
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 1,
+										instanced_ ? instanceBuffer_ : instanceFallback_.id(), 0,
+										instanced_
+											? static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels
+																		  * instanceCount_)
+											: static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
+										Kld::StorageAccess::ReadOnly } } });
 	const Kld::HandleId clusterCounts =
 		clusterCounts_ != 0 ? clusterCounts_ : clusterCountsFallback_.id();
 	const Kld::HandleId clusterIndices =
@@ -731,11 +1045,36 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
 											   Kld::StorageAccess::ReadOnly } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 3, ltcTableBuffer_.id(), 0,
+										   static_cast<std::uint32_t>(sizeof(glm::fvec4)
+																   * ltcTableData_->size()),
+										   Kld::StorageAccess::ReadOnly } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
 					{ .opBindStorageBuffer = { 4, clusterIndices, 0,
 											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
 								   * MaxPunctualLights),
 											   Kld::StorageAccess::ReadOnly } } });
-	Lotte::Gfx::recordDraw(commands, mesh, range);
+	const bool hasProbeBuffer = probeBuffer_ != 0 && probeBytes_ != 0;
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 5,
+												hasProbeBuffer ? probeBuffer_ : probeFallback_.id(), 0,
+												hasProbeBuffer ? probeBytes_
+															   : static_cast<std::uint32_t>(
+																	 sizeof(glm::fvec4) * ForwardPassProbeLimit),
+												Kld::StorageAccess::ReadOnly } } });
+	if (morphing_) {
+		const Kld::HandleId buffer = morphBuffer_ != 0 ? morphBuffer_ : morphFallback_.id();
+		const std::uint32_t bytes = morphBuffer_ != 0 ? morphBytes_
+			: static_cast<std::uint32_t>(sizeof(glm::fvec4));
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 6, buffer, 0, bytes, Kld::StorageAccess::ReadOnly } } });
+	}
+	if (instanced_) {
+		// `recordDrawInstanced` takes the count from `range.instanceCount`, validated above.
+		recordDrawInstanced(commands, mesh, range, 0);
+	} else {
+		Lotte::Gfx::recordDraw(commands, mesh, range);
+	}
 	// `pass` records `EndRenderPass` here, after the draw and before the caller's next command.
 }
 

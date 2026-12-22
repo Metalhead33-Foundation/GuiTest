@@ -62,6 +62,14 @@ struct KaldiContextSettings {
 	/** @brief Linear RGBA the window is cleared to every frame. */
 	float clearColor[4] = { 0.05f, 0.06f, 0.09f, 1.0f };
 	/**
+	 * @brief Opt-in for a 10-bit presentation (`MhRenderingDeviceCreationInfo::tenBitOutput`).
+	 *
+	 * Passive: the backend presents 8 bits unless this is set, and even then only a backend whose
+	 * surface offers a 10-bit format takes it. Ask @ref KaldiContext::device's
+	 * `capabilities().presentationFormat` what the device actually presents with.
+	 */
+	bool tenBitOutput = false;
+	/**
 	 * @brief Optional store for backend-side shader artefacts.
 	 *
 	 * A backend that links shaders itself can keep the driver's compiled program,

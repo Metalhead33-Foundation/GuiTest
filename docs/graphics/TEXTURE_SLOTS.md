@@ -21,14 +21,14 @@ The forward fragment module `Shaders/lambert.frag.hlsl` declares **29** sampled 
 fragment stage at `GL_MAX_TEXTURE_IMAGE_UNITS` = 32, and NVidia's driver refuses a program
 with more ("profile doesn't support more than 32 samplers"). SPIR-V to GLSL turns every
 statically used image into one combined sampler, so **the number of declared slots is the
-number of samplers**: 29 of 32, three units left.
+number of samplers**: 32 of 32, no units left.
 
 | Group | Set-0 binding | Register | Slot |
 |---|---|---|---|
-| Shadow cascades | 0, 7, 8 | t0, t9, t10 | `shadowMap`, `shadowMap1`, `shadowMap2` |
-| Spot shadow | 9 | t11 | `spotShadowMap` |
+| Shadow cascades | 0, 7, 8 | t0, t9, t10 | `shadowMap`, `shadowMap1`, `shadowMap2` (one atlas, three tiles) |
+| Spot shadow atlas | 9 | t11 | `spotShadowMap` (one 2x2 atlas for four spot slots) |
 | Environment | 10 | t12 | `environmentCube` |
-| Point shadow atlas | 11 | t13 | `pointShadowAtlas` (3 x 2 tiles, one binding since the atlas) |
+| Point shadow atlas | 11 | t13 | `pointShadowAtlas` (one 6x4 multi-light atlas for four point slots) |
 | Cluster lights | 6 | t6 | `clusterLights` |
 | Portal/mirror target | 32 | t32 | `portalTexture` |
 | Core material | 1, 2, 3, 4, 5 | t1..t5 | `baseColour`, `metallicRoughness`, `normal`, `occlusion`, `emissive` |
@@ -45,10 +45,12 @@ entries: the first 20 (`MaterialUniformSlotCount = 20`) carry per-slot UV rows, 
 slot 27 with its own two factors, and the seven legacy slots (`Ambient` through `Unknown`)
 are carried by the model and `.lss` but never bound by the forward pass.
 
-Binding numbers 12..16 are *holes* left by folding the six point-shadow faces into one atlas
-— they buy nothing, because the ceiling is the sampler **count**, not the highest index. The
-headroom is three slots. That is the budget every future surface feature (per-light spot
-arrays, area-light maps, reflection probes) spends.
+The four spot-shadow slots share one 2x2 atlas at binding 9 and the four point-shadow slots
+share one 6x4 multi-light face atlas at binding 11, so the multi-light arrays spend no new
+samplers. Binding numbers 12..16 are *holes* in the index range — they buy nothing, because the
+ceiling is the sampler **count**, not the highest index. The headroom is zero slots; a future
+surface feature (area-light maps, reflection probes) has to fold into an existing atlas or array
+or replace a binding.
 
 ## 2. What one slot costs, and what one permutation costs
 
@@ -243,7 +245,7 @@ saving is bounded by the number of bucket classes, not by the map count.
 ### 6.4 What it costs
 
 - **An index block.** One integer per material slot: 21 × 4 bytes (96 bytes padded) added to
-  `MaterialSurfaceUniforms` (848 today) or a small block of its own, re-uploaded per draw like
+  `MaterialSurfaceUniforms` (880 today) or a small block of its own, re-uploaded per draw like
   the rest of the surface block.
 - **An array planner.** The work moves from the author to the upload: group maps by (format,
   resolution, sampler), allocate arrays, upload slices (`OpUpdateTexture2DArray`), and manage
@@ -335,7 +337,7 @@ What it costs — this is where the graph path currently stands:
 | Expressing the BRDF as a graph | the model has six node kinds (`Output`, `Constant`, `Time`, `Add`, `Multiply`, `TextureSample`), no control flow, no mutable state, no descriptor assignment and no coercion beyond `Colour`↔`Vec4`; the nine lobes, the shadow lookups and the clustered light loop of `lambert.frag.hlsl` would all have to be node kinds or library subgraphs |
 | A per-variant reference | `[shading]` pins *one* transcription of the BRDF against the CPU model; a graph turns that into a reference per node kind plus a graph-level check |
 | Pipelines, translations and caches | one pipeline per (variant, attachment set, state) created on first use; GL/GLES translate to GLSL per cache miss; Direct3D translates to HLSL and then *compiles* it to DXBC/DXIL per pipeline, with no bytecode cache |
-| The material model | every glTF/`.lss` material maps to a variant key *and*, eventually, to a graph: the factor block (`MaterialSurfaceUniforms`, 848 bytes, 20 uv rows) would need a graph-side model too |
+| The material model | every glTF/`.lss` material maps to a variant key *and*, eventually, to a graph: the factor block (`MaterialSurfaceUniforms`, 880 bytes, 20 uv rows) would need a graph-side model too |
 
 ### 7.3 C: the hybrid (recommended)
 
@@ -454,7 +456,7 @@ Each is cheap to measure, and any of them moves the balance between the two path
 
 ## 11. References
 
-- `Shaders/lambert.frag.hlsl` - the 29 sampled-texture bindings, the per-draw uniform blocks
+- `Shaders/lambert.frag.hlsl` - the 32 sampled-texture bindings, the per-draw uniform blocks
   and the uniform branches the study counts.
 - `GFX/LteForwardPass.hpp` - `ForwardPassSampledTextureSlotCount` (29),
   `ForwardPassSampledTextureSlotLimit` (32), the slot-table comment and the fallback textures.

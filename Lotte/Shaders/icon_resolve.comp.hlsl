@@ -1,9 +1,11 @@
 // Unpremultiplies, tonemaps and writes the final display-referred icon image.
 #include "icon_gpu_common.hlsl"
 
+// Binding convention (KaldiVK/README.md): storage buffers live in set 3, storage images in
+// set 4; the portable slot number is the binding within each set.
 [[vk::binding(0, 3)]] StructuredBuffer<float4> composite : register(t0);
 [[vk::binding(1, 3)]] StructuredBuffer<uint4> settings : register(t1);
-[[vk::binding(2, 3)]] RWTexture2D<float4> outputImage : register(u2);
+[[vk::binding(2, 4)]] RWTexture2D<float4> outputImage : register(u2);
 
 float tonemap(float value) {
     const float mapped = value <= 1.0 ? value : 1.0 + (value - 1.0) / (1.0 + (value - 1.0));

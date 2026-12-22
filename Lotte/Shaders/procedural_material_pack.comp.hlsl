@@ -1,10 +1,13 @@
 // Packs the two-float4 procedural sample buffer into forward-material textures.
 // Base colour is sRGB-encoded because `lambert.frag.hlsl` decodes base-colour textures.
-[[vk::binding(0, 3)]] RWTexture2D<float4> baseColourTexture : register(u0);
-[[vk::binding(1, 3)]] RWTexture2D<float4> metallicRoughnessTexture : register(u1);
-[[vk::binding(2, 3)]] RWTexture2D<float4> normalTexture : register(u2);
-[[vk::binding(3, 3)]] RWTexture2D<float4> occlusionTexture : register(u3);
-[[vk::binding(4, 3)]] RWTexture2D<float4> emissiveTexture : register(u4);
+//
+// Binding convention (KaldiVK/README.md): storage images live in set 4, storage buffers in
+// set 3; the portable slot number is the binding within each set.
+[[vk::binding(0, 4)]] RWTexture2D<float4> baseColourTexture : register(u0);
+[[vk::binding(1, 4)]] RWTexture2D<float4> metallicRoughnessTexture : register(u1);
+[[vk::binding(2, 4)]] RWTexture2D<float4> normalTexture : register(u2);
+[[vk::binding(3, 4)]] RWTexture2D<float4> occlusionTexture : register(u3);
+[[vk::binding(4, 4)]] RWTexture2D<float4> emissiveTexture : register(u4);
 [[vk::binding(5, 3)]] StructuredBuffer<float4> samples : register(t5);
 [[vk::binding(6, 3)]] StructuredBuffer<float4> parameters : register(t6);
 

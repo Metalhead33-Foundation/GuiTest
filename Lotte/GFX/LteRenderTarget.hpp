@@ -32,6 +32,18 @@
  * both intents up front. Whether a *sampled* binding reaches an image handle is a pipeline
  * question the backends answer differently; this class records the intent and does not pretend
  * to be a texture.
+ *
+ * @section lte_render_target_storage Compute-written targets
+ *
+ * A pass with no rasterizer state - a compute pass writing a storage image - does not own a
+ * framebuffer or a render pass. `StorageTarget` is the other half of this seam: an image created
+ * with `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, bound through `Image::bindStorage` and read
+ * back as an ordinary sampled texture by the next pass. `recordImageBarrier` records the one HAL
+ * dependency such a write needs (`OpImageBarrier`, with the compute stage and shader-access
+ * masks); OpenGL's dispatcher already inserts a conservative barrier after every dispatch and
+ * Direct3D 12 transitions on the bind, but Vulkan keeps every image in `GENERAL` and needs the
+ * explicit dependency. A compute result that a fragment pass samples is therefore a
+ * `StorageTarget`; a fragment result is still a `RenderTarget`.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -67,8 +79,45 @@ struct RenderTargetDescription {
 	std::uint8_t mipLevels = 1;
 	/** @brief Declare the colour image sampleable (`IMAGE_USAGE_SAMPLED`). */
 	bool sampleable = true;
+	/**
+	 * @brief Multisample count for the attachment images.
+	 *
+	 * `1` keeps the ordinary single-sample target. A power-of-two value in `2..64` creates
+	 * multisampled colour (and, when @ref depth is set, depth) images for the framebuffer and a
+	 * single-sample resolve image per colour attachment; call @ref RenderTarget::resolve after
+	 * the pass to copy the colour samples into those resolve images.
+	 *
+	 * External depth is refused for multisampled targets because Kaldi cannot query the sample
+	 * count of a caller-owned image and Vulkan requires every framebuffer attachment to agree.
+	 * Depth is resolved too when present: @ref RenderTarget::resolve records a whole-subresource
+	 * depth resolve into the single-sample @ref RenderTarget::depthImage(), while
+	 * @ref RenderTarget::multisampledDepthImage() stays the render attachment.
+	 */
+	std::uint8_t samples = 1;
+	/**
+	 * @brief Declare the colour images storage-writable (`IMAGE_USAGE_STORAGE`).
+	 *
+	 * A framebuffer effect is a compute pass, and a compute pass writes a storage image; the
+	 * result must still be readable by the next pass as a sampled texture. The flag defaults to
+	 * true so a pass can write any colour target through @ref RenderTarget::bindStorage without
+	 * per-target bookkeeping; depth images are never storage. Backends that follow Vulkan's
+	 * per-format feature tables may strip the usage for a format that cannot be a storage image.
+	 */
+	bool storage = true;
 	/** @brief Create a depth attachment. */
 	bool depth = true;
+	/**
+	 * @brief Externally owned depth image to attach instead of creating one.
+	 *
+	 * `0` (the default) keeps the owned-depth behaviour: a fresh depth image is created when
+	 * @ref depth is set. A non-zero handle attaches the caller's image as this target's depth
+	 * attachment - the target does not own or destroy it - which is how a pass depth-tests
+	 * against a buffer another pass already filled. The WBOIT emit stage is the first user: its
+	 * accumulation/revealage targets share the opaque scene's depth so transparent fragments
+	 * behind opaque geometry are rejected. @ref depth is implied when this is non-zero, and
+	 * @ref RenderTarget::depthImage stays invalid because the image is not owned here.
+	 */
+	Kld::HandleId externalDepth = 0;
 	/** @brief Depth attachment format; ignored when @ref depth is false. */
 	Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	/** @brief Clear colour used by @ref RenderPassOptions defaults. */
@@ -155,13 +204,47 @@ public:
 	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
 	/** @brief Number of colour attachments (1 for a normal target, more for MRT). */
 	[[nodiscard]] std::size_t colorAttachmentCount() const noexcept { return colors_.size(); }
-	/** @brief Colour attachment @p index; index 0 is the primary colour image. */
+	/** @brief Sample count of the attachment images (1 for a single-sample target). */
+	[[nodiscard]] std::uint8_t samples() const noexcept { return description_.samples; }
+	/** @brief True when the target renders into multisampled attachments. */
+	[[nodiscard]] bool isMultisampled() const noexcept { return description_.samples > 1; }
+	/**
+	 * @brief Colour attachment @p index; index 0 is the primary colour image.
+	 *
+	 * For a multisampled target this is the single-sample resolve image that @ref resolve fills;
+	 * the multisampled attachment is available through @ref multisampledColorImage.
+	 */
 	[[nodiscard]] const Image& colorImage(std::size_t index = 0) const noexcept
 	{
 		return colors_[index];
 	}
-	/** @brief The depth attachment image, or an invalid one when depth is disabled. */
-	[[nodiscard]] const Image& depthImage() const noexcept { return depth_; }
+	/**
+	 * @brief The multisampled colour attachment @p index, or @ref colorImage when the target is
+	 *        single-sample.
+	 */
+	[[nodiscard]] const Image& multisampledColorImage(std::size_t index = 0) const noexcept
+	{
+		return multisampledColors_.empty() ? colors_[index] : multisampledColors_[index];
+	}
+	/**
+	 * @brief The owned depth attachment image, or an invalid one when depth is disabled or
+	 *        supplied externally through @ref RenderTargetDescription::externalDepth.
+	 *
+	 * On a multisampled target this is the single-sample resolve image that @ref resolve fills;
+	 * the multisampled attachment is available through @ref multisampledDepthImage.
+	 */
+	[[nodiscard]] const Image& depthImage() const noexcept
+	{
+		return resolvedDepth_.id() != 0 ? resolvedDepth_ : depth_;
+	}
+	/**
+	 * @brief The multisampled depth attachment, or @ref depthImage when the target is
+	 *        single-sample.
+	 */
+	[[nodiscard]] const Image& multisampledDepthImage() const noexcept
+	{
+		return resolvedDepth_.id() != 0 ? depth_ : depthImage();
+	}
 	/** @brief The framebuffer handle a pass names. */
 	[[nodiscard]] Kld::HandleId framebuffer() const noexcept { return framebuffer_.id(); }
 	/** @brief The description the target was created from. */
@@ -184,12 +267,37 @@ public:
 	[[nodiscard]] RenderPassScope beginPass(CommandBuffer& commands,
 											const RenderPassOptions& options = {}) const;
 
+	/**
+	 * @brief Records `BindStorageImage` for colour attachment @p colorIndex at @p slot.
+	 * @param commands Dispatcher that receives the command.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use; `WriteOnly` for a compute destination.
+	 * @param colorIndex Which colour attachment to bind; 0 is the primary colour image.
+	 * @throws std::logic_error When the target is invalid, @p colorIndex is out of range, or the
+	 *         target was created with `storage == false`.
+	 */
+	void bindStorage(CommandBuffer& commands, std::uint32_t slot,
+			Kld::StorageAccess access = Kld::StorageAccess::WriteOnly,
+			std::size_t colorIndex = 0) const;
+
+	/**
+	 * @brief Resolves every multisampled colour attachment into its single-sample image.
+	 * @param commands Dispatcher that receives one `ResolveImage2D` per colour attachment.
+	 *
+	 * Call after the render pass has ended (the backend may end an active pass itself before
+	 * resolving). A single-sample target records nothing. Colour attachments resolve through
+	 * their single-sample images; an owned depth attachment resolves through `depthImage()`.
+	 */
+	void resolve(CommandBuffer& commands) const;
+
 private:
 	RenderTargetDescription description_;
 	std::uint16_t width_ = 0;
 	std::uint16_t height_ = 0;
 	Image depth_;
+	Image resolvedDepth_;
 	std::vector<Image> colors_;
+	std::vector<Image> multisampledColors_;
 	Framebuffer framebuffer_;
 	// Shared and retained by the factory: `CreateFramebuffer` keeps this pointer, so the array
 	// has to survive both the move of the target and the target's own destruction.
@@ -197,6 +305,306 @@ private:
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t attachmentCount_ = 0;
 };
+
+/** @brief Everything a storage-image target needs to know at creation time. */
+struct StorageTargetDescription {
+	/** @brief Width in pixels; must be non-zero. */
+	std::uint16_t width = 0;
+	/** @brief Height in pixels; must be non-zero. */
+	std::uint16_t height = 0;
+	/** @brief Texel format; `RGBA16F` for an HDR chain. */
+	Kld::TextureFormat format = Kld::TextureFormat::RGBA16F;
+	/** @brief Mip levels; one for a compute target that is only written and sampled at level 0. */
+	std::uint8_t mipLevels = 1;
+};
+
+/**
+ * @brief An image a compute pass writes and a later pass samples.
+ *
+ * Move-only, like `RenderTarget`: the image proxy owns its Kaldi handle and records its own
+ * destroy command. Created with `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, so it can be bound
+ * with @ref bindStorage and also bound as a sampled texture by any later pass.
+ */
+class MH_LOTTE_API StorageTarget {
+public:
+	/** @brief Creates an empty, invalid target. */
+	StorageTarget();
+	~StorageTarget();
+	StorageTarget(const StorageTarget&) = delete;
+	StorageTarget& operator=(const StorageTarget&) = delete;
+	StorageTarget(StorageTarget&&) noexcept;
+	StorageTarget& operator=(StorageTarget&&) noexcept;
+
+	/**
+	 * @brief Creates the storage image.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents, format and mip count.
+	 * @return The target.
+	 * @throws std::invalid_argument When the description has zero extents.
+	 */
+	static StorageTarget create(ResourceFactory& factory,
+			const StorageTargetDescription& description);
+
+	/** @brief True when the image handle exists. */
+	[[nodiscard]] bool isValid() const noexcept { return image_.id() != 0; }
+	/** @brief Width in pixels. */
+	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
+	/** @brief Height in pixels. */
+	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
+	/** @brief Texel format. */
+	[[nodiscard]] Kld::TextureFormat format() const noexcept { return format_; }
+	/** @brief The image proxy, for a sampled binding or a handle. */
+	[[nodiscard]] const Image& image() const noexcept { return image_; }
+	/** @brief The image handle, for `BindTexture` and `recordImageBarrier`. */
+	[[nodiscard]] Kld::HandleId imageHandle() const noexcept { return image_.id(); }
+
+	/**
+	 * @brief Records `BindStorageImage` for this target at @p slot.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use; `WriteOnly` for a destination.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void bindStorage(std::uint32_t slot, Kld::StorageAccess access = Kld::StorageAccess::ReadWrite) const;
+
+private:
+	std::uint16_t width_ = 0;
+	std::uint16_t height_ = 0;
+	Kld::TextureFormat format_ = Kld::TextureFormat::RGBA16F;
+	Image image_;
+};
+
+/** @brief Everything a storage-array target needs to know at creation time. */
+struct StorageTextureArrayDescription {
+	/** @brief Slice width in texels; must be non-zero. */
+	std::uint16_t width = 0;
+	/** @brief Slice height in texels; must be non-zero. */
+	std::uint16_t height = 0;
+	/** @brief Array layers; at least one. */
+	std::uint16_t layers = 1;
+	/** @brief Texel format; `RGBA32F` for a field a compute pass writes and a shader reads. */
+	Kld::TextureFormat format = Kld::TextureFormat::RGBA32F;
+	/** @brief Mip levels; one for a compute target that is only written and sampled at level 0. */
+	std::uint8_t mipLevels = 1;
+};
+
+/**
+ * @brief A 2D array texture a compute pass writes and a later pass samples as `Texture2DArray`.
+ *
+ * The array form of `StorageTarget`: created through `ResourceFactory::createTexture2DArray`
+ * with `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, so @ref bindStorage binds the whole array as
+ * `RWTexture2DArray` (one dispatch writes every layer), @ref bindStorageMip selects one mip of
+ * the layered array and @ref bindStorageLayer binds one slice as `RWTexture2D`; the same handle
+ * is sampled by the next pass with `BindTexture{..., TextureBindingType::ArrayTexture2D}`.
+ *
+ * @section lte_storage_texture_array_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the create/destroy command | `KldOopDetail::createTexture2DArray` through `ResourceFactory` | a second array proxy |
+ * | the storage binding op | `BindStorageImage` with `layer`/`layered` (Kaldi) | a per-layer texture set |
+ * | the barrier | `recordImageBarrier` on the texture handle | a second barrier path |
+ */
+class MH_LOTTE_API StorageTextureArray {
+public:
+	StorageTextureArray();
+	~StorageTextureArray();
+	StorageTextureArray(const StorageTextureArray&) = delete;
+	StorageTextureArray& operator=(const StorageTextureArray&) = delete;
+	StorageTextureArray(StorageTextureArray&&) noexcept;
+	StorageTextureArray& operator=(StorageTextureArray&&) noexcept;
+
+	/**
+	 * @brief Creates the array texture.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents, layers, format and mip count.
+	 * @throws std::invalid_argument When an extent or the layer count is zero.
+	 */
+	[[nodiscard]] static StorageTextureArray create(ResourceFactory& factory,
+			const StorageTextureArrayDescription& description);
+
+	/** @brief True when the texture handle exists. */
+	[[nodiscard]] bool isValid() const noexcept { return texture_.id() != 0; }
+	/** @brief Slice width in texels. */
+	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
+	/** @brief Slice height in texels. */
+	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
+	/** @brief Array layer count. */
+	[[nodiscard]] std::uint16_t layers() const noexcept { return layers_; }
+	/** @brief Texel format. */
+	[[nodiscard]] Kld::TextureFormat format() const noexcept { return format_; }
+	/** @brief The texture handle, for `BindTexture{ArrayTexture2D}` and `recordImageBarrier`. */
+	[[nodiscard]] Kld::HandleId imageHandle() const noexcept { return texture_.id(); }
+
+	/**
+	 * @brief Records `GenerateTextureMipmaps` for the whole array (level 0 to the last level).
+	 *
+	 * The array must have been created with more than one mip level; a sampler with a mipmap
+	 * filter then reads the filtered levels, which is what keeps a compute-written field from
+	 * aliasing when the vertex or fragment stage samples it finer than its texel grid.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void generateMipmaps() const;
+
+	/**
+	 * @brief Binds the whole array as a layered storage image (`RWTexture2DArray`).
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use; `ReadWrite` for a target read back as well.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void bindStorage(std::uint32_t slot,
+			Kld::StorageAccess access = Kld::StorageAccess::ReadWrite) const;
+	/**
+	 * @brief Binds one mip level of the whole array as a layered storage image.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param mipLevel Mip level to bind; must be below the created mip count.
+	 * @param access Access the shader will use.
+	 * @throws std::logic_error When the target is invalid.
+	 * @throws std::invalid_argument When @p mipLevel is outside the created chain.
+	 */
+	void bindStorageMip(std::uint32_t slot, std::uint8_t mipLevel,
+			Kld::StorageAccess access = Kld::StorageAccess::WriteOnly) const;
+	/**
+	 * @brief Binds one 2D slice as a storage image (`RWTexture2D`).
+	 * @param slot Storage-image slot the shader declares.
+	 * @param layer Slice index; must be below @ref layers.
+	 * @param access Access the shader will use.
+	 * @throws std::logic_error When the target is invalid.
+	 * @throws std::invalid_argument When @p layer is outside the array.
+	 */
+	void bindStorageLayer(std::uint32_t slot, std::uint16_t layer,
+			Kld::StorageAccess access = Kld::StorageAccess::ReadWrite) const;
+
+private:
+	std::uint16_t width_ = 0;
+	std::uint16_t height_ = 0;
+	std::uint16_t layers_ = 0;
+	std::uint8_t mipLevels_ = 1;
+	Kld::TextureFormat format_ = Kld::TextureFormat::RGBA32F;
+	Lotte::Texture texture_;
+};
+
+/** @brief Everything a storage 3D texture needs to know at creation time. */
+struct StorageTexture3DDescription {
+	/** @brief Volume width in voxels; must be non-zero. */
+	std::uint16_t width = 0;
+	/** @brief Volume height in voxels; must be non-zero. */
+	std::uint16_t height = 0;
+	/** @brief Volume depth in voxels; must be non-zero. */
+	std::uint16_t depth = 0;
+	/** @brief Voxel format; `RGBA16F` for a compute-written volume sampled in the composite. */
+	Kld::TextureFormat format = Kld::TextureFormat::RGBA16F;
+};
+
+/**
+ * @brief A 3D texture a compute pass writes as `RWTexture3D` and a later pass samples as
+ *        `Texture3D`.
+ *
+ * The volume form of `StorageTarget`: created through `ResourceFactory::createTexture3D` with
+ * `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, so @ref bindStorage binds the whole volume as
+ * `RWTexture3D` and the same handle is sampled with `BindTexture{..., TextureBindingType::
+ * Texture3D}`. `OpCreateTexture3D::usage` is the backend capability this wrapper records;
+ * `bindStorage` uses mip 0 because `OpCreateTexture3D` carries no explicit mip-level count.
+ *
+ * @section lte_storage_texture3d_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the create/destroy command | `KldOopDetail::createTexture3D` through `ResourceFactory` | a second 3D texture proxy |
+ * | the storage binding op | `BindStorageImage` on the texture handle | a separate compute-image handle |
+ * | the barrier | `recordImageBarrier` on the texture handle | a second barrier path |
+ * | the sampled read | `TextureBindingType::Texture3D` and the existing sampler | a second 3D sampling path |
+ */
+class MH_LOTTE_API StorageTexture3D {
+public:
+	StorageTexture3D();
+	~StorageTexture3D();
+	StorageTexture3D(const StorageTexture3D&) = delete;
+	StorageTexture3D& operator=(const StorageTexture3D&) = delete;
+	StorageTexture3D(StorageTexture3D&&) noexcept;
+	StorageTexture3D& operator=(StorageTexture3D&&) noexcept;
+
+	/**
+	 * @brief Creates the 3D storage texture.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents and voxel format.
+	 * @throws std::invalid_argument When any extent is zero.
+	 */
+	[[nodiscard]] static StorageTexture3D create(ResourceFactory& factory,
+			const StorageTexture3DDescription& description);
+
+	/** @brief True when the texture handle exists. */
+	[[nodiscard]] bool isValid() const noexcept { return texture_.id() != 0; }
+	/** @brief Volume width in voxels. */
+	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
+	/** @brief Volume height in voxels. */
+	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
+	/** @brief Volume depth in voxels. */
+	[[nodiscard]] std::uint16_t depth() const noexcept { return depth_; }
+	/** @brief Voxel format. */
+	[[nodiscard]] Kld::TextureFormat format() const noexcept { return format_; }
+	/** @brief The texture handle, for `BindTexture{Texture3D}` and `recordImageBarrier`. */
+	[[nodiscard]] Kld::HandleId imageHandle() const noexcept { return texture_.id(); }
+
+	/**
+	 * @brief Records `BindStorageImage` for the whole volume as `RWTexture3D`.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void bindStorage(std::uint32_t slot,
+			Kld::StorageAccess access = Kld::StorageAccess::WriteOnly) const;
+
+private:
+	std::uint16_t width_ = 0;
+	std::uint16_t height_ = 0;
+	std::uint16_t depth_ = 0;
+	Kld::TextureFormat format_ = Kld::TextureFormat::RGBA16F;
+	Lotte::Texture texture_;
+};
+
+/**
+ * @brief Records one explicit image dependency (`OpImageBarrier`).
+ * @param commands Dispatcher that receives the command.
+ * @param image Image handle to synchronise.
+ * @param oldState State the image is leaving; documentation for backends that track it.
+ * @param newState State the image is entering.
+ * @param sourceStages `Kld::PIPELINE_STAGE_*` bitmask that produced the write.
+ * @param destinationStages `Kld::PIPELINE_STAGE_*` bitmask that consumes it.
+ * @param sourceAccess `Kld::ACCESS_*` bitmask of the write.
+ * @param destinationAccess `Kld::ACCESS_*` bitmask of the read.
+ *
+ * The command is a memory dependency, not a layout change: every backend keeps its images in one
+ * general layout. OpenGL's dispatcher already inserts `glMemoryBarrier` after a dispatch, and
+ * Direct3D 12 transitions on the bind, so this is what makes a compute write visible to a
+ * following compute or fragment read on Vulkan without relying on those backends' shortcuts.
+ */
+MH_LOTTE_API void recordImageBarrier(CommandBuffer& commands, Kld::HandleId image,
+		Kld::ResourceState oldState, Kld::ResourceState newState,
+		std::uint32_t sourceStages, std::uint32_t destinationStages,
+		std::uint32_t sourceAccess, std::uint32_t destinationAccess);
+
+/**
+ * @brief Records one compute write binding (`BindStorageImage`) for an image handle.
+ * @param commands Dispatcher that receives the command.
+ * @param image Image handle; it must have been created with storage usage.
+ * @param slot Storage-image slot the shader declares.
+ * @param access Access the shader will use; `WriteOnly` for a destination.
+ */
+MH_LOTTE_API void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
+		std::uint32_t slot, Kld::StorageAccess access = Kld::StorageAccess::WriteOnly);
+
+/**
+ * @brief Records one compute write binding (`BindStorageImage`) of an array texture.
+ * @param commands Dispatcher that receives the command.
+ * @param image Texture handle; an array needs `IMAGE_USAGE_STORAGE`.
+ * @param slot Storage-image slot the shader declares.
+ * @param layer Slice bound when @p layered is false; ignored when it is true.
+ * @param layered True to bind the whole array as `RWTexture2DArray`, false for `RWTexture2D`.
+ * @param access Access the shader will use.
+ */
+MH_LOTTE_API void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
+		std::uint32_t slot, std::uint16_t layer, bool layered,
+		Kld::StorageAccess access = Kld::StorageAccess::WriteOnly);
 
 } // namespace Gfx
 } // namespace Lotte

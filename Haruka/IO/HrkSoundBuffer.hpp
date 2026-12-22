@@ -46,8 +46,10 @@ typedef Elv::Util::IntrusiveArray<float, SoundBufferMetadata,32> SoundBufferHand
  * @param channels Channel count of the interleaved data.
  * @param sampleRate Rate the frames were captured at.
  * @param interleaving Layout of the interleaved data.
- * @param memRes Memory resource that owns the slab; it must outlive the last handle.
- * @return The new buffer, or an invalid handle when the frame or channel count is 0.
+ * @param budget Optional audio RAM budget; the slab is allocated through the budget's PMR
+ *        resource and is accounted/released automatically with the last handle copy.
+ * @return The new buffer, or an invalid handle when the frame or channel count is 0 or the
+ *         budget would be exceeded.
  * @note The metadata is what `SoundSource::outputTo()` checks against the mixer, and
  *       a mismatch *throws from the audio callback*: the caller is responsible for
  *       having conformed the data first (see `Euph::Media::Audio::SoundClip`).
@@ -55,7 +57,7 @@ typedef Elv::Util::IntrusiveArray<float, SoundBufferMetadata,32> SoundBufferHand
 MH_HARUKA_API SoundBufferHandle makeSoundBuffer(
 	const float* frames, FrameCount frameCount, ChannelCount channels, SampleRate sampleRate,
 	InterleavingType interleaving = InterleavingType::INTERLEAVED,
-	std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	AudioMemoryBudget* budget = nullptr);
 
 }
 #endif // HRKSOUNDBUFFER_HPP

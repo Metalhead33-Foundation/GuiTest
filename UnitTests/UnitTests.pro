@@ -464,9 +464,14 @@ SOURCES += \
     tests/graphics/Ktx2Tests.cpp \
     tests/game/BspLevelTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
+    tests/graphics/AutoExposureTests.cpp \
+    tests/graphics/ShellTests.cpp \
+    tests/graphics/GrassTests.cpp \
+    tests/graphics/OceanTests.cpp \
     tests/graphics/materials/MaterialSeamTests.cpp \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \
+    tests/graphics/GodRaysTests.cpp \
     tests/graphics/TransmissionTests.cpp \
     tests/graphics/RendererEffectsTests.cpp \
     tests/graphics/RendererWorldTests.cpp \
@@ -484,9 +489,12 @@ SOURCES += \
     tests/gui/core/CursorTests.cpp \
     tests/meta/DocumentationTests.cpp \
     tests/elvavena/ElvavenaUtilTests.cpp \
+    tests/elvavena/ElvFftTests.cpp \
     tests/elvavena/FixedPointStringTests.cpp \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
+    tests/graphics/SceneGraphTests.cpp \
+    tests/graphics/SceneSeamsTests.cpp \
     tests/graphics/RendererGeometryTests.cpp \
     tests/EngineServicesTests.cpp \
     tests/EngineRuntimeTests.cpp \
@@ -544,6 +552,7 @@ SOURCES += \
     tests/gui/core/GuiFormHostTests.cpp \
     tests/gui/core/GuiTextureViewTests.cpp \
     tests/gui/core/GuiRenderSurfaceViewTests.cpp \
+    tests/audio/HarukaAudioBudgetTests.cpp \
     tests/audio/HarukaAudioDeviceTests.cpp \
     tests/audio/HarukaEffectsAndSpatialTests.cpp \
     tests/audio/HarukaAdvancedAudioTests.cpp \

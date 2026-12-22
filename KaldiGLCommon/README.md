@@ -14,8 +14,8 @@ only target one GLSL dialect at a time.
 | `GlContextConfig.hpp` / `GlContextConfig.cpp` | `Kld::ConfigProvider` implementation for `ContextConfig`: field descriptors with ranges/defaults, per-purpose common defaults, and the clamping `apply()` |
 | `EglDisplay.hpp` / `EglDisplay.cpp` | Reference-counted `EGLDisplay` owner shared by every EGL context, plus `eglErrorName()` |
 | `EglContext.hpp` / `EglContext.cpp` | EGL implementation of `Context`: window surface, `ContextConfig`-driven config/context attributes, error reporting |
-| `GlUtil.hpp` / `GlUtil.cpp` | Euphemy `Format` -> GL format translation, `DecodeTarget`/`ImageView` uploads, `Kld::VertexDescriptor` -> vertex attribute state (classic and explicit-binding overloads), `Kld::BufferMapAccess` -> `GL_MAP_*` bits |
-| `GlSpirvShader.hpp` / `GlSpirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> GLSL / GLSL ES text through SPIRV-Cross, with optional external cache hooks; the input is the Vulkan SPIR-V 1.0 Lotte emits from WGSL (see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)). This is the only shader path for both dialects: loading the module directly through `GL_ARB_gl_spirv` was tried and rendered black (see the TODO list below) |
+| `GlUtil.hpp` / `GlUtil.cpp` | Euphemy `Format` -> GL format translation, `DecodeTarget`/`ImageView` uploads, `Kld::VertexDescriptor` -> vertex attribute state (classic and explicit-binding overloads; `VertexStepMode::Instance` attributes set `glVertexAttribDivisor(index, 1)` or attach to binding + 1), `Kld::BufferMapAccess` -> `GL_MAP_*` bits |
+| `GlSpirvShader.hpp` / `GlSpirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> GLSL / GLSL ES text through SPIRV-Cross, with optional external cache hooks, plus `spirvSamplerUnits` (sampler binding -> merged GL texture unit map for `glBindSampler`); the input is the Vulkan SPIR-V 1.0 Lotte emits from WGSL (see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)). This is the only shader path for both dialects: loading the module directly through `GL_ARB_gl_spirv` was tried and rendered black (see the TODO list below) |
 | `GlDeviceConfig.hpp` / `GlDeviceConfig.cpp` | `DeviceConfig` (context + executor policy) and its `Kld::ConfigProvider`: UT-inspired keys (`bGlDebugLabels`, `bGlForceNearestFiltering`, `bGlForceTrilinear`, `fGlTextureLodBias`, `fGlMaxAnisotropy`, `iGlMaxTextureSize`) composed with the context fields |
 | `GlCommandExecutor.hpp` / `GlCommandExecutor.cpp` | The `Kld::Device::processCommandQueue()` implementation and its dispatch stream, handle registries, tracked state, frame/present path, clears, render passes and debug labels |
 | `GlExecutorResources.cpp` / `GlExecutorPipelines.cpp` / `GlExecutorTransfer.cpp` | Resource creation/updates, SPIR-V pipelines + binding + draw handlers, and copies/readbacks/queries/fences |
@@ -186,7 +186,8 @@ Keys written by the GL provider (all Euphemy-typed, so the file is self-describi
 | `iGlScreen` | -1-15 | -1 | X11 screen for GLX |
 
 `iWidth`, `iHeight`, `iFramesInFlight`, `sPresentMode`, `bVSync`, `bSrgbFramebuffer`,
-`fMaxAnisotropy` and `bGenerateMipmaps` are shared with the other backends through
+`bTenBitOutput` (parsed and ignored: the GL visual belongs to the window, so the backend reports
+8-bit), `fMaxAnisotropy` and `bGenerateMipmaps` are shared with the other backends through
 `Kld::commonConfigFields()`, and `UnitTests` covers the round-trip (defaults written,
 values clamped, text re-parsed).
 
@@ -280,7 +281,12 @@ of the six bitwise operations have no ES enum.
   and the symptom is a surface drawn with the wrong map (a depth texture sampled as colour reads
   `(1, 0, 0, 1)`, so the picture comes out red). `GlSpirvShader` copies the image's binding onto
   the merged variable for that reason - OpenGL has no descriptor sets, so a binding *is* a
-  texture unit.
+  texture unit. `spirvSamplerUnits` records the set-1 sampler binding -> merged texture unit
+  pairs, and `bindSampler` uses that map so `OpBindSampler(slot)` attaches the sampler object to
+  every unit that samples through that binding (Vulkan and D3D bind the set-1 slot directly).
+`BindStorageImage` on a 3D texture binds the whole volume with `layered = GL_TRUE`; passing
+`GL_FALSE` leaves only slice 0 writable on GL drivers, so the pass uses the layer flag for
+`GL_TEXTURE_3D` regardless of the array-slice flag.
 - **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
   dialect rather than temporary.
 - **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded

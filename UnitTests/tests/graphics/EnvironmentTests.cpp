@@ -4,11 +4,33 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteIblPrefilter.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/Material/LteEnvironment.hpp>
 #include <Lotte/Material/LteProbeGrid.hpp>
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace Lotte::Material;
+
+namespace {
+
+std::vector<Kld::GfxOp> writeOps(Lotte::CommandBuffer& commands)
+{
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+std::size_t countOps(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	return static_cast<std::size_t>(std::count_if(ops.begin(), ops.end(),
+		[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; }));
+}
+
+} // namespace
 
 TEST_CASE("Cubemap sampling maps the six cardinal directions to their faces", "[ibl][prefilter]")
 {
@@ -91,6 +113,113 @@ TEST_CASE("CubemapEnvironment implements the white-furnace EnvironmentLight", "[
 	const CubemapEnvironment empty;
 	CHECK(empty.prefiltered(glm::vec3(1.0f), 0.5f) == glm::vec3(0.0f));
 	CHECK(empty.irradiance(glm::vec3(0.0f, 1.0f, 0.0f)).x == Catch::Approx(0.0f));
+}
+
+TEST_CASE("IblPrefilterPass records the GPU prefilter targets and dispatches",
+	  "[ibl][prefilter]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::IblPrefilterSettings settings;
+	Lotte::Gfx::IblPrefilterPass pass = Lotte::Gfx::IblPrefilterPass::create(factory, settings);
+	REQUIRE(pass.isValid());
+	CHECK(pass.irradiancePipeline() != 0u);
+	CHECK(pass.prefilterPipeline() != 0u);
+	CHECK(pass.brdfPipeline() != 0u);
+	CHECK(pass.prefilteredMipCount() == settings.prefilterLevelCount);
+	CHECK(pass.irradianceTexture() != 0u);
+	CHECK(pass.prefilteredTexture() != 0u);
+	CHECK(pass.brdfLutTexture() != 0u);
+	CHECK(pass.irradianceTexture() != pass.prefilteredTexture());
+
+	const std::vector<Kld::GfxOp> creation = writeOps(commands);
+	bool sawIrradiance = false;
+	bool sawPrefiltered = false;
+	bool sawBrdf = false;
+	for (const Kld::GfxOp& op : creation) {
+		if (op.opcode == Kld::Opcode::CreateTexture2DArray) {
+			const Kld::OpCreateTexture2DArray& texture = op.opt.opCreateTexture2DArray;
+			if (texture.id == pass.irradianceTexture()) {
+				sawIrradiance = true;
+				CHECK(texture.format == Kld::TextureFormat::RGBA16F);
+				CHECK(texture.width == settings.irradianceSize);
+				CHECK(texture.height == settings.irradianceSize);
+				CHECK(texture.layers == 6u);
+				CHECK(texture.mipLevels == 1u);
+				CHECK((texture.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+			}
+			if (texture.id == pass.prefilteredTexture()) {
+				sawPrefiltered = true;
+				CHECK(texture.format == Kld::TextureFormat::RGBA16F);
+				CHECK(texture.width == settings.prefilterBaseSize);
+				CHECK(texture.height == settings.prefilterBaseSize);
+				CHECK(texture.layers == 6u);
+				CHECK(texture.mipLevels == settings.prefilterLevelCount);
+				CHECK((texture.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+			}
+		}
+		if (op.opcode == Kld::Opcode::CreateImage2D) {
+			const Kld::OpCreateImage2D& image = op.opt.opCreateImage2D;
+			if (image.id == pass.brdfLutTexture()) {
+				sawBrdf = true;
+				CHECK(image.format == Kld::TextureFormat::RGBA16F);
+				CHECK(image.width == settings.brdfSize);
+				CHECK(image.height == settings.brdfSize);
+				CHECK(image.mipLevels == 1u);
+				CHECK((image.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+			}
+		}
+	}
+	CHECK(sawIrradiance);
+	CHECK(sawPrefiltered);
+	CHECK(sawBrdf);
+
+	const std::size_t before = writeOps(commands).size();
+	pass.record(4242u);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> recorded(
+		all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
+	const std::size_t expectedDispatches = 1u + settings.prefilterLevelCount + 1u;
+	CHECK(countOps(recorded, Kld::Opcode::BindComputePipeline) == expectedDispatches);
+	CHECK(countOps(recorded, Kld::Opcode::DispatchCompute) == expectedDispatches);
+	CHECK(countOps(recorded, Kld::Opcode::BindStorageImage) == expectedDispatches);
+	CHECK(countOps(recorded, Kld::Opcode::BindTexture) == expectedDispatches);
+	CHECK(countOps(recorded, Kld::Opcode::BindSampler) == expectedDispatches);
+	CHECK(countOps(recorded, Kld::Opcode::BindUniformBuffer) == expectedDispatches);
+	CHECK(countOps(recorded, Kld::Opcode::ImageBarrier) == 3u);
+
+	std::vector<std::uint8_t> prefilterMips;
+	bool sawLayeredIrradiance = false;
+	for (const Kld::GfxOp& op : recorded) {
+		if (op.opcode == Kld::Opcode::BindTexture) {
+			CHECK(op.opt.opBindTexture.type == Kld::TextureBindingType::TextureCube);
+			CHECK(op.opt.opBindTexture.texture == 4242u);
+		}
+		if (op.opcode == Kld::Opcode::BindUniformBuffer) {
+			CHECK(op.opt.opBindUniformBuffer.size == 16u);
+		}
+		if (op.opcode == Kld::Opcode::BindStorageImage) {
+			const Kld::OpBindStorageImage& bind = op.opt.opBindStorageImage;
+			if (bind.image == pass.irradianceTexture()) {
+				sawLayeredIrradiance |= bind.layered && bind.mipLevel == 0u;
+			}
+			if (bind.image == pass.prefilteredTexture()) {
+				CHECK(bind.layered);
+				prefilterMips.push_back(bind.mipLevel);
+			}
+		}
+	}
+	CHECK(sawLayeredIrradiance);
+	REQUIRE(prefilterMips.size() == settings.prefilterLevelCount);
+	for (std::uint8_t level = 0; level < settings.prefilterLevelCount; ++level) {
+		CHECK(prefilterMips[level] == level);
+	}
+
+	Lotte::Gfx::IblPrefilterPass empty;
+	CHECK_FALSE(empty.isValid());
+	Lotte::Gfx::IblPrefilterSettings bad;
+	bad.prefilterLevelCount = 0;
+	CHECK_THROWS(Lotte::Gfx::IblPrefilterPass::create(factory, bad));
 }
 
 TEST_CASE("IrradianceProbeGrid interpolates, clamps and falls back", "[gi][probes]")

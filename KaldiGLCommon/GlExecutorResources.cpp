@@ -141,8 +141,10 @@ Kld::HalStatus CommandExecutor::createVertexArray(const Kld::OpCreateVertexArray
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenVertexArrays returned no name");
 	}
 	glBindVertexArray(object.name);
-	const Kld::VertexDescriptor descriptor { op.descriptor->stride,
-						 op.descriptor->descriptors.first(op.elementCount) };
+	Kld::VertexDescriptor descriptor {};
+	descriptor.stride = op.descriptor->stride;
+	descriptor.descriptors = op.descriptor->descriptors.first(op.elementCount);
+	descriptor.instanceStride = op.descriptor->instanceStride;
 	(void)applyVertexDescriptor(descriptor, 0);
 	glBindVertexArray(currentVertexArray_ != 0 ? currentVertexArray_ : defaultVertexArray_);
 	// Kaldi 1.0 has no BindVertexArrayObject opcode: pipelines own the VAO they
@@ -404,6 +406,7 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	object.width = op.width;
 	object.height = op.height;
 	object.depth = op.depth;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	if (op.generateMipmaps) {
 		std::uint32_t extent = std::max({ op.width, op.height, op.depth });
 		object.levels = 1;
@@ -1156,6 +1159,20 @@ Kld::HalStatus CommandExecutor::resolveImage2D(const Kld::OpResolveImage2D& op)
 	if (op.width == 0 || op.height == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "a resolve needs a non-zero extent");
 	}
+	if (!source->multisampled) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "ResolveImage2D needs a multisampled source image");
+	}
+	if (destination->multisampled) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the resolve destination must be a single-sample image");
+	}
+	if (source->format != destination->format) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a resolve needs matching source and destination formats");
+	}
+	// `blit2D` selects the colour, depth or depth/stencil bit from the source format, so the
+	// same path resolves both colour and depth/stencil attachments.
 	return blit2D(*source, op.sourceX, op.sourceY, *destination, op.destinationX, op.destinationY,
 		      op.width, op.height);
 }

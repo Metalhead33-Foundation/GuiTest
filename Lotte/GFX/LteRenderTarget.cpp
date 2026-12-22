@@ -51,9 +51,28 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 	if (description.width == 0 || description.height == 0) {
 		throw std::invalid_argument("RenderTarget: zero extents");
 	}
+	const std::uint8_t samples = description.samples;
+	if (samples == 0
+		|| (samples > 1 && ((samples & (samples - 1)) != 0 || samples > 64))) {
+		throw std::invalid_argument(
+			"RenderTarget: samples must be 1 or a power of two in 2..64");
+	}
+	const bool multisampled = samples > 1;
+	if (multisampled && description.externalDepth != 0) {
+		throw std::invalid_argument(
+			"RenderTarget: an external depth image cannot be attached to a multisampled target");
+	}
+	if (multisampled && description.mipLevels > 1) {
+		throw std::invalid_argument(
+			"RenderTarget: a multisampled target cannot have mip levels");
+	}
 	RenderTarget target;
 	target.factory_ = &factory;
+	// An external depth image implies depth testing even when `depth` was left at its default
+	// false: the pass attaches that image and `beginPass` must enable the depth-stencil slot.
+	const bool hasDepth = description.depth || description.externalDepth != 0;
 	target.description_ = description;
+	target.description_.depth = hasDepth;
 	target.width_ = description.width;
 	target.height_ = description.height;
 	target.attachments_ = std::make_shared<std::vector<Kld::FramebufferAttachment>>();
@@ -64,27 +83,57 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 
 	const std::uint32_t sampled =
 		description.sampleable ? std::uint32_t(Kld::IMAGE_USAGE_SAMPLED) : 0u;
+	const std::uint32_t storage =
+		description.storage ? std::uint32_t(Kld::IMAGE_USAGE_STORAGE) : 0u;
+	const std::uint32_t colorUsage =
+		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled | storage;
 	target.colors_.reserve(1u + description.extraColorFormats.size());
 	target.colors_.push_back(factory.createImage2D(
 		description.colorFormat, description.width, description.height, description.mipLevels,
-		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled));
+		colorUsage));
 	for (const Kld::TextureFormat format : description.extraColorFormats) {
 		target.colors_.push_back(factory.createImage2D(
-			format, description.width, description.height, 1,
-			std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled));
+			format, description.width, description.height, 1, colorUsage));
 	}
-	for (std::size_t index = 0; index < target.colors_.size(); ++index) {
+	if (multisampled) {
+		target.multisampledColors_.reserve(target.colors_.size());
+		target.multisampledColors_.push_back(factory.createMultisampledImage2D(
+			description.colorFormat, description.width, description.height, samples,
+			std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT)));
+		for (const Kld::TextureFormat format : description.extraColorFormats) {
+			target.multisampledColors_.push_back(factory.createMultisampledImage2D(
+				format, description.width, description.height, samples,
+				std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT)));
+		}
+	}
+	const std::vector<Image>& renderColors =
+		multisampled ? target.multisampledColors_ : target.colors_;
+	for (std::size_t index = 0; index < renderColors.size(); ++index) {
 		target.attachments_->push_back(Kld::FramebufferAttachment {
-			target.colors_[index].id(), Kld::FramebufferAttachmentRole::Color,
+			renderColors[index].id(), Kld::FramebufferAttachmentRole::Color,
 			static_cast<std::uint32_t>(index)
 		});
 	}
-	if (description.depth) {
-		target.depth_ = factory.createImage2D(
-			description.depthFormat, description.width, description.height, 1,
-			std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+	if (hasDepth) {
+		Kld::HandleId depthHandle = description.externalDepth;
+		if (depthHandle == 0) {
+			if (multisampled) {
+				target.depth_ = factory.createMultisampledImage2D(
+					description.depthFormat, description.width, description.height, samples,
+					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT));
+				target.resolvedDepth_ = factory.createImage2D(
+					description.depthFormat, description.width, description.height, 1,
+					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+				depthHandle = target.depth_.id();
+			} else {
+				target.depth_ = factory.createImage2D(
+					description.depthFormat, description.width, description.height, 1,
+					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+				depthHandle = target.depth_.id();
+			}
+		}
 		target.attachments_->push_back(Kld::FramebufferAttachment {
-			target.depth_.id(), Kld::FramebufferAttachmentRole::Depth, 0
+			depthHandle, Kld::FramebufferAttachmentRole::Depth, 0
 		});
 	}
 	target.attachmentCount_ = static_cast<std::uint32_t>(target.attachments_->size());
@@ -147,6 +196,186 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	KldOopDetail::setScissor(commands, 0, 0, description_.width, description_.height);
 	KldOopDetail::beginRenderPass(commands, descriptor.get());
 	return RenderPassScope(commands);
+}
+
+void RenderTarget::bindStorage(CommandBuffer& commands, std::uint32_t slot,
+		Kld::StorageAccess access, std::size_t colorIndex) const
+{
+	if (!isValid() || colorIndex >= colors_.size()) {
+		throw std::logic_error("RenderTarget: the target or colour attachment is invalid");
+	}
+	if (!description_.storage) {
+		throw std::logic_error("RenderTarget: the target was created without storage usage");
+	}
+	recordBindStorageImage(commands, colors_[colorIndex].id(), slot, access);
+}
+
+void RenderTarget::resolve(CommandBuffer& commands) const
+{
+	if (!isValid() || !isMultisampled()) {
+		return;
+	}
+	for (std::size_t index = 0;
+		 index < multisampledColors_.size() && index < colors_.size(); ++index) {
+		multisampledColors_[index].resolveTo(colors_[index].id(), 0, 0, 0, 0,
+							 width_, height_);
+	}
+	if (depth_.id() != 0 && resolvedDepth_.id() != 0) {
+		depth_.resolveTo(resolvedDepth_.id(), 0, 0, 0, 0, width_, height_);
+	}
+}
+
+StorageTarget::StorageTarget() = default;
+StorageTarget::~StorageTarget() = default;
+StorageTarget::StorageTarget(StorageTarget&&) noexcept = default;
+StorageTarget& StorageTarget::operator=(StorageTarget&&) noexcept = default;
+
+StorageTarget StorageTarget::create(ResourceFactory& factory,
+		const StorageTargetDescription& description)
+{
+	if (description.width == 0 || description.height == 0) {
+		throw std::invalid_argument("StorageTarget: zero extents");
+	}
+	StorageTarget target;
+	target.width_ = description.width;
+	target.height_ = description.height;
+	target.format_ = description.format;
+	// Storage for the compute writer and sampled for every later reader: the two intents are
+	// declared up front so no backend has to guess what the image will be bound as.
+	target.image_ = factory.createImage2D(description.format, description.width,
+		description.height, description.mipLevels,
+		std::uint32_t(Kld::IMAGE_USAGE_STORAGE) | std::uint32_t(Kld::IMAGE_USAGE_SAMPLED));
+	return target;
+}
+
+void StorageTarget::bindStorage(std::uint32_t slot, Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTarget: the target is invalid");
+	}
+	image_.bindStorage(slot, 0, 0, access);
+}
+
+StorageTextureArray::StorageTextureArray() = default;
+StorageTextureArray::~StorageTextureArray() = default;
+StorageTextureArray::StorageTextureArray(StorageTextureArray&&) noexcept = default;
+StorageTextureArray& StorageTextureArray::operator=(StorageTextureArray&&) noexcept = default;
+
+StorageTextureArray StorageTextureArray::create(ResourceFactory& factory,
+		const StorageTextureArrayDescription& description)
+{
+	if (description.width == 0 || description.height == 0 || description.layers == 0) {
+		throw std::invalid_argument("StorageTextureArray: zero extents or layers");
+	}
+	StorageTextureArray target;
+	target.width_ = description.width;
+	target.height_ = description.height;
+	target.layers_ = description.layers;
+	target.mipLevels_ = std::max<std::uint8_t>(1, description.mipLevels);
+	target.format_ = description.format;
+	TextureCreateOptions options;
+	options.mipLevels = description.mipLevels;
+	target.texture_ = factory.createTexture2DArray(description.format, description.width,
+			description.height, description.layers, nullptr, options,
+			std::uint32_t(Kld::IMAGE_USAGE_STORAGE) | std::uint32_t(Kld::IMAGE_USAGE_SAMPLED));
+	return target;
+}
+
+void StorageTextureArray::bindStorage(std::uint32_t slot, Kld::StorageAccess access) const
+{
+	bindStorageMip(slot, 0, access);
+}
+
+void StorageTextureArray::bindStorageMip(std::uint32_t slot, std::uint8_t mipLevel,
+					 Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTextureArray: the target is invalid");
+	}
+	if (mipLevel >= mipLevels_) {
+		throw std::invalid_argument("StorageTextureArray: the mip level is outside the chain");
+	}
+	texture_.bindStorage(slot, mipLevel, 0, access, true);
+}
+
+void StorageTextureArray::generateMipmaps() const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTextureArray: the target is invalid");
+	}
+	texture_.generateMipmaps();
+}
+
+void StorageTextureArray::bindStorageLayer(std::uint32_t slot, std::uint16_t layer,
+		Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTextureArray: the target is invalid");
+	}
+	if (layer >= layers_) {
+		throw std::invalid_argument("StorageTextureArray: the layer is outside the array");
+	}
+	texture_.bindStorage(slot, 0, layer, access, false);
+}
+
+StorageTexture3D::StorageTexture3D() = default;
+StorageTexture3D::~StorageTexture3D() = default;
+StorageTexture3D::StorageTexture3D(StorageTexture3D&&) noexcept = default;
+StorageTexture3D& StorageTexture3D::operator=(StorageTexture3D&&) noexcept = default;
+
+StorageTexture3D StorageTexture3D::create(ResourceFactory& factory,
+		const StorageTexture3DDescription& description)
+{
+	if (description.width == 0 || description.height == 0 || description.depth == 0) {
+		throw std::invalid_argument("StorageTexture3D: zero extents");
+	}
+	StorageTexture3D target;
+	target.width_ = description.width;
+	target.height_ = description.height;
+	target.depth_ = description.depth;
+	target.format_ = description.format;
+	target.texture_ = factory.createTexture3D(description.format, description.width,
+			description.height, description.depth, nullptr, {},
+			std::uint32_t(Kld::IMAGE_USAGE_STORAGE) | std::uint32_t(Kld::IMAGE_USAGE_SAMPLED));
+	return target;
+}
+
+void StorageTexture3D::bindStorage(std::uint32_t slot, Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTexture3D: the target is invalid");
+	}
+	texture_.bindStorage(slot, 0, 0, access, false);
+}
+
+void recordImageBarrier(CommandBuffer& commands, Kld::HandleId image,
+		Kld::ResourceState oldState, Kld::ResourceState newState,
+		std::uint32_t sourceStages, std::uint32_t destinationStages,
+		std::uint32_t sourceAccess, std::uint32_t destinationAccess)
+{
+	Kld::OpImageBarrier barrier {};
+	barrier.image = image;
+	barrier.oldState = oldState;
+	barrier.newState = newState;
+	barrier.sourceStages = sourceStages;
+	barrier.destinationStages = destinationStages;
+	barrier.sourceAccess = sourceAccess;
+	barrier.destinationAccess = destinationAccess;
+	commands.push({ Kld::Opcode::ImageBarrier, { .opImageBarrier = barrier } });
+}
+
+void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
+		std::uint32_t slot, Kld::StorageAccess access)
+{
+	commands.push({ Kld::Opcode::BindStorageImage,
+		{ .opBindStorageImage = { slot, image, 0, 0, access, false } } });
+}
+
+void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image, std::uint32_t slot,
+		std::uint16_t layer, bool layered, Kld::StorageAccess access)
+{
+	commands.push({ Kld::Opcode::BindStorageImage,
+		{ .opBindStorageImage = { slot, image, 0, layer, access, layered } } });
 }
 
 } // namespace Gfx

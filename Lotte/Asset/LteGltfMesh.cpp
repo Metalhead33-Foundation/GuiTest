@@ -339,6 +339,81 @@ std::optional<Gfx::MeshData> buildPrimitive(const GltfAsset& asset, std::uint32_
 	return data;
 }
 
+bool buildMorphTargetSet(const GltfAsset& asset, std::uint32_t meshIndex,
+		std::uint32_t primitiveIndex, Gfx::MorphTargetSet& output,
+		std::string* error)
+{
+	output = Gfx::MorphTargetSet {};
+	const auto fail = [&](std::string message) {
+		if (error)
+			*error = std::move(message);
+		output = Gfx::MorphTargetSet {};
+		return false;
+	};
+	if (meshIndex >= asset.meshes.size())
+		return fail("the mesh index is out of range");
+	const GltfMesh& mesh = asset.meshes[meshIndex];
+	if (primitiveIndex >= mesh.primitives.size())
+		return fail("the primitive index is out of range");
+	if (!asset.hasBuffers())
+		return fail("the asset's buffer bytes were not retained; nothing can be read");
+	const GltfPrimitive& primitive = mesh.primitives[primitiveIndex];
+	if (primitive.targets.empty())
+		return true;
+
+	std::uint32_t vertexCount = 0;
+	for (const VertexStream& stream : primitive.attributes) {
+		if (stream.semantic != VertexSemantic::Position)
+			continue;
+		if (stream.accessor >= asset.accessors.size())
+			return fail("the primitive's POSITION names an accessor that does not exist");
+		vertexCount = asset.accessors[stream.accessor].count;
+		break;
+	}
+	if (vertexCount == 0)
+		return fail("the primitive has no POSITION accessor for its morph targets");
+	output.setVertexCount(vertexCount);
+
+	float scratch[16] {};
+	std::span<float> scratchSpan(scratch, 16);
+	std::string problem;
+	for (std::size_t targetIndex = 0; targetIndex < primitive.targets.size(); ++targetIndex) {
+		const GltfMorphTarget& source = primitive.targets[targetIndex];
+		Gfx::MorphTarget target;
+		for (const VertexStream& stream : source.attributes) {
+			if (stream.accessor >= asset.accessors.size())
+				return fail("a morph target names an accessor that does not exist");
+			const GltfAccessor& accessor = asset.accessors[stream.accessor];
+			if (accessor.shape != AccessorShape::Vec3)
+				continue;
+			if (accessor.count < vertexCount)
+				return fail("a morph target accessor has fewer entries than the base mesh");
+			std::vector<glm::fvec3>* destination = nullptr;
+			switch (stream.semantic) {
+			case VertexSemantic::Position: destination = &target.positions; break;
+			case VertexSemantic::Normal: destination = &target.normals; break;
+			case VertexSemantic::Tangent: destination = &target.tangents; break;
+			default: continue;
+			}
+			destination->reserve(vertexCount);
+			for (std::uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
+				const Gfx::MeshByte* element = elementPointer(asset, accessor, vertex, problem);
+				if (!element)
+					return fail(problem);
+				scratch[0] = scratch[1] = scratch[2] = 0.0f;
+				if (Gfx::readAttribute(element, accessorType(accessor), scratchSpan) != 3u)
+					return fail("a morph target accessor could not be decoded as F32x3");
+				destination->emplace_back(scratch[0], scratch[1], scratch[2]);
+			}
+		}
+		if (!output.addTarget(std::move(target)))
+			return fail("a morph target's deltas do not match the base vertex count");
+		if (targetIndex < mesh.weights.size())
+			output.setWeight(static_cast<std::uint32_t>(targetIndex), mesh.weights[targetIndex]);
+	}
+	return true;
+}
+
 std::vector<Gfx::MeshData> buildMesh(const GltfAsset& asset, std::uint32_t meshIndex,
 									 const GltfMeshOptions& options, std::string* error)
 {

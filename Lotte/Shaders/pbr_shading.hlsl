@@ -1,0 +1,90 @@
+// Shared metatile-roughness PBR building blocks: the HLSL twins of `Material::ggxAlpha`,
+// `distributionGgx`, `visibilitySmithGgx`, `fresnelSchlick` and `srgbToLinear`
+// (`Lotte/Material/LteShading.hpp`).
+//
+// Included by `lambert.frag.hlsl` (the forward surface function) and `shell.frag.hlsl` (the shell
+// layers), so the GGX math and its four constants exist once. `lumina(1)/pi`, `kDielectricF0` and
+// `kMinRoughness` are parsed out of `lambert.frag`'s cross-compiled GLSL by `UnitTests
+// '[shading][shader]'`, which is why they stay plain constants here.
+#ifndef LOTTE_PBR_SHADING_HLSL
+#define LOTTE_PBR_SHADING_HLSL
+
+// 1/pi: a Lambertian BRDF is albedo/pi, which is what makes a white surface under a uniform white
+// environment return the environment's radiance instead of pi times it.
+static const float kPiInverse = 0.3183098861837907;
+// The exponent on the clamped cosine of the diffuse term. 1 is Lambert; GGX does not raise it, and
+// keeping the constant keeps the `[shading]` comparison honest.
+static const float kLambertExponent = 1.0;
+// glTF's 4% reflectance for a dielectric: F0's value when metallic is 0.
+static const float kDielectricF0 = 0.04;
+// The roughness floor: alpha = roughness * roughness, and a zero alpha is an infinite mirror peak.
+static const float kMinRoughness = 0.045;
+
+// GGX's alpha from perceptual roughness, squared and clamped (`Material::ggxAlpha`).
+float ggxAlpha(float roughness) {
+    const float clamped = clamp(roughness, kMinRoughness, 1.0);
+    return clamped * clamped;
+}
+
+// The GGX normal distribution (`Material::distributionGgx`).
+float distributionGgx(float nDotH, float alpha) {
+    const float a2 = alpha * alpha;
+    const float d = nDotH * nDotH * (a2 - 1.0) + 1.0;
+    return a2 / (3.141592653589793 * d * d);
+}
+
+// The height-correlated Smith visibility, already divided by 4 N.L N.V
+// (`Material::visibilitySmithGgx`).
+float visibilitySmithGgx(float nDotV, float nDotL, float alpha) {
+    const float oneMinusA2 = 1.0 - alpha * alpha;
+    const float vSquare = nDotV * nDotV * oneMinusA2 + alpha * alpha;
+    const float lSquare = nDotL * nDotL * oneMinusA2 + alpha * alpha;
+    return 0.5 / (nDotL * sqrt(vSquare) + nDotV * sqrt(lSquare));
+}
+
+// Schlick's Fresnel (`Material::fresnelSchlick`). The fifth power is written as five multiplies so
+// the module's only `pow` is the diffuse cosine's: `[shading]` reads that exponent and checks it
+// against `kLambertExponent`, and a second `pow` would make the check read the wrong one.
+float3 fresnelSchlick(float vDotH, float3 f0) {
+    const float oneMinus = 1.0 - vDotH;
+    const float f = oneMinus * oneMinus * oneMinus * oneMinus * oneMinus;
+    return f0 + (1.0 - f0) * f;
+}
+
+// Base colour and emission are authored in sRGB; the lighting math is linear.
+float3 srgbToLinear(float3 value) {
+    return pow(saturate(value), 2.2);
+}
+
+// One directional light plus the ambient term: the core of `Material::shadePbr` (`LteShading.hpp`),
+// shared by `shell.frag` and `grass.frag` so the two passes that are not the full forward shader do
+// not keep a second copy of the GGX evaluation.
+//
+// `(diffuse + specular) * (N.L * lightColour) + albedo * (1 - metallic) * ambient *
+// ambientOcclusion`, with `n`, `v`, `l` normalized here. The forward shader's `lambert.frag` adds
+// the shadow visibility and the punctual/IBL stacks on top of the same building blocks; this helper
+// is the bounded "one sun + ambient" subset the pass-level shaders use.
+float3 shadeDirectionalPbr(float3 albedo, float metallic, float roughness, float3 n, float3 v,
+                           float3 l, float3 lightColour, float3 ambient, float ambientOcclusion) {
+    const float3 normal = normalize(n);
+    const float3 view = normalize(v);
+    const float3 light = normalize(l);
+    const float3 halfVector = normalize(view + light);
+    const float nDotL = saturate(dot(normal, light));
+    const float nDotV = saturate(dot(normal, view));
+    const float nDotH = saturate(dot(normal, halfVector));
+    const float vDotH = saturate(dot(view, halfVector));
+    const float alpha = ggxAlpha(roughness);
+    const float3 f0 = lerp(float3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+    float3 direct = float3(0.0, 0.0, 0.0);
+    if (nDotL > 0.0 && nDotV > 0.0) {
+        const float3 f = fresnelSchlick(vDotH, f0);
+        const float3 specular = f * (distributionGgx(nDotH, alpha)
+            * visibilitySmithGgx(nDotV, nDotL, alpha));
+        const float3 diffuse = (float3(1.0, 1.0, 1.0) - f) * (1.0 - metallic) * albedo * kPiInverse;
+        direct = (diffuse + specular) * (nDotL * lightColour);
+    }
+    return direct + albedo * (1.0 - metallic) * ambient * ambientOcclusion;
+}
+
+#endif // LOTTE_PBR_SHADING_HLSL

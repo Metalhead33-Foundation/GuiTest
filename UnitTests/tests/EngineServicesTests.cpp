@@ -17,6 +17,7 @@
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteDecalMeshPass.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteHiZTrace.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
@@ -28,7 +29,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace {
@@ -568,6 +571,78 @@ TEST_CASE("Mesh-decals draw one indexed batch per material with the mesh shaders
 	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
 }
 
+TEST_CASE("Decal material bindings select base-colour textures and order overlaps",
+  "[decals][material][mesh]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	Material::MaterialDescription stone;
+	stone.name = "stone";
+	stone.textures[static_cast<std::size_t>(Material::TextureSlot::BaseColour)].texture = 0;
+	Material::SamplerDescription stoneSampler;
+	stoneSampler.filtering = Kld::SamplerFiltering::NEAREST;
+	stoneSampler.wrapS = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	stone.samplerOverride = stoneSampler;
+	stone.state.queue = Material::RenderQueue::Overlay;
+	stone.state.queueOffset = 2;
+
+	Material::MaterialDescription metal;
+	metal.name = "metal";
+	metal.textures[static_cast<std::size_t>(Material::TextureSlot::BaseColour)].texture = 1;
+	Material::SamplerDescription metalSampler;
+	metalSampler.filtering = Kld::SamplerFiltering::LINEAR;
+	metalSampler.wrapS = Kld::SamplerWrapping::REPEAT;
+	metal.samplerOverride = metalSampler;
+	metal.state.queue = Material::RenderQueue::Overlay;
+	metal.state.queueOffset = -1;
+
+	const std::array<Material::MaterialDescription, 2> materials { stone, metal };
+	const std::array<Kld::HandleId, 2> textures { 101u, 202u };
+	const std::vector<DecalMaterialBinding> bindings = bindDecalMaterials(materials, textures);
+	REQUIRE(bindings.size() == 2u);
+	CHECK(bindings[0].material == "stone");
+	CHECK(bindings[0].texture == 101u);
+	CHECK(bindings[0].sampler == stoneSampler);
+	CHECK(bindings[0].queue == Material::RenderQueue::Overlay);
+	CHECK(bindings[0].queueOffset == 2);
+	CHECK(bindings[1].material == "metal");
+	CHECK(bindings[1].texture == 202u);
+	CHECK(bindings[1].sampler == metalSampler);
+	CHECK(bindings[1].queueOffset == -1);
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DecalMeshPass pass = DecalMeshPass::create(factory);
+	REQUIRE(pass.isValid());
+	DecalTriangle triangle;
+	triangle.b = glm::vec3(1.0f, 0.0f, 0.0f);
+	triangle.c = glm::vec3(0.0f, 0.0f, 1.0f);
+	DecalBatch stoneBatch;
+	stoneBatch.material = "stone";
+	stoneBatch.triangles.push_back(triangle);
+	DecalBatch metalBatch;
+	metalBatch.material = "metal";
+	metalBatch.triangles.push_back(triangle);
+	const std::array<DecalBatch, 2> batches { stoneBatch, metalBatch };
+	CHECK(pass.record(commands, glm::mat4(1.0f), batches, bindings, 0.75f) == 2u);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	std::vector<Kld::HandleId> boundTextures;
+	std::vector<Kld::HandleId> boundSamplers;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindTexture)
+			boundTextures.push_back(op.opt.opBindTexture.texture);
+		if (op.opcode == Kld::Opcode::BindSampler)
+			boundSamplers.push_back(op.opt.opBindSampler.sampler);
+	}
+	// The metal batch has the lower material queue offset, so it draws first.
+	REQUIRE(boundTextures.size() == 2u);
+	CHECK(boundTextures[0] == 202u);
+	CHECK(boundTextures[1] == 101u);
+	CHECK(boundSamplers.size() == 2u);
+	CHECK(boundSamplers[0] != boundSamplers[1]);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 2u);
+}
+
 TEST_CASE("Portal pairs teleport the view and own per-depth targets", "[portal][teleport][targets]")
 {
 	using namespace Lotte;
@@ -637,6 +712,67 @@ glm::vec2(1.0f));
 	CHECK(portal->kind == PortalKind::Portal);
 }
 
+TEST_CASE("Portal child views clear targets and record culled scene passes",
+	"[portal][targets][record]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	Camera camera;
+	camera.lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	PortalSurface mirror;
+	mirror.centre = glm::vec3(0.0f);
+	mirror.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+	mirror.halfExtent = glm::vec2(2.0f);
+	mirror.kind = PortalKind::Mirror;
+	const std::array<PortalSurface, 1> surfaces { mirror };
+	const std::vector<PortalChildView> views = buildPortalViews(camera, surfaces,
+		PortalViewSettings { 1u });
+	REQUIRE(views.size() == 1u);
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	PortalViewTargets targets = PortalViewTargets::create(factory, 16, 16, 1);
+	REQUIRE(targets.isValid());
+	Elv::Util::Aabb inFront;
+	inFront.minimum = glm::vec3(-1.0f, -1.0f, 0.5f);
+	inFront.maximum = glm::vec3(1.0f, 1.0f, 1.5f);
+	Elv::Util::Aabb behind;
+	behind.minimum = glm::vec3(-1.0f, -1.0f, -1.5f);
+	behind.maximum = glm::vec3(1.0f, 1.0f, -0.5f);
+	const std::array<Elv::Util::Aabb, 2> bounds { inFront, behind };
+	std::vector<std::size_t> recorded;
+	PortalChildPass captured;
+	const std::uint32_t draws = recordPortalChildViews(commands, views, targets, bounds,
+		[&](CommandBuffer& buffer, const PortalChildPass& pass, std::size_t index) {
+			captured = pass;
+			recorded.push_back(index);
+			(void)buffer;
+		});
+	CHECK(draws == 1u);
+	REQUIRE(recorded.size() == 1u);
+	CHECK(recorded[0] == 0u);
+	REQUIRE(captured.view == &views.front());
+	CHECK(captured.target == targets.target(0));
+	CHECK(captured.depth == 0u);
+	CHECK(captured.windingFlipped);
+	CHECK(captured.viewProjection == portalClipViewProjection(views.front()));
+	FrameUniforms parent;
+	parent.viewProjection = glm::mat4(2.0f);
+	parent.cameraPosition = glm::fvec4(1.0f, 2.0f, 3.0f, 0.0f);
+	const FrameUniforms child = portalChildFrame(parent, captured);
+	CHECK(child.viewProjection == captured.viewProjection);
+	CHECK(glm::length(glm::vec3(child.cameraPosition) - views.front().eye) < 1e-4f);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 1u);
+	// Without culling both boxes reach the callback.
+	std::uint32_t uncullable = 0;
+	const std::uint32_t all = recordPortalChildViews(commands, views, targets, bounds,
+		[&](CommandBuffer&, const PortalChildPass&, std::size_t) { ++uncullable; }, false);
+	CHECK(all == 2u);
+	CHECK(uncullable == 2u);
+}
+
 TEST_CASE("Bézier tessellation pass records hull/domain patch draws", "[bezier][pipeline]")
 {
 	using namespace Lotte;
@@ -657,6 +793,145 @@ TEST_CASE("Bézier tessellation pass records hull/domain patch draws", "[bezier]
 	pass.record(commands, glm::mat4(1.0f), 4.0f, 9u, 0u, 0u);
 	ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::DrawPatches) == 1u);
+
+	// `MeshData::patches()` becomes the control-point streams the pass draws: 16 vertices and
+	// 16 indices per patch, the indices `16 * patch + i`.
+	MeshData patchMesh { VertexLayoutBuilder {}.with(VertexChannel::Position).build() };
+	MeshPatch patch;
+	for (std::size_t corner = 0; corner < 16u; ++corner)
+		patch.controlPoints[corner] = glm::vec3(float(corner % 4u), 0.0f, float(corner / 4u));
+	patchMesh.addPatch(patch);
+	patchMesh.addPatch(patch);
+	const BezierPatchStream stream = buildBezierPatchStream(patchMesh.patches());
+	REQUIRE(stream.isValid());
+	CHECK(stream.patchCount == 2u);
+	CHECK(stream.vertices.size() == 32u);
+	CHECK(stream.indices.size() == 32u);
+	CHECK(stream.vertices[16] == patch.controlPoints[0]);
+	CHECK(stream.indices[0] == 0u);
+	CHECK(stream.indices[15] == 15u);
+	CHECK(stream.indices[16] == 16u);
+	CHECK(stream.indices[31] == 31u);
+	CHECK_FALSE(buildBezierPatchStream({}).isValid());
+
+	// With a control-point vertex buffer the pass binds it at binding 0 before the patch draw.
+	pass.record(commands, glm::mat4(1.0f), 4.0f, 9u, 0u, 2u, 0u, 0, 55u, 12u);
+	ops = writeOps(commands);
+	bool boundVertexStream = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindVertexBuffer) {
+			boundVertexStream = true;
+			CHECK(op.opt.opBindVertexBuffer.binding == 0u);
+			CHECK(op.opt.opBindVertexBuffer.buffer == 55u);
+			CHECK(op.opt.opBindVertexBuffer.stride == 12u);
+		}
+	}
+	CHECK(boundVertexStream);
+}
+
+TEST_CASE("Hi-Z trace readback feeds the cull list and drops occluded candidates",
+  "[occlusion][hiztrace][consumer]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	const glm::mat4 camera =
+		glm::orthoRH_ZO(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 10.0f);
+	const auto worldZ = [](float depth) { return -(0.1f + depth * 9.9f); };
+	const auto boxAtDepth = [&](float x0, float y0, float x1, float y1, float nearDepth,
+								float farDepth) {
+		Elv::Util::Aabb box;
+		box.minimum = glm::vec3(x0, y0, worldZ(farDepth));
+		box.maximum = glm::vec3(x1, y1, worldZ(nearDepth));
+		return box;
+	};
+	const std::vector<float> wall(16u * 16u, 0.5f);
+	HierarchicalDepthBuffer depth(16, 16, DepthPolarity::ZeroIsNear);
+	REQUIRE(depth.build(wall));
+	const std::vector<Elv::Util::Aabb> boxes {
+		boxAtDepth(-0.5f, -0.5f, 0.5f, 0.5f, 0.9f, 0.95f), // 0: behind the wall
+		boxAtDepth(-0.2f, -0.2f, 0.2f, 0.2f, 0.2f, 0.25f), // 1: in front of the wall
+		boxAtDepth(2.0f, 2.0f, 2.5f, 2.5f, 0.2f, 0.25f),   // 2: outside the frustum
+	};
+	const std::vector<std::uint8_t> reference = traceHiZ(depth, camera, boxes);
+	REQUIRE(reference.size() == 3u);
+	CHECK(reference[0] == 1u);
+	CHECK(reference[1] == 0u);
+	CHECK(reference[2] == 0u);
+	const Elv::Util::Frustum frustum = Elv::Util::Frustum::fromViewProjection(
+		camera, Elv::Util::ClipDepthRange::ZeroToOne);
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	HiZOcclusionConsumer consumer = HiZOcclusionConsumer::create(factory, 8, 256);
+	REQUIRE(consumer.isValid());
+	CHECK(consumer.maxCandidates() == 8u);
+	CHECK(consumer.maxDepthPixels() == 256u);
+	CHECK_FALSE(consumer.hasVerdicts());
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Unknown);
+	std::vector<std::uint32_t> visible(boxes.size(), 99u);
+	// Without a verdict only the frustum can reject (box 2 is outside).
+	CHECK(consumer.cull(frustum, boxes, visible) == 2u);
+	CHECK(visible[0] == 0u);
+	CHECK(visible[1] == 1u);
+
+	// The trace records its dispatch and a ReadBuffer whose callback is the consumer.
+	CHECK(consumer.record(commands, camera, depth, boxes) == 3u);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	const Kld::GfxOp* readbackOp = nullptr;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::ReadBuffer) {
+			readbackOp = &op;
+		}
+	}
+	REQUIRE(readbackOp != nullptr);
+	REQUIRE(readbackOp->opt.opReadBuffer.callback != nullptr);
+	CHECK(readbackOp->opt.opReadBuffer.size == 3u * sizeof(std::uint32_t));
+	// Feed the callback the GPU verdict words (non-zero = occluded).
+	const std::array<std::uint32_t, 3> words { 1u, 0u, 0u };
+	readbackOp->opt.opReadBuffer.callback(words.data(),
+		static_cast<std::uint32_t>(words.size() * sizeof(std::uint32_t)),
+		readbackOp->opt.opReadBuffer.userData);
+	CHECK(consumer.resolvedCandidates() == 3u);
+	CHECK(consumer.hasVerdicts());
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdict(1) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdict(2) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdict(3) == OcclusionVerdict::Unknown);
+	std::fill(visible.begin(), visible.end(), 99u);
+	CHECK(consumer.cull(frustum, boxes, visible) == 1u);
+	CHECK(visible[0] == 1u);
+
+	// The CPU reference feeds the same table.
+	consumer.applyVerdicts(reference);
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdict(1) == OcclusionVerdict::Visible);
+	// A shorter payload clears the tail; a null payload clears everything.
+	const std::array<std::uint32_t, 2> shorter { 0u, 1u };
+	CHECK(consumer.applyReadback(shorter.data(),
+		static_cast<std::uint32_t>(shorter.size() * sizeof(std::uint32_t))) == 2u);
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdict(1) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdict(2) == OcclusionVerdict::Unknown);
+	CHECK(consumer.applyReadback(nullptr, 12u) == 0u);
+	CHECK_FALSE(consumer.hasVerdicts());
+
+	// A trace that cannot run clears stale verdicts instead of leaving them to hide a box.
+	consumer.applyVerdicts(reference);
+	HierarchicalDepthBuffer unbuilt(16, 16, DepthPolarity::ZeroIsNear);
+	CHECK(consumer.record(commands, camera, unbuilt, boxes) == 0u);
+	CHECK_FALSE(consumer.hasVerdicts());
+
+	// The verdict overload of cullBoxes matches the consumer's cull path.
+	const std::vector<std::uint8_t> verdicts { 1u, 0u, 0u };
+	std::vector<std::uint32_t> direct(boxes.size(), 99u);
+	CHECK(cullBoxes(frustum, std::span<const std::uint8_t>(verdicts), boxes, direct) == 1u);
+	CHECK(direct[0] == 1u);
+
+	// An empty consumer is invalid and records nothing.
+	HiZOcclusionConsumer empty;
+	CHECK_FALSE(empty.isValid());
+	CHECK(empty.record(commands, camera, depth, boxes) == 0u);
 }
 
 TEST_CASE("Bézier patch topologies round-trip through the lmesh-family format",

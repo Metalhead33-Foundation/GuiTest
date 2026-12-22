@@ -102,7 +102,8 @@ TEST_CASE("The LUT fetch blends by strength and bypasses cleanly", "[grading][gf
 	CHECK(disabled.shade(glm::fvec3(0.25f, 0.5f, 0.75f), &table).y == Catch::Approx(0.5f));
 }
 
-TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx]")
+TEST_CASE("The pass records a two-texture compute pipeline and its dispatch",
+		  "[grading][gfx]")
 {
 	Lotte::CommandBuffer commands;
 	Lotte::Gfx::ResourceFactory factory(commands);
@@ -110,43 +111,50 @@ TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx
 	REQUIRE(pass.isValid());
 
 	const std::vector<Kld::GfxOp> creation = writeOps(commands);
-	const Kld::GfxOp* pipeline = findOp(creation, Kld::Opcode::CreatePipeline);
+	const Kld::GfxOp* pipeline = findOp(creation, Kld::Opcode::CreateComputePipeline);
 	REQUIRE(pipeline != nullptr);
-	const Kld::PipelineBindingLayout* layout = pipeline->opt.opCreatePipeline.bindingLayout;
+	const Kld::PipelineBindingLayout* layout = pipeline->opt.opCreateComputePipeline.bindingLayout;
 	REQUIRE(layout != nullptr);
-	REQUIRE(layout->sampledTextureCount == 2);
+	REQUIRE(layout->sampledTextureCount == 3);
 	REQUIRE(layout->sampledTextures != nullptr);
 	CHECK(layout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
 	CHECK(layout->sampledTextures[1].type == Kld::TextureBindingType::Texture3D);
+	CHECK(layout->sampledTextures[2].type == Kld::TextureBindingType::Texture2D);
 	CHECK(layout->samplerCount == 1);
 	CHECK(layout->uniformBufferCount == 1);
+	CHECK(layout->storageImageCount == 1);
 	CHECK(findOp(creation, Kld::Opcode::CreateSampler) != nullptr);
 
-	// One frame: the scene at slot 0, the LUT at slot 1, one sampler, the block, three vertices.
+	// One frame: the scene at slot 0, the LUT at slot 1, one sampler, the block, one storage
+	// image and a 2 x 2 dispatch grid for the 16 x 16 destination.
 	// Recording goes through the pass's own factory, so the commands land in `commands`.
 	GradeSettings settings;
 	settings.outputSrgb = false;
 	settings.toneMap = ToneMap::Aces;
-	pass.record(Kld::HandleId(42), settings);
+	pass.record(Kld::HandleId(42), settings, Kld::HandleId(43), 16, 16);
 	const std::vector<Kld::GfxOp> recorded = writeOps(commands);
 
-	const Kld::GfxOp* pipelineBind = findOp(recorded, Kld::Opcode::BindPipeline);
+	const Kld::GfxOp* pipelineBind = findOp(recorded, Kld::Opcode::BindComputePipeline);
 	REQUIRE(pipelineBind != nullptr);
-	CHECK(pipelineBind->opt.opBindPipeline.id == pass.pipeline());
+	CHECK(pipelineBind->opt.opBindComputePipeline.id == pass.pipeline());
 	CHECK(findOp(recorded, Kld::Opcode::BindSampler) != nullptr);
 	CHECK(findOp(recorded, Kld::Opcode::BindUniformBuffer) != nullptr);
-	const Kld::GfxOp* draw = findOp(recorded, Kld::Opcode::DrawTriangles);
-	REQUIRE(draw != nullptr);
-	CHECK(draw->opt.opDrawTriangles.vertexCount == 3);
-	CHECK(draw->opt.opDrawTriangles.vertexOffset == 0);
+	const Kld::GfxOp* dispatch = findOp(recorded, Kld::Opcode::DispatchCompute);
+	REQUIRE(dispatch != nullptr);
+	CHECK(dispatch->opt.opDispatchCompute.groupCountX == 2u);
+	CHECK(dispatch->opt.opDispatchCompute.groupCountY == 2u);
+	CHECK(dispatch->opt.opDispatchCompute.groupCountZ == 1u);
+	CHECK(findOp(recorded, Kld::Opcode::BindStorageImage) != nullptr);
+	CHECK(findOp(recorded, Kld::Opcode::ImageBarrier) != nullptr);
 
-	// Slot 0 is the scene; slot 1 is always a 3D texture, even without a table.
+	// Slot 0 is the scene; slot 1 is always a 3D texture, even without a table; slot 2 is the
+	// 1x1 exposure image, which falls back to a neutral one when no auto exposure is supplied.
 	const auto countTextures = [&recorded](Kld::TextureBindingType type) {
 		return std::count_if(recorded.begin(), recorded.end(), [type](const Kld::GfxOp& op) {
 			return op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.type == type;
 		});
 	};
-	CHECK(countTextures(Kld::TextureBindingType::Texture2D) == 1);
+	CHECK(countTextures(Kld::TextureBindingType::Texture2D) == 2);
 	CHECK(countTextures(Kld::TextureBindingType::Texture3D) == 1);
 }
 
@@ -197,6 +205,40 @@ TEST_CASE("Blue-noise dither is deterministic and can be selected independently"
 	CHECK(settings.shade(colour, nullptr, glm::ivec2(4, 7)) != first);
 	settings.ditherMode = Lotte::Gfx::DitherMode::Off;
 	CHECK(settings.shade(colour, nullptr, glm::ivec2(3, 7)) == colour);
+}
+
+TEST_CASE("The dither step follows the output depth: ten bits quarter the offset",
+	  "[grading][dither]")
+{
+	GradeSettings eight;
+	eight.outputSrgb = false;
+	eight.toneMap = ToneMap::None;
+	GradeSettings ten = eight;
+	ten.ditherDepth = Lotte::Gfx::DitherDepth::TenBit;
+	const glm::fvec3 colour(0.25f, 0.5f, 0.75f);
+
+	// The +8 table cell: 8/2047 on an 8-bit target, 8/8191 on a 10-bit one - the quarter step.
+	const glm::fvec3 eightShift = eight.shade(colour, nullptr, glm::ivec2(1, 0));
+	const glm::fvec3 tenShift = ten.shade(colour, nullptr, glm::ivec2(1, 0));
+	CHECK(eightShift.x - colour.x == Catch::Approx(8.0f / 2047.0f));
+	CHECK(tenShift.x - colour.x == Catch::Approx(8.0f / 8191.0f));
+	CHECK(tenShift.x - colour.x == Catch::Approx((eightShift.x - colour.x) / 4.0f).margin(1e-6f));
+
+	// Blue noise: the offset spacing is the 10-bit LSB (1/1023) instead of the 8-bit one (1/255),
+	// so the same threshold moves the colour by 255/1023 of the amount.
+	eight.ditherMode = Lotte::Gfx::DitherMode::BlueNoise;
+	ten.ditherMode = Lotte::Gfx::DitherMode::BlueNoise;
+	const float eightNoise = eight.shade(colour, nullptr, glm::ivec2(3, 7)).x - colour.x;
+	const float tenNoise = ten.shade(colour, nullptr, glm::ivec2(3, 7)).x - colour.x;
+	CHECK(std::abs(eightNoise) <= 0.5f / 255.0f + 1e-6f);
+	CHECK(std::abs(tenNoise) <= 0.5f / 1023.0f + 1e-6f);
+	CHECK(tenNoise == Catch::Approx(eightNoise * 255.0f / 1023.0f).margin(1e-7f));
+
+	// With dithering off both depths return the same colour.
+	eight.dither = false;
+	ten.dither = false;
+	CHECK(eight.shade(colour, nullptr, glm::ivec2(1, 0))
+		== ten.shade(colour, nullptr, glm::ivec2(1, 0)));
 }
 
 TEST_CASE("Film grain is luminance-scaled, animated and disabled at zero", "[grading][grain]")

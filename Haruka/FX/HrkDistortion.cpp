@@ -25,10 +25,10 @@ float waveshaper(float sample, float edgeCoeff) noexcept
 
 } // namespace
 
-Distortion::Distortion(ChannelCount channels, SampleRate rate, std::pmr::memory_resource* memRes)
+Distortion::Distortion(ChannelCount channels, SampleRate rate, AudioMemoryBudget* budget)
 	: channelCount(channels), sampleRate(rate),
-	  lowpass(channels, rate, BiquadType::Lowpass, SampleRate(8000), 0.70710678f, 0.0f, memRes),
-	  bandpass(channels, rate, BiquadType::Bandpass, SampleRate(3600), 1.0f, 0.0f, memRes)
+	  lowpass(channels, rate, BiquadType::Lowpass, SampleRate(8000), 0.70710678f, 0.0f, budget),
+	  bandpass(channels, rate, BiquadType::Bandpass, SampleRate(3600), 1.0f, 0.0f, budget)
 {
 	refreshFilters();
 }

@@ -12,6 +12,7 @@
  */
 #include <Sepha/SphWindow.hpp>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -102,6 +103,14 @@ virtual bool removeTrayItem(std::string_view id) = 0;
 /// @brief Runs one native dialog; adapters that cannot show it return a default result.
 [[nodiscard]] virtual NativeDialogResult showNativeDialog(const NativeDialogRequest& request) = 0;
 };
+
+/**
+ * @brief Creates the platform's `PlatformServices` implementation.
+ * @return `Win32PlatformServices` / `CocoaPlatformServices` / `AndroidPlatformServices` when built
+ *         for them, `LinuxPlatformServices` on a Linux/BSD X11 or XCB build, and
+ *         `NullPlatformServices` otherwise. Never null.
+ */
+[[nodiscard]] MH_SEPHA_API std::unique_ptr<PlatformServices> createPlatformServices();
 
 /// @brief Monitor whose full rectangle contains @p point, else the primary monitor, else null.
 [[nodiscard]] MH_SEPHA_API const MonitorInfo* monitorForPoint(

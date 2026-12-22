@@ -1,4 +1,5 @@
 #include "LteResourceFactory.hpp"
+#include <Lotte/Material/LteMaterialModel.hpp>
 #include <algorithm>
 #include <stdexcept>
 #include <string>
@@ -42,9 +43,23 @@ Texture ResourceFactory::createTexture2D(Kld::TextureFormat format, std::uint16_
 			width, height, pixels);
 }
 
+Texture ResourceFactory::createTexture2DArray(Kld::TextureFormat format, std::uint16_t width,
+					std::uint16_t height, std::uint16_t layers, const void* pixels,
+					TextureCreateOptions options, std::uint32_t usage)
+{
+	requireTextureExtents(width, height);
+	if (layers == 0) {
+		throw std::invalid_argument("ResourceFactory: a texture array needs at least one layer");
+	}
+	return KldOopDetail::createTexture2DArray(*commands_, format,
+			std::max<std::uint8_t>(1, options.mipLevels), options.generateMipmaps, width, height,
+			layers, pixels, usage);
+}
+
 Texture ResourceFactory::createTexture3D(Kld::TextureFormat format, std::uint16_t width,
 					 std::uint16_t height, std::uint16_t depth,
-					 const void* pixels, TextureCreateOptions options)
+					 const void* pixels, TextureCreateOptions options,
+					 std::uint32_t usage)
 {
 	requireTextureExtents(width, height);
 	if (depth == 0) {
@@ -58,7 +73,7 @@ Texture ResourceFactory::createTexture3D(Kld::TextureFormat format, std::uint16_
 	}
 	return KldOopDetail::createTexture3D(*commands_, format,
 						 options.generateMipmaps || options.mipLevels > 1, width,
-						 height, depth, pixels);
+						 height, depth, pixels, usage);
 }
 
 Texture ResourceFactory::createTexture2D(const Euph::Media::Image::DecodeTarget& source,
@@ -119,6 +134,14 @@ Sampler ResourceFactory::createSampler(Kld::SamplerFiltering filtering,
 					   maxLod, minLod, lodBias);
 }
 
+Sampler ResourceFactory::createSampler(const Material::SamplerDescription& description)
+{
+	const Kld::SamplerWrapping wrapping[3] = { description.wrapS, description.wrapT,
+						   description.wrapR };
+	return createSampler(description.filtering, wrapping, description.maxAnisotropy, 1000.0f,
+			     0.0f, description.lodBias);
+}
+
 Lotte::Pipeline ResourceFactory::createPipeline(const char* name,
 						const Kld::ShaderBinaryDescriptor* shaderBinaries,
 						std::uint32_t shaderBinaryCount,
@@ -149,6 +172,19 @@ Image ResourceFactory::createImage2D(Kld::TextureFormat format, std::uint16_t wi
 	requireTextureExtents(width, height);
 	return KldOopDetail::createImage2D(*commands_, format, width, height,
 			std::max<std::uint8_t>(1, mipLevels), usage);
+}
+
+Image ResourceFactory::createMultisampledImage2D(Kld::TextureFormat format,
+						 std::uint16_t width, std::uint16_t height,
+						 std::uint8_t samples, std::uint32_t usage)
+{
+	requireTextureExtents(width, height);
+	if (samples < 2 || (samples & (samples - 1)) != 0 || samples > 64) {
+		throw std::invalid_argument(
+			"ResourceFactory: a multisampled image needs a power-of-two sample count in 2..64");
+	}
+	return KldOopDetail::createMultisampledImage2D(*commands_, format, width, height,
+						       samples, usage);
 }
 
 Framebuffer ResourceFactory::createFramebuffer(std::uint16_t width, std::uint16_t height,

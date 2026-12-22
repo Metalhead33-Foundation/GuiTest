@@ -89,6 +89,63 @@ TEST_CASE("GPU culling produces compact visible instances and indirect commands"
 	CHECK(countOps(drawOps, Kld::Opcode::DrawIndexedIndirect) == 1u);
 }
 
+TEST_CASE("GPU cull options add the padded vote and the distance limit", "[culling][gpu]")
+{
+	const glm::mat4 view = glm::lookAtRH(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f),
+										 glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::mat4 projection =
+		glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	const glm::mat4 viewProjection = projection * view;
+	const glm::vec3 camera(0.0f, 0.0f, 5.0f);
+	const float halfWidth = 5.0f * std::tan(glm::radians(30.0f));
+	const std::vector<CullInstance> instances {
+		boxInstance(glm::vec3(0.0f)),                                      // inside
+		boxInstance(glm::vec3(halfWidth + 0.1f, 0.0f, 0.0f), 0.05f),      // just outside NDC
+		boxInstance(glm::vec3(0.0f, 0.0f, -30.0f), 1.0f)                  // far but in front
+	};
+
+	// Exact clip volume: the near and far boxes survive, the edge box does not.
+	GpuCullResult exact = cullInstances(viewProjection, camera, instances, CullOptions {});
+	REQUIRE(exact.visible.size() == 2u);
+	CHECK(exact.visible[0] == 0u);
+	CHECK(exact.visible[1] == 2u);
+
+	// The 0.2 NDC margin keeps the box just outside the right edge.
+	CullOptions padded;
+	padded.ndcMargin = 0.2f;
+	padded.cameraPosition = glm::fvec3(camera);
+	const GpuCullResult withMargin = cullInstances(viewProjection, camera, instances, padded);
+	REQUIRE(withMargin.visible.size() == 3u);
+	CHECK(withMargin.visible[1] == 1u);
+	CHECK(withMargin.commands.size() == 3u);
+
+	// A distance limit measured from the camera: 20 units drops the box at z = -30 (35 away) and
+	// keeps the two near the camera; 40 units keeps it.
+	CullOptions near;
+	near.cameraPosition = glm::fvec3(camera);
+	near.cullDistance = 20.0f;
+	const GpuCullResult bounded = cullInstances(viewProjection, camera, instances, near);
+	REQUIRE(bounded.visible.size() == 1u);
+	CHECK(bounded.visible[0] == 0u);
+	near.cullDistance = 40.0f;
+	CHECK(cullInstances(viewProjection, camera, instances, near).visible.size() == 2u);
+
+	// The padded vote and the world-space plane reference agree for in-front boxes.
+	const Elv::Util::Frustum frustum = cameraFrustum();
+	const std::vector<std::uint32_t> planeVisible = cullInstances(frustum, instances).visible;
+	REQUIRE(planeVisible.size() == 2u);
+	CHECK(planeVisible == exact.visible);
+
+	// The GPU pass takes the same options and still records one dispatch and one indirect draw.
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	GpuCullPass pass = GpuCullPass::create(factory, 4);
+	pass.record(commands, viewProjection, instances, padded);
+	CHECK(countOps(writeOps(commands), Kld::Opcode::DispatchCompute) == 1u);
+	pass.recordDraw(commands);
+	CHECK(countOps(writeOps(commands), Kld::Opcode::DrawIndexedIndirect) == 1u);
+}
+
 TEST_CASE("Floating origin round-trips and FrameUniforms carries the origin", "[world][large]")
 {
 	const FloatingOrigin origin = floatingOrigin(glm::vec3(5000.0f, 100.0f, -3.0f), 4096.0f);
@@ -118,13 +175,46 @@ TEST_CASE("Atmosphere LUT is deterministic and responds to sun/view angles", "[a
 	CHECK(day.x > 0.0f);
 	CHECK(night.x < day.x);
 	CHECK(lut.sample(0.0f, 0.0f).x > 0.0f);
+	// Multiple scattering adds a positive, finite contribution and responds to the ground
+	// albedo boundary term; the single-scattering-only setting stays below it.
+	Lotte::Material::AtmosphereSettings single = settings;
+	single.multiScatteringOrder = 0;
+	Lotte::Material::AtmosphereSettings multi = settings;
+	multi.multiScatteringOrder = 3;
+	const glm::vec3 singleDay = Lotte::Material::atmosphereScattering(single,
+		glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	const glm::vec3 multiDay = Lotte::Material::atmosphereScattering(multi,
+		glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	CHECK(std::isfinite(multiDay.x));
+	CHECK(multiDay.x > singleDay.x);
+	Lotte::Material::AtmosphereSettings highAlbedo = multi;
+	highAlbedo.groundAlbedo = 0.8f;
+	const glm::vec3 horizonView(0.8f, 0.6f, 0.0f);
+	const glm::vec3 lowGround = Lotte::Material::atmosphereScattering(multi, horizonView,
+		glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	const glm::vec3 highGround = Lotte::Material::atmosphereScattering(highAlbedo, horizonView,
+		glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	CHECK(highGround.x >= lowGround.x);
 	// The LUT is sampled through the skybox path with two textures bound.
 	Lotte::CommandBuffer commands;
 	Lotte::Gfx::ResourceFactory factory(commands);
 	SkyboxPass skybox = SkyboxPass::create(factory);
 	skybox.prepare(glm::mat4(1.0f), 1.0f);
 	skybox.prepareAtmosphere(glm::vec3(0.0f, 1.0f, 0.0f), true);
+	skybox.prepareSkyView(true);
 	CHECK(skybox.isValid());
+
+	const Lotte::Material::AtmosphereSkyViewLut skyView =
+		Lotte::Material::generateAtmosphereSkyViewLut(settings, 8, 4, 8, 0.0f);
+	REQUIRE(skyView.width == 8u);
+	REQUIRE(skyView.height == 4u);
+	REQUIRE(skyView.depth == 8u);
+	CHECK(skyView.texels.size() == 8u * 4u * 8u);
+	const Lotte::Material::AtmosphereSkyViewLut skyViewAgain =
+		Lotte::Material::generateAtmosphereSkyViewLut(settings, 8, 4, 8, 0.0f);
+	CHECK(skyView.texels == skyViewAgain.texels);
+	CHECK(skyView.sample(0.0f, 0.0f, 0.0f).x > 0.0f);
+	CHECK(skyView.sample(0.5f, 0.5f, 0.5f) != skyView.sample(0.5f, 0.5f, 0.0f));
 }
 
 TEST_CASE("FFT ocean spectrum, inverse DFT and forward DFT agree on a conjugate pair",
@@ -193,6 +283,62 @@ TEST_CASE("Probe updates fill every probe and record a compute dispatch", "[gi][
 	CHECK_THROWS(ProbeUpdatePass::create(factory, empty));
 }
 
+TEST_CASE("Probe updates support multiple lights, diffuse bounces and a GPU budget",
+		"[gi][probes]")
+{
+	Lotte::Material::IrradianceProbeGrid grid(glm::vec3(0.0f), glm::vec3(4.0f, 0.0f, 0.0f),
+		glm::uvec3(5u, 1u, 1u), glm::vec3(0.0f));
+	ProbeUpdateSettings settings;
+	settings.ambient = glm::vec3(0.0f);
+	Lotte::Material::PunctualLight red;
+	red.position = glm::vec3(0.0f, 0.5f, 0.0f);
+	red.colour = glm::vec3(1.0f, 0.0f, 0.0f);
+	red.range = 10.0f;
+	Lotte::Material::PunctualLight blue;
+	blue.position = glm::vec3(4.0f, 0.5f, 0.0f);
+	blue.colour = glm::vec3(0.0f, 0.0f, 1.0f);
+	blue.range = 10.0f;
+	settings.lights = { red, blue };
+	CHECK(updateProbeGrid(grid, settings) == 5u);
+	CHECK(grid.probe(glm::uvec3(0u, 0u, 0u)).r
+		> grid.probe(glm::uvec3(0u, 0u, 0u)).b);
+	CHECK(grid.probe(glm::uvec3(4u, 0u, 0u)).b
+		> grid.probe(glm::uvec3(4u, 0u, 0u)).r);
+
+	settings.lights.clear();
+	settings.lightPosition = glm::vec3(0.0f);
+	settings.lightColour = glm::vec3(1.0f);
+	settings.lightRange = 4.0f;
+	settings.bounces = 1u;
+	settings.bounceAlbedo = glm::vec3(0.5f);
+	CHECK(updateProbeGrid(grid, settings) == 5u);
+	const glm::vec3 indirectEnd = grid.probe(glm::uvec3(4u, 0u, 0u));
+	CHECK(indirectEnd.x > 0.0f);
+	// The bounce term propagates a direct value outwards to a probe that is beyond the range.
+	settings.bounces = 0u;
+	updateProbeGrid(grid, settings);
+	CHECK(grid.probe(glm::uvec3(4u, 0u, 0u)).x == Catch::Approx(0.0f));
+
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	ProbeUpdatePass pass = ProbeUpdatePass::create(factory, grid);
+	REQUIRE(pass.isValid());
+	ProbeBudget budget;
+	budget.maxProbes = 4u;
+	CHECK_THROWS(ProbeUpdatePass::create(factory, grid, budget));
+	budget.maxProbes = 8u;
+	budget.maxBounces = 2u;
+	ProbeUpdatePass limited = ProbeUpdatePass::create(factory, grid, budget);
+	REQUIRE(limited.isValid());
+	settings.bounces = 5u;
+	Lotte::CommandBuffer recordCommands;
+	limited.record(recordCommands, settings);
+	CHECK(limited.lastBounces() == 2u);
+	const std::vector<Kld::GfxOp> ops = writeOps(recordCommands);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 12u);
+}
+
 TEST_CASE("Decals project into a bounded box and record their resolve", "[decals]")
 {
 	const DecalProjection projection = projectDecal(glm::vec3(0.0f, 0.0f, -2.0f),
@@ -212,9 +358,20 @@ TEST_CASE("Decals project into a bounded box and record their resolve", "[decals
 	DecalPass pass = DecalPass::create(factory, 16, 16);
 	REQUIRE(pass.isValid());
 	pass.record(10, 11, 12, glm::mat4(1.0f), projection);
-	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	std::vector<Kld::GfxOp> ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 3u);
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
+
+	DecalMaterialBinding material;
+	material.material = "stone";
+	material.texture = 13u;
+	material.sampler.filtering = Kld::SamplerFiltering::NEAREST;
+	pass.record(10, 11, material, glm::mat4(1.0f), projection, 0.5f, 0.2f);
+	ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 6u);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 2u);
 }
 
 TEST_CASE("Detail blending preserves white and the Bézier seam records patches",

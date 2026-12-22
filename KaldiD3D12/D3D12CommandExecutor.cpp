@@ -61,6 +61,30 @@ D3D12_HEAP_PROPERTIES heapProperties(D3D12_HEAP_TYPE type) noexcept
 	return props;
 }
 
+/** @brief Maps a HAL resource state onto the Direct3D 12 state it tracks. */
+D3D12_RESOURCE_STATES d3d12ResourceState(Kld::ResourceState state) noexcept
+{
+	switch (state) {
+		case Kld::ResourceState::Undefined: return D3D12_RESOURCE_STATE_COMMON;
+		case Kld::ResourceState::CopySource: return D3D12_RESOURCE_STATE_COPY_SOURCE;
+		case Kld::ResourceState::CopyDestination: return D3D12_RESOURCE_STATE_COPY_DEST;
+		case Kld::ResourceState::VertexBuffer:
+		case Kld::ResourceState::UniformBuffer:
+			return D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+		case Kld::ResourceState::IndexBuffer: return D3D12_RESOURCE_STATE_INDEX_BUFFER;
+		case Kld::ResourceState::ShaderRead:
+			return D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+				| D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+		case Kld::ResourceState::ShaderWrite:
+		case Kld::ResourceState::ShaderReadWrite:
+			return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		case Kld::ResourceState::ColorAttachment: return D3D12_RESOURCE_STATE_RENDER_TARGET;
+		case Kld::ResourceState::DepthStencilAttachment: return D3D12_RESOURCE_STATE_DEPTH_WRITE;
+		case Kld::ResourceState::Present: return D3D12_RESOURCE_STATE_PRESENT;
+	}
+	return D3D12_RESOURCE_STATE_COMMON;
+}
+
 /** @brief Buffer description for @p size bytes. */
 D3D12_RESOURCE_DESC bufferDescription(std::uint64_t size) noexcept
 {
@@ -1508,10 +1532,37 @@ Kld::HalStatus CommandExecutor::bufferBarrier(const Kld::OpBufferBarrier& op)
 
 Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 {
-	if (image(op.image) == nullptr) {
+	TextureObject* object = image(op.image);
+	if (object == nullptr) {
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
-	return Kld::HalOk;
+	const bool touchesUav = op.oldState == Kld::ResourceState::ShaderWrite
+		|| op.oldState == Kld::ResourceState::ShaderReadWrite
+		|| op.newState == Kld::ResourceState::ShaderWrite
+		|| op.newState == Kld::ResourceState::ShaderReadWrite;
+	if (touchesUav && !object->storage) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			"the image was not created with STORAGE usage");
+	}
+	Kld::HalStatus status = ensureRecording();
+	if (!status.ok()) {
+		return status;
+	}
+	// A UAV barrier orders a UAV write against the next UAV or shader read of the same
+	// resource. Direct3D 12 does not infer it the way Direct3D 11 does, and a state transition
+	// into or out of UNORDERED_ACCESS does not cover a UAV-to-UAV dependency on its own. The
+	// barrier is emitted only for an image that actually takes part in a UAV access, so an
+	// ordinary attachment-to-sampled transition still costs one transition barrier.
+	if (touchesUav && object->resource != nullptr) {
+		D3D12_RESOURCE_BARRIER barrier {};
+		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+		barrier.UAV.pResource = object->resource;
+		slot().list->ResourceBarrier(1, &barrier);
+	}
+	return transitionTexture(*object, d3d12ResourceState(op.newState));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

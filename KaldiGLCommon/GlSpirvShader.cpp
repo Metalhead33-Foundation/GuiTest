@@ -11,7 +11,9 @@
 #include "GlSpirvShader.hpp"
 #include <spirv_cross/spirv_glsl.hpp>
 #include <spirv/unified1/spirv.hpp> // spv::Decoration*
+#include <algorithm>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace KALDIGL_NS {
 
@@ -99,6 +101,53 @@ GlslOptions defaultGlslOptions() noexcept
 bool isSpirvBinary(std::span<const uint32_t> spirv) noexcept
 {
 	return spirv.size() >= spirvHeaderWords && spirv[0] == spirvMagic;
+}
+
+std::vector<GlSamplerUnit> spirvSamplerUnits(std::span<const uint32_t> spirv)
+{
+	if (!isSpirvBinary(spirv)) {
+		throw std::invalid_argument("GlSpirvShader: shader binary is not a SPIR-V module");
+	}
+	spirv_cross::CompilerGLSL glsl(spirv.data(), spirv.size());
+	// Remember the real sampler variables before the dummy ones are added for image-only
+	// fetches; a dummy has no user state and must not produce a glBindSampler call.
+	std::unordered_set<std::uint32_t> realSamplers;
+	for (const spirv_cross::Resource& sampler : glsl.get_shader_resources().separate_samplers) {
+		realSamplers.insert(sampler.id);
+	}
+	glsl.build_dummy_sampler_for_combined_images();
+	glsl.build_combined_image_samplers();
+	std::vector<GlSamplerUnit> result;
+	for (const spirv_cross::CombinedImageSampler& remap : glsl.get_combined_image_samplers()) {
+		if (realSamplers.find(remap.sampler_id) == realSamplers.end()) {
+			continue;
+		}
+		GlSamplerUnit unit;
+		unit.samplerBinding = glsl.get_decoration(remap.sampler_id, spv::DecorationBinding);
+		unit.textureUnit = glsl.get_decoration(remap.image_id, spv::DecorationBinding);
+		result.push_back(unit);
+	}
+	std::sort(result.begin(), result.end(), [](const GlSamplerUnit& left, const GlSamplerUnit& right) {
+		if (left.samplerBinding != right.samplerBinding) {
+			return left.samplerBinding < right.samplerBinding;
+		}
+		return left.textureUnit < right.textureUnit;
+	});
+	result.erase(std::unique(result.begin(), result.end(), [](const GlSamplerUnit& left,
+								 const GlSamplerUnit& right) {
+			     return left.samplerBinding == right.samplerBinding
+				    && left.textureUnit == right.textureUnit;
+		     }),
+		result.end());
+	return result;
+}
+
+std::vector<GlSamplerUnit> spirvSamplerUnits(const Kld::ShaderBinaryDescriptor& binary)
+{
+	if (binary.spirv == nullptr) {
+		throw std::invalid_argument("GlSpirvShader: shader binary descriptor has no SPIR-V words");
+	}
+	return spirvSamplerUnits(std::span<const uint32_t>(binary.spirv, binary.wordCount));
 }
 
 std::string spirvToGlsl(std::span<const uint32_t> spirv, const GlslOptions& options)

@@ -647,7 +647,7 @@ TEST_CASE("Impulse generators expose selectable windows and biquads support doub
 		FX::ImpulseWindow::Hann) != nullptr);
 
 	FX::BiquadFilter precise(ChannelCount(1), SampleRate(48000), FX::BiquadType::Lowpass,
-		SampleRate(2000), 8.0f, 0.0f, std::pmr::get_default_resource(), true);
+		SampleRate(2000), 8.0f, 0.0f, nullptr, true);
 	CHECK(precise.isDoublePrecision());
 	std::vector<float> block(64, 0.0f);
 	block[0] = 1.0f;

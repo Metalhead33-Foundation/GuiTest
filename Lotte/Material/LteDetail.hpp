@@ -15,7 +15,7 @@
  *
  * The sample is a linear multiplier: the detail texture is not sRGB-decoded, because it is a
  * ratio map rather than a colour map. The material slot is `TextureSlot::Detail` and the
- * forward pass binds it at sampled-texture slot 30 (`materialSampler`, `uvFor(19) * scale`).
+ * forward pass binds it at sampled-texture slot 30 (`detailSampler`, `uvFor(19) * scale`).
  */
 #include <Lotte/LotteLib.hpp>
 #include <glm/glm.hpp>

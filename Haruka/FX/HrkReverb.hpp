@@ -142,11 +142,11 @@ public:
 	 * @param channels Channel count of streams this effect will process.
 	 * @param sampleRate Sample rate in Hz.
 	 * @param preset Initial preset.
-	 * @param memRes Memory resource for all delay lines and state.
+	 * @param budget Audio memory budget (null = default resource) for all delay lines and state.
 	 */
 	explicit Reverb(ChannelCount channels, SampleRate sampleRate,
 		ReverbPreset preset = ReverbPreset::Room,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Runs the damped comb/allpass network and writes the wet signal. */
 	void process(const ModificationStream& stream) override;

@@ -97,5 +97,38 @@ Visibility Frustum::classify(const Sphere& sphere) const noexcept
 	return result;
 }
 
+bool clipBoxVisible(const glm::mat4& viewProjection, const Aabb& box, float ndcMargin) noexcept
+{
+	if (box.isEmpty()) return false;
+	// Only x and y are padded: the vote expands the tested window so a box just off-screen still
+	// draws (its shadow or its own geometry may enter with the next camera move).
+	const float extent = 1.0f + (ndcMargin > 0.0f ? ndcMargin : 0.0f);
+	bool anyInside = false;
+	bool outsideLeft = true;
+	bool outsideRight = true;
+	bool outsideBottom = true;
+	bool outsideTop = true;
+	bool outsideNear = true;
+	bool outsideFar = true;
+	for (const glm::vec3& corner : box.corners()) {
+		const glm::vec4 clip = viewProjection * glm::vec4(corner, 1.0f);
+		// Behind or on the eye plane: the projected corners are not a usable test, so keep.
+		if (clip.w <= 1.0e-6f) return true;
+		outsideLeft = outsideLeft && clip.x < -extent * clip.w;
+		outsideRight = outsideRight && clip.x > extent * clip.w;
+		outsideBottom = outsideBottom && clip.y < -extent * clip.w;
+		outsideTop = outsideTop && clip.y > extent * clip.w;
+		outsideNear = outsideNear && clip.z < 0.0f;
+		outsideFar = outsideFar && clip.z > clip.w;
+		if (!outsideLeft && !outsideRight && !outsideBottom && !outsideTop && !outsideNear
+				&& !outsideFar) {
+			anyInside = true;
+		}
+	}
+	return anyInside
+		|| !(outsideLeft || outsideRight || outsideBottom || outsideTop || outsideNear
+				|| outsideFar);
+}
+
 } // namespace Util
 } // namespace Elv

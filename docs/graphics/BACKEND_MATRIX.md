@@ -96,6 +96,7 @@ cover (see §6 for what those probes do run).
 | `OpResetQueryPool` / `OpGetQueryResults` | yes | yes | yes | yes | yes |
 | `OpBeginFrame` / `OpEndFrame` / `OpPresent` | yes | yes | yes | yes | yes |
 | explicit swapchain objects | yes | yes | yes | yes | yes |
+| ten-bit presentation (`RGB10A2U`, opt-in `bTenBitOutput`) | no - 8-bit reported | no - 8-bit reported | yes - `A2B10G10R10_UNORM_PACK32` when the surface offers it | format translates, 8-bit reported | format translates, 8-bit reported |
 | `OpPushDebugLabel` | yes (ext) | yes (ext) | yes (ext) | yes | yes |
 
 
@@ -106,12 +107,14 @@ cover (see §6 for what those probes do run).
 | OpenGL (`KaldiGL`) | yes, with the whole tree | — | — |
 | OpenGL ES (`KaldiGLES`) | yes, with the whole tree | — | — |
 | Vulkan (`KaldiVK`) | yes | device and command buffers, in the `[vk]` unit tests | — |
-| Direct3D 11 (`KaldiD3D11`) | the portable SPIR-V → HLSL half everywhere, the win32-gated executor against the vendored headers | **yes, under DXVK Native**: clear, draws, and a readback through the executor's own `ReadImage2D` | — (needs a Windows host) |
-| Direct3D 12 (`KaldiD3D12`) | same | **yes, headless under vkd3d-proton**: clear + readback, a PSO built from SPIR-V → HLSL → DXIL, a triangle draw, a compute dispatch, a mesh pipeline sampling a compute-generated mip, per-draw VRS, and tiled-resource mapping | — (needs a Windows host) |
+| Direct3D 11 (`KaldiD3D11`) | the portable SPIR-V → HLSL half everywhere; the executor too when the meson-built DXVK Native install exists under `build/` (`linux` block of the `.pro`, `MH_KALDI_D3D_NATIVE`) | **yes, under DXVK Native**: clear, draws, and a readback through the executor's own `ReadImage2D` | — (needs a Windows host) |
+| Direct3D 12 (`KaldiD3D12`) | same, against the vkd3d-proton install | **yes, headless under vkd3d-proton**: clear + readback, a PSO built from SPIR-V → HLSL → DXIL, a triangle draw, a compute dispatch, a mesh pipeline sampling a compute-generated mip, per-draw VRS, and tiled-resource mapping | — (needs a Windows host) |
 
-The two Direct3D runs are measurements, not supported configurations: they live in
-`docs/graphics/DIRECT3D_NATIVE.md` and in `/tmp` probes, never in the shipped tree. What
-they prove is that the executor code *executes*, which is strictly more than a compile.
+The two Direct3D runs are measurements, not supported configurations: the execution probes live
+in `docs/graphics/DIRECT3D_NATIVE.md` and in `/tmp` probes, never in the shipped tree; the
+compile-and-link check of the executors is part of the ordinary Linux build since
+`DIRECT3D_NATIVE.md` revision 5. What they prove is that the executor code *executes*, which is
+strictly more than a compile.
 
 ## 7. The open cells
 

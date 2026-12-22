@@ -21,6 +21,7 @@
  */
 
 #include <Haruka/HarukaLib.hpp>
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <Haruka/Core/HrkAudioPacket.hpp>
 #include <algorithm>
 #include <cstddef>
@@ -47,22 +48,22 @@ public:
 	 * @brief Creates a mono impulse response.
 	 * @param frameCount Number of samples in the response.
 	 * @param sampleRate Sample rate the response was generated for.
-	 * @param memRes Memory resource backing the sample storage.
+	 * @param budget Audio memory budget (null = default resource) backing the sample storage.
 	 */
-	explicit ImpulseResponse(FrameCount frameCount, SampleRate sampleRate, std::pmr::memory_resource* memRes = std::pmr::get_default_resource())
+	explicit ImpulseResponse(FrameCount frameCount, SampleRate sampleRate, AudioMemoryBudget* budget = nullptr)
 		: channelCount(1), frameCount(frameCount), sampleRate(sampleRate),
-		  samples(framesToSamples(frameCount, ChannelCount(1)).var, memRes) {}
+		  samples(framesToSamples(frameCount, ChannelCount(1)).var, audioMemoryResource(budget)) {}
 
 	/**
 	 * @brief Creates a multi-channel impulse response.
 	 * @param channelCount Number of channel planes.
 	 * @param frameCount Number of samples per channel plane.
 	 * @param sampleRate Sample rate the response was generated for.
-	 * @param memRes Memory resource backing the sample storage.
+	 * @param budget Audio memory budget (null = default resource) backing the sample storage.
 	 */
-	ImpulseResponse(ChannelCount channelCount, FrameCount frameCount, SampleRate sampleRate, std::pmr::memory_resource* memRes = std::pmr::get_default_resource())
+	ImpulseResponse(ChannelCount channelCount, FrameCount frameCount, SampleRate sampleRate, AudioMemoryBudget* budget = nullptr)
 		: channelCount(channelCount), frameCount(frameCount), sampleRate(sampleRate),
-		  samples(framesToSamples(frameCount, channelCount).var, memRes) {}
+		  samples(framesToSamples(frameCount, channelCount).var, audioMemoryResource(budget)) {}
 
 	/** @brief Returns the number of channel planes. */
 	ChannelCount getChannelCount() const { return channelCount; }

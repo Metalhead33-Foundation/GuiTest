@@ -21,11 +21,12 @@ void RingBufferedStreamer::reconfigureIfNeeded(Euph::Media::Audio::ChannelCount 
 {
 	if(streamChannels.var == 0) throw std::runtime_error("Invalid channel count.");
 	if(configuredChannels == streamChannels && configuredSampleRate == streamSampleRate) return;
+	const uintptr_t frameCapacity = std::max<uintptr_t>(uintptr_t(1), uintptr_t(ringCapacityFrames.var));
+	SampleBuffer newBuffer(frameCapacity * uintptr_t(streamChannels.var),
+		std::pmr::polymorphic_allocator<float>(memoryResource));
 	configuredChannels = streamChannels;
 	configuredSampleRate = streamSampleRate;
-	const uintptr_t frameCapacity = std::max<uintptr_t>(uintptr_t(1), uintptr_t(ringCapacityFrames.var));
-	ringBuffer = SampleBuffer(frameCapacity * uintptr_t(streamChannels.var),
-		std::pmr::polymorphic_allocator<float>(memoryResource));
+	ringBuffer = std::move(newBuffer);
 	decoderSynced = false;
 }
 
@@ -111,14 +112,18 @@ Euph::Media::Audio::FrameCount RingBufferedStreamer::copyBufferedToOutput(Output
 	throw std::runtime_error("Invalid interleaving type.");
 }
 
-RingBufferedStreamer::RingBufferedStreamer(Euph::Media::Audio::FrameCount ringCapacityFrames, std::pmr::memory_resource* memRes)
+RingBufferedStreamer::RingBufferedStreamer(Euph::Media::Audio::FrameCount ringCapacityFrames,
+	AudioMemoryBudget* budget)
 	: ringCapacityFrames(FrameCount(std::max<FrameCount::dataType>(1, ringCapacityFrames.var))),
-	memoryResource(memRes != nullptr ? memRes : get_default_memory_resource()),
+	memoryResource(audioMemoryResource(budget)),
 	ringBuffer(uintptr_t(std::max<FrameCount::dataType>(1, ringCapacityFrames.var)),
 		std::pmr::polymorphic_allocator<float>(memoryResource)),
 	expectedStateCursor(FrameIndex(0)), decoderCursor(FrameIndex(0)),
 	decoderSynced(false), configuredChannels(ChannelCount(0)), configuredSampleRate(SAMPLE_RATE_DONT_CARE)
-{}
+{
+}
+
+RingBufferedStreamer::~RingBufferedStreamer() = default;
 
 Euph::Media::Audio::FrameCount RingBufferedStreamer::outputTo(Output& output)
 {
@@ -159,11 +164,13 @@ Euph::Media::Audio::FrameCount RingBufferedStreamer::outputTo(Output& output)
 
 void RingBufferedStreamer::setRingBufferFrameCapacity(Euph::Media::Audio::FrameCount newCapacityFrames)
 {
-	ringCapacityFrames = FrameCount(std::max<FrameCount::dataType>(1, newCapacityFrames.var));
-	decoderSynced = false;
+	const FrameCount capacity(std::max<FrameCount::dataType>(1, newCapacityFrames.var));
 	const uintptr_t channels = configuredChannels.var ? configuredChannels.var : uintptr_t(1);
-	ringBuffer = SampleBuffer(uintptr_t(ringCapacityFrames.var) * channels,
+	SampleBuffer newBuffer(uintptr_t(capacity.var) * channels,
 		std::pmr::polymorphic_allocator<float>(memoryResource));
+	ringCapacityFrames = capacity;
+	decoderSynced = false;
+	ringBuffer = std::move(newBuffer);
 }
 
 Euph::Media::Audio::FrameCount RingBufferedStreamer::getRingBufferFrameCapacity() const

@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Util/Containers/ElvFixedStack.hpp>
 #include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Elvavena/Util/Core/ElvRng.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
@@ -27,6 +28,7 @@
 #include <Elvavena/Util/Serialization/ElvUuid.hpp>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -337,6 +339,41 @@ TEST_CASE("Elvavena math: the unit clamp, the byte quantizer and the easing", "[
 	REQUIRE(Elv::Util::smoothStep(2.0f, 2.0f, 1.0f) == 0.0f);
 	REQUIRE(Elv::Util::smoothStep(2.0f, 2.0f, 3.0f) == 1.0f);
 	REQUIRE(Elv::Util::div_ceil(11, 2) == 6);
+}
+
+TEST_CASE("Elvavena luminance: the Rec. 709 weights are the one luma dot product",
+		  "[elvavena][math][luminance]")
+{
+	using Elv::Util::rec709Luminance;
+	CHECK(rec709Luminance(1.0f, 1.0f, 1.0f) == Catch::Approx(1.0f));
+	CHECK(rec709Luminance(0.0f, 0.0f, 0.0f) == 0.0f);
+	CHECK(rec709Luminance(1.0f, 0.0f, 0.0f) == Catch::Approx(0.2126f));
+	CHECK(rec709Luminance(0.0f, 1.0f, 0.0f) == Catch::Approx(0.7152f));
+	CHECK(rec709Luminance(0.0f, 0.0f, 1.0f) == Catch::Approx(0.0722f));
+	// The weights sum to one, so a neutral value keeps its luminance.
+	CHECK(rec709Luminance(glm::fvec3(0.5f)) == Catch::Approx(0.5f));
+	CHECK(rec709Luminance(glm::fvec3(4.0f, 2.0f, 0.0f))
+		  == Catch::Approx(rec709Luminance(4.0f, 2.0f, 0.0f)));
+	// HDR radiance stays above one: the helper does not clamp.
+	CHECK(rec709Luminance(glm::fvec3(8.0f)) == Catch::Approx(8.0f));
+}
+
+TEST_CASE("Elvavena math: exponentialSmooth approaches its target with a time constant",
+		  "[elvavena][math][exponential]")
+{
+	using Elv::Util::exponentialSmooth;
+	CHECK(exponentialSmooth(1.0f, 5.0f, 0.0f, 1.0f) == 1.0f);
+	CHECK(exponentialSmooth(1.0f, 5.0f, -1.0f, 1.0f) == 1.0f);
+	// After one time constant ~63.2% of the gap is covered.
+	CHECK(exponentialSmooth(0.0f, 1.0f, 1.0f, 1.0f) == Catch::Approx(1.0f - std::exp(-1.0f)));
+	CHECK(exponentialSmooth(2.0f, 6.0f, 2.0f, 1.0f)
+		  == Catch::Approx(2.0f + 4.0f * (1.0f - std::exp(-2.0f))));
+	// Two half-steps converge like one whole step: the exact solution of dx/dt.
+	const float half = exponentialSmooth(0.0f, 1.0f, 0.5f, 1.0f);
+	const float twice = exponentialSmooth(half, 1.0f, 0.5f, 1.0f);
+	CHECK(twice == Catch::Approx(1.0f - std::exp(-1.0f)));
+	// A zero or negative time constant is clamped, so the step is immediate rather than NaN.
+	CHECK(exponentialSmooth(0.0f, 1.0f, 1.0f, 0.0f) == Catch::Approx(1.0f).margin(1e-3f));
 }
 
 TEST_CASE("Elvavena math: the quantiser and the channel encoder are one implementation",

@@ -42,6 +42,10 @@
 #include <vector>
 
 namespace Lotte {
+namespace Material {
+struct SamplerDescription;
+} // namespace Material
+
 namespace Gfx {
 
 /** @brief Options accepted by the 2D texture creation helpers. */
@@ -110,6 +114,24 @@ public:
 				const void* pixels = nullptr, TextureCreateOptions options = {});
 
 	/**
+	 * @brief Creates a 2D array texture and records the create command.
+	 * @param format Texel format of @p pixels (and of the array).
+	 * @param width,height Slice extents in texels; both must be non-zero.
+	 * @param layers Number of array layers; must be non-zero.
+	 * @param pixels Optional initial content, `width * height * layers` texels, layer 0 first.
+	 * @param options Mip configuration.
+	 * @param usage `Kld::IMAGE_USAGE_*` bitmask; add `IMAGE_USAGE_STORAGE` to make the array a
+	 *        compute target (`StorageTextureArray` does that for you).
+	 * @return The owning texture proxy; `Texture::update2DArray` uploads one layer.
+	 *
+	 * @warning @p pixels must stay valid until @ref submit() when it is not null.
+	 */
+	Texture createTexture2DArray(Kld::TextureFormat format, std::uint16_t width,
+			std::uint16_t height, std::uint16_t layers, const void* pixels = nullptr,
+			TextureCreateOptions options = {},
+			std::uint32_t usage = Kld::IMAGE_USAGE_SAMPLED);
+
+	/**
 	 * @brief Creates a 3D texture and records the create command.
 	 * @param format Voxel format; `RGBA8U` for a colour lookup table.
 	 * @param width Width in voxels.
@@ -118,6 +140,8 @@ public:
 	 * @param pixels Optional initial voxel data, `width * height * depth` texels, `x` fastest
 	 *        and `z` slowest (the layout 3D texture uploads expect).
 	 * @param options Mip behaviour; see the note below.
+	 * @param usage `Kld::IMAGE_USAGE_*` bitmask; add `IMAGE_USAGE_STORAGE` to make the volume a
+	 *        compute target (`StorageTexture3D` does that for you).
 	 * @return The texture proxy; its destroy command is recorded by the factory.
 	 *
 	 * The HAL's `CreateTexture3D` takes a *generate mipmaps* flag rather than an explicit level
@@ -129,7 +153,8 @@ public:
 	 */
 	Texture createTexture3D(Kld::TextureFormat format, std::uint16_t width, std::uint16_t height,
 				std::uint16_t depth, const void* pixels = nullptr,
-				TextureCreateOptions options = {});
+				TextureCreateOptions options = {},
+				std::uint32_t usage = Kld::IMAGE_USAGE_SAMPLED);
 	/**
 	 * @brief Creates a 2D texture from the first frame of a decoded image.
 	 * @param source Decoded image; must stay alive until @ref submit().
@@ -177,6 +202,12 @@ public:
 	Sampler createSampler(Kld::SamplerFiltering filtering, const Kld::SamplerWrapping (&wrapping)[3],
 			      float maxAnisotropy = 1.0f, float maxLod = 1000.0f,
 			      float minLod = 0.0f, float lodBias = 0.0f);
+	/**
+	 * @brief Creates a sampler from the material model's description.
+	 * @param description Per-texture sampler resolved by `Material::samplerFor`.
+	 * @return The sampler with the description's filtering, wrapping, anisotropy and LOD bias.
+	 */
+	Sampler createSampler(const Material::SamplerDescription& description);
 
 	/**
 	 * @brief Records a graphics pipeline creation.
@@ -205,6 +236,17 @@ public:
 	/** @brief Records a storage/render image creation. */
 	Image createImage2D(Kld::TextureFormat format, std::uint16_t width, std::uint16_t height,
 			    std::uint8_t mipLevels, std::uint32_t usage);
+	/**
+	 * @brief Records a multisampled 2D image creation.
+	 * @param format Texel/depth format.
+	 * @param width Width in pixels; must be non-zero.
+	 * @param height Height in pixels; must be non-zero.
+	 * @param samples Sample count; at least 2.
+	 * @param usage `Kld::IMAGE_USAGE_*` bitmask.
+	 */
+	Image createMultisampledImage2D(Kld::TextureFormat format, std::uint16_t width,
+					std::uint16_t height, std::uint8_t samples,
+					std::uint32_t usage);
 
 	/**
 	 * @brief Records a framebuffer creation.

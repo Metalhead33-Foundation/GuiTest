@@ -154,4 +154,59 @@ TEST_CASE("A copied or moved layout points at its own array", "[vertexformat]")
 	const VertexLayout empty;
 	CHECK(empty.empty());
 	CHECK(empty.stride() == 0);
+	CHECK(empty.instanceStride() == 0);
+}
+
+TEST_CASE("Per-instance channels form a second stream after the vertex channels", "[vertexformat]")
+{
+	const VertexLayout layout = VertexLayoutBuilder {}
+									.with(VertexChannel::Position)
+									.with(VertexChannel::Normal)
+									.with(VertexChannel::TexCoord0)
+									.withInstance(VertexChannel::TexCoord3, Kld::F32x1)
+									.build();
+
+	REQUIRE(layout.attributes().size() == 4);
+	// The three vertex channels keep their stride and locations; the instance attribute follows.
+	CHECK(layout.stride() == 32); // position 12 + normal 12 + texcoord 8
+	CHECK(layout.instanceStride() == 4);
+	CHECK(layout.descriptor().stride == 32);
+	CHECK(layout.descriptor().instanceStride == 4);
+	CHECK(layout.attributes()[0].step == Kld::VertexStepMode::Vertex);
+	CHECK(layout.attributes()[2].step == Kld::VertexStepMode::Vertex);
+	CHECK(layout.attributes()[3].step == Kld::VertexStepMode::Instance);
+	CHECK(layout.attributes()[3].offset == 0);
+	CHECK(layout.attributes()[3].type == Kld::F32x1);
+	CHECK(layout.attributes()[3].SemanticName == "TEXCOORD");
+	CHECK(layout.attributes()[3].SemanticIndex == 3);
+	// Two instance channels are ordered canonically and their offsets start at zero.
+	const VertexLayout two = VertexLayoutBuilder {}
+								 .with(VertexChannel::Position)
+								 .withInstance(VertexChannel::TexCoord3, Kld::F32x1)
+								 .withInstance(VertexChannel::Custom0, Kld::F32x4)
+								 .build();
+	REQUIRE(two.attributes().size() == 3);
+	// Canonical order puts TexCoord3 before Custom0, even when added in the opposite order.
+	CHECK(two.attributes()[1].SemanticName == "TEXCOORD");
+	CHECK(two.attributes()[1].SemanticIndex == 3);
+	CHECK(two.attributes()[1].offset == 0);
+	CHECK(two.attributes()[2].SemanticName == "CUSTOM");
+	CHECK(two.attributes()[2].offset == 4);
+	CHECK(two.attributes()[2].type == Kld::F32x4);
+	CHECK(two.instanceStride() == 20);
+
+	// A builder without instance channels reports a zero instance stride and no instance step.
+	const VertexLayout plain = VertexLayoutBuilder {}
+								   .with(VertexChannel::Position)
+								   .with(VertexChannel::TexCoord0)
+								   .build();
+	CHECK(plain.instanceStride() == 0);
+	CHECK(plain.descriptor().instanceStride == 0);
+	for (const Kld::AttributeDescriptor& attribute : plain.attributes()) {
+		CHECK(attribute.step == Kld::VertexStepMode::Vertex);
+	}
+	CHECK(VertexLayoutBuilder{}.withInstance(VertexChannel::Custom1, Kld::F32x2)
+				  .containsInstance(VertexChannel::Custom1));
+	CHECK_FALSE(VertexLayoutBuilder{}.with(VertexChannel::Custom1)
+					.containsInstance(VertexChannel::Custom1));
 }

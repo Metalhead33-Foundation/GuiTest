@@ -134,11 +134,34 @@ bool fetchProgramBinary(GLuint program, std::uint32_t& binaryFormat,
 
 Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* binaries,
 					    std::uint32_t count, GLuint& program,
-					    const Kld::OpCreatePipeline* pipeline)
+					    const Kld::OpCreatePipeline* pipeline,
+					    GlPipelineObject* object)
 {
 	if (binaries == nullptr || count == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand,
 			    "a pipeline needs at least one shader binary");
+	}
+	// The merged-sampler map is a property of the SPIR-V modules, not of the compiled GLSL, so
+	// collect it even when the driver program binary comes from the shader cache.
+	if (object != nullptr) {
+		object->samplerUnits.clear();
+		for (std::uint32_t index = 0; index < count; ++index) {
+			const Kld::ShaderBinaryDescriptor& binary = binaries[index];
+			if (binary.spirv == nullptr || binary.wordCount == 0) {
+				continue;
+			}
+			try {
+				for (const GlSamplerUnit& unit : spirvSamplerUnits(binary)) {
+					object->samplerUnits.emplace_back(unit.samplerBinding, unit.textureUnit);
+				}
+			} catch (const std::exception& error) {
+				return fail(Kld::HalStatusCode::ShaderCreationFailed, error.what());
+			}
+		}
+		std::sort(object->samplerUnits.begin(), object->samplerUnits.end());
+		object->samplerUnits.erase(
+			std::unique(object->samplerUnits.begin(), object->samplerUnits.end()),
+			object->samplerUnits.end());
 	}
 	// The driver's own compiled program is the only artefact that also removes the
 	// driver's work, so when the host attached a store it is tried first. Every
@@ -281,16 +304,18 @@ Kld::HalStatus CommandExecutor::makeVertexArray(GlPipelineObject& object,
 		return Kld::HalOk; // A pipeline without vertex input (fullscreen pass, compute-like).
 	}
 	object.stride = descriptor->stride;
+	object.instanceStride = descriptor->instanceStride;
 	object.attributes = copyAttributes(*descriptor);
 	glGenVertexArrays(1, &object.vao);
 	if (object.vao == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenVertexArrays returned no name");
 	}
 	glBindVertexArray(object.vao);
-	const Kld::VertexDescriptor applied {
-		object.stride, std::span<const Kld::AttributeDescriptor>(object.attributes.data(),
-									 object.attributes.size())
-	};
+	Kld::VertexDescriptor applied {};
+	applied.stride = object.stride;
+	applied.descriptors = std::span<const Kld::AttributeDescriptor>(object.attributes.data(),
+							 object.attributes.size());
+	applied.instanceStride = object.instanceStride;
 	const bool complete = applyVertexDescriptor(applied, 0);
 	glBindVertexArray(currentVertexArray_ != 0 ? currentVertexArray_ : defaultVertexArray_);
 	if (!complete) {
@@ -309,7 +334,7 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(GlPipelineObject& object,
 			    "a graphics pipeline needs at least one shader binary");
 	}
 	Kld::HalStatus status = linkProgram(op.shaderBinaries, op.shaderBinaryCount, object.program,
-					    &op);
+					    &op, &object);
 	if (!status.ok()) {
 		return status;
 	}
@@ -381,7 +406,7 @@ Kld::HalStatus CommandExecutor::buildComputePipeline(GlPipelineObject& object,
 	if (op.shader == nullptr || op.shader->spirv == nullptr || op.shader->wordCount == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "a compute pipeline needs a SPIR-V shader");
 	}
-	const Kld::HalStatus status = linkProgram(op.shader, 1, object.program);
+	const Kld::HalStatus status = linkProgram(op.shader, 1, object.program, nullptr, &object);
 	if (!status.ok()) {
 		return status;
 	}
@@ -450,6 +475,7 @@ Kld::HalStatus CommandExecutor::destroyComputePipeline(const Kld::OpDestroyCompu
 	if (currentProgram_ == found->second.program) {
 		glUseProgram(0);
 		currentProgram_ = 0;
+		boundComputePipeline_ = 0;
 		computePipelineActive_ = false;
 	}
 	releasePipelineObjects(found->second);
@@ -490,6 +516,7 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	currentProgram_ = object->program;
 	currentVertexArray_ = object->vao != 0 ? object->vao : defaultVertexArray_;
 	boundPipeline_ = op.id;
+	boundComputePipeline_ = 0;
 	computePipelineActive_ = false;
 	// Vertex and index buffer bindings are VAO state, so a pipeline switch has to
 	// reapply what the stream recorded.
@@ -511,6 +538,7 @@ Kld::HalStatus CommandExecutor::bindComputePipeline(const Kld::OpBindComputePipe
 	glUseProgram(object->program);
 	currentProgram_ = object->program;
 	boundPipeline_ = 0;
+	boundComputePipeline_ = op.id;
 	computePipelineActive_ = true;
 	return Kld::HalOk;
 }
@@ -553,7 +581,26 @@ Kld::HalStatus CommandExecutor::bindSampler(const Kld::OpBindSampler& op)
 	if (object == nullptr) {
 		return failInvalidHandle("sampler", op.sampler);
 	}
-	glBindSampler(op.slot, object->name);
+	const GlPipelineObject* bound = nullptr;
+	if (computePipelineActive_) {
+		if (boundComputePipeline_ != 0) {
+			bound = computePipeline(boundComputePipeline_);
+		}
+	} else if (boundPipeline_ != 0) {
+		bound = pipeline(boundPipeline_);
+	}
+	if (bound == nullptr) {
+		// No program is bound yet: preserve the explicit texture-unit binding.
+		glBindSampler(op.slot, object->name);
+		return Kld::HalOk;
+	}
+	// GL addresses samplers by texture unit, not by the SPIR-V set-1 sampler binding. Apply
+	// the sampler to every unit whose merged combined sampler uses this binding.
+	for (const auto& [samplerBinding, textureUnit] : bound->samplerUnits) {
+		if (samplerBinding == op.slot) {
+			glBindSampler(textureUnit, object->name);
+		}
+	}
 	return Kld::HalOk;
 }
 
@@ -600,16 +647,25 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	GlTextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// An array texture is a texture, not an image: a compute kernel writes it through its
+		// storage usage, so the lookup falls through to the texture table.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	if (object->multisampled) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "a multisampled image cannot be bound as a storage image");
 	}
-	// Kaldi has no "layer is an array slice vs. whole layer" flag; single-layer
-	// binding is the conservative interpretation.
-	glBindImageTexture(op.slot, object->name, op.mipLevel, GL_FALSE, op.layer,
-			   detail::storageAccess(op.access), object->internalFormat);
+	// `layered` binds every layer as one `image2DArray`; the slice form binds layer `op.layer` as
+	// an `image2D`, which is what GL's `glBindImageTexture` layer argument does. A 3D texture has
+	// no array layers: the whole volume must use `GL_TRUE` (passing `GL_FALSE` leaves only one z
+	// slice writable on GL drivers).
+	const bool layered = op.layered || object->target == GL_TEXTURE_3D;
+	glBindImageTexture(op.slot, object->name, op.mipLevel, layered ? GL_TRUE : GL_FALSE,
+			   layered ? 0u : op.layer, detail::storageAccess(op.access),
+			   object->internalFormat);
 	return Kld::HalOk;
 }
 

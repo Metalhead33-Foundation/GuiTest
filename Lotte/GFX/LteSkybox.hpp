@@ -23,15 +23,19 @@ namespace Lotte {
 namespace Gfx {
 
 /**
- * @brief The skybox constants, matching `skybox.frag.hlsl`'s cbuffer.
+ * @brief The skybox constants, matching `skybox.comp.hlsl`'s cbuffer.
  */
 struct SkyboxUniforms {
 	glm::mat4 inverseViewProjection { 1.0f };
 	glm::fvec4 skyParameters { 1.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief `x` atmosphere enabled, `yz` sun direction (world space), `w` reserved.
 	glm::fvec4 atmosphereParameters { 0.0f, 0.0f, 1.0f, 0.0f };
+	/// @brief x/y one destination texel, z/w destination size.
+	glm::fvec4 targetRect { 1.0f, 1.0f, 1.0f, 1.0f };
+	/// @brief x enables the 3D azimuth sky-view LUT at slot 2.
+	glm::fvec4 skyViewParameters { 0.0f, 0.0f, 0.0f, 0.0f };
 };
-static_assert(sizeof(SkyboxUniforms) == 96, "SkyboxUniforms must match the std140 block");
+static_assert(sizeof(SkyboxUniforms) == 128, "SkyboxUniforms must match the std140 block");
 
 /** @brief Records the fullscreen cube-map skybox draw. Move-only. */
 class MH_LOTTE_API SkyboxPass {
@@ -65,6 +69,8 @@ public:
 	void prepare(const glm::mat4& inverseViewProjection, float intensity = 1.0f);
 	/** @brief Enables the precomputed atmosphere LUT term and stores the sun direction. */
 	void prepareAtmosphere(const glm::vec3& sunDirection, bool enabled = true) noexcept;
+	/** @brief Selects the 3D azimuth sky-view LUT (slot 2) when enabled. */
+	void prepareSkyView(bool enabled = true) noexcept;
 	/**
 	 * @brief Records one skybox draw into the currently open render pass.
 	 * @param target Scene target whose viewport is set.
@@ -74,14 +80,20 @@ public:
 	void record(const RenderTarget& target, Kld::HandleId cube);
 	/** @brief Records one skybox draw with an optional atmosphere LUT texture at slot 1. */
 	void record(const RenderTarget& target, Kld::HandleId cube, Kld::HandleId atmosphereLut);
+	/** @brief Records one skybox draw with the 2D LUT and optional 3D sky-view LUT at slot 2. */
+	void record(const RenderTarget& target, Kld::HandleId cube, Kld::HandleId atmosphereLut,
+			Kld::HandleId skyViewLut);
 
 private:
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Lotte::Sampler sampler_;
 	Lotte::Sampler atmosphereSampler_;
+	Lotte::Sampler skyViewSampler_;
 	std::optional<Texture> atmosphereFallback_;
+	std::optional<Texture> skyViewFallback_;
 	glm::fvec4 atmosphereState { 0.0f, 0.0f, 1.0f, 0.0f };
+	glm::fvec4 skyViewState { 0.0f, 0.0f, 0.0f, 0.0f };
 	std::shared_ptr<SkyboxUniforms> uniformData_;
 	Lotte::Buffer uniforms_;
 	ClipSpaceConventions conventions_;

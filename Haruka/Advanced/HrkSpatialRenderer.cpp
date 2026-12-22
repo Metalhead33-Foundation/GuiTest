@@ -1,4 +1,5 @@
 #include "HrkSpatialRenderer.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
@@ -27,11 +28,11 @@ SpatialRenderRequest makeSpatialRenderRequest(const AudioScene& scene, std::uint
 }
 
 BinauralPanner::BinauralPanner(ChannelCount channels, SampleRate rate, FrameCount frames,
-	std::pmr::memory_resource* memRes)
+	AudioMemoryBudget* budget)
 	: inputChannels(channels), sampleRate(rate), bufferSize(frames),
-	  inputBuffer(framesToSamples(frames, channels).var, memRes),
-	  leftBuffer(uintptr_t(frames.var), 0.0f, memRes),
-	  rightBuffer(uintptr_t(frames.var), 0.0f, memRes)
+	  inputBuffer(framesToSamples(frames, channels).var, audioMemoryResource(budget)),
+	  leftBuffer(uintptr_t(frames.var), 0.0f, audioMemoryResource(budget)),
+	  rightBuffer(uintptr_t(frames.var), 0.0f, audioMemoryResource(budget))
 {
 }
 

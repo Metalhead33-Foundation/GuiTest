@@ -2,8 +2,9 @@
 //
 // Inputs are the three channels the surface pass requires - position, normal, vertex colour - at
 // the locations `VertexLayoutBuilder` gives them (its canonical order is position, normal,
-// colour). No model matrix: the pass draws world-space geometry, and object-to-world is a
-// per-object uniform that arrives with instancing (§5.8), not with the first frame.
+// colour). Object-to-world arrives in the `b4` `ObjectUniforms` block; its default is identity,
+// so a caller that already supplies world-space vertices keeps drawing exactly as before. The
+// normal/tangent cofactor follows `lambert_instanced.vert.hlsl`.
 //
 // The frame block is `Gfx::FrameUniforms`, member for member: `mat4 viewProjection`, then the
 // light direction, the light colour, the ambient term and the camera position. `column_major` is
@@ -12,6 +13,11 @@
 //
 // The world position is passed through because GGX needs a view vector; the geometry is already in
 // world space, so `position` *is* the world position - there is no inverse to compute.
+
+[[vk::binding(4, 2)]] cbuffer ObjectConstants : register(b4) {
+    column_major float4x4 objectModel;
+    float4 objectTint;
+};
 
 [[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
@@ -32,6 +38,16 @@
     float4 pointShadowParameters;
     float4 alphaTestParameters;
     float4 worldOrigin; // xyz floating-origin translation added back to local positions
+    float4 probeBoundsMin; // xyz probe grid minimum, w 1 when a probe grid is bound
+    float4 probeBoundsMax; // xyz probe grid maximum
+    float4 probeCounts;    // xyz probe counts; a zero count disables the probe lookup
+    float4 shadowAtlas;    // x/y cascade atlas columns/rows, z spot columns, w point columns
+    float4 shadowQuality;  // x PCF grid size, y spot rows, z point rows, w filter mode
+    float4 shadowFilterParameters; // PCSS: lightSize, blockerRadius, samples, maxPenumbra; VSM: minVariance, bleed
+    float4 spotShadowArrayParameters[4];
+    column_major float4x4 spotShadowViewProjections[4];
+    float4 pointShadowArrayParameters[4];
+    column_major float4x4 pointShadowViewProjections[24];
 };
 
 struct VsInput {
@@ -57,16 +73,28 @@ struct VsOutput {
 
 VsOutput main(VsInput input) {
     VsOutput output;
-    // The camera's projection is already adapted to the backend's clip space and depth range
-    // (`Gfx::Camera`), so clip space is `viewProjection * position` and nothing else.
-    const float3 world = input.position + worldOrigin.xyz;
+    const float3 axisX = objectModel[0].xyz;
+    const float3 axisY = objectModel[1].xyz;
+    const float3 axisZ = objectModel[2].xyz;
+    const float3 cofactorX = cross(axisY, axisZ);
+    const float3 cofactorY = cross(axisZ, axisX);
+    const float3 cofactorZ = cross(axisX, axisY);
+    const float3 world = mul(objectModel, float4(input.position, 1.0)).xyz + worldOrigin.xyz;
     output.position = mul(viewProjection, float4(world, 1.0));
-    output.normal = input.normal;
-    output.colour = input.colour;
+    const float3 modelNormal = cofactorX * input.normal.x + cofactorY * input.normal.y
+                             + cofactorZ * input.normal.z;
+    const float normalLength = length(modelNormal);
+    output.normal = normalLength > 1e-12 ? modelNormal / normalLength : input.normal;
+    output.colour = input.colour * objectTint;
     output.worldPosition = world;
     output.uv = input.uv;
     output.uv1 = input.uv1;
-    output.tangent = input.tangent;
+    const float3 modelTangent = cofactorX * input.tangent.x + cofactorY * input.tangent.y
+                              + cofactorZ * input.tangent.z;
+    const float tangentLength = length(modelTangent);
+    output.tangent = tangentLength > 1e-12
+        ? float4(modelTangent / tangentLength, input.tangent.w)
+        : float4(0.0, 0.0, 0.0, input.tangent.w);
     return output;
 }
 

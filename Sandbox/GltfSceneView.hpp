@@ -18,9 +18,13 @@
  * 3. Base-colour images referenced by the materials are requested as image assets and decoded
  *    asynchronously. They are downsampled before they become resident, which keeps 4K Sponza maps
  *    from consuming the whole machine.
- * 4. Node transforms are baked into world-space vertices as each primitive is built. The forward
- *    pass has no model matrix yet, so baking is the honest first step and keeps the shader path
- *    unchanged.
+ * 4. The glTF hierarchy is instantiated as `Lotte::Scene::SceneTransform` nodes in a
+ *    `SceneGraph`; `SceneAnimationManager` drives node TRS and morph-weight clips (all target
+ *    counts, including the eight-target Morph Stress Test). Geometry is still baked into
+ *    world-space vertex ranges for the view's existing material/shadow/outline path, and the
+ *    affected ranges are refreshed when an animated transform changes. Morph targets are read
+ *    from the primitive accessors into `Gfx::MorphTargetSet`, uploaded through
+ *    `UploadedMorphTargets`, and drawn by the morph-capable forward/shadow shader variants.
  * 5. Completed textures go through `GpuAssetStreamer`; geometry goes through `uploadMesh` because
  *    a mesh is a vertex/index pair plus a layout, not one opaque buffer.
  */
@@ -28,12 +32,24 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteClusterPass.hpp>
+#include <Lotte/GFX/LteIblPrefilter.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteGrass.hpp>
+#include <Lotte/GFX/LteOcean.hpp>
+#include <Lotte/GFX/LteWaterPass.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/Scene/LteSceneAnimation.hpp>
+#include <Lotte/Scene/LteSceneNode.hpp>
+#include <Lotte/Scene/LteSceneTraversal.hpp>
+#include <Lotte/GFX/LteProbeUpdate.hpp>
+#include <Lotte/GFX/LteReflection.hpp>
+#include <Lotte/GFX/LteDepthHierarchy.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
@@ -54,8 +70,10 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Elv {
@@ -96,6 +114,11 @@ public:
 		std::vector<SceneSource> sources;
 		/** @brief True for the hand-tuned Sponza demo (camera, sun balance, area-light fixture). */
 		bool sponza = false;
+		/**
+		 * @brief True for the built-in Water Viewer: no glTF sources at all, just the FFT ocean
+		 *        and the 64 x 64 water grid (`bWater` is forced on for this entry).
+		 */
+		bool waterViewer = false;
 	};
 
 	/**
@@ -147,6 +170,32 @@ public:
 	 * @param proceduralTerrain Compose the procedural material from `TerrainMaterialPass` layers.
 	 * @param wboit Enable the weighted-blended OIT resolve stage.
 	 * @param dof Enable the bounded depth-of-field stage.
+	 * @param grass Add a chunked grass field (`bGrass`): scatter, compaction, the main draws and
+	 *        the cascade shadow draws.
+	 * @param water Add the FFT ocean and the water surface (`bWater`): `OceanFftPass` plus
+	 *        `WaterPass` over a `waterGridMesh` follows the scene colour.
+	 * @param motionBlur Enable the bounded motion-blur stage (`bMotionBlur`); `HdrChain` produces
+	 *        the velocity texture itself (`VelocityPass`) from the scene depth and the previous
+	 *        view-projection.
+	 * @param probes Enable the irradiance probe grid (`bProbes`): `ProbeUpdatePass` fills a fixed
+	 *        world-space grid per frame and the forward shader samples it for its ambient term
+	 *        (storage-buffer slot 5, bound through `ForwardPass::setProbeBuffer`).
+	 * @param fog Enable the bounded froxel-fog composite (`bFog`) in `HdrChainDescription::fog`.
+	 * @param instanced Honour `EXT_mesh_gpu_instancing` (`bInstanced`): a node whose document node
+	 *        carries the extension is drawn through the instanced forward pass with one
+	 *        `InstanceBuffer` record per instance, instead of once at the node's own transform.
+	 *        Off, the extension is ignored and the node is drawn once - the A/B for a capture.
+	 * @param ssaoVariant Which SSAO estimator the AO stage runs (`uSsaoVariant`): the default
+	 *        golden-angle spiral, or the HBAO/SAO/GTAO horizon variants (`SsaoVariant`).
+	 * @param wboitLayers WBOIT layers per pixel (`uWboitLayers`, clamped to
+	 *        `1..Material::kWboitMaxLayers`): `1` is plain WBOIT, `2`/`3` the stochastic layered
+	 *        variant; ignored when @p wboit is false.
+	 * @param shadowQuality Shadow tier preset (`uShadowQuality`: 0 Low, 1 Medium, 2 High).
+	 * @param shadowFilter Shader shadow filter (`uShadowFilter`: 0 PCF, 1 PCSS, 2 VSM).
+	 * @param probeBounces Diffuse probe-grid bounces (`uProbeBounces`, clamped to
+	 *        `ProbeUpdateMaxBounces`).
+	 * @param lensFlare Add the additive image-space lens-flare look and its light sprite
+	 *        (`bLensFlare`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -156,7 +205,14 @@ public:
 		bool hashedAlpha = false, bool taa = false, bool proceduralMaterial = false,
 		std::uint32_t proceduralSize = 128u,
 		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {},
-		bool proceduralTerrain = false, bool wboit = false, bool dof = false);
+		bool proceduralTerrain = false, bool wboit = false, bool dof = false,
+		bool grass = false, bool water = false, bool motionBlur = false, bool probes = false,
+		bool fog = false, bool instanced = false,
+		Lotte::Gfx::SsaoVariant ssaoVariant = Lotte::Gfx::SsaoVariant::DepthDifference,
+		std::uint8_t wboitLayers = 1,
+		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
+		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
+		std::uint32_t probeBounces = 2u, bool lensFlare = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -191,6 +247,9 @@ public:
 		std::uint32_t primitive = 0;
 		glm::vec3 point { 0.0f };
 		float distance = 0.0f;
+		/// @brief Scene draw/item indices of the hit; valid when @ref hit is true.
+		std::size_t draw = 0;
+		std::size_t item = 0;
 	};
 	/**
 	 * @brief Casts the camera ray through a pixel and returns the nearest primitive bound hit.
@@ -199,6 +258,20 @@ public:
 	 * @return The nearest hit, or a result with @ref PickResult::hit false.
 	 */
 	[[nodiscard]] PickResult pick(glm::fvec2 pixel, glm::fvec2 viewport) const;
+	/**
+	 * @brief Picks at @p pixel and stores the hit as the selected item for the outline mask.
+	 * @param pixel Pixel position, origin at the target's top-left corner.
+	 * @param viewport Target size in pixels.
+	 * @return The pick result; a miss clears the selection.
+	 */
+	[[nodiscard]] PickResult select(glm::fvec2 pixel, glm::fvec2 viewport);
+	/** @brief Clears the selection outline. */
+	void clearSelection() noexcept;
+	/** @brief True when an item is selected for the outline. */
+	[[nodiscard]] bool hasSelection() const noexcept
+	{
+		return selectedDraw_ != kNoSelection && selectedItem_ != kNoSelection;
+	}
 	/** @brief Name of the loaded scene, for the loading cover and status line. */
 	[[nodiscard]] const std::string& sceneName() const noexcept { return sceneName_; }
 	/** @brief Suggested walk speed in world units per second for this scene's scale. */
@@ -212,19 +285,23 @@ private:
 	struct MaterialTextures;
 	struct MaterialDraw;
 	struct BuildUnit;
-	struct AnimationChannelRuntime;
-	struct AnimationClipRuntime;
 	struct MaterialAnimationRuntime;
-	/** @brief One runtime scene node: the glTF hierarchy plus the primitives it owns. */
-	struct SceneNode {
-		std::string name;
-		glm::mat4 world { 1.0f };
+	/**
+	 * @brief Applies one forward-pass setting to the world-space pass and, when instancing is on,
+	 *        to the instanced pass as well, so both describe the same frame.
+	 */
+	template <typename Applicator> void configureForwardPasses(Applicator&& apply)
+	{
+		apply(pass_);
+		if (instancedPass_.isValid())
+			apply(instancedPass_);
+	}
+	/** @brief Adapter metadata for one glTF node; the hierarchy itself is a `SceneTransform`. */
+	struct NodeRecord {
+		std::shared_ptr<Lotte::Scene::SceneTransform> transform;
 		glm::vec3 baseTranslation { 0.0f };
 		glm::quat baseRotation { 1.0f, 0.0f, 0.0f, 0.0f };
 		glm::vec3 baseScale { 1.0f };
-		glm::vec3 localTranslation { 0.0f };
-		glm::quat localRotation { 1.0f, 0.0f, 0.0f, 0.0f };
-		glm::vec3 localScale { 1.0f };
 		std::size_t sourceIndex = 0;
 		std::uint32_t documentNode = std::numeric_limits<std::uint32_t>::max();
 		std::uint32_t parent = std::numeric_limits<std::uint32_t>::max();
@@ -246,19 +323,36 @@ private:
 	std::uint32_t animFrame_ = 0u;
 	Lotte::Gfx::LinearFrameGraph frameGraph_;
 	Lotte::Gfx::ForwardPass pass_;
+	/// @brief The instanced sibling of @ref pass_ (`bInstanced`); invalid when the stage is off.
+	Lotte::Gfx::ForwardPass instancedPass_;
+	bool instanced_ = false;
+	/// @brief The SSAO estimator every `HdrChain` (re)creation hands to `SsaoSettings::variant`.
+	Lotte::Gfx::SsaoVariant ssaoVariant_ = Lotte::Gfx::SsaoVariant::DepthDifference;
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
 	Lotte::Gfx::ShadowPass shadowPass_;
-	/// @brief Cascade depth targets and their CPU light cameras.
-	std::array<Lotte::Gfx::RenderTarget, 3> shadowTargets_;
+	/// @brief `bInstanced`: the shadow stage's instanced sibling (`shadow_instanced.vert`).
+	Lotte::Gfx::ShadowPass instancedShadowPass_;
+	/// @brief Sentinel for "nothing selected" in @ref selectedDraw_ / @ref selectedItem_.
+	static constexpr std::size_t kNoSelection = std::numeric_limits<std::size_t>::max();
+	/// @brief The selected scene draw/item indices (`select`), or @ref kNoSelection.
+	std::size_t selectedDraw_ = kNoSelection;
+	std::size_t selectedItem_ = kNoSelection;
+	/// @brief Shadow quality tier selected for the cascade atlas (`uShadowQuality`).
+	Lotte::Gfx::ShadowQualityTier shadowQuality_ = Lotte::Gfx::ShadowQualityTier::Low;
+	/// @brief Shader shadow filter (`uShadowFilter`: PCF/PCSS/VSM).
+	Lotte::Gfx::ShadowFilterMode shadowFilter_ = Lotte::Gfx::ShadowFilterMode::Pcf;
+	/// @brief Cascade depth atlas and the CPU light cameras for its tiles.
+	Lotte::Gfx::CascadeShadowAtlas cascadeShadowAtlas_;
 	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;
-	/// @brief One spot light shadow map (the first spot light in the scene).
+	/// @brief Spot shadow maps sharing one 2x2 atlas target.
 	Lotte::Gfx::RenderTarget spotShadowTarget_;
-	Lotte::Gfx::SpotShadowMap spotShadowMap_;
-	std::uint32_t spotLightIndex_ = Lotte::Material::NoIndex;
-	/// @brief First point light's six cube-shadow faces, packed into one 3x2 atlas target.
+	Lotte::Gfx::SpotShadowArray spotShadowArray_;
+	/// @brief Point shadow maps sharing one multi-light 6x4 face atlas target.
 	Lotte::Gfx::RenderTarget pointShadowAtlas_;
-	Lotte::Gfx::PointShadowMap pointShadowMap_;
+	Lotte::Gfx::PointShadowArray pointShadowArray_;
+	/// @brief Compatibility sentinel for the old single-spot/point selection paths.
+	std::uint32_t spotLightIndex_ = Lotte::Material::NoIndex;
 	std::uint32_t pointLightIndex_ = Lotte::Material::NoIndex;
 	/// @brief CPU-assigned cluster light map: 16 x (8 x 24) RGBA8 texels.
 	Lotte::Gfx::WriteableTexture2D clusterMap_;
@@ -271,15 +365,60 @@ private:
 	Lotte::Procedural::TerrainMaterialPass terrainPass_;
 	Lotte::Procedural::TerrainGpuParams terrainParams_ {};
 	std::vector<float> terrainElevation_;
+	/// @brief GPU height texture for the terrain-conforming grass scatter (`bGrass` + terrain).
+	std::optional<Lotte::Texture> terrainHeightTexture_;
 	bool proceduralMaterial_ = false;
 	bool proceduralTerrain_ = false;
 	bool proceduralReady_ = false;
 	std::uint32_t proceduralSize_ = 128u;
+	/// @brief Chunked grass field (`bGrass`): scatter, draw, LOD meshes and the chunk table.
+	bool grassEnabled_ = false;
+	Lotte::Gfx::GrassScatterPass grassScatter_;
+	Lotte::Gfx::GrassDraw grassDraw_;
+	Lotte::Gfx::GrassFieldSettings grassSettings_ {};
+	std::vector<Lotte::Gfx::GrassChunk> grassChunks_;
+	std::optional<Lotte::Gfx::MeshData> grassBladeData_;
+	std::optional<Lotte::Gfx::MeshData> grassQuadData_;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> grassBladeMesh_;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> grassQuadMesh_;
+	std::vector<Lotte::Gfx::MeshDrawRange> grassBladeRanges_;
+	std::vector<Lotte::Gfx::MeshDrawRange> grassQuadRanges_;
+	/// @brief FFT ocean and water surface (`bWater`).
+	bool waterEnabled_ = false;
+	Lotte::Gfx::OceanFftPass oceanPass_;
+	Lotte::Gfx::WaterPass waterPass_;
+	/// @brief Screen-space reflections over the opaque scene for the water surface (slot 17).
+	///        Its Hi-Z chain is the HDR chain's (`HdrChain::recordDepthHierarchy`).
+	Lotte::Gfx::ScreenSpaceReflectionPass reflectionPass_;
+	std::optional<Lotte::Gfx::RenderTarget> reflectionTarget_;
+	/// @brief Water surface prepass: encoded meso normal (colour) + surface depth (depth attachment).
+	std::optional<Lotte::Gfx::RenderTarget> reflectionSurface_;
+	Lotte::Gfx::OceanSettings oceanSettings_ {};
+	std::optional<Lotte::Gfx::MeshData> waterGridData_;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> waterGridMesh_;
+	std::vector<Lotte::Gfx::MeshDrawRange> waterGridRanges_;
+	/// @brief `bLensFlare`: additive lens-flare look plus its projected Sandbox light sprite.
+	bool lensFlareEnabled_ = false;
+	/// @brief Probe-grid ambient (`bProbes`): `ProbeUpdatePass` over a fixed world-space grid.
+	bool probesEnabled_ = false;
+	std::optional<Lotte::Gfx::ProbeUpdatePass> probePass_;
+	std::uint32_t probeBounces_ = 2u;
+	glm::fvec3 probeBoundsMin_ { -30.0f, -15.0f, -30.0f };
+	glm::fvec3 probeBoundsMax_ { 30.0f, 20.0f, 30.0f };
+	glm::uvec3 probeCounts_ { 8u, 4u, 8u };
 	Lotte::Texture skyCube_;
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
+	/// @brief GPU-preprocessed IBL targets owned by the prefilter pass (`recordEnvironmentIbl`).
+	std::optional<Lotte::Gfx::IblPrefilterPass> iblPrefilter_;
+	bool environmentIbl_ = false;
+	std::uint32_t environmentMips_ = 1u;
 	std::uint32_t textureLimit_ = 1024u;
 	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
 	bool hashedAlpha_ = false;
+	/// @brief `bWboit`: the transparent queue runs through the WBOIT emit stage, not blended draws.
+	bool wboit_ = false;
+	/// @brief `uWboitLayers`: WBOIT layers per pixel (`1..Material::kWboitMaxLayers`).
+	std::uint8_t wboitLayers_ = 1;
 	bool taa_ = false;
 	/// @brief Previous frame's unjittered canonical view-projection for temporal AA history.
 	glm::mat4 previousCanonicalViewProjection_ { 1.0f };
@@ -291,6 +430,8 @@ private:
 	std::uint32_t triangles_ = 0;
 	std::string sceneName_ = "Sponza Demo";
 	bool sponza_ = true;
+	/// @brief Built-in water viewer (`SceneDescription::waterViewer`): no glTF sources.
+	bool waterViewer_ = false;
 	float moveSpeed_ = 16.0f;
 	float nearPlane_ = 0.1f;
 	float farPlane_ = 16384.0f;
@@ -311,11 +452,13 @@ private:
 	std::unordered_map<std::string, Euph::Asset::AssetId> textureByPath_;
 	std::unordered_map<Euph::Asset::AssetId, std::size_t> textureIndex_;
 	std::vector<std::unique_ptr<MaterialDraw>> draws_;
-	std::vector<SceneNode> sceneNodes_;
+	Lotte::Scene::SceneGraph sceneGraph_;
+	std::vector<NodeRecord> sceneNodes_;
 	std::vector<std::uint32_t> sceneRoots_;
 	std::vector<BuildUnit> buildUnits_;
-	/// @brief Imported node/material keyframe tracks, built once the scene nodes exist.
-	std::vector<std::unique_ptr<AnimationClipRuntime>> animationClips_;
+	/// @brief Imported node/morph keyframe clips; the scene animation manager drives them.
+	Lotte::Scene::SceneAnimationManager animationManager_;
+	double animationTime_ = 0.0;
 	std::vector<std::unique_ptr<MaterialAnimationRuntime>> materialAnimations_;
 	bool animationsInitialized_ = false;
 	/// @brief Coalesces repeated material fixed-function state within a frame.
@@ -344,8 +487,14 @@ private:
 	void createDrawsAndBuildUnits();
 	void collectLights();
 	void loadSkybox();
+	/// @brief Records the GPU irradiance/prefilter/BRDF-LUT dispatches from the uploaded sky cube.
+	void recordEnvironmentIbl();
 	void buildClusterMap();
 	void buildFrameGraph();
+	/// @brief Installs the WBOIT emit pipelines on the current `hdr_` chain (create and resize).
+	void installWboitEmit();
+	/// @brief Installs the outline mask pipelines on the current `hdr_` chain (create and resize).
+	void installOutlineMask();
 	void queueTextures();
 	void buildOneUnit();
 	void initializeAnimations();

@@ -29,6 +29,16 @@
  * "candidate is behind the tile in *every* covered tile" is a proof of occlusion, and
  * everything else is `Visible`. The hierarchy only ever errs towards drawing.
  *
+ * @section lte_occlusion_nearest The nearest channel
+ *
+ * Every texel also stores the **nearest** depth of its footprint, from the same 2x2 pass. The
+ * two channels answer mirror-image questions: the occlusion test asks "is the candidate behind
+ * everything in this tile" (farthest, `HierarchicalDepthBuffer::conservativeDepth`), while a
+ * screen-space ray march asks "can the whole tile be skipped because the ray passes in front of
+ * every surface in it" (nearest, `HierarchicalDepthBuffer::nearestDepth`). A ray in front of a
+ * tile's *farthest* surface could still hit a nearer one inside it, which is why the march needs
+ * the other reduction; one build fills both, so neither caller pays twice.
+ *
  * @section lte_occlusion_contract The image contract
  *
  * A `HierarchicalDepthBuffer` is fed a window-space depth image: `[0, 1]`, one float per
@@ -72,10 +82,12 @@ enum class OcclusionVerdict : std::uint8_t {
 
 /**
  * @brief A conservative depth pyramid: level 0 is the image, every level above it is a
- *        farthest-depth reduction of its four children.
+ *        farthest-depth and a nearest-depth reduction of its four children.
  *
  * The class owns its pixels. @ref build copies the image once and produces the whole chain, so
- * a frame's test is read-only and can run on several threads.
+ * a frame's test is read-only and can run on several threads. The farthest channel
+ * (@ref conservativeDepth) serves occlusion tests, the nearest channel (@ref nearestDepth) a
+ * Hi-Z screen-space ray march; see @ref lte_occlusion_nearest.
  */
 class MH_LOTTE_API HierarchicalDepthBuffer
 {
@@ -172,6 +184,20 @@ public:
 										  std::uint32_t y) const noexcept;
 
 	/**
+	 * @brief The nearest depth of one texel: the counterpart @ref conservativeDepth does not answer.
+	 * @param level Mip level; out of range returns zero.
+	 * @param x Texel column.
+	 * @param y Texel row.
+	 * @return The nearest depth of that level's texel, or zero when out of range.
+	 *
+	 * A screen-space ray march reads this channel: when the ray is in front of this value at the
+	 * tile's far boundary it passes in front of every surface in the tile, so the whole tile is
+	 * skipped. Level 0's value is the depth image itself.
+	 */
+	[[nodiscard]] float nearestDepth(std::uint32_t level, std::uint32_t x,
+									 std::uint32_t y) const noexcept;
+
+	/**
 	 * @brief Tests a world-space box against the pyramid.
 	 * @param bounds Box in world space.
 	 * @param viewProjection The projection that produced the depth image.
@@ -186,11 +212,12 @@ public:
 										const glm::mat4& viewProjection) const noexcept;
 
 private:
-	/// @brief One mip level: size plus row-major depths.
+	/// @brief One mip level: size plus the two row-major reductions.
 	struct Level {
-		std::uint32_t width = 0;   ///< Level width in texels.
-		std::uint32_t height = 0;  ///< Level height in texels.
-		std::vector<float> depths; ///< Row-major conservative depths.
+		std::uint32_t width = 0;    ///< Level width in texels.
+		std::uint32_t height = 0;   ///< Level height in texels.
+		std::vector<float> farthest; ///< Row-major conservative (farthest) depths.
+		std::vector<float> nearest;  ///< Row-major nearest depths.
 	};
 
 	std::vector<Level> levels_; ///< The mip chain.
@@ -399,6 +426,27 @@ struct OccluderTriangle {
  * `Unknown` per candidate.
  */
 MH_LOTTE_API std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const OcclusionGate* gate,
+								   std::span<const Elv::Util::Aabb> boxes,
+								   std::span<std::uint32_t> visible) noexcept;
+
+/**
+ * @brief Culls a list of boxes against a per-candidate verdict array.
+ * @param frustum Frustum to reject against; it still runs before the verdicts.
+ * @param verdicts One entry per candidate, in @p boxes order; non-zero means the candidate is
+ *        known occluded (the Hi-Z trace readback's form). Missing entries have no verdict and
+ *        the candidate is kept.
+ * @param boxes Candidate boxes, in the caller's storage order.
+ * @param visible Destination for the surviving indices; its length caps the result.
+ * @return The number of indices written.
+ *
+ * This is the pull side of `HiZOcclusionConsumer`: a renderer records the Hi-Z trace for its
+ * candidate list, receives the verdict readback, and calls this overload with the verdict bytes
+ * so occluded candidates are dropped before the draws are recorded. The frustum test runs first
+ * for the same reason as the gate overload: it is six comparisons, while a stored verdict is one
+ * lookup.
+ */
+MH_LOTTE_API std::size_t cullBoxes(const Elv::Util::Frustum& frustum,
+								   std::span<const std::uint8_t> verdicts,
 								   std::span<const Elv::Util::Aabb> boxes,
 								   std::span<std::uint32_t> visible) noexcept;
 

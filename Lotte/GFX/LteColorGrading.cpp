@@ -1,9 +1,11 @@
 #include <Lotte/GFX/LteColorGrading.hpp>
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <Elvavena/Util/Math/ElvDither.hpp>
 #include <Elvavena/Util/Math/ElvBlueNoise.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -57,17 +59,23 @@ glm::fvec3 hable(const glm::fvec3& colour) noexcept
 
 /// @brief Heap layout block: the pipeline op keeps pointers into it until submission.
 struct LayoutBlock {
-	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
+	std::array<Kld::SampledTextureBindingLayout, 3> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture3D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
-		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 0, 64, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
 	} };
 	Kld::PipelineBindingLayout binding {};
 };
@@ -77,9 +85,12 @@ struct LayoutBlock {
 glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 								const Euph::Media::Image::Clut* lut,
 								glm::ivec2 pixel,
-								std::uint32_t frame) const
+								std::uint32_t frame,
+								std::optional<float> adaptedExposure) const
 {
-	glm::fvec3 colour = hdr * exposure;
+	const float effectiveExposure =
+		exposure * (adaptedExposure ? std::max(*adaptedExposure, 0.0f) : 1.0f);
+	glm::fvec3 colour = hdr * effectiveExposure;
 	switch (toneMap) {
 		case ToneMap::None:
 			break;
@@ -105,8 +116,7 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 		colour = Lotte::Material::linearToSrgb(colour);
 	}
 	if (grain > 0.0f) {
-		const float luminance = Elv::Util::clamp01(
-			glm::dot(colour, glm::fvec3(0.2126f, 0.7152f, 0.0722f)));
+		const float luminance = Elv::Util::clamp01(Elv::Util::rec709Luminance(colour));
 		const float amount = grain * (1.0f - luminance);
 		if (amount > 0.0f) {
 			const float offset = filmGrain(glm::fvec2(pixel), frame, amount);
@@ -114,8 +124,14 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 		}
 	}
 	if (dither && ditherMode != DitherMode::Off) {
+		const bool tenBit = ditherDepth == DitherDepth::TenBit;
 		if (ditherMode == DitherMode::BlueNoise) {
-			colour = Elv::Util::BlueNoiseDither::ditherUp(colour, pixel);
+			colour = Elv::Util::BlueNoiseDither::ditherUp(colour, pixel,
+				Elv::Util::BlueNoiseDither::stepForBits(tenBit ? 10u : 8u));
+		} else if (tenBit) {
+			// The 10-bit table: the same 4x4 pattern with the 8191 denominator
+			// `OrderedDither<std::uint16_t, 1023>::MAX` derives from ten bits (`ElvDither.hpp`).
+			colour = Elv::Util::OrderedDither<std::uint16_t, 1023>::ditherUp(colour, pixel);
 		} else {
 			// The shader transcribes the same 4x4 table; `uint8_t` selects the 2047-denominator
 			// scaling the pixel path expects (`ElvDither.hpp`).
@@ -136,14 +152,10 @@ ColorGradingPass ColorGradingPass::create(ResourceFactory& factory, ClipSpaceCon
 	pass.factory_ = &factory;
 	pass.conventions_ = conventions;
 
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("grade.composite");
-	auto descriptors = std::make_shared<std::array<Kld::ShaderBinaryDescriptor, 2> >();
-	(*descriptors)[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-	(*descriptors)[1] =
-		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
-	// The create op keeps these pointers, so both blocks are pinned until submission.
-	factory.retain(descriptors);
+	const EmbeddedShader& compute = embeddedShader("grade.composite");
+	auto descriptor = std::make_shared<Kld::ShaderBinaryDescriptor>(compute.descriptor());
+	// The create op keeps this pointer, so the descriptor block is pinned until submission.
+	factory.retain(descriptor);
 
 	auto layouts = std::make_shared<LayoutBlock>();
 	layouts->binding.sampledTextures = layouts->sampled.data();
@@ -153,24 +165,26 @@ ColorGradingPass ColorGradingPass::create(ResourceFactory& factory, ClipSpaceCon
 	layouts->binding.uniformBuffers = layouts->uniformBuffers.data();
 	layouts->binding.uniformBufferCount =
 		static_cast<std::uint32_t>(layouts->uniformBuffers.size());
+	layouts->binding.storageImages = layouts->images.data();
+	layouts->binding.storageImageCount = static_cast<std::uint32_t>(layouts->images.size());
 	factory.retain(layouts);
 
-	// No vertex input: the triangle comes from SV_VertexID.
-	pass.pipeline_ = factory.createPipeline("LotteColorGrade", descriptors->data(),
-									static_cast<std::uint32_t>(descriptors->size()),
-									nullptr, &layouts->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteColorGrade", descriptor.get(),
+									&layouts->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 									  Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	return pass;
 }
 
 void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings,
-							  Kld::HandleId lut)
+							  Kld::HandleId destination, std::uint16_t width, std::uint16_t height,
+							  Kld::HandleId lut, Kld::HandleId exposureImage)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ColorGradingPass: the pass is invalid");
 	}
 	CommandBuffer& commands = factory_->commands();
+	const bool autoExposure = exposureImage != 0;
 	const bool changed = !hasUniforms_ || lastSettings_.exposure != settings.exposure ||
 						 lastSettings_.lutStrength != settings.lutStrength ||
 						 lastSettings_.toneMap != settings.toneMap ||
@@ -178,8 +192,11 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 						 lastSettings_.outputSrgb != settings.outputSrgb ||
 						 lastSettings_.dither != settings.dither ||
 						 lastSettings_.ditherMode != settings.ditherMode ||
+						 lastSettings_.ditherDepth != settings.ditherDepth ||
 						 lastSettings_.grain != settings.grain ||
-						 lastSettings_.grainFrame != settings.grainFrame;
+						 lastSettings_.grainFrame != settings.grainFrame ||
+						 lastWidth_ != width || lastHeight_ != height ||
+						 lastAutoExposure_ != autoExposure;
 	if (changed) {
 		uniformData_ = std::make_shared<Uniforms>();
 		uniformData_->exposure = settings.exposure;
@@ -195,14 +212,28 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->srgbEncode = settings.outputSrgb ? 1.0f : 0.0f;
 		uniformData_->dither = (settings.dither && settings.ditherMode != DitherMode::Off) ? 1.0f : 0.0f;
 		uniformData_->ditherMode = settings.ditherMode == DitherMode::BlueNoise ? 1.0f : 0.0f;
+		// The dither step matches the target's precision (`DitherDepth`): the 8-bit table's
+		// 2047 denominator and the 255 step, or their 10-bit counterparts - the same numbers
+		// `GradeSettings::shade` uses, taken from the same Elvavena constants.
+		const bool tenBit = settings.ditherDepth == DitherDepth::TenBit;
+		uniformData_->ditherScale = tenBit
+			? Elv::Util::OrderedDither<std::uint16_t, 1023>::MAX_RECIPROCAL
+			: Elv::Util::OrderedDither<std::uint8_t>::MAX_RECIPROCAL;
+		uniformData_->noiseStep = Elv::Util::BlueNoiseDither::stepForBits(tenBit ? 10u : 8u);
 		uniformData_->grain = std::max(settings.grain, 0.0f);
 		uniformData_->grainFrame = float(settings.grainFrame);
+		uniformData_->autoExposure = autoExposure ? 1.0f : 0.0f;
+		uniformData_->targetRect = glm::fvec4(1.0f / float(width), 1.0f / float(height),
+										 float(width), float(height));
 		// The block's bytes must outlive submission; createBuffer retains the payload for exactly
 		// that long.
 		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 									  Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(),
 									  uniformData_);
 		lastSettings_ = settings;
+		lastWidth_ = width;
+		lastHeight_ = height;
+		lastAutoExposure_ = autoExposure;
 		hasUniforms_ = true;
 	}
 
@@ -219,17 +250,37 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		}
 		lut = fallbackLut_->id();
 	}
+	// A declared sampled texture needs a descriptor even when auto exposure is off, so slot 2 is
+	// always bound: the caller's 1x1 state image, or a neutral one (exposure multiplier 1).
+	if (exposureImage == 0) {
+		if (!fallbackExposure_) {
+			fallbackExposure_.emplace(factory_->createTexture2D(Kld::TextureFormat::RGBA32F, 1, 1,
+															   fallbackExposurePixels_.data()));
+		}
+		exposureImage = fallbackExposure_->id();
+	}
 
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, scene, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 1, lut, Kld::TextureBindingType::Texture3D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 2, exposureImage, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 												   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
+	recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(width) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(height) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+					{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, destination, Kld::ResourceState::ShaderWrite,
+					   Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+					   Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+					   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 } // namespace Gfx

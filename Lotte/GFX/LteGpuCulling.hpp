@@ -57,13 +57,50 @@ struct GpuCullResult {
 };
 
 /**
- * @brief CPU reference for the compute culler.
+ * @brief The two optional tests the compute vote performs beyond the clip volume.
+ *
+ * The defaults are the exact clip volume and no distance limit, so a caller that passes no
+ * options gets the historical test. `Lotte/Shaders/gpu_cull.comp.hlsl` reads them from
+ * `CullSettings::parameters.z/w` (float bits) and `cameraPosition`; the CPU twin
+ * @ref cullInstances applies the same rules through `Elv::Util::clipBoxVisible` and
+ * `Elv::Util::squaredDistance`.
+ */
+struct CullOptions {
+	/// @brief Extra NDC extent on both sides of x and y (`0.2` -> the window `-1.2..1.2`).
+	float ndcMargin = 0.0f;
+	/// @brief World-space eye position the distance cull is measured from.
+	glm::fvec3 cameraPosition { 0.0f };
+	/// @brief Distance limit in world units; zero or negative disables the distance test.
+	float cullDistance = 0.0f;
+};
+
+/**
+ * @brief CPU reference for the compute culler (world-space frustum planes).
  * @param frustum World-space frustum.
  * @param instances Candidate instances.
  * @return Compact visible indices and one command per surviving instance.
  */
 [[nodiscard]] MH_LOTTE_API GpuCullResult cullInstances(
 		const Elv::Util::Frustum& frustum, std::span<const CullInstance> instances);
+
+/**
+ * @brief CPU reference for the compute vote: the clip-space box test (with @ref CullOptions)
+ *        plus the optional distance cull.
+ * @param viewProjection Combined view and projection matrix the GPU culls with.
+ * @param cameraPosition World-space eye position.
+ * @param instances Candidate instances.
+ * @param options NDC margin and distance limit; the defaults reproduce the plain vote.
+ * @return Compact visible indices and one command per surviving instance.
+ *
+ * Uses `Elv::Util::clipBoxVisible` and `Elv::Util::squaredDistance`, which are the exact rules
+ * `gpu_cull.comp.hlsl` transcribes (`procClipBoxVisible`, the box-to-camera distance). A caller
+ * with a world-space frustum uses the overload above; a caller that needs the padded NDC window
+ * (the grass chunk vote, an off-screen margin) uses this one, because a margin in clip space has
+ * no equivalent set of perspective planes.
+ */
+[[nodiscard]] MH_LOTTE_API GpuCullResult cullInstances(const glm::mat4& viewProjection,
+		const glm::vec3& cameraPosition, std::span<const CullInstance> instances,
+		const CullOptions& options = {});
 
 /** @brief Records the cull compute and the indirect draw that consumes its command buffer. */
 class MH_LOTTE_API GpuCullPass {
@@ -85,16 +122,27 @@ public:
 	/** @brief Uploads instances/settings and records one compute dispatch. */
 	void record(CommandBuffer& commands, const glm::mat4& viewProjection,
 			std::span<const CullInstance> instances);
+	/**
+	 * @brief Uploads instances/settings and records one compute dispatch, with the padded vote
+	 *        and the optional distance cull.
+	 * @param commands Command buffer that receives the dispatch (outside any render pass).
+	 * @param viewProjection Matrix the clip-space vote uses.
+	 * @param instances Candidate instances; capped at @ref maxInstances.
+	 * @param options NDC margin, camera position and distance limit.
+	 */
+	void record(CommandBuffer& commands, const glm::mat4& viewProjection,
+			std::span<const CullInstance> instances, const CullOptions& options);
 	/** @brief Records the indexed-indirect draw reading the compute-written commands. */
 	void recordDraw(CommandBuffer& commands);
 
 private:
 	struct Settings {
 		glm::mat4 viewProjection { 1.0f };
-		glm::uvec4 parameters { 0u, 1u, 0u, 0u };
+		glm::uvec4 parameters { 0u, 1u, 0u, 0u }; // x max, y depthZeroToOne, z margin bits, w distance bits
+		glm::fvec4 cameraPosition { 0.0f };       // xyz eye position, w reserved
 	};
-	static_assert(sizeof(Settings) == 80,
-			"the cull settings block must stay one 80-byte storage block");
+	static_assert(sizeof(Settings) == 96,
+			"the cull settings block must stay one 96-byte storage block");
 
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t maxInstances_ = 0;

@@ -135,6 +135,8 @@ struct VkTextureObject {
 	bool compressed = false;
 	/** @brief True when the image was created with `CUBE_COMPATIBLE`. */
 	bool cube = false;
+	/** @brief Per-`(mip << 16 | layer)` single-slice views created by sliceView. */
+	std::vector<std::pair<std::uint32_t, VkImageView>> sliceViews;
 };
 
 /**
@@ -320,6 +322,8 @@ struct VkPipelineObject {
 	std::vector<VkShaderStageFlagBits> stages;
 	std::vector<Kld::AttributeDescriptor> attributes;
 	std::size_t stride = 0;
+	/// @brief Stride of the per-instance stream (binding 1); `0` when no attribute is `Instance`.
+	std::size_t instanceStride = 0;
 	std::map<VkRenderPass, std::map<VkPipelineState, VkPipeline>> variants;
 	/**
 	 * @brief Control points per patch, or zero for a pipeline that does not tessellate.
@@ -387,6 +391,7 @@ private:
 		VkImage image_ = VK_NULL_HANDLE;
 		VmaAllocation imageAllocation_ = VK_NULL_HANDLE;
 		VkImageView view_ = VK_NULL_HANDLE;
+		std::vector<VkImageView> views_;
 		VkSampler sampler_ = VK_NULL_HANDLE;
 		VkFramebuffer framebuffer_ = VK_NULL_HANDLE;
 		VkRenderPass renderPass_ = VK_NULL_HANDLE;
@@ -828,7 +833,14 @@ private:
 		std::uint16_t layer = 0;
 		Kld::StorageAccess access = Kld::StorageAccess::ReadOnly;
 		bool valid = false;
+		bool layered = false;
 	};
+	/** @brief Returns (and caches) a 2D view of one mip level and array slice. */
+	VkImageView sliceView(VkTextureObject& object, std::uint8_t mipLevel, std::uint16_t layer);
+	/** @brief A cached `2D_ARRAY` view of one mip with every layer, for layered storage binds. */
+	VkImageView layeredMipView(VkTextureObject& object, std::uint8_t mipLevel);
+	/** @brief A cached `3D` view of one mip, for a 3D storage image bound above mip 0. */
+	VkImageView mipView3D(VkTextureObject& object, std::uint8_t mipLevel);
 	std::vector<VertexBinding> vertexBindings_;
 	IndexBinding indexBinding_;
 	BoundTexture boundTextures_[64] {};

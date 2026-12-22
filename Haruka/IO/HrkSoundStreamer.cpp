@@ -13,8 +13,9 @@ Euph::Media::Audio::SoundFile& SoundStreamer::getSoundfile()
 	return soundfile;
 }
 
-SoundStreamer::SoundStreamer(Elv::Io::uDevice&& fileDev, FrameCount ringCapacityFrames, std::pmr::memory_resource* memRes)
-	: RingBufferedStreamer(ringCapacityFrames, memRes), soundfile(std::move(fileDev), nullptr)
+SoundStreamer::SoundStreamer(Elv::Io::uDevice&& fileDev, FrameCount ringCapacityFrames,
+	AudioMemoryBudget* budget)
+	: RingBufferedStreamer(ringCapacityFrames, budget), soundfile(std::move(fileDev), nullptr)
 {}
 
 void SoundStreamer::resolveOutputFormat(Output& output, ChannelCount& streamChannels, SampleRate& streamSampleRate)

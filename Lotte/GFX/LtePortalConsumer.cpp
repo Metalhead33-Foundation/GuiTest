@@ -27,6 +27,53 @@ const Material::MaterialDescription& material, const glm::mat4& modelMatrix,
 	return surface;
 }
 
+std::vector<std::size_t> cullPortalScene(const PortalChildView& view,
+		std::span<const Elv::Util::Aabb> bounds)
+{
+	std::vector<std::size_t> visible;
+	for (std::size_t index = 0; index < bounds.size(); ++index) {
+		if (portalBoundsVisible(view, bounds[index]))
+			visible.push_back(index);
+	}
+	return visible;
+}
+
+std::uint32_t recordPortalChildViews(CommandBuffer& commands,
+		std::span<const PortalChildView> views, PortalViewTargets& targets,
+		std::span<const Elv::Util::Aabb> bounds, const PortalChildDrawCallback& draw,
+		bool cull)
+{
+	if (!draw)
+		return 0;
+	std::uint32_t rendered = 0;
+	for (const PortalChildView& view : views) {
+		if (!view.valid)
+			continue;
+		const RenderTarget* target = targets.target(view.depth);
+		if (target == nullptr || !target->isValid())
+			continue;
+		RenderPassOptions clear;
+		clear.clearColor = true;
+		clear.clearDepth = true;
+		{
+			RenderPassScope clearPass = target->beginPass(commands, clear);
+		}
+		PortalChildPass pass;
+		pass.view = &view;
+		pass.target = target;
+		pass.viewProjection = portalClipViewProjection(view);
+		pass.depth = view.depth;
+		pass.windingFlipped = true;
+		for (std::size_t index = 0; index < bounds.size(); ++index) {
+			if (cull && !portalBoundsVisible(view, bounds[index]))
+				continue;
+			draw(commands, pass, index);
+			++rendered;
+		}
+	}
+	return rendered;
+}
+
 std::vector<PortalConsumerBinding> bindPortalConsumers(
 		std::span<const Material::MaterialDescription> materials,
 		std::span<const glm::mat4> modelMatrices, std::span<const glm::vec2> halfExtents,

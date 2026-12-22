@@ -22,6 +22,7 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
+#include <Lotte/Material/LteLtc.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -172,6 +173,17 @@ Pipeline skinnedPipeline(const VertexLayout& layout)
 					layout.attributes(), layout.stride());
 }
 
+/// @brief The instanced vertex module over the standard GGX fragment module.
+Pipeline instancedPipeline(const VertexLayout& layout)
+{
+	const Lotte::Gfx::EmbeddedShader& vertex =
+		Lotte::Gfx::embeddedShader("lambert_instanced.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
 
 } // namespace
 
@@ -195,7 +207,7 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	// The frame block is declared for both stages (two rows, one slot), the surface block only for
 	// the fragment stage - which is what the shaders read.
 	REQUIRE(op.bindingLayout != nullptr);
-	REQUIRE(op.bindingLayout->uniformBufferCount == 5);
+	REQUIRE(op.bindingLayout->uniformBufferCount == 6);
 	CHECK(op.bindingLayout->uniformBuffers[0].slot == 0);
 	CHECK(op.bindingLayout->uniformBuffers[0].size == sizeof(FrameUniforms));
 	CHECK(op.bindingLayout->uniformBuffers[0].stages == Kld::ShaderStage::Vertex);
@@ -210,8 +222,11 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->uniformBuffers[4].slot == 3);
 	CHECK(op.bindingLayout->uniformBuffers[4].size
 		  == sizeof(Lotte::Gfx::MaterialSurfaceUniforms));
-	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 848u);
+	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 880u);
 	CHECK(op.bindingLayout->uniformBuffers[4].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->uniformBuffers[5].slot == 4);
+	CHECK(op.bindingLayout->uniformBuffers[5].size == sizeof(Lotte::Gfx::ObjectUniforms));
+	CHECK(op.bindingLayout->uniformBuffers[5].stages == Kld::ShaderStage::Vertex);
 
 	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
 	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
@@ -226,40 +241,66 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
 	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
 	CHECK(op.bindingLayout->sampledTextures[0].stages == Kld::ShaderStage::Fragment);
-	REQUIRE(op.bindingLayout->samplerCount == 7);
+	REQUIRE(op.bindingLayout->samplerCount == Lotte::Gfx::ForwardPassSamplerSlotLimit);
+	REQUIRE(op.bindingLayout->samplerCount == 16);
 	REQUIRE(op.bindingLayout->samplers != nullptr);
-	CHECK(op.bindingLayout->samplers[0].slot == 0);
-	CHECK(op.bindingLayout->samplers[0].stages == Kld::ShaderStage::Fragment);
-	// The material samplers: linear and wrapping, because a level's textures tile.
-	for (std::uint32_t slot = 1; slot < 6; ++slot) {
+	for (std::uint32_t slot = 0; slot < Lotte::Gfx::ForwardPassSamplerSlotLimit; ++slot) {
 		CHECK(op.bindingLayout->samplers[slot].slot == slot);
+		CHECK(op.bindingLayout->samplers[slot].count == 1);
 		CHECK(op.bindingLayout->samplers[slot].stages == Kld::ShaderStage::Fragment);
+	}
+	// The core material textures occupy sampled slots 1..5 and sampler channels 1..5.
+	for (std::uint32_t slot = 1; slot < 6; ++slot) {
 		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
 		CHECK(op.bindingLayout->sampledTextures[slot].type ==
 			Kld::TextureBindingType::Texture2D);
 	}
-	// The environment cube and its sampler, then the point light's face atlas - one binding for
-	// all six faces, so slots 12..16 are not declared at all.
+	// The environment cube and its sampler, then the point light's face atlas.
 	CHECK(op.bindingLayout->sampledTextures[10].slot == 10);
 	CHECK(op.bindingLayout->sampledTextures[10].type == Kld::TextureBindingType::TextureCube);
 	CHECK(op.bindingLayout->samplers[6].slot == 6);
 	CHECK(op.bindingLayout->sampledTextures[11].slot == 11);
 	CHECK(op.bindingLayout->sampledTextures[11].type == Kld::TextureBindingType::Texture2D);
 	CHECK(op.bindingLayout->sampledTextures[11].stages == Kld::ShaderStage::Fragment);
+	// The precomputed IBL set at 12..14: the irradiance array, the prefiltered array and the
+	// split-sum BRDF LUT.
+	CHECK(op.bindingLayout->sampledTextures[12].slot == 12);
+	CHECK(op.bindingLayout->sampledTextures[12].type == Kld::TextureBindingType::ArrayTexture2D);
+	CHECK(op.bindingLayout->sampledTextures[13].slot == 13);
+	CHECK(op.bindingLayout->sampledTextures[13].type == Kld::TextureBindingType::ArrayTexture2D);
+	CHECK(op.bindingLayout->sampledTextures[14].slot == 14);
+	CHECK(op.bindingLayout->sampledTextures[14].type == Kld::TextureBindingType::Texture2D);
+	// The 64 x 64 LTC table is a storage buffer at slot 3 (two float4 texels per cell), not two
+	// more sampled textures: the fragment stage is already at the 32-sampler ceiling.
+	REQUIRE(op.bindingLayout->storageBufferCount == 6);
+	{
+		bool found = false;
+		for (std::uint32_t index = 0; index < op.bindingLayout->storageBufferCount; ++index) {
+			const Kld::StorageBufferBindingLayout& storage =
+				op.bindingLayout->storageBuffers[index];
+			if (storage.slot != 3u) continue;
+			found = true;
+			CHECK(storage.stages == Kld::ShaderStage::Fragment);
+			CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+			CHECK(storage.size == std::uint32_t(sizeof(glm::fvec4)
+				* Lotte::Material::LtcTable::Size * Lotte::Material::LtcTable::Size * 2u));
+		}
+		CHECK(found);
+	}
 	// The named glTF extension texture slots occupy 17..29, the detail layer binds at 30, macro at
-	// 31, portal at 32 and the parallax height field at 33 - one row per slot, index + 5.
-	CHECK(op.bindingLayout->sampledTextures[12].slot == 17);
-	for (std::uint32_t index = 12; index < 29; ++index) {
-		CHECK(op.bindingLayout->sampledTextures[index].slot == index + 5);
+	// 31, portal at 32 and the parallax height field at 33 - one row per slot, index + 2 from 15.
+	CHECK(op.bindingLayout->sampledTextures[15].slot == 17);
+	for (std::uint32_t index = 15; index < 32; ++index) {
+		CHECK(op.bindingLayout->sampledTextures[index].slot == index + 2);
 		CHECK(op.bindingLayout->sampledTextures[index].type ==
 			Kld::TextureBindingType::Texture2D);
 		CHECK(op.bindingLayout->sampledTextures[index].stages ==
 			Kld::ShaderStage::Fragment);
 	}
-	CHECK(op.bindingLayout->sampledTextures[25].slot == 30);
-	CHECK(op.bindingLayout->sampledTextures[26].slot == 31);
-	CHECK(op.bindingLayout->sampledTextures[27].slot == 32);
-	CHECK(op.bindingLayout->sampledTextures[28].slot == 33);
+	CHECK(op.bindingLayout->sampledTextures[28].slot == 30);
+	CHECK(op.bindingLayout->sampledTextures[29].slot == 31);
+	CHECK(op.bindingLayout->sampledTextures[30].slot == 32);
+	CHECK(op.bindingLayout->sampledTextures[31].slot == 33);
 
 	// The nearest-filter sampler the depth comparison needs.
 	const Kld::GfxOp* sampler = nullptr;
@@ -345,17 +386,37 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
-		// Environment cubemap and sampler, then the point-shadow face atlas (one binding for
-		// all six faces), then the cluster map.
+		// The remaining material sampler channels 7..15 (clearcoat, sheen, transmission,
+		// iridescence, anisotropy/multiscatter, specular, detail, macro, height).
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		// Environment cubemap and sampler, the precomputed IBL set (irradiance array, prefiltered
+		// array, BRDF LUT at slots 12..14), the point-shadow face atlas (one binding for all six
+		// faces), then the cluster map.
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
-		// The palette fallback, cluster counts and cluster indices are storage buffers in set 3.
+		Kld::Opcode::BindUniformBuffer,
+		// The palette fallback, the identity instance-record fallback, cluster counts, the LTC area
+	// table, cluster indices and the probe grid are storage buffers in set 3.
+		Kld::Opcode::BindStorageBuffer,
+		Kld::Opcode::BindStorageBuffer,
+		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
@@ -538,6 +599,173 @@ TEST_CASE("A skinned pass uploads the palette and binds it before the draw", "[f
 	CHECK(storage.access == Kld::StorageAccess::ReadOnly);
 }
 
+TEST_CASE("An instanced pass binds the instance records and draws one instance per record",
+  "[forwardpass][instancing]")
+{
+CommandBuffer commands;
+ResourceFactory factory(commands);
+const VertexLayout layout = quadLayout();
+const MeshData mesh = quad();
+const UploadedMesh uploaded = uploadMesh(commands, mesh);
+const MeshView view = uploaded.view(mesh);
+const MeshDrawRange range = drawRangesOf(mesh).front();
+const RenderTarget target = smallTarget(factory);
+
+ForwardPass pass = ForwardPass::createInstanced(factory, instancedPipeline(layout));
+REQUIRE(pass.isValid());
+CHECK(pass.instanced());
+
+// Slot 1 of set 3 is the per-instance record stream: five `float4`s per instance, read by the
+// vertex stage and declared for every pipeline the pass creates.
+{
+const std::vector<Kld::GfxOp> created = writeOps(commands);
+const std::size_t create = findOp(created, Kld::Opcode::CreatePipeline);
+REQUIRE(create < created.size());
+const Kld::PipelineBindingLayout* binding =
+created[create].opt.opCreatePipeline.bindingLayout;
+REQUIRE(binding != nullptr);
+REQUIRE(binding->storageBufferCount == 6);
+const Kld::StorageBufferBindingLayout* instances = nullptr;
+for (std::uint32_t index = 0; index < binding->storageBufferCount; ++index) {
+if (binding->storageBuffers[index].slot == 1u)
+instances = &binding->storageBuffers[index];
+}
+REQUIRE(instances != nullptr);
+CHECK(instances->stages == Kld::ShaderStage::Vertex);
+CHECK(instances->access == Kld::StorageAccess::ReadOnly);
+CHECK(instances->size
+  == std::uint32_t(sizeof(glm::fvec4) * InstanceTexels * ForwardPassInstanceLimit));
+}
+
+// An instanced pass has no records to read until the caller uploads them, and it refuses a
+// draw that would index past the upload.
+CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+ view, range));
+const std::vector<InstanceRecord> records(3);
+const InstanceBuffer instances = InstanceBuffer::create(factory, records);
+REQUIRE(instances.isValid());
+REQUIRE(instances.count() == 3u);
+pass.setInstanceBuffer(instances.handle(), instances.count());
+CHECK(pass.instanceBuffer() == instances.handle());
+CHECK(pass.instanceCount() == 3u);
+MeshDrawRange tooMany = range;
+tooMany.instanceCount = 4;
+CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+ view, tooMany));
+
+MeshDrawRange instancedRange = range;
+instancedRange.instanceCount = 3;
+pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view,
+instancedRange);
+const std::vector<Kld::GfxOp> ops = writeOps(commands);
+const std::size_t passBegin = findOp(ops, Kld::Opcode::BeginRenderPass);
+const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTrianglesInstanced);
+REQUIRE(passBegin < ops.size());
+REQUIRE(draw < ops.size());
+CHECK(passBegin < draw);
+// An instanced pass never emits the plain draw opcode.
+CHECK(findOp(ops, Kld::Opcode::DrawIndexedTriangles) == ops.size());
+
+bool boundInstances = false;
+for (std::size_t at = passBegin; at < draw; ++at) {
+if (ops[at].opcode != Kld::Opcode::BindStorageBuffer)
+continue;
+const Kld::OpBindStorageBuffer& storage = ops[at].opt.opBindStorageBuffer;
+if (storage.slot != 1u)
+continue;
+boundInstances = true;
+CHECK(storage.buffer == instances.handle());
+CHECK(storage.size == std::uint32_t(sizeof(glm::fvec4) * InstanceTexels * 3u));
+CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+}
+CHECK(boundInstances);
+const Kld::OpDrawIndexedTrianglesInstanced& instancedDraw =
+ops[draw].opt.opDrawIndexedTrianglesInstanced;
+CHECK(instancedDraw.instanceCount == 3u);
+CHECK(instancedDraw.firstInstance == 0u);
+CHECK(instancedDraw.indexCount == range.indexCount);
+CHECK(instancedDraw.vertexOffset == range.vertexOffset);
+}
+
+TEST_CASE("The world-space forward pass refuses an instanced range", "[forwardpass][instancing]")
+{
+CommandBuffer commands;
+ResourceFactory factory(commands);
+const VertexLayout layout = quadLayout();
+const MeshData mesh = quad();
+const UploadedMesh uploaded = uploadMesh(commands, mesh);
+const MeshView view = uploaded.view(mesh);
+MeshDrawRange range = drawRangesOf(mesh).front();
+range.instanceCount = 2;
+ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+REQUIRE(pass.isValid());
+CHECK_FALSE(pass.instanced());
+const RenderTarget target = smallTarget(factory);
+CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+ view, range));
+range.instanceCount = 1;
+pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range);
+const std::vector<Kld::GfxOp> ops = writeOps(commands);
+CHECK(findOp(ops, Kld::Opcode::DrawIndexedTriangles) < ops.size());
+CHECK(findOp(ops, Kld::Opcode::DrawIndexedTrianglesInstanced) == ops.size());
+}
+
+TEST_CASE("The probe grid is bound at storage slot 5 and the constant ambient is the fallback",
+		"[forwardpass][probes]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE(!ranges.empty());
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+
+	// No probe buffer set: the pass binds its zeroed fallback at slot 5 with the fallback size.
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, uploaded.view(mesh),
+		ranges.front());
+	{
+		const std::vector<Kld::GfxOp> ops = writeOps(commands);
+		bool found = false;
+		for (const Kld::GfxOp& op : ops) {
+			if (op.opcode == Kld::Opcode::BindStorageBuffer
+					&& op.opt.opBindStorageBuffer.slot == 5u) {
+				found = true;
+				CHECK(op.opt.opBindStorageBuffer.size
+					== ForwardPassProbeLimit * sizeof(glm::fvec4));
+				CHECK(op.opt.opBindStorageBuffer.access == Kld::StorageAccess::ReadOnly);
+			}
+		}
+		CHECK(found);
+	}
+
+	// With a probe buffer, slot 5 binds that handle and its byte size.
+	const std::size_t before = writeOps(commands).size();
+	pass.setProbeBuffer(4242, 256);
+	FrameUniforms probeFrame = frameFromPlusZ();
+	probeFrame.probeBoundsMin = glm::fvec4(-1.0f, 0.0f, -1.0f, 1.0f);
+	probeFrame.probeBoundsMax = glm::fvec4(1.0f, 2.0f, 1.0f, 0.0f);
+	probeFrame.probeCounts = glm::fvec4(4.0f, 2.0f, 4.0f, 0.0f);
+	pass.record(target, probeFrame, Lotte::Material::SurfaceConstants {}, uploaded.view(mesh),
+		ranges.front());
+	{
+		const std::vector<Kld::GfxOp> ops = writeOps(commands);
+		bool found = false;
+		for (std::size_t index = before; index < ops.size(); ++index) {
+			const Kld::GfxOp& op = ops[index];
+			if (op.opcode == Kld::Opcode::BindStorageBuffer
+					&& op.opt.opBindStorageBuffer.slot == 5u) {
+				found = true;
+				CHECK(op.opt.opBindStorageBuffer.buffer == 4242u);
+				CHECK(op.opt.opBindStorageBuffer.size == 256u);
+			}
+		}
+		CHECK(found);
+	}
+}
+
 TEST_CASE("A non-skinned pass refuses a palette", "[forwardpass][skin]")
 {
 	CommandBuffer commands;
@@ -658,7 +886,14 @@ TEST_CASE("A graphics pipeline cache reuses equal pipelines and passes borrow it
 	CHECK(shadow.isValid());
 	CHECK(shadow.pipeline() != 0);
 	CHECK(shadowAgain.pipeline() == shadow.pipeline());
-	CHECK(cache.size() >= 4u);
+	// The instanced shadow layout (slot 1 storage) is a distinct cache entry and reuses its own.
+	ShadowPass shadowInstanced = ShadowPass::createInstanced(factory, pipeline, &cache);
+	ShadowPass shadowInstancedAgain = ShadowPass::createInstanced(factory, pipeline, &cache);
+	CHECK(shadowInstanced.isValid());
+	CHECK(shadowInstanced.pipeline() != 0);
+	CHECK(shadowInstanced.pipeline() != shadow.pipeline());
+	CHECK(shadowInstancedAgain.pipeline() == shadowInstanced.pipeline());
+	CHECK(cache.size() >= 5u);
 }
 
 TEST_CASE("Render state cache coalesces unchanged material fixed-function state",
@@ -693,7 +928,218 @@ TEST_CASE("Material height scale reaches the forward surface block and height sl
 	using namespace Lotte::Gfx;
 	Lotte::Material::MaterialDescription material;
 	material.heightScale = 0.05f;
+	material.parallaxSilhouetteClip = true;
+	material.parallaxCurvedHorizon = true;
+	material.parallaxCurvature = glm::vec2(0.25f, -0.5f);
+	material.parallaxSelfShadow = 0.75f;
+	material.parallaxSteps = 32u;
 	const MaterialSurfaceUniforms uniforms = materialSurfaceUniforms(material);
 	CHECK(uniforms.surface.w == Catch::Approx(0.05f));
-	CHECK(sizeof(MaterialSurfaceUniforms) == 848u);
+	CHECK(uniforms.parallax.x == Catch::Approx(1.0f));
+	CHECK(uniforms.parallax.y == Catch::Approx(1.0f));
+	CHECK(uniforms.parallax.z == Catch::Approx(0.75f));
+	CHECK(uniforms.parallax.w == Catch::Approx(32.0f));
+	CHECK(uniforms.curvature.x == Catch::Approx(0.25f));
+	CHECK(uniforms.curvature.y == Catch::Approx(-0.5f));
+	CHECK(sizeof(MaterialSurfaceUniforms) == 880u);
+}
+
+TEST_CASE("Material samplers resolve per binding into the 16 forward sampler channels",
+	  "[forwardpass][sampler]")
+{
+	using namespace Lotte::Gfx;
+	using Lotte::Material::SamplerDescription;
+	using Lotte::Material::TextureSlot;
+	Lotte::Material::MaterialDescription material;
+	SamplerDescription base;
+	base.filtering = Kld::SamplerFiltering::NEAREST;
+	base.wrapS = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	base.wrapT = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	material.textures[static_cast<std::size_t>(TextureSlot::BaseColour)].texture = 0;
+	material.textures[static_cast<std::size_t>(TextureSlot::BaseColour)].sampler = base;
+	material.textures[static_cast<std::size_t>(TextureSlot::Normal)].texture = 0;
+	SamplerDescription normal;
+	normal.filtering = Kld::SamplerFiltering::LINEAR;
+	normal.wrapS = Kld::SamplerWrapping::MIRRORED_REPEAT;
+	normal.wrapT = Kld::SamplerWrapping::MIRRORED_REPEAT;
+	material.textures[static_cast<std::size_t>(TextureSlot::Normal)].sampler = normal;
+	material.textures[static_cast<std::size_t>(TextureSlot::Detail)].texture = 0;
+	SamplerDescription detail;
+	detail.filtering = Kld::SamplerFiltering::NEAREST;
+	detail.wrapS = Kld::SamplerWrapping::REPEAT;
+	detail.wrapT = Kld::SamplerWrapping::REPEAT;
+	detail.lodBias = -0.5f;
+	material.textures[static_cast<std::size_t>(TextureSlot::Detail)].sampler = detail;
+	// A family channel resolves from the first bound slot in it: clearcoat wins over roughness.
+	SamplerDescription clearcoat;
+	clearcoat.filtering = Kld::SamplerFiltering::LINEAR;
+	clearcoat.wrapS = Kld::SamplerWrapping::CLAMP_TO_BORDER;
+	clearcoat.wrapT = Kld::SamplerWrapping::CLAMP_TO_BORDER;
+	material.textures[static_cast<std::size_t>(TextureSlot::Clearcoat)].texture = 0;
+	material.textures[static_cast<std::size_t>(TextureSlot::Clearcoat)].sampler = clearcoat;
+	material.textures[static_cast<std::size_t>(TextureSlot::ClearcoatRoughness)].texture = 1;
+	material.textures[static_cast<std::size_t>(TextureSlot::ClearcoatRoughness)].sampler = normal;
+
+	CHECK(forwardSamplerSlotFor(TextureSlot::BaseColour) == 1u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Normal) == 3u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::ClearcoatRoughness) == 7u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Detail) == 13u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Macro) == 14u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::HeightMap) == 15u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Ambient) == 0u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Unknown) == 0u);
+
+	const MaterialSamplerDescriptions descriptions = materialSamplerDescriptions(material);
+	CHECK(descriptions.slots[0] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[1] == base);
+	CHECK(descriptions.slots[2] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[3] == normal);
+	CHECK(descriptions.slots[6] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[7] == clearcoat);
+	CHECK(descriptions.slots[13] == detail);
+	CHECK(descriptions.slots[14] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[15] == Lotte::Material::defaultSampler);
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE(!ranges.empty());
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+	const std::size_t before = writeOps(commands).size();
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+		uploaded.view(mesh), ranges.front(), std::array<Kld::HandleId, 3>{},
+		MaterialTextureHandles{}, descriptions);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+
+	std::vector<Kld::OpCreateSampler> created;
+	for (std::size_t index = before; index < ops.size(); ++index) {
+		if (ops[index].opcode == Kld::Opcode::CreateSampler) {
+			created.push_back(ops[index].opt.opCreateSampler);
+		}
+	}
+	REQUIRE(created.size() == 4u);
+	const auto handleFor = [&](const SamplerDescription& description) -> Kld::HandleId {
+		for (const Kld::OpCreateSampler& sampler : created) {
+			if (sampler.filtering == description.filtering
+				&& sampler.wrapping[0] == description.wrapS
+				&& sampler.wrapping[1] == description.wrapT
+				&& sampler.wrapping[2] == description.wrapR
+				&& sampler.maxAnisotropy == description.maxAnisotropy
+				&& sampler.lodBias == description.lodBias) {
+				return sampler.id;
+			}
+		}
+		return 0;
+	};
+	const Kld::HandleId baseHandle = handleFor(base);
+	const Kld::HandleId normalHandle = handleFor(normal);
+	const Kld::HandleId detailHandle = handleFor(detail);
+	const Kld::HandleId clearcoatHandle = handleFor(clearcoat);
+	REQUIRE(baseHandle != 0);
+	REQUIRE(normalHandle != 0);
+	REQUIRE(detailHandle != 0);
+	REQUIRE(clearcoatHandle != 0);
+
+	std::array<Kld::HandleId, ForwardPassSamplerSlotLimit> bound {};
+	std::array<std::uint32_t, ForwardPassSamplerSlotLimit> bindCount {};
+	bool insidePass = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BeginRenderPass) {
+			insidePass = true;
+			continue;
+		}
+		if (op.opcode == Kld::Opcode::EndRenderPass) {
+			break;
+		}
+		if (!insidePass || op.opcode != Kld::Opcode::BindSampler) {
+			continue;
+		}
+		const std::uint32_t slot = op.opt.opBindSampler.slot;
+		if (slot < ForwardPassSamplerSlotLimit) {
+			bound[slot] = op.opt.opBindSampler.sampler;
+			++bindCount[slot];
+		}
+	}
+	for (std::uint32_t slot = 0; slot < ForwardPassSamplerSlotLimit; ++slot) {
+		CHECK(bindCount[slot] == 1u);
+	}
+	CHECK(bound[1] == baseHandle);
+	CHECK(bound[3] == normalHandle);
+	CHECK(bound[7] == clearcoatHandle);
+	CHECK(bound[13] == detailHandle);
+	// Default channels share the pass's default material sampler; channel 6 is environment.
+	CHECK(bound[2] == bound[4]);
+	CHECK(bound[2] == bound[5]);
+	CHECK(bound[2] == bound[14]);
+	CHECK(bound[0] != 0);
+	CHECK(bound[6] != 0);
+}
+
+TEST_CASE("A morphing forward pass declares and binds the morph target blocks",
+	"[forwardpass][morph]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex =
+		Lotte::Gfx::embeddedShader("lambert_morph.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	const Pipeline pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+		ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		layout.attributes(), layout.stride());
+	ForwardPass pass = ForwardPass::createMorphed(factory, pipeline);
+	REQUIRE(pass.isValid());
+	CHECK(pass.morphing());
+
+	const std::vector<Kld::GfxOp> createOps = writeOps(commands);
+	const std::size_t create = findOp(createOps, Kld::Opcode::CreatePipeline);
+	REQUIRE(create < createOps.size());
+	const Kld::OpCreatePipeline& op = createOps[create].opt.opCreatePipeline;
+	REQUIRE(op.bindingLayout != nullptr);
+	REQUIRE(op.bindingLayout->uniformBufferCount == 7u);
+	CHECK(op.bindingLayout->uniformBuffers[6].slot == 5u);
+	CHECK(op.bindingLayout->uniformBuffers[6].size
+		  == sizeof(Lotte::Gfx::MorphUniforms));
+	CHECK(op.bindingLayout->uniformBuffers[6].stages == Kld::ShaderStage::Vertex);
+	REQUIRE(op.bindingLayout->storageBufferCount == 7u);
+	CHECK(op.bindingLayout->storageBuffers[6].slot == 6u);
+	CHECK(op.bindingLayout->storageBuffers[6].stages == Kld::ShaderStage::Vertex);
+
+	MorphTargetSet morphSet;
+	morphSet.setVertexCount(4);
+	MorphTarget morphTarget;
+	morphTarget.positions = { glm::fvec3(0.1f, 0.0f, 0.0f), glm::fvec3(0.0f, 0.1f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, 0.1f), glm::fvec3(0.1f, 0.1f, 0.0f) };
+	REQUIRE(morphSet.addTarget(morphTarget));
+	morphSet.setWeight(0, 0.5f);
+	UploadedMorphTargets uploadedMorph = UploadedMorphTargets::create(factory, morphSet);
+	REQUIRE(uploadedMorph.isValid());
+	pass.setMorphTargets(&uploadedMorph);
+
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	const RenderTarget target = smallTarget(factory);
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+		uploaded.view(mesh), ranges.front());
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	bool morphUniform = false;
+	bool morphStorage = false;
+	for (const Kld::GfxOp& recorded : ops) {
+		if (recorded.opcode == Kld::Opcode::BindUniformBuffer
+			&& recorded.opt.opBindUniformBuffer.slot == 5u
+			&& recorded.opt.opBindUniformBuffer.size == sizeof(Lotte::Gfx::MorphUniforms))
+			morphUniform = true;
+		if (recorded.opcode == Kld::Opcode::BindStorageBuffer
+			&& recorded.opt.opBindStorageBuffer.slot == 6u
+			&& recorded.opt.opBindStorageBuffer.buffer == uploadedMorph.handle())
+			morphStorage = true;
+	}
+	CHECK(morphUniform);
+	CHECK(morphStorage);
+	CHECK(pass.morphBuffer() == uploadedMorph.handle());
 }

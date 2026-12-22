@@ -157,6 +157,7 @@ void CommandExecutor::releaseAll() noexcept
 	currentProgram_ = 0;
 	currentVertexArray_ = 0;
 	boundPipeline_ = 0;
+	boundComputePipeline_ = 0;
 	boundFramebuffer_ = Kld::DefaultFramebuffer;
 	debugLabelDepth_ = 0;
 	frameActive_ = false;
@@ -688,7 +689,7 @@ Kld::HalStatus CommandExecutor::bufferBarrier(const Kld::OpBufferBarrier& op)
 
 Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 {
-	if (image(op.image) == nullptr) {
+	if (image(op.image) == nullptr && texture(op.image) == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	glMemoryBarrier(barrierBits(op.destinationStages, op.destinationAccess));

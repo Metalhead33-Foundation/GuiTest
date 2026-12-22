@@ -115,6 +115,18 @@ float procCellHash(float2 position, float scale, uint seed) {
     return procCellRandom2D(cellX, cellY, seed);
 }
 
+// Interleaved-gradient noise, the HLSL twin of `Material::interleavedGradientNoise`
+// (`Lotte/Material/LteTransparency.hpp`): a deterministic animated [0, 1) value per pixel. Used by
+// the forward shader's hashed-alpha path, the grading pass's blue-noise dither and the shell
+// layer coverage.
+float procInterleavedGradientNoise(float2 screenPosition, uint frame) {
+    const float frameOffset = float(frame % 64u) * 0.61803398875;
+    const float inner = 0.06711056 * screenPosition.x + 0.00583715 * screenPosition.y + frameOffset;
+    const float wrapped = inner - floor(inner);
+    const float value = 52.9829189 * wrapped;
+    return value - floor(value);
+}
+
 float procSineWave(float phase) {
     return 0.5 - 0.5 * cos(phase * 2.0 * PROC_PI);
 }

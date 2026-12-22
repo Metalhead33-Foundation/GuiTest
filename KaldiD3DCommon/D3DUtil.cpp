@@ -155,6 +155,7 @@ DXGI_FORMAT translateToDxgiFormat(Format format) noexcept
 		case Format::RGB555:
 		case Format::RGB444:
 		case Format::RGBA444: return DXGI_FORMAT_UNKNOWN; // DXGI packed layouts are B-high
+		case Format::RGB10A2U: return DXGI_FORMAT_R10G10B10A2_UNORM;
 		case Format::DEPTH_COMPONENT16: return DXGI_FORMAT_D16_UNORM;
 		case Format::DEPTH_COMPONENT24: return DXGI_FORMAT_UNKNOWN; // only D24S8 exists
 		case Format::DEPTH_COMPONENT32: return DXGI_FORMAT_D32_FLOAT; // no 32-bit UNORM depth

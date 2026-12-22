@@ -18,9 +18,10 @@
  * `processCommandQueue()` runs the commands on `D3D11::CommandExecutor`, which owns the handle
  * registries and translates the whole `Kld::Opcode` vocabulary onto the immediate context.
  *
- * @note `KaldiD3D11.pro` compiles the Direct3D translation units inside a `win32`
- * scope; on this Linux host they are compiled and exercised through DXVK Native as
- * described in `docs/graphics/DIRECT3D_NATIVE.md`.
+ * @note `KaldiD3D11.pro` compiles the Direct3D translation units on Windows, and on Linux too
+ * when the meson-built DXVK Native install exists under `build/` (`CONFIG += kaldi_d3d_native`,
+ * `MH_KALDI_D3D_NATIVE`). The windowed constructor then takes an XCB window descriptor and
+ * builds the `dxvk_xcb_window` the context wants; see `docs/graphics/DIRECT3D_NATIVE.md`.
  */
 #include <Kaldi/KldDevice.hpp>
 #include "KldImplLib.h"
@@ -84,6 +85,9 @@ public:
 	const char* apiName() const noexcept;
 
 private:
+	// The `dxvk_xcb_window` of a DXVK Native build, owned as `void*` so the header needs neither
+	// that struct nor a conditional layout; null on Windows and in the stub build.
+	void* nativeWindow_ = nullptr;
 	// A raw pointer keeps this header compilable without <d3d11.h>; the
 	// destructor deletes the context in the translation unit that defines it.
 	Context* context_ = nullptr;

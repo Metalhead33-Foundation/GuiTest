@@ -4,6 +4,7 @@
 #include <Lotte/Procedural/LteGuiMaterials.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -154,7 +155,7 @@ glm::fvec3 dimIcon(glm::fvec3 colour, float factor)
 
 float luminanceOf(glm::fvec3 colour)
 {
-	return 0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b;
+	return Elv::Util::rec709Luminance(colour);
 }
 
 glm::fvec3 desaturate(glm::fvec3 colour, float amount)

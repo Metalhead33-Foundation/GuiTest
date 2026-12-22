@@ -83,7 +83,7 @@ private:
 				  "the TAA block must stay one 160-byte std140 uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	PingPong<RenderTarget> targets_;
 	Buffer uniforms_;

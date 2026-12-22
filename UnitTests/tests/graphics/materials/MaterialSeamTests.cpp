@@ -17,7 +17,9 @@
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
+#include <array>
 #include <cmath>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -230,6 +232,49 @@ TEST_CASE("The parallax offset is flat at zero scale and grows with the view's t
 	CHECK(high.x > low.x);
 }
 
+
+TEST_CASE("SPOM carries curvature clipping, self-shadowing and marched depth",
+	  "[extensions][parallax]")
+{
+	ParallaxSettings settings;
+	settings.heightScale = 0.1f;
+	settings.steps = 16;
+	const ParallaxResult constant = parallaxOcclusion(glm::fvec2(0.5f),
+		glm::fvec3(0.5f, 0.0f, 1.0f), [](const glm::fvec2&) { return 0.5f; }, settings);
+	CHECK(constant.depth == Catch::Approx(0.05f));
+
+	// Curved-surface horizon clipping: a strongly curved field makes a grazing ray pass the
+	// horizon even though the height sample itself is positive.
+	ParallaxSettings curved = settings;
+	curved.heightScale = 1.0f;
+	curved.curvedHorizon = true;
+	curved.curvature = glm::fvec2(100.0f, 0.0f);
+	const ParallaxResult horizon = parallaxOcclusion(glm::fvec2(0.5f),
+		glm::fvec3(1.0f, 0.0f, 1.0f), [](const glm::fvec2&) { return 0.2f; }, curved);
+	CHECK(horizon.clipped);
+	CHECK(horizon.occlusion == Catch::Approx(0.0f));
+	curved.curvedHorizon = false;
+	const ParallaxResult uncurved = parallaxOcclusion(glm::fvec2(0.5f),
+		glm::fvec3(1.0f, 0.0f, 1.0f), [](const glm::fvec2&) { return 0.2f; }, curved);
+	CHECK_FALSE(uncurved.clipped);
+
+	// Self-shadowing: a taller sample along the light-side march darkens the hit.
+	ParallaxSettings shadowed = settings;
+	shadowed.curvedHorizon = false;
+	shadowed.selfShadowStrength = 1.0f;
+	const auto steppedHeight = [](const glm::fvec2& uv) {
+		return uv.x <= 0.5f ? 0.2f : 0.9f;
+	};
+	const ParallaxResult lit = parallaxOcclusion(glm::fvec2(0.5f), glm::fvec3(0.0f, 0.0f, 1.0f),
+		steppedHeight, shadowed, glm::fvec3(1.0f, 0.0f, 1.0f));
+	const float unshadowed = lit.occlusion;
+	ParallaxSettings noShadow = shadowed;
+	noShadow.selfShadowStrength = 0.0f;
+	const ParallaxResult plain = parallaxOcclusion(glm::fvec2(0.5f), glm::fvec3(0.0f, 0.0f, 1.0f),
+		steppedHeight, noShadow, glm::fvec3(1.0f, 0.0f, 1.0f));
+	CHECK(unshadowed < plain.occlusion);
+	CHECK(unshadowed >= 0.0f);
+}
 
 TEST_CASE("A point light is the inverse square and cuts off at its range", "[lighting]")
 {
@@ -465,6 +510,95 @@ TEST_CASE("Weighted blended OIT does not depend on the order", "[transparency]")
 
 	// An empty buffer resolves to nothing at all.
 	CHECK(resolveWeightedBlended(WeightedBlendedBuffer {}).w == Catch::Approx(0.0f));
+
+	// The weight twin the emit shader transcribes: depth-shaped, clamped at both ends.
+	CHECK(weightedBlendedWeight(0.0f) == Catch::Approx(kWboitWeightCeiling));
+	CHECK(weightedBlendedWeight(-1.0f) == Catch::Approx(kWboitWeightCeiling));
+	CHECK(weightedBlendedWeight(nearDepth) > weightedBlendedWeight(farDepth));
+	CHECK(weightedBlendedWeight(1.0e6f) == Catch::Approx(kWboitWeightFloor));
+	// The accumulation multiplies coverage into the weight, so a zero-alpha fragment adds nothing.
+	WeightedBlendedBuffer none;
+	accumulateWeightedBlended(none, glm::fvec3(1.0f), 0.0f, nearDepth);
+	CHECK(none.accumulation == glm::fvec4(0.0f));
+	CHECK(none.revealage == Catch::Approx(1.0f));
+}
+
+TEST_CASE("Layered weighted blended OIT sorts layers by mean depth", "[transparency][wboit]")
+{
+	const glm::vec3 background(0.1f, 0.2f, 0.3f);
+	const glm::vec3 red(1.0f, 0.0f, 0.0f);
+	const glm::vec3 blue(0.0f, 0.0f, 1.0f);
+
+	// One layer is exactly the single-bucket composite.
+	LayeredWeightedBlendedBuffer single;
+	accumulateLayeredWeightedBlended(single, red, 0.5f, 2.0f, 0u);
+	WeightedBlendedBuffer bucket;
+	accumulateWeightedBlended(bucket, red, 0.5f, 2.0f);
+	const glm::vec3 singleComposite = compositeLayeredWeightedBlended(background, single, 1u);
+	const glm::vec3 bucketComposite = compositeWeightedBlended(background, bucket);
+	CHECK(singleComposite.x == Catch::Approx(bucketComposite.x));
+	CHECK(singleComposite.y == Catch::Approx(bucketComposite.y));
+	CHECK(singleComposite.z == Catch::Approx(bucketComposite.z));
+	// The mean depth is the weighted moment divided by the layer's weight mass.
+	CHECK(single.depthMoment[0] / single.layers[0].accumulation.a == Catch::Approx(2.0f));
+
+	// Two opaque layers: the near one wins whichever layer index it landed in.
+	LayeredWeightedBlendedBuffer nearInOne;
+	accumulateLayeredWeightedBlended(nearInOne, red, 1.0f, 2.0f, 1u);
+	accumulateLayeredWeightedBlended(nearInOne, blue, 1.0f, 9.0f, 0u);
+	const glm::vec3 resolved = compositeLayeredWeightedBlended(background, nearInOne, 2u);
+	CHECK(resolved.x == Catch::Approx(1.0f));
+	CHECK(resolved.y == Catch::Approx(0.0f));
+	CHECK(resolved.z == Catch::Approx(0.0f));
+
+	// Out-of-range layers and zero coverage are ignored.
+	LayeredWeightedBlendedBuffer ignored;
+	accumulateLayeredWeightedBlended(ignored, red, 1.0f, 2.0f, kWboitMaxLayers);
+	accumulateLayeredWeightedBlended(ignored, red, 0.0f, 2.0f, 0u);
+	CHECK(compositeLayeredWeightedBlended(background, ignored, 2u) == background);
+
+	// A half-opacity near red layer over an opaque far blue layer mixes in depth order.
+	LayeredWeightedBlendedBuffer mixed;
+	accumulateLayeredWeightedBlended(mixed, red, 0.5f, 2.0f, 0u);
+	accumulateLayeredWeightedBlended(mixed, blue, 1.0f, 8.0f, 1u);
+	const glm::vec3 mixedResolved = compositeLayeredWeightedBlended(background, mixed, 2u);
+	CHECK(mixedResolved.x == Catch::Approx(0.5f));
+	CHECK(mixedResolved.y == Catch::Approx(0.0f));
+	CHECK(mixedResolved.z == Catch::Approx(0.5f));
+
+	// Scatter puts the fragment into the layer `wboitLayerIndex` predicts.
+	LayeredWeightedBlendedBuffer scattered;
+	const glm::fvec2 pixel(17.0f, 5.0f);
+	scatterWeightedBlended(scattered, red, 0.75f, 3.0f, pixel, 4u, 3u);
+	const std::uint32_t layer = wboitLayerIndex(pixel, 4u, 3u);
+	REQUIRE(layer < 3u);
+	CHECK(scattered.layers[layer].accumulation.a > 0.0f);
+	for (std::uint32_t other = 0; other < 3u; ++other) {
+		if (other != layer)
+			CHECK(scattered.layers[other].accumulation.a == 0.0f);
+	}
+}
+
+TEST_CASE("The stochastic WBOIT layer index is uniform and bounded", "[transparency][wboit]")
+{
+	CHECK(wboitLayerIndex(glm::fvec2(1.0f, 2.0f), 0u, 1u) == 0u);
+	std::array<std::uint32_t, kWboitMaxLayers> counts {};
+	for (std::uint32_t frame = 0; frame < 4u; ++frame) {
+		for (std::uint32_t y = 0; y < 16u; ++y) {
+			for (std::uint32_t x = 0; x < 16u; ++x) {
+				const std::uint32_t index =
+					wboitLayerIndex(glm::fvec2(float(x), float(y)), frame, 3u);
+				REQUIRE(index < 3u);
+				++counts[index];
+			}
+		}
+	}
+	// Uniform selection: each of three layers gets roughly a third of the 1024 samples.
+	const std::uint32_t total = 4u * 16u * 16u;
+	for (std::uint32_t index = 0; index < 3u; ++index) {
+		const float share = float(counts[index]) / float(total);
+		CHECK(share == Catch::Approx(1.0f / 3.0f).margin(0.08f));
+	}
 }
 
 TEST_CASE("The descriptor language carries the extensions into the material", "[material][surface]")
@@ -702,5 +836,123 @@ TEST_CASE("Blinn-Phong, punctual/area shading and the LTC table have references"
 	const LtcMatrix ltcMatrix = LtcTable::defaultTable().lookup(0.5f, 0.5f);
 	CHECK(std::isfinite(ltcMatrix.magnitude.x));
 	CHECK(ltcMatrix.matrix[0][0] > 0.0f);
+}
+
+TEST_CASE("The Heitz LTC table, its packing and area-light LTC specular have references",
+	  "[material][lighting][ltc][area]")
+{
+	const LtcTable& table = LtcTable::defaultTable();
+	REQUIRE(table.data().size() == std::size_t(LtcTable::Size) * LtcTable::Size);
+	// (roughness 0, N·V 1) is the smooth normal-incidence cell: normalised identity transform,
+	// white-furnace magnitude 1 and no grazing term. The x axis is roughness; y is sqrt(1-N·V).
+	const LtcMatrix smooth = table.lookup(0.0f, 1.0f);
+	CHECK(smooth.matrix[0][0] == Catch::Approx(1.0f).margin(0.001f));
+	CHECK(smooth.matrix[1][1] == Catch::Approx(1.0f));
+	CHECK(smooth.matrix[2][2] < 0.001f);
+	CHECK(smooth.magnitude.x == Catch::Approx(1.0f).margin(0.001f));
+	CHECK(smooth.magnitude.y < 0.001f);
+	// Roughness 1 loses single-scattering energy (magnitude < 1), and a grazing view with a
+	// rough lobe has a non-zero Schlick grazing term.
+	const LtcMatrix rough = table.lookup(1.0f, 1.0f);
+	CHECK(rough.magnitude.x < smooth.magnitude.x);
+	CHECK(rough.magnitude.x > 0.2f);
+	const LtcMatrix grazingLobe = table.lookup(1.0f, 0.0f);
+	CHECK(grazingLobe.magnitude.x > 0.5f);
+	CHECK(grazingLobe.magnitude.y > 0.01f);
+
+	// The GPU texel form: two float4s per cell, in the order `ltc_quad.hlsl` reconstructs.
+	const std::vector<glm::fvec4> texels = ltcTableTexels();
+	REQUIRE(texels.size() == table.data().size() * 2u);
+	const LtcMatrix& first = table.data().front();
+	CHECK(texels[0].x == Catch::Approx(first.matrix[0][0]));
+	CHECK(texels[0].y == Catch::Approx(first.matrix[0][2]));
+	CHECK(texels[0].z == Catch::Approx(first.matrix[2][0]));
+	CHECK(texels[0].w == Catch::Approx(first.matrix[2][2]));
+	CHECK(texels[1].x == Catch::Approx(first.magnitude.x));
+	CHECK(texels[1].y == Catch::Approx(first.magnitude.y));
+	CHECK(texels[1].z == Catch::Approx(0.0f));
+	CHECK(texels[1].w == Catch::Approx(0.0f));
+
+	AreaLight area;
+	area.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	area.right = glm::vec3(1.0f, 0.0f, 0.0f);
+	area.up = glm::vec3(0.0f, 0.0f, 1.0f);
+	area.width = 2.0f;
+	area.height = 2.0f;
+	const glm::vec3 n(0.0f, 1.0f, 0.0f);
+	const glm::vec3 v(0.0f, 0.7f, 0.7f);
+	const glm::vec3 f0(0.04f);
+	const glm::vec3 specular = areaLightLtcSpecular(area, glm::vec3(0.0f), n, v, 0.3f, f0);
+	CHECK(std::isfinite(specular.x));
+	CHECK(specular.x > 0.0f);
+	// The fitted F0 and grazing terms weight the same polygon integral: a conductor with F0=1
+	// is brighter than the dielectric, and the colour scales the whole result.
+	CHECK(areaLightLtcSpecular(area, glm::vec3(0.0f), n, v, 0.3f, glm::vec3(1.0f)).x
+		> specular.x);
+	AreaLight red = area;
+	red.colour = glm::vec3(1.0f, 0.0f, 0.0f);
+	const glm::vec3 redSpecular = areaLightLtcSpecular(red, glm::vec3(0.0f), n, v, 0.3f, f0);
+	CHECK(redSpecular.y == Catch::Approx(0.0f));
+	CHECK(redSpecular.x == Catch::Approx(specular.x));
+	// The LTC seam keeps its diffuse irradiance half and adds the LTC specular.
+	const glm::vec3 combined = areaLightLtc(area, glm::vec3(0.0f), n, v, 0.0f, 0.3f, f0);
+	CHECK(combined.x == Catch::Approx(areaLightRadiance(area, glm::vec3(0.0f), n).x
+		+ specular.x));
+	CHECK(areaLightLtc(area, glm::vec3(0.0f), -n, -v, 0.0f, 0.3f, f0) == glm::vec3(0.0f));
+	// The CPU twin of the forward shader's area loop includes the albedo diffuse term.
+	const SurfaceInputs surface = whiteSurface();
+	const MaterialSample material;
+	CHECK(shadeAreaLtc(surface, area, material).x > 0.0f);
+}
+
+TEST_CASE("Punctual lights shade as a set and ignore the sun's shadow",
+	  "[material][lighting][punctual]")
+{
+	const SurfaceInputs surface = whiteSurface();
+	const MaterialSample material;
+	PunctualLight above;
+	above.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	above.colour = glm::vec3(1.0f);
+	above.range = 10.0f;
+	const std::array<PunctualLight, 1> one { above };
+	const std::array<PunctualLight, 2> two { above, above };
+
+	// The set is the shader's punctual loop: empty contributes nothing, one light is
+	// `shadePunctual`, two lights add.
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(), material) == glm::vec3(0.0f));
+	const glm::vec3 single = shadePunctual(surface, above, material);
+	CHECK(single.x > 0.0f);
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(one), material).x
+		== Catch::Approx(single.x));
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(two), material).x
+		== Catch::Approx(single.x * 2.0f));
+
+	// A light whose range cuts it off contributes zero, so the set stays zero.
+	PunctualLight far = above;
+	far.range = 0.1f;
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(&far, 1u), material)
+		== glm::vec3(0.0f));
+
+	// A spot pointed at the surface lights it; pointed away it is outside its cone.
+	PunctualLight spot = above;
+	spot.kind = LightKind::Spot;
+	spot.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	CHECK(shadePunctual(surface, spot, material).x > 0.0f);
+	spot.direction = glm::vec3(0.0f, 1.0f, 0.0f);
+	CHECK(shadePunctual(surface, spot, material) == glm::vec3(0.0f));
+
+	// `SurfaceInputs::shadow` is the sun's visibility: a punctual light must not inherit it.
+	SurfaceInputs shadowed = surface;
+	shadowed.shadow = 0.0f;
+	CHECK(shadePunctual(shadowed, above, material).x == Catch::Approx(single.x));
+	CHECK(shadePunctualLights(shadowed, std::span<const PunctualLight>(one), material).x
+		== Catch::Approx(single.x));
+
+	// An unlit surface contributes nothing per light: `shade`/`shadePbr` already return the albedo.
+	SurfaceInputs unlit = surface;
+	unlit.unlit = true;
+	unlit.albedo = glm::vec3(0.25f, 0.5f, 0.75f);
+	CHECK(shadePunctualLights(unlit, std::span<const PunctualLight>(two), material)
+		== glm::vec3(0.0f));
 }
 

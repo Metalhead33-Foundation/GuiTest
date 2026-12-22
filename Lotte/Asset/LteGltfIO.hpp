@@ -47,10 +47,14 @@
  *
  * @section lte_gltf_instancing Instancing
  *
- * `EXT_mesh_gpu_instancing` is a node extension, so a node carries
- * @ref Lotte::Asset::GltfNode::instanced when the asset uses it. The instance *data* is
- * accessor metadata like any other attribute; batching and instanced draws are the mesh
- * builder's business, not the importer's.
+ * `EXT_mesh_gpu_instancing` is a node extension: a node carries
+ * @ref Lotte::Asset::GltfNode::instanced when the asset uses it, and
+ * @ref Lotte::Asset::GltfNode::instancing names the `TRANSLATION`, `ROTATION` and `SCALE`
+ * accessors (or `NoIndex` for the attributes the document omits). The bytes stay in the
+ * document's buffers like every other accessor: a consumer reads them through
+ * `GltfAsset::accessors`/`buffers` and composes one `T * R * S` matrix per instance - the
+ * count is the count of any present accessor. Batching and the instanced draw itself are the
+ * mesh builder's and the pass' business, not the importer's.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
@@ -291,7 +295,24 @@ struct GltfLight {
 	std::string name;
 };
 
-/// @brief One node of the scene graph.
+/// @brief The `EXT_mesh_gpu_instancing` accessors of one node.
+struct GltfInstancing {
+	/// @brief Accessor of the per-instance translation (`TRANSLATION`, `VEC3`), or `NoIndex`.
+	std::uint32_t translation = Material::NoIndex;
+	/// @brief Accessor of the per-instance rotation (`ROTATION`, `VEC4` xyzw), or `NoIndex`.
+	std::uint32_t rotation = Material::NoIndex;
+	/// @brief Accessor of the per-instance scale (`SCALE`, `VEC3`), or `NoIndex`.
+	std::uint32_t scale = Material::NoIndex;
+
+	/// @brief True when at least one instancing attribute is present.
+	[[nodiscard]] bool any() const noexcept
+	{
+		return translation != Material::NoIndex || rotation != Material::NoIndex
+			|| scale != Material::NoIndex;
+	}
+};
+
+/** @brief One node of the scene graph. */
 struct GltfNode {
 	/// @brief Node name from the document, empty when absent.
 	std::string name;
@@ -313,6 +334,9 @@ struct GltfNode {
 	std::uint32_t skin = Material::NoIndex;
 	/// @brief Whether `EXT_mesh_gpu_instancing` supplies per-instance data for this node.
 	bool instanced = false;
+	/// @brief The accessors of the per-instance transform attributes (`instanced` is true when
+	///        any of them exists).
+	GltfInstancing instancing;
 };
 
 /** @brief One skin: the joint hierarchy a mesh is bound to. */

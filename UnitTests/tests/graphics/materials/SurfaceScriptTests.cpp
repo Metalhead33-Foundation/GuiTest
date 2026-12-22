@@ -427,7 +427,7 @@ textures/pbr
     anisotropy 0.6 0.25
     dispersion 0.1
     specular 0.8 0.9 0.8 0.7
-    parallax 0.05
+    parallax 0.05 steps 24 selfShadow 0.5 curvature 0.25 -0.5 silhouette curved
     textureSlot clearcoat
     {
         texture "cc.png"
@@ -464,6 +464,12 @@ textures/pbr
 	CHECK(script.clearcoatNormalScale == Catch::Approx(0.7f));
 	CHECK(script.ior == Catch::Approx(1.33f));
 	CHECK(script.dispersion == Catch::Approx(0.1f));
+	CHECK(script.heightScale == Catch::Approx(0.05f));
+	CHECK(script.parallaxSteps == 24u);
+	CHECK(script.parallaxSelfShadow == Catch::Approx(0.5f));
+	CHECK(script.parallaxCurvature == glm::vec2(0.25f, -0.5f));
+	CHECK(script.parallaxSilhouetteClip);
+	CHECK(script.parallaxCurvedHorizon);
 
 	const auto clearcoatSlot = static_cast<std::size_t>(TextureSlot::Clearcoat);
 	const TextureBinding& clearcoat = script.textures[clearcoatSlot];
@@ -492,6 +498,11 @@ textures/pbr
 	CHECK(again.front().baseColourFactor == script.baseColourFactor);
 	CHECK(again.front().metallicFactor == Catch::Approx(script.metallicFactor));
 	CHECK(again.front().clearcoatNormalScale == Catch::Approx(script.clearcoatNormalScale));
+	CHECK(again.front().parallaxSteps == script.parallaxSteps);
+	CHECK(again.front().parallaxSelfShadow == Catch::Approx(script.parallaxSelfShadow));
+	CHECK(again.front().parallaxCurvature == script.parallaxCurvature);
+	CHECK(again.front().parallaxSilhouetteClip);
+	CHECK(again.front().parallaxCurvedHorizon);
 	CHECK(again.front().textures[clearcoatSlot].texture == script.textures[clearcoatSlot].texture);
 	CHECK(again.front().textures[clearcoatSlot].factor == Catch::Approx(clearcoat.factor));
 	CHECK(again.front().textures[clearcoatSlot].transform.enabled);

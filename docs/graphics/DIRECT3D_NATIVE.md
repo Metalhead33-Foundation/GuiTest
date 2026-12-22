@@ -11,14 +11,18 @@ re-runs both probes with the swapchain and render-pass contract checks: D3D11 ac
 and presents the real DXGI swapchain, D3D12 exercises the offscreen clear/load/dont-care path and
 explicit swapchain lifecycle, the D3D12 capability-probe compile error and executor-teardown leak
 were fixed, and D3D12 destroy commands now retire COM objects behind their frame fences. Both
-results are reproducible with the commands in §4, and the harness lives in `/tmp`.
+results are reproducible with the commands in §4, and the harness lives in `/tmp`. Revision 5 wires
+the same translation units into the Linux qmake build: when the meson-built DXVK Native /
+vkd3d-proton installs exist under `build/`, the `linux` blocks of `KaldiD3D11.pro` and
+`KaldiD3D12.pro` compile and link the executors against them, with the Win32 shim now living in the
+tree as `KaldiD3DCommon/NativeWin32Shim.hpp` (§8).
 
 ## 1. Why this exists
 
-`KaldiD3D11` and `KaldiD3D12` are `win32`-gated, so on this host they compile exactly one
-translation unit each (the portable SPIR-V → HLSL half). Everything that touches a real
-`ID3D11Device` has never been compiled here, let alone run. Two vendored submodules promise to
-change that:
+Before revision 5, `KaldiD3D11` and `KaldiD3D12` were `win32`-gated, so on this host they compiled
+exactly one translation unit each (the portable SPIR-V → HLSL half): everything that touches a real
+`ID3D11Device` had never been compiled here, let alone run. Two vendored submodules promise to
+change that, and since revision 5 the ordinary Linux build compiles the executors through them:
 
 | Submodule | What it is | What it gives a Linux host |
 |---|---|---|
@@ -79,21 +83,23 @@ without them the build stops at a missing `spirv.hpp`. At run time the driver na
 DXVK Native's headers carry the D3D/DXGI *types* and its WSI creates the Vulkan surface; they
 deliberately do not carry `user32`. Measured against our code, the whole surface is:
 
-| Call | Needed by | Answer in the harness |
+| Call | Needed by | Answer in the shim |
 |---|---|---|
 | `GetClientRect` | `D3D11::Context`, `D3D12::Context` (both size the swap chain from it) | read `width`/`height` out of the `dxvk_xcb_window` |
-| `CreateEvent`, `CloseHandle`, `WaitForSingleObjectEx` | `D3D12::Context`'s fence | an auto-reset event is a POSIX semaphore |
+| `CreateEvent`, `CloseHandle`, `WaitForSingleObjectEx` | `D3D12::Context`'s fence | a non-null sentinel handle and an always-satisfied wait: the context only requires the handle to exist, and the fence is awaited by polling `GetCompletedValue()` |
 
-That is it — every other call in both backends is COM or DXGI. The shim is a single header
-force-included with `-include`, so no Kaldi source is aware of it.
+That is it — every other call in both backends is COM or DXGI. The shim is the single header
+`KaldiD3DCommon/NativeWin32Shim.hpp`, force-included with `-include` by the `linux` blocks of the
+two `.pro` files, so no Kaldi source is aware of it.
 
 ## 4. Results
 
-The harness is a single `/tmp` translation unit per API, compiled against the two builds and
-Sepha:
+The harness is a single `/tmp` translation unit per API. Since revision 5 the ordinary qmake build
+already compiles (and links) the same translation units on this host, so these commands exist only
+to *run* a probe; they are kept as the record of what was measured:
 
 ```bash
-env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include /tmp/win32_native_shim.h \
+env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include KaldiD3DCommon/NativeWin32Shim.hpp \
   -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
   /tmp/d3d11_fake_probe.cpp KaldiD3D11/*.cpp KaldiD3DCommon/D3DUtil.cpp \
   -Lbuild/Desktop-Debug/Sepha -lSepha -Lbuild/Desktop-Debug/Euphemy -lEuphemy \
@@ -174,7 +180,7 @@ The harness above proved the *context*. It now also proves the **command executo
 uses - with real `Kld::GfxOp` spans, and reads its output back.
 
 ```bash
-env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include /tmp/win32_native_shim.h \
+env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include KaldiD3DCommon/NativeWin32Shim.hpp \
   -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
   /tmp/d3d11_executor_probe.cpp KaldiD3D11/D3D11{Context,Capabilities,Util,CommandExecutor}.cpp \
   KaldiD3D11/D3D11Executor{Resources,Pipelines}.cpp KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
@@ -224,7 +230,7 @@ flag, because the crash in §4 is inside the DXGI/D3D12 swap-chain handoff and a
 never asks for a swap chain. With it, the same kind of probe runs the **whole D3D12 executor**:
 
 ```bash
-env /usr/bin/g++ -std=gnu++2a -DKALDI_D3D12_WINE_ABI -include /tmp/win32_native_shim.h \
+env /usr/bin/g++ -std=gnu++2a -DKALDI_D3D12_WINE_ABI -include KaldiD3DCommon/NativeWin32Shim.hpp \
   -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk \
   -I. -IKaldiD3D12 -IKaldiD3DCommon /tmp/d3d12_executor_probe.cpp \
   KaldiD3D12/D3D12{Context,Capabilities,Util,CommandExecutor}.cpp \
@@ -272,14 +278,72 @@ readback forced a wait, and a D3D12 list forgets `OMSetRenderTargets` when it is
 draw rasterised into nothing. `applyRenderTargets()` now runs at every draw, which is what the
 backend's "state does not survive Reset" rule requires.
 
-## 8. What this is not
+## 8. What this is and is not
 
-It is not a supported configuration and it is not wired into the build. The probes live in
-`/tmp`, the two implementations are built under `build/` and never installed, and no shipping
-code links them: `KaldiD3D11`/`KaldiD3D12` still target the Windows SDK, with
-`extern/directx-headers` for compilation. What is durable is the *knowledge* — which Win32 calls
-the backends really need (§3), that the D3D11 capability probe reports the spec limits on a real
-implementation, and that the D3D12 swap-chain handoff is the piece not yet demonstrated.
+Since revision 5 the Linux build shares the work: when the meson-built installs exist under
+`build/` (`build/dxvk-native/install`, `build/vkd3d-native/install`), the `linux` blocks of
+`KaldiD3D11.pro` and `KaldiD3D12.pro` compile the same executor translation units against them,
+with `KaldiD3DCommon/NativeWin32Shim.hpp` force-included, `DXVK_WSI_XCB` / `KALDI_D3D12_WINE_ABI`
+defined and `libdxvk_d3d11`, `libdxvk_dxgi`, `libvkd3d-proton-d3d12`, `libvkd3d-proton-d3d12core`
+on the link line (rpath included). `MH_KALDI_D3D_NATIVE` enables the real device path in
+`KaldiD3D11Device.cpp` / `KaldiD3D12Device.cpp`, so the libraries are no longer the portable half
+only: a plain `make` compile-checks the backends, and without the meson outputs the `linux` blocks
+are skipped and the libraries fall back to the stub build. The build-level state is visible as
+`CONFIG += kaldi_d3d_native` in the generated Makefiles. One gotcha: the shim is force-included,
+so qmake's dependency scan does not list it - after editing `NativeWin32Shim.hpp`, remove the two
+modules' object files (or `make clean`) before rebuilding, or the stale objects keep the old
+inline bodies.
+
+What it is *not*: a supported configuration. The meson builds are not part of the qmake tree and
+are never installed, the execution probes of §6/§7 are still `/tmp` harnesses, and the D3D11
+windowed constructor needs an XCB window descriptor while the D3D12 native build is offscreen-only,
+because the DXGI swap-chain handoff still crashes under vkd3d-proton. On Windows the two modules
+still target the Windows SDK, with `extern/directx-headers` for compilation.
+
+What is durable is the *knowledge* — which Win32 calls the backends really need (§3), that the
+D3D11 capability probe reports the spec limits on a real implementation, and that the D3D12
+swap-chain handoff is the piece not yet demonstrated.
+
+## 9. Array textures and layered storage images (checked, not probed)
+
+The ocean FFT (`GFX/LteOcean.hpp`) writes its per-cascade displacement/slope arrays through
+`OpBindStorageImage` with the new `layered` flag (or a single `layer` slice), and `Lotte`'s
+`StorageTextureArray` / `ResourceFactory::createTexture2DArray` sit on top. The Direct3D halves of
+that path were added after the probes of §6/§7; what is reproducible here is a **compile check of
+the six executor translation units** against the vendored headers, which is what catches the
+D3D-specific mistakes (new descriptor fields, enum names, the SRV/UAV dimension enums):
+
+```bash
+cd /home/legacy/programok/System/GuiTest
+# D3D11: DXVK Native headers + a tiny Win32 shim (GetClientRect/CreateEvent/CloseHandle/WaitForSingleObjectEx)
+for f in D3D11ExecutorPipelines D3D11ExecutorResources D3D11CommandExecutor; do
+  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DDXVK_WSI_XCB -include KaldiD3DCommon/NativeWin32Shim.hpp \
+    -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon KaldiD3D11/$f.cpp
+done
+# D3D12: the vendored directx-headers + the Wine ABI shim
+for f in D3D12ExecutorPipelines D3D12ExecutorResources D3D12CommandExecutor; do
+  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DKALDI_D3D12_WINE_ABI -include KaldiD3DCommon/NativeWin32Shim.hpp \
+    -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk -I. -IKaldiD3D12 -IKaldiD3DCommon \
+    KaldiD3D12/$f.cpp
+done
+```
+
+`KaldiD3DCommon/NativeWin32Shim.hpp` is the §3 shim (the two structure layouts DXVK's native
+`windows.h` does not carry; the qmake build uses the same file). All six units compile clean (the
+only diagnostics are pre-existing `-Wnarrowing` warnings in `updateTexture2D` /
+`copyBufferToImage2D`, untouched by the array work). The loop above is worth keeping as a probe
+command, but since revision 5 the regular Linux build compiles these units as part of the module
+(§8), so a mistake there fails `make`.
+
+What the array path is, per backend: `OpCreateTexture2DArray::usage` adds
+`D3D11_BIND_UNORDERED_ACCESS` / `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS` and
+`IMAGE_USAGE_STORAGE` enables the compute path; `bindStorageImage` creates a
+`TEXTURE2DARRAY` UAV over one slice (`FirstArraySlice = layer`, `ArraySize = 1`) or the whole array
+(`FirstArraySlice = 0`, `ArraySize = layers`) in D3D12, and a cached per-`(layer, layered)` UAV
+(`arrayUav`) in D3D11; `bindTexture` requires `ArrayTexture2D` for arrays and builds an explicit
+`TEXTURE2DARRAY` SRV; `imageBarrier` accepts texture handles as well as image handles. A probe
+that runs those handlers under DXVK Native / vkd3d-proton (the §6/§7 shape) is the next step, not
+yet done; nothing here changes §8.
 
 ## References
 

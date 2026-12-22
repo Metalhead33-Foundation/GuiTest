@@ -10,6 +10,7 @@
  * driver error objects.
  */
 #include <cstdint>
+#include <Kaldi/KaldiOperation.hpp>
 
 namespace Kld {
 
@@ -60,6 +61,17 @@ inline constexpr HalVersion KaldiHalVersion1_2 { 1, 2, 0 };
  * renderer could record the draw but had no way to ask whether the device has the stages.
  */
 inline constexpr HalVersion KaldiHalVersion1_3 { 1, 3, 0 };
+
+/**
+ * @brief Version tag for the fourth additive extension of the HAL contract.
+ *
+ * 1.4 adds @ref HalCapabilities::presentationFormat and
+ * @ref HalCapabilities::supportsTenBitStorageImage, the two facts a caller needs before it can
+ * promise a 10-bit output: which texel format the default framebuffer presents with, and whether
+ * `RGB10A2U` may be written through a storage image on this device. Both are additive: a 1.3
+ * consumer that ignores them keeps the 8-bit defaults (`INVALID` and `false`).
+ */
+inline constexpr HalVersion KaldiHalVersion1_4 { 1, 4, 0 };
 
 /**
  * @brief Direction of the positive y axis in normalized device coordinates.
@@ -202,6 +214,31 @@ struct HalCapabilities {
 	 * stages answers `HalStatus`Code::UnsupportedBaseline during initialization instead.
 	 */
 	bool supportsTessellation = false;
+	/**
+	 * @brief The texel format of the default framebuffer the backend presents with (HAL 1.4).
+	 *
+	 * `INVALID` means the backend does not report one - treat it as `RGBA8U`, the 8-bit default.
+	 * `RGB10A2U` is a 10-bit presentation: the backend's swapchain carries ten bits per colour
+	 * channel. A renderer's final target and its dither quantisation should match this format, so
+	 * that the dither step is one step of the display rather than one step of a wider target
+	 * (`GradeSettings::ditherDepth` on the Lotte side).
+	 *
+	 * The answer reflects the device's configuration: a backend asks for a 10-bit presentation
+	 * only when the creation request allowed it (`DeviceConfig::tenBitOutput`) and the surface
+	 * offers the format, and reports what it got either way.
+	 */
+	TextureFormat presentationFormat = TextureFormat::INVALID;
+	/**
+	 * @brief True when `RGB10A2U` can be bound as a storage image on this device (HAL 1.4).
+	 *
+	 * The compute post chain writes every target through storage images, and a backend may
+	 * silently drop the storage usage for a format it cannot store to (Vulkan strips
+	 * `VK_IMAGE_USAGE_STORAGE_BIT` without `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT`, the format needs
+	 * the optional `shaderStorageImageExtendedFormats` on Vulkan 1.0). A caller that wants a
+	 * 10-bit output target must check this flag as well as @ref presentationFormat; a backend
+	 * that offers the format only as an attachment reports `false` here.
+	 */
+	bool supportsTenBitStorageImage = false;
 };
 
 /**

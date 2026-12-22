@@ -1,4 +1,5 @@
 #include "HrkEffectSlot.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
@@ -37,12 +38,12 @@ void interlaceTo(const float* planar, float* interleaved, uintptr_t frames, uint
 
 }
 
-EffectSlot::EffectSlot(ChannelCount channelCount, SampleRate sampleRate, FrameCount bufferSize, std::pmr::memory_resource* memRes)
+EffectSlot::EffectSlot(ChannelCount channelCount, SampleRate sampleRate, FrameCount bufferSize, AudioMemoryBudget* budget)
 	: channelCount(channelCount), sampleRate(sampleRate), bufferSize(bufferSize),
-	  interleavedBuffer(framesToSamples(bufferSize, channelCount).var, memRes),
-	  planarBuffer(framesToSamples(bufferSize, channelCount).var, memRes),
-	  scratchBuffer(framesToSamples(bufferSize, channelCount).var, memRes),
-	  slots(memRes)
+	  interleavedBuffer(framesToSamples(bufferSize, channelCount).var, audioMemoryResource(budget)),
+	  planarBuffer(framesToSamples(bufferSize, channelCount).var, audioMemoryResource(budget)),
+	  scratchBuffer(framesToSamples(bufferSize, channelCount).var, audioMemoryResource(budget)),
+	  slots(audioMemoryResource(budget))
 {
 }
 

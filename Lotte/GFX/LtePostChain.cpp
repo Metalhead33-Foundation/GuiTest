@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,15 +13,15 @@ namespace Gfx {
 
 namespace {
 
+#include "LteSmaaTableData.inc"
+
 /// @brief Weight of the current level in the combine walk; the accumulator takes `1 - this`.
 constexpr float kCombineWeight = 0.5f;
-/// @brief Rec. 709 luma weights: the proxy both the energy sum and the AA edge test use.
-constexpr glm::fvec3 kLumaWeights { 0.2126f, 0.7152f, 0.0722f };
 
 /// @brief Rec. 709 luma of a colour; the quantity both the bright pass and the AA edge test use.
 float luminance(const glm::fvec3& colour) noexcept
 {
-	return glm::dot(colour, kLumaWeights);
+	return Elv::Util::rec709Luminance(colour);
 }
 
 /// @brief Bilinear fetch with the clamped edge rule, through the tree's one sampler.
@@ -79,23 +80,6 @@ std::vector<glm::fvec3> tentUpsample(const std::vector<glm::fvec3>& source, std:
 	return result;
 }
 
-/// @brief The top-left viewport of one target, in the HAL's coordinates.
-void setTargetViewport(CommandBuffer& commands, const RenderTarget& target,
-					   const ClipSpaceConventions& conventions)
-{
-	const float height = static_cast<float>(target.height());
-	const PixelRect viewport = conventions.halRect(
-		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
-	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
-							  0.0f, 1.0f);
-}
-
-/// @brief Fullscreen triangle, from `SV_VertexID`: three vertices, no buffer.
-void recordFullscreenDraw(CommandBuffer& commands)
-{
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
-}
-
 /// @brief Half of @p value, floored at 1 - a level is never empty.
 std::uint16_t halve(std::uint16_t value) noexcept
 {
@@ -120,7 +104,7 @@ glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) 
 			soft = soft * soft / (4.0f * knee + 1e-5f);
 			contribution = std::max(soft, contribution);
 		}
-		const float luma = std::max(glm::dot(hdr, glm::fvec3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+		const float luma = std::max(Elv::Util::rec709Luminance(hdr), 1e-4f);
 		return hdr * (contribution / brightness / std::sqrt(luma));
 	}
 	const glm::fvec3 colour = glm::max(hdr, glm::fvec3(0.0f));
@@ -249,44 +233,502 @@ float BloomPyramid::energy() const
 	return total;
 }
 
+namespace {
+
+constexpr float kSmaaAreaMaxDistance = 16.0f;
+constexpr float kSmaaAreaMaxDistanceDiag = 20.0f;
+constexpr float kSmaaAreaPixelX = 1.0f / 160.0f;
+constexpr float kSmaaAreaPixelY = 1.0f / 560.0f;
+constexpr float kSmaaAreaSubtexSize = 1.0f / 7.0f;
+constexpr float kSmaaSearchSizeX = 66.0f;
+constexpr float kSmaaSearchSizeY = 33.0f;
+constexpr float kSmaaSearchPackedX = 64.0f;
+constexpr float kSmaaSearchPackedY = 16.0f;
+
+const std::vector<glm::fvec2>& smaaAreaGrid()
+{
+	static const std::vector<glm::fvec2> grid = [] {
+		std::vector<glm::fvec2> result(std::size_t(SmaaAreaTexWidth) * SmaaAreaTexHeight);
+		for (std::size_t i = 0; i < result.size(); ++i) {
+			result[i] = glm::fvec2(kSmaaAreaTexBytes[i * 2u + 0u] / 255.0f,
+								 kSmaaAreaTexBytes[i * 2u + 1u] / 255.0f);
+		}
+		return result;
+	}();
+	return grid;
+}
+
+const std::vector<float>& smaaSearchGrid()
+{
+	static const std::vector<float> grid = [] {
+		std::vector<float> result(std::size_t(SmaaSearchTexWidth) * SmaaSearchTexHeight);
+		for (std::size_t i = 0; i < result.size(); ++i) {
+			result[i] = kSmaaSearchTexBytes[i] / 255.0f;
+		}
+		return result;
+	}();
+	return grid;
+}
+
+template <typename T>
+T smaaSampleGrid(const std::vector<T>& grid, std::uint32_t width,
+						 std::uint32_t height, glm::fvec2 uv)
+{
+	return Elv::Util::bilinearSample(std::span<const T>(grid), width, height,
+							 uv.x * float(width) - 0.5f,
+							 uv.y * float(height) - 0.5f);
+}
+
+float smaaSampleSearch(glm::fvec2 uv)
+{
+	const std::vector<float>& grid = smaaSearchGrid();
+	return Elv::Util::bilinearSample(std::span<const float>(grid), SmaaSearchTexWidth,
+					  SmaaSearchTexHeight, uv.x * float(SmaaSearchTexWidth) - 0.5f,
+					  uv.y * float(SmaaSearchTexHeight) - 0.5f);
+}
+
+/// @brief The full CPU SMAA 1x pass state: source, edges and blending weights.
+struct SmaaCpuResolve {
+	SmaaCpuResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std::uint32_t height,
+				   const SmaaSettings& settings)
+		: width_(width), height_(height), settings_(settings),
+		  texel_(1.0f / float(width), 1.0f / float(height)),
+		  colours_(ldr.begin(), ldr.begin() + std::ptrdiff_t(std::size_t(width) * height)),
+		  lumas_(std::size_t(width) * height)
+	{
+		for (std::size_t i = 0; i < lumas_.size(); ++i) lumas_[i] = luminance(colours_[i]);
+		edges_.resize(std::size_t(width) * height);
+		weights_.resize(std::size_t(width) * height);
+	}
+
+	std::uint32_t width_ = 0;
+	std::uint32_t height_ = 0;
+	SmaaSettings settings_ {};
+	glm::fvec2 texel_ { 1.0f, 1.0f };
+	std::vector<glm::fvec3> colours_;
+	std::vector<float> lumas_;
+	std::vector<glm::fvec2> edges_;
+	std::vector<glm::fvec4> weights_;
+
+	glm::fvec3 colourAt(glm::fvec2 uv) const
+	{
+		return Elv::Util::bilinearSample(std::span<const glm::fvec3>(colours_), width_, height_,
+						 uv.x * float(width_) - 0.5f,
+						 uv.y * float(height_) - 0.5f);
+	}
+	float lumaAt(int x, int y) const
+	{
+		const int cx = std::clamp(x, 0, int(width_) - 1);
+		const int cy = std::clamp(y, 0, int(height_) - 1);
+		return lumas_[std::size_t(cy) * width_ + std::size_t(cx)];
+	}
+	glm::fvec2 edgesAt(glm::fvec2 uv) const
+	{
+		return smaaSampleGrid(edges_, width_, height_, uv);
+	}
+	glm::fvec2 edgesOffset(glm::fvec2 uv, int ox, int oy) const
+	{
+		return edgesAt(uv + glm::fvec2(float(ox), float(oy)) * texel_);
+	}
+	glm::fvec4 weightsAt(glm::fvec2 uv) const
+	{
+		return smaaSampleGrid(weights_, width_, height_, uv);
+	}
+
+	static glm::fvec2 decodeDiag(glm::fvec2 e)
+	{
+		e.x = e.x * std::abs(5.0f * e.x - 5.0f * 0.75f);
+		e.y = e.y * std::abs(5.0f * e.y - 5.0f * 0.75f);
+		return glm::round(e);
+	}
+	static glm::fvec4 decodeDiag(glm::fvec4 e)
+	{
+		e.r = e.r * std::abs(5.0f * e.r - 5.0f * 0.75f);
+		e.b = e.b * std::abs(5.0f * e.b - 5.0f * 0.75f);
+		return glm::round(e);
+	}
+	static float stepValue(float edge, float value) noexcept { return value >= edge ? 1.0f : 0.0f; }
+
+	void buildEdges()
+	{
+		const float threshold = settings_.threshold;
+		const float adaptation = settings_.localContrastAdaptationFactor;
+		for (std::uint32_t y = 0; y < height_; ++y) {
+			for (std::uint32_t x = 0; x < width_; ++x) {
+				const float l = lumaAt(int(x), int(y));
+				const float lLeft = lumaAt(int(x) - 1, int(y));
+				const float lTop = lumaAt(int(x), int(y) - 1);
+				glm::fvec2 edges(stepValue(threshold, std::abs(l - lLeft)),
+						 stepValue(threshold, std::abs(l - lTop)));
+				if (edges.x + edges.y == 0.0f) {
+					edges_[std::size_t(y) * width_ + x] = glm::fvec2(0.0f);
+					continue;
+				}
+				const float lRight = lumaAt(int(x) + 1, int(y));
+				const float lBottom = lumaAt(int(x), int(y) + 1);
+				glm::fvec2 deltaA(std::abs(l - lLeft), std::abs(l - lTop));
+				glm::fvec2 deltaB(std::abs(l - lRight), std::abs(l - lBottom));
+				glm::fvec2 maxDelta = glm::max(deltaA, deltaB);
+				const float lLeftLeft = lumaAt(int(x) - 2, int(y));
+				const float lTopTop = lumaAt(int(x), int(y) - 2);
+				deltaB = glm::fvec2(std::abs(lLeft - lLeftLeft), std::abs(lTop - lTopTop));
+				maxDelta = glm::max(maxDelta, deltaB);
+				const float finalDelta = std::max(maxDelta.x, maxDelta.y);
+				edges.x *= adaptation * deltaA.x >= finalDelta ? 1.0f : 0.0f;
+				edges.y *= adaptation * deltaA.y >= finalDelta ? 1.0f : 0.0f;
+				edges_[std::size_t(y) * width_ + x] = edges;
+			}
+		}
+	}
+
+	glm::fvec2 areaAt(glm::fvec2 tc) const
+	{
+		return smaaSampleGrid(smaaAreaGrid(), SmaaAreaTexWidth, SmaaAreaTexHeight, tc);
+	}
+	float searchAt(glm::fvec2 tc) const { return smaaSampleSearch(tc); }
+
+	glm::fvec2 area(const glm::fvec2& dist, float e1, float e2, float offset) const
+	{
+		glm::fvec2 tc(kSmaaAreaMaxDistance * std::round(4.0f * e1) + dist.x,
+			      kSmaaAreaMaxDistance * std::round(4.0f * e2) + dist.y);
+		tc = glm::fvec2(kSmaaAreaPixelX, kSmaaAreaPixelY) * tc +
+		     glm::fvec2(0.5f * kSmaaAreaPixelX, 0.5f * kSmaaAreaPixelY);
+		tc.y = kSmaaAreaSubtexSize * offset + tc.y;
+		return areaAt(tc);
+	}
+	glm::fvec2 areaDiag(const glm::fvec2& dist, const glm::fvec2& e, float offset) const
+	{
+		glm::fvec2 tc = glm::fvec2(kSmaaAreaMaxDistanceDiag, kSmaaAreaMaxDistanceDiag) * e + dist;
+		tc = glm::fvec2(kSmaaAreaPixelX, kSmaaAreaPixelY) * tc +
+		     glm::fvec2(0.5f * kSmaaAreaPixelX, 0.5f * kSmaaAreaPixelY);
+		tc.x += 0.5f;
+		tc.y += kSmaaAreaSubtexSize * offset;
+		return areaAt(tc);
+	}
+	float searchLength(glm::fvec2 e, float offset) const
+	{
+		glm::fvec2 scale(kSmaaSearchSizeX * 0.5f, -kSmaaSearchSizeY);
+		glm::fvec2 bias(kSmaaSearchSizeX * offset, kSmaaSearchSizeY);
+		scale += glm::fvec2(-1.0f, 1.0f);
+		bias += glm::fvec2(0.5f, -0.5f);
+		scale /= glm::fvec2(kSmaaSearchPackedX, kSmaaSearchPackedY);
+		bias /= glm::fvec2(kSmaaSearchPackedX, kSmaaSearchPackedY);
+		return searchAt(scale * e + bias);
+	}
+
+	glm::fvec2 searchDiag1(glm::fvec2 uv, glm::fvec2 dir, glm::fvec2& e) const
+	{
+		glm::vec4 coord(uv.x, uv.y, -1.0f, 1.0f);
+		const glm::fvec3 stepSize(texel_.x, texel_.y, 1.0f);
+		const float limit = float(std::clamp<std::uint32_t>(settings_.maxSearchStepsDiagonal, 1u, 16u) - 1u);
+		while (coord.z < limit && coord.w > 0.9f) {
+			coord.x += stepSize.x * dir.x;
+			coord.y += stepSize.y * dir.y;
+			coord.z += 1.0f;
+			e = edgesAt(glm::fvec2(coord.x, coord.y));
+			coord.w = (e.x + e.y) * 0.5f;
+		}
+		return glm::fvec2(coord.z, coord.w);
+	}
+	glm::fvec2 searchDiag2(glm::fvec2 uv, glm::fvec2 dir, glm::fvec2& e) const
+	{
+		glm::vec4 coord(uv.x + 0.25f * texel_.x, uv.y, -1.0f, 1.0f);
+		const glm::fvec3 stepSize(texel_.x, texel_.y, 1.0f);
+		const float limit = float(std::clamp<std::uint32_t>(settings_.maxSearchStepsDiagonal, 1u, 16u) - 1u);
+		while (coord.z < limit && coord.w > 0.9f) {
+			coord.x += stepSize.x * dir.x;
+			coord.y += stepSize.y * dir.y;
+			coord.z += 1.0f;
+			e = decodeDiag(edgesAt(glm::fvec2(coord.x, coord.y)));
+			coord.w = (e.x + e.y) * 0.5f;
+		}
+		return glm::fvec2(coord.z, coord.w);
+	}
+
+	glm::fvec2 calculateDiagWeights(glm::fvec2 uv, glm::fvec2 e) const
+	{
+		glm::fvec2 weights(0.0f);
+		glm::vec4 d;
+		glm::fvec2 ending;
+		if (e.x > 0.0f) {
+			const glm::fvec2 found = searchDiag1(uv, glm::fvec2(-1.0f, 1.0f), ending);
+			d.x = found.x;
+			d.z = found.y;
+			d.x += ending.y > 0.9f ? 1.0f : 0.0f;
+		} else {
+			d.x = d.z = 0.0f;
+		}
+		const glm::fvec2 found = searchDiag1(uv, glm::fvec2(1.0f, -1.0f), ending);
+		d.y = found.x;
+		d.w = found.y;
+		if (d.x + d.y > 2.0f) {
+			const glm::fvec4 coords(-d.x + 0.25f, d.x, d.y, -d.y - 0.25f);
+			const glm::fvec2 p0 = uv + glm::fvec2(coords.x * texel_.x, coords.y * texel_.y);
+			const glm::fvec2 p1 = uv + glm::fvec2(coords.z * texel_.x, coords.w * texel_.y);
+			glm::fvec4 c;
+			const glm::fvec2 cxy = edgesOffset(p0, -1, 0);
+			const glm::fvec2 czw = edgesOffset(p1, 1, 0);
+			c.x = cxy.x;
+			c.y = cxy.y;
+			c.z = czw.x;
+			c.w = czw.y;
+			const glm::fvec4 decoded = decodeDiag(c);
+			c = glm::fvec4(decoded.y, decoded.x, decoded.w, decoded.z);
+			glm::fvec2 cc(2.0f * c.x + c.y, 2.0f * c.z + c.w);
+			if (d.z >= 0.9f) cc.x = 0.0f;
+			if (d.w >= 0.9f) cc.y = 0.0f;
+			weights += areaDiag(glm::fvec2(d.x, d.y), cc, 0.0f);
+		}
+
+		const glm::fvec2 found2 = searchDiag2(uv, glm::fvec2(-1.0f, -1.0f), ending);
+		d.x = found2.x;
+		d.z = found2.y;
+		if (edgesOffset(uv, 1, 0).x > 0.0f) {
+			const glm::fvec2 found3 = searchDiag2(uv, glm::fvec2(1.0f, 1.0f), ending);
+			d.y = found3.x;
+			d.w = found3.y;
+			d.y += ending.y > 0.9f ? 1.0f : 0.0f;
+		} else {
+			d.y = d.w = 0.0f;
+		}
+		if (d.x + d.y > 2.0f) {
+			const glm::fvec4 coords(-d.x, -d.x, d.y, d.y);
+			const glm::fvec2 p0 = uv + glm::fvec2(coords.x * texel_.x, coords.y * texel_.y);
+			const glm::fvec2 p1 = uv + glm::fvec2(coords.z * texel_.x, coords.w * texel_.y);
+			glm::fvec4 c;
+			c.x = edgesOffset(p0, -1, 0).y;
+			c.y = edgesOffset(p0, 0, -1).x;
+			c.z = edgesOffset(p1, 1, 0).y;
+			c.w = edgesOffset(p1, 1, 0).x;
+			glm::fvec2 cc(2.0f * c.x + c.y, 2.0f * c.z + c.w);
+			if (d.z >= 0.9f) cc.x = 0.0f;
+			if (d.w >= 0.9f) cc.y = 0.0f;
+			const glm::fvec2 diagonal = areaDiag(glm::fvec2(d.x, d.y), cc, 0.0f);
+			weights += glm::fvec2(diagonal.y, diagonal.x);
+		}
+		return weights;
+	}
+
+	float searchXLeft(glm::fvec2 uv, float end) const
+	{
+		glm::fvec2 e(0.0f, 1.0f);
+		while (uv.x > end && e.y > 0.8281f && e.x == 0.0f) {
+			e = edgesAt(uv);
+			uv.x -= 2.0f * texel_.x;
+		}
+		const float offset = -(255.0f / 127.0f) * searchLength(e, 0.0f) + 3.25f;
+		return texel_.x * offset + uv.x;
+	}
+	float searchXRight(glm::fvec2 uv, float end) const
+	{
+		glm::fvec2 e(0.0f, 1.0f);
+		while (uv.x < end && e.y > 0.8281f && e.x == 0.0f) {
+			e = edgesAt(uv);
+			uv.x += 2.0f * texel_.x;
+		}
+		const float offset = -(255.0f / 127.0f) * searchLength(e, 0.5f) + 3.25f;
+		return -texel_.x * offset + uv.x;
+	}
+	float searchYUp(glm::fvec2 uv, float end) const
+	{
+		glm::fvec2 e(1.0f, 0.0f);
+		while (uv.y > end && e.x > 0.8281f && e.y == 0.0f) {
+			e = edgesAt(uv);
+			uv.y -= 2.0f * texel_.y;
+		}
+		const float offset = -(255.0f / 127.0f) * searchLength(glm::fvec2(e.y, e.x), 0.0f) + 3.25f;
+		return texel_.y * offset + uv.y;
+	}
+	float searchYDown(glm::fvec2 uv, float end) const
+	{
+		glm::fvec2 e(1.0f, 0.0f);
+		while (uv.y < end && e.x > 0.8281f && e.y == 0.0f) {
+			e = edgesAt(uv);
+			uv.y += 2.0f * texel_.y;
+		}
+		const float offset = -(255.0f / 127.0f) * searchLength(glm::fvec2(e.y, e.x), 0.5f) + 3.25f;
+		return -texel_.y * offset + uv.y;
+	}
+
+	glm::fvec2 stepVector(glm::fvec2 edge, glm::fvec2 value) const
+	{
+		return glm::fvec2(value.x >= edge.x ? 1.0f : 0.0f, value.y >= edge.y ? 1.0f : 0.0f);
+	}
+	void horizontalCorner(glm::fvec2& weights, glm::fvec4 texcoord, glm::fvec2 d) const
+	{
+		const glm::fvec2 leftRight = stepVector(glm::fvec2(d.x, d.y), glm::fvec2(d.y, d.x));
+		glm::fvec2 rounding = (1.0f - settings_.cornerRounding / 100.0f) * leftRight;
+		const float sum = leftRight.x + leftRight.y;
+		rounding /= sum > 0.0f ? sum : 1.0f;
+		glm::fvec2 factor(1.0f);
+		factor.x -= rounding.x * edgesOffset(glm::fvec2(texcoord.x, texcoord.y), 0, 1).x;
+		factor.x -= rounding.y * edgesOffset(glm::fvec2(texcoord.z, texcoord.w), 1, 1).x;
+		factor.y -= rounding.x * edgesOffset(glm::fvec2(texcoord.x, texcoord.y), 0, -2).x;
+		factor.y -= rounding.y * edgesOffset(glm::fvec2(texcoord.z, texcoord.w), 1, -2).x;
+		weights *= glm::clamp(factor, glm::fvec2(0.0f), glm::fvec2(1.0f));
+	}
+	void verticalCorner(glm::fvec2& weights, glm::fvec4 texcoord, glm::fvec2 d) const
+	{
+		const glm::fvec2 leftRight = stepVector(glm::fvec2(d.x, d.y), glm::fvec2(d.y, d.x));
+		glm::fvec2 rounding = (1.0f - settings_.cornerRounding / 100.0f) * leftRight;
+		const float sum = leftRight.x + leftRight.y;
+		rounding /= sum > 0.0f ? sum : 1.0f;
+		glm::fvec2 factor(1.0f);
+		factor.x -= rounding.x * edgesOffset(glm::fvec2(texcoord.x, texcoord.y), 1, 0).y;
+		factor.x -= rounding.y * edgesOffset(glm::fvec2(texcoord.z, texcoord.w), 1, 1).y;
+		factor.y -= rounding.x * edgesOffset(glm::fvec2(texcoord.x, texcoord.y), -2, 0).y;
+		factor.y -= rounding.y * edgesOffset(glm::fvec2(texcoord.z, texcoord.w), -2, 1).y;
+		weights *= glm::clamp(factor, glm::fvec2(0.0f), glm::fvec2(1.0f));
+	}
+	glm::fvec4 weightsPixel(std::uint32_t x, std::uint32_t y) const
+	{
+		const glm::fvec2 uv((float(x) + 0.5f) * texel_.x, (float(y) + 0.5f) * texel_.y);
+		const glm::fvec2 pixcoord(float(x) + 0.5f, float(y) + 0.5f);
+		const glm::fvec4 texel4(texel_.x, texel_.y, texel_.x, texel_.y);
+		const glm::fvec4 offset0 = glm::fvec4(uv.x, uv.y, uv.x, uv.y) +
+			glm::fvec4(-0.25f, -0.125f, 1.25f, -0.125f) * texel4;
+		const glm::fvec4 offset1 = glm::fvec4(uv.x, uv.y, uv.x, uv.y) +
+			glm::fvec4(-0.125f, -0.25f, -0.125f, 1.25f) * texel4;
+		const float searchSteps = float(std::clamp<std::uint32_t>(settings_.maxSearchSteps, 1u, 32u));
+		const glm::fvec4 offset2(offset0.x - 2.0f * searchSteps * texel_.x,
+					 offset0.z + 2.0f * searchSteps * texel_.x,
+					 offset1.y - 2.0f * searchSteps * texel_.y,
+					 offset1.w + 2.0f * searchSteps * texel_.y);
+
+		glm::fvec4 weights(0.0f);
+		glm::fvec2 e = edgesAt(uv);
+		if (e.y > 0.0f) {
+			const glm::fvec2 diag = calculateDiagWeights(uv, e);
+			weights.x = diag.x;
+			weights.y = diag.y;
+			if (weights.x == -weights.y) {
+				glm::fvec2 d;
+				glm::vec3 coords;
+				coords.x = searchXLeft(glm::fvec2(offset0.x, offset0.y), offset2.x);
+				coords.y = offset1.y;
+				d.x = coords.x;
+				const float e1 = edgesAt(glm::fvec2(coords.x, coords.y)).x;
+				coords.z = searchXRight(glm::fvec2(offset0.z, offset0.w), offset2.y);
+				d.y = coords.z;
+				d = glm::abs(glm::round(glm::fvec2(float(width_), float(width_)) * d -
+							glm::fvec2(pixcoord.x)));
+				const glm::fvec2 sqrtD = glm::sqrt(d);
+				const float e2 = edgesOffset(glm::fvec2(coords.z, coords.y), 1, 0).x;
+				const glm::fvec2 areas = area(sqrtD, e1, e2, 0.0f);
+				weights.x = areas.x;
+				weights.y = areas.y;
+				coords.y = uv.y;
+				glm::fvec2 rg(weights.x, weights.y);
+				horizontalCorner(rg, glm::fvec4(coords.x, coords.y, coords.z, coords.y), d);
+				weights.x = rg.x;
+				weights.y = rg.y;
+			} else {
+				e.x = 0.0f;
+			}
+		}
+		if (e.x > 0.0f) {
+			glm::fvec2 d;
+			glm::vec3 coords;
+			coords.y = searchYUp(glm::fvec2(offset1.x, offset1.y), offset2.z);
+			coords.x = offset0.x;
+			d.x = coords.y;
+			const float e1 = edgesAt(glm::fvec2(coords.x, coords.y)).y;
+			coords.z = searchYDown(glm::fvec2(offset1.z, offset1.w), offset2.w);
+			d.y = coords.z;
+			d = glm::abs(glm::round(glm::fvec2(float(height_), float(height_)) * d -
+						glm::fvec2(pixcoord.y)));
+			const glm::fvec2 sqrtD = glm::sqrt(d);
+			const float e2 = edgesOffset(glm::fvec2(coords.x, coords.z), 0, 1).y;
+			const glm::fvec2 ba = area(sqrtD, e1, e2, 0.0f);
+			weights.z = ba.x;
+			weights.w = ba.y;
+			coords.x = uv.x;
+			glm::fvec2 baFixed(weights.z, weights.w);
+			verticalCorner(baFixed, glm::fvec4(coords.x, coords.y, coords.x, coords.z), d);
+			weights.z = baFixed.x;
+			weights.w = baFixed.y;
+		}
+		return glm::clamp(weights, glm::fvec4(0.0f), glm::fvec4(1.0f));
+	}
+
+	glm::fvec3 blendPixel(std::uint32_t x, std::uint32_t y) const
+	{
+		const glm::fvec2 uv((float(x) + 0.5f) * texel_.x, (float(y) + 0.5f) * texel_.y);
+		const glm::fvec4 currentWeights = weightsAt(uv);
+		const glm::fvec4 rightWeights = weightsAt(uv + glm::fvec2(texel_.x, 0.0f));
+		const glm::fvec4 topWeights = weightsAt(uv + glm::fvec2(0.0f, texel_.y));
+		glm::fvec4 a(0.0f);
+		a.x = rightWeights.w;
+		a.y = topWeights.y;
+		a.w = currentWeights.x;
+		a.z = currentWeights.z;
+		if (a.x + a.y + a.z + a.w < 1e-5f) {
+			return colourAt(uv);
+		}
+		const bool horizontal = std::max(a.x, a.z) > std::max(a.y, a.w);
+		glm::fvec4 blendingOffset(0.0f, a.y, 0.0f, a.w);
+		glm::fvec2 blendingWeight(a.y, a.w);
+		if (horizontal) {
+			blendingOffset = glm::fvec4(a.x, 0.0f, a.z, 0.0f);
+			blendingWeight = glm::fvec2(a.x, a.z);
+		}
+		const float weightSum = blendingWeight.x + blendingWeight.y;
+		if (weightSum > 0.0f) blendingWeight /= weightSum;
+		const glm::fvec4 blendingCoord = glm::fvec4(uv.x, uv.y, uv.x, uv.y) +
+			blendingOffset * glm::fvec4(texel_.x, texel_.y, -texel_.x, -texel_.y);
+		glm::fvec3 colour = blendingWeight.x * colourAt(glm::fvec2(blendingCoord.x, blendingCoord.y));
+		colour += blendingWeight.y * colourAt(glm::fvec2(blendingCoord.z, blendingCoord.w));
+		const float blendScale = std::clamp(settings_.maxBlend / 0.5f, 0.0f, 1.0f);
+		if (blendScale < 0.999f) {
+			colour = glm::mix(colourAt(uv), colour, blendScale);
+		}
+		return colour;
+	}
+
+	std::vector<glm::fvec3> resolve()
+	{
+		buildEdges();
+		for (std::uint32_t y = 0; y < height_; ++y) {
+			for (std::uint32_t x = 0; x < width_; ++x) {
+				weights_[std::size_t(y) * width_ + x] = weightsPixel(x, y);
+			}
+		}
+		std::vector<glm::fvec3> result(std::size_t(width_) * height_);
+		for (std::uint32_t y = 0; y < height_; ++y) {
+			for (std::uint32_t x = 0; x < width_; ++x) {
+				result[std::size_t(y) * width_ + x] = blendPixel(x, y);
+			}
+		}
+		return result;
+	}
+};
+
+} // namespace
+
+std::vector<glm::fvec3> smaaResolveImage(std::span<const glm::fvec3> ldr, std::uint32_t width,
+							std::uint32_t height,
+							const SmaaSettings& settings)
+{
+	if (width == 0 || height == 0 || ldr.size() < std::size_t(width) * height) {
+		return {};
+	}
+	SmaaCpuResolve resolve(ldr, width, height, settings);
+	return resolve.resolve();
+}
+
 glm::fvec3 smaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std::uint32_t height,
 					   std::uint32_t x, std::uint32_t y, const SmaaSettings& settings) noexcept
 {
-	if (width == 0 || height == 0 || ldr.size() < std::size_t(width) * height) {
+	if (width == 0 || height == 0 || x >= width || y >= height
+	    || ldr.size() < std::size_t(width) * height) {
 		return glm::fvec3(0.0f);
 	}
-	const auto at = [&](int dx, int dy) {
-		const int cx = std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(width) - 1);
-		const int cy = std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(height) - 1);
-		return ldr[std::size_t(cy) * width + std::size_t(cx)];
-	};
-	const glm::fvec3 centre = at(0, 0);
-	const float centreLuma = luminance(centre);
-
-	// Four direct neighbours: left, right, up, down. A diagonal would blend across a corner, which
-	// this one-pass resolve deliberately does not do.
-	const glm::fvec3 neighbours[4] { at(-1, 0), at(1, 0), at(0, -1), at(0, 1) };
-	float minimum = centreLuma;
-	float maximum = centreLuma;
-	float largestDifference = 0.0f;
-	glm::fvec3 partner = centre;
-	for (const glm::fvec3& neighbour : neighbours) {
-		const float luma = luminance(neighbour);
-		minimum = std::min(minimum, luma);
-		maximum = std::max(maximum, luma);
-		const float difference = std::abs(luma - centreLuma);
-		if (difference > largestDifference) {
-			largestDifference = difference;
-			partner = neighbour;
-		}
+	try {
+		const std::vector<glm::fvec3> resolved = smaaResolveImage(ldr, width, height, settings);
+		return resolved.empty() ? glm::fvec3(0.0f) : resolved[std::size_t(y) * width + x];
+	} catch (...) {
+		return ldr[std::size_t(y) * width + x];
 	}
-	const float range = maximum - minimum;
-	if (range <= settings.threshold || largestDifference <= 0.0f) {
-		return centre;
-	}
-	const float weight = std::clamp(largestDifference / range, 0.0f, 1.0f) *
-						 std::clamp(settings.maxBlend, 0.0f, 0.5f);
-	return glm::mix(centre, partner, weight);
 }
 
 glm::fvec3 fxaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std::uint32_t height,
@@ -357,26 +799,30 @@ glm::fvec3 fxaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std
  * layout pointers stay valid while the pipelines exist.
  */
 struct BloomPass::Layout {
+	Kld::ShaderBinaryDescriptor prefilter {};
+	Kld::ShaderBinaryDescriptor downsample {};
+	Kld::ShaderBinaryDescriptor combine {};
 	std::array<Kld::SampledTextureBindingLayout, 1> single { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SampledTextureBindingLayout, 2> dual { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(BloomUniforms)),
-										  Kld::ShaderStage::Fragment },
+										  Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::ShaderBinaryDescriptor, 2> prefilter {};
-	std::array<Kld::ShaderBinaryDescriptor, 2> downsample {};
-	std::array<Kld::ShaderBinaryDescriptor, 2> combine {};
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
+	} };
 	Kld::PipelineBindingLayout singleBinding {};
 	Kld::PipelineBindingLayout dualBinding {};
 };
@@ -402,33 +848,23 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	layout->singleBinding.samplerCount = 1;
 	layout->singleBinding.uniformBuffers = layout->uniformBuffers.data();
 	layout->singleBinding.uniformBufferCount = 1;
+	layout->singleBinding.storageImages = layout->images.data();
+	layout->singleBinding.storageImageCount = 1;
 	layout->dualBinding = layout->singleBinding;
 	layout->dualBinding.sampledTextures = layout->dual.data();
 	layout->dualBinding.sampledTextureCount = 2;
 
-	// One fullscreen vertex module for all three pipelines: the triangle is the same, only the
-	// fragment stage differs, and a second copy of it would be exactly the duplication `REUSE.md`
-	// refuses.
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const auto buildBinaries = [&vertex](std::array<Kld::ShaderBinaryDescriptor, 2>& target,
-										 const char* fragmentName) {
-		const EmbeddedShader& fragment = embeddedShader(fragmentName);
-		target[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-		target[1] =
-			Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
-	};
-	buildBinaries(layout->prefilter, "bloom.prefilter");
-	buildBinaries(layout->downsample, "bloom.downsample");
-	buildBinaries(layout->combine, "bloom.combine");
+	layout->prefilter = embeddedShader("bloom.prefilter").descriptor();
+	layout->downsample = embeddedShader("bloom.downsample").descriptor();
+	layout->combine = embeddedShader("bloom.combine").descriptor();
 	factory.retain(layout);
 
-	pass.prefilterPipeline_ = factory.createPipeline("LotteBloomPrefilter", layout->prefilter.data(),
-													 2, nullptr, &layout->singleBinding);
-	pass.downsamplePipeline_ =
-		factory.createPipeline("LotteBloomDownsample", layout->downsample.data(), 2, nullptr,
-							   &layout->singleBinding);
-	pass.combinePipeline_ = factory.createPipeline("LotteBloomCombine", layout->combine.data(), 2,
-												   nullptr, &layout->dualBinding);
+	pass.prefilterPipeline_ = factory.createComputePipeline("LotteBloomPrefilter",
+		&layout->prefilter, &layout->singleBinding);
+	pass.downsamplePipeline_ = factory.createComputePipeline("LotteBloomDownsample",
+		&layout->downsample, &layout->singleBinding);
+	pass.combinePipeline_ = factory.createComputePipeline("LotteBloomCombine",
+		&layout->combine, &layout->dualBinding);
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 
@@ -455,6 +891,10 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 		block->softKnee = settings.softKnee;
 		block->padding[0] = settings.physical ? 1.0f : 0.0f;
 		block->weight = kCombineWeight;
+		block->targetRect = glm::fvec4(
+			1.0f / static_cast<float>(description.width),
+			1.0f / static_cast<float>(description.height),
+			static_cast<float>(description.width), static_cast<float>(description.height));
 		pass.bufferData_[level] = block;
 		pass.buffers_[level] = factory.createBuffer(
 			static_cast<std::uint32_t>(sizeof(BloomUniforms)), Kld::BUFFER_USAGE_UNIFORM,
@@ -473,6 +913,9 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	pass.composite_ = RenderTarget::create(factory, composite);
 	pass.compositeData_ = std::make_shared<BloomUniforms>();
 	pass.compositeData_->weight = std::clamp(settings.intensity, 0.0f, 1.0f);
+	pass.compositeData_->targetRect = glm::fvec4(1.0f / static_cast<float>(width),
+		1.0f / static_cast<float>(height), static_cast<float>(width),
+		static_cast<float>(height));
 	pass.compositeBuffer_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(BloomUniforms)), Kld::BUFFER_USAGE_UNIFORM,
 		pass.compositeData_.get(), pass.compositeData_);
@@ -496,12 +939,10 @@ void BloomPass::recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::Hand
 	const bool combining = pipeline == 2;
 	const RenderTarget& target = combining ? upPoly_[level] : downPoly_[level];
 	CommandBuffer& commands = factory_->commands();
-	RenderPassScope pass = target.beginPass(commands);
-	setTargetViewport(commands, target,
-					  factory_->conventions());
-	const Lotte::Pipeline& handle =
+	const Lotte::ComputePipeline& handle =
 		combining ? combinePipeline_ : (pipeline == 0 ? prefilterPipeline_ : downsamplePipeline_);
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { handle.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { handle.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, source0, Kld::TextureBindingType::Texture2D } } });
 	if (combining) {
@@ -515,7 +956,15 @@ void BloomPass::recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::Hand
 					{ .opBindUniformBuffer = { 0, buffers_[level].id(), 0,
 											   static_cast<std::uint32_t>(
 												   sizeof(BloomUniforms)) } } });
-	recordFullscreenDraw(commands);
+	target.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(target.width()) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(target.height()) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+					{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, target.colorImage().id(), Kld::ResourceState::ShaderWrite,
+					   Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+					   Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+					   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 Kld::HandleId BloomPass::record(Kld::HandleId scene)
@@ -543,10 +992,8 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 	// intensity, in a full-resolution target, so the tonemap sees the complete radiance image.
 	{
 		CommandBuffer& commands = factory_->commands();
-		RenderPassScope pass = composite_.beginPass(commands);
-		setTargetViewport(commands, composite_, factory_->conventions());
-		commands.push({ Kld::Opcode::BindPipeline,
-			{ .opBindPipeline = { combinePipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindComputePipeline,
+			{ .opBindComputePipeline = { combinePipeline_.id() } } });
 		commands.push({ Kld::Opcode::BindTexture,
 			{ .opBindTexture = { 0, scene, Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindTexture,
@@ -556,7 +1003,16 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 		commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 0, compositeBuffer_.id(), 0,
 				static_cast<std::uint32_t>(sizeof(BloomUniforms)) } } });
-		recordFullscreenDraw(commands);
+		composite_.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+		const std::uint32_t groupsX = (std::uint32_t(composite_.width()) + 7u) / 8u;
+		const std::uint32_t groupsY = (std::uint32_t(composite_.height()) + 7u) / 8u;
+		commands.push({ Kld::Opcode::DispatchCompute,
+			{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+		recordImageBarrier(commands, composite_.colorImage().id(),
+			Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+			Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 	}
 	bloomTexture_ = composite_.colorImage().id();
 	return bloomTexture_;
@@ -564,28 +1020,115 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 
 namespace {
 
-/// @brief The heap block `SmaaPass`'s create command keeps pointers into until submission.
+/// @brief The heap block FXAA's create command keeps pointers into until submission.
 struct AntiAliasLayout {
+	Kld::ShaderBinaryDescriptor shader {};
 	std::array<Kld::SampledTextureBindingLayout, 1> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+/// @brief Heap layout for the SMAA edge pass: one source texture, one uniform, one output image.
+struct SmaaEdgeLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 1> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 48, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+/// @brief Heap layout for the SMAA weights pass: edges + AreaTex + SearchTex.
+struct SmaaWeightsLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 3> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 48, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+/// @brief Heap layout for the SMAA blend pass: source + weights.
+struct SmaaBlendLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 2> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 48, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
+	} };
 	Kld::PipelineBindingLayout binding {};
 };
 
 } // namespace
 
+std::span<const std::uint8_t> smaaAreaTexels() noexcept
+{
+	return std::span<const std::uint8_t>(kSmaaAreaTexBytes);
+}
+
+std::span<const std::uint8_t> smaaSearchTexels() noexcept
+{
+	return std::span<const std::uint8_t>(kSmaaSearchTexBytes);
+}
+
 SmaaPass::SmaaPass() = default;
 SmaaPass::~SmaaPass() = default;
 SmaaPass::SmaaPass(SmaaPass&&) noexcept = default;
 SmaaPass& SmaaPass::operator=(SmaaPass&&) noexcept = default;
+
+bool SmaaPass::isValid() const noexcept
+{
+	return edgePipeline_.id() != 0 && weightsPipeline_.id() != 0 && blendPipeline_.id() != 0
+		&& areaTexture_.id() != 0 && searchTexture_.id() != 0 && edges_.isValid()
+		&& weights_.isValid();
+}
 
 SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
 						  const SmaaSettings& settings, ClipSpaceConventions conventions)
@@ -600,52 +1143,153 @@ SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.width_ = width;
 	pass.height_ = height;
 
-	auto layout = std::make_shared<AntiAliasLayout>();
-	layout->binding.sampledTextures = layout->textures.data();
-	layout->binding.sampledTextureCount = 1;
-	layout->binding.samplers = layout->samplers.data();
-	layout->binding.samplerCount = 1;
-	layout->binding.uniformBuffers = layout->uniforms.data();
-	layout->binding.uniformBufferCount = 1;
+	auto edgeLayout = std::make_shared<SmaaEdgeLayout>();
+	edgeLayout->binding.sampledTextures = edgeLayout->textures.data();
+	edgeLayout->binding.sampledTextureCount = 1;
+	edgeLayout->binding.samplers = edgeLayout->samplers.data();
+	edgeLayout->binding.samplerCount = 1;
+	edgeLayout->binding.uniformBuffers = edgeLayout->uniforms.data();
+	edgeLayout->binding.uniformBufferCount = 1;
+	edgeLayout->binding.storageImages = edgeLayout->images.data();
+	edgeLayout->binding.storageImageCount = 1;
+	edgeLayout->shader = embeddedShader("smaa.edge").descriptor();
+	factory.retain(edgeLayout);
+	pass.edgePipeline_ = factory.createComputePipeline("LotteSmaaEdge", &edgeLayout->shader,
+									   &edgeLayout->binding);
 
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("smaa.resolve");
-	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-	layout->binaries[1] =
-		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
-	factory.retain(layout);
+	auto weightsLayout = std::make_shared<SmaaWeightsLayout>();
+	weightsLayout->binding.sampledTextures = weightsLayout->textures.data();
+	weightsLayout->binding.sampledTextureCount = 3;
+	weightsLayout->binding.samplers = weightsLayout->samplers.data();
+	weightsLayout->binding.samplerCount = 1;
+	weightsLayout->binding.uniformBuffers = weightsLayout->uniforms.data();
+	weightsLayout->binding.uniformBufferCount = 1;
+	weightsLayout->binding.storageImages = weightsLayout->images.data();
+	weightsLayout->binding.storageImageCount = 1;
+	weightsLayout->shader = embeddedShader("smaa.weights").descriptor();
+	factory.retain(weightsLayout);
+	pass.weightsPipeline_ = factory.createComputePipeline("LotteSmaaWeights",
+										  &weightsLayout->shader,
+										  &weightsLayout->binding);
 
-	pass.pipeline_ = factory.createPipeline("LotteSmaaResolve", layout->binaries.data(), 2, nullptr,
-											&layout->binding);
+	auto blendLayout = std::make_shared<SmaaBlendLayout>();
+	blendLayout->binding.sampledTextures = blendLayout->textures.data();
+	blendLayout->binding.sampledTextureCount = 2;
+	blendLayout->binding.samplers = blendLayout->samplers.data();
+	blendLayout->binding.samplerCount = 1;
+	blendLayout->binding.uniformBuffers = blendLayout->uniforms.data();
+	blendLayout->binding.uniformBufferCount = 1;
+	blendLayout->binding.storageImages = blendLayout->images.data();
+	blendLayout->binding.storageImageCount = 1;
+	blendLayout->shader = embeddedShader("smaa.resolve").descriptor();
+	factory.retain(blendLayout);
+	pass.blendPipeline_ = factory.createComputePipeline("LotteSmaaResolve", &blendLayout->shader,
+												&blendLayout->binding);
+
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.areaTexture_ = factory.createTexture2D(Kld::TextureFormat::RG8U, SmaaAreaTexWidth,
+									SmaaAreaTexHeight, kSmaaAreaTexBytes);
+	pass.searchTexture_ = factory.createTexture2D(Kld::TextureFormat::R8U, SmaaSearchTexWidth,
+										  SmaaSearchTexHeight, kSmaaSearchTexBytes);
+
+	RenderTargetDescription intermediate;
+	intermediate.width = width;
+	intermediate.height = height;
+	intermediate.colorFormat = Kld::TextureFormat::RGBA8U;
+	intermediate.depth = false;
+	intermediate.sampleable = true;
+	pass.edges_ = RenderTarget::create(factory, intermediate);
+	pass.weights_ = RenderTarget::create(factory, intermediate);
 
 	pass.uniformData_ = std::make_shared<Uniforms>();
 	pass.uniformData_->texelSize =
 		glm::fvec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
-	pass.uniformData_->threshold = settings.threshold;
-	pass.uniformData_->maxBlend = std::clamp(settings.maxBlend, 0.0f, 0.5f);
 	pass.uniformData_->flipV = 1.0f;
+	pass.uniformData_->threshold = settings.threshold;
+	pass.uniformData_->localContrastAdaptationFactor =
+		std::clamp(settings.localContrastAdaptationFactor, 0.1f, 10.0f);
+	pass.uniformData_->cornerRounding = std::clamp(settings.cornerRounding, 0.0f, 100.0f);
+	pass.uniformData_->maxSearchSteps = std::clamp<std::uint32_t>(settings.maxSearchSteps, 1u, 32u);
+	pass.uniformData_->maxSearchStepsDiagonal =
+		std::clamp<std::uint32_t>(settings.maxSearchStepsDiagonal, 1u, 16u);
+	pass.uniformData_->blendScale = std::clamp(settings.maxBlend / 0.5f, 0.0f, 1.0f);
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
-										  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
-										  pass.uniformData_);
+									  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
+									  pass.uniformData_);
 	return pass;
 }
 
-void SmaaPass::record(Kld::HandleId source)
+void SmaaPass::record(Kld::HandleId source, Kld::HandleId destination)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SmaaPass: the pass is invalid");
 	}
 	CommandBuffer& commands = factory_->commands();
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	const std::uint32_t dispatchX = std::max((width_ + 7u) / 8u, 1u);
+	const std::uint32_t dispatchY = std::max((height_ + 7u) / 8u, 1u);
+	const auto dispatch = [&]() {
+		commands.push({ Kld::Opcode::DispatchCompute,
+						{ .opDispatchCompute = { dispatchX, dispatchY, 1u } } });
+	};
+	const auto barrier = [&](Kld::HandleId image) {
+		recordImageBarrier(commands, image, Kld::ResourceState::ShaderWrite,
+							   Kld::ResourceState::ShaderRead,
+							   Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+							   Kld::PIPELINE_STAGE_COMPUTE_SHADER
+								   | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+							   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+	};
+
+	// 1. Luma edge detection: source -> edges.
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { edgePipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
-											   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	recordFullscreenDraw(commands);
+										   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	recordBindStorageImage(commands, edges_.colorImage().id(), 0, Kld::StorageAccess::WriteOnly);
+	dispatch();
+	barrier(edges_.colorImage().id());
+
+	// 2. Blending weights: edges + AreaTex + SearchTex -> weights.
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { weightsPipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, edges_.colorImage().id(),
+										 Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 1, areaTexture_.id(),
+										 Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 2, searchTexture_.id(),
+										 Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+										   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	recordBindStorageImage(commands, weights_.colorImage().id(), 0,
+							   Kld::StorageAccess::WriteOnly);
+	dispatch();
+	barrier(weights_.colorImage().id());
+
+	// 3. Neighborhood blending: source + weights -> destination.
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { blendPipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 1, weights_.colorImage().id(),
+										 Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+										   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+	dispatch();
+	barrier(destination);
 }
 
 FxaaPass::FxaaPass() = default;
@@ -663,6 +1307,8 @@ FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.factory_ = &factory;
 	pass.settings_ = settings;
 	pass.conventions_ = conventions;
+	pass.width_ = width;
+	pass.height_ = height;
 
 	auto layout = std::make_shared<AntiAliasLayout>();
 	layout->binding.sampledTextures = layout->textures.data();
@@ -671,16 +1317,15 @@ FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	layout->binding.samplerCount = 1;
 	layout->binding.uniformBuffers = layout->uniforms.data();
 	layout->binding.uniformBufferCount = 1;
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = 1;
 
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("fxaa.resolve");
-	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-	layout->binaries[1] =
-		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	const EmbeddedShader& compute = embeddedShader("fxaa.resolve");
+	layout->shader = compute.descriptor();
 	factory.retain(layout);
 
-	pass.pipeline_ = factory.createPipeline("LotteFxaaResolve", layout->binaries.data(), 2, nullptr,
-											&layout->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteFxaaResolve", &layout->shader,
+												&layout->binding);
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 
@@ -697,20 +1342,29 @@ FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	return pass;
 }
 
-void FxaaPass::record(Kld::HandleId source)
+void FxaaPass::record(Kld::HandleId source, Kld::HandleId destination)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("FxaaPass: the pass is invalid");
 	}
 	CommandBuffer& commands = factory_->commands();
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 											   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	recordFullscreenDraw(commands);
+	recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (width_ + 7u) / 8u;
+	const std::uint32_t groupsY = (height_ + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+					{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, destination, Kld::ResourceState::ShaderWrite,
+					   Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+					   Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+					   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 HdrChain::HdrChain() = default;
@@ -737,6 +1391,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	scene.depth = true;
 	scene.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	scene.sampleable = true;
+	scene.samples = description.sceneSamples;
 	// Attachment 0 is colour, 1 geometric normal, 2 ambient-only, 3 the transmission record and 4
 	// the volume attenuation record. The AO and transmission stages are optional but the MRT layout
 	// is fixed so the forward shader has one variant.
@@ -777,6 +1432,11 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		transmission.sampleable = true;
 		chain.transmissionTarget_ = RenderTarget::create(factory, transmission);
 		chain.transmission_ = TransmissionPass::create(factory, chain.conventions_);
+		// The scene's two-channel Hi-Z chain: recorded once per frame by `recordDepthHierarchy`
+		// (a caller with a pre-resolve consumer) or by `resolve` itself before the transmission
+		// pass, whose march skips with the farthest channel.
+		chain.depthHierarchy_ = DepthHierarchyPass::create(factory, description.width,
+			description.height);
 	}
 
 	// The display-referred intermediate exists only so the AA pass has a full-resolution, LDR image
@@ -784,7 +1444,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	RenderTargetDescription ldr;
 	ldr.width = description.width;
 	ldr.height = description.height;
-	ldr.colorFormat = Kld::TextureFormat::RGBA8U;
+	ldr.colorFormat = description.outputFormat;
 	ldr.depth = false;
 	ldr.sampleable = true;
 	chain.ldr_ = RenderTarget::create(factory, ldr);
@@ -804,16 +1464,43 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 			description.taa, chain.conventions_);
 	}
 	if (description.wboitEnabled) {
+		// The emit targets share the scene depth: a transparent fragment behind opaque geometry
+		// is rejected by the hardware depth test with the opaque pass's own projection.
 		chain.wboit_ = WboitPass::create(factory, description.width, description.height,
-			chain.conventions_);
+			chain.conventions_, description.wboitLayers,
+			chain.scene_.depthImage().id());
+	}
+	if (description.outlineEnabled) {
+		// The selection mask shares the scene depth too, so an occluded part of the selection is
+		// not marked and the outline follows only the visible silhouette.
+		chain.outline_ = OutlinePass::create(factory, description.width, description.height,
+			chain.conventions_, chain.scene_.depthImage().id());
 	}
 	if (description.dofEnabled) {
 		chain.dof_ = DofPass::create(factory, description.width, description.height,
 			description.dof, chain.conventions_);
 	}
+	if (description.bokehEnabled) {
+		chain.bokeh_ = BokehDofPass::create(factory, description.width, description.height,
+			description.bokeh, chain.conventions_);
+	}
+	if (description.autoExposure.enabled) {
+		chain.autoExposure_ = AutoExposurePass::create(factory, description.width,
+			description.height, description.autoExposure, chain.conventions_);
+	}
 	if (description.motionBlurEnabled) {
+		chain.velocity_ = VelocityPass::create(factory, description.width, description.height,
+			chain.conventions_);
 		chain.motionBlur_ = MotionBlurPass::create(factory, description.width, description.height,
 			description.motionBlur, chain.conventions_);
+	}
+	if (description.lensFlareEnabled) {
+		chain.lensFlare_ = LensFlarePass::create(factory, description.width, description.height,
+			description.lensFlare, chain.conventions_);
+	}
+	if (description.godRays.enabled) {
+		chain.godRays_ = GodRaysPass::create(factory, description.width, description.height,
+			description.godRays, chain.conventions_);
 	}
 	chain.bloom_ = BloomPass::create(factory, description.width, description.height,
 									 description.bloom);
@@ -827,7 +1514,8 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 
 void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
 	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
-	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture)
+	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture, float deltaSeconds,
+	std::span<const ScreenFlare> screenFlares)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -835,20 +1523,20 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	if (!output.isValid()) {
 		throw std::logic_error("HdrChain: the output target is invalid");
 	}
-	CommandBuffer& commands = factory_->commands();
+
+	// 0. Resolve the multisampled scene target (colour and depth) before any post stage samples
+	//    it. A single-sample scene target records nothing here.
+	scene_.resolve(factory_->commands());
 
 	// 0. Optional depth-only AO. Its output is the colour the rest of the chain consumes; the
 	// scene target itself stays untouched because a pass may not sample the image it writes.
 	Kld::HandleId sceneColour = scene_.colorImage().id();
 	if (description_.aoEnabled && ssao_.isValid() && ssaoTarget_.isValid()
 		&& inverseViewProjection != glm::mat4(1.0f)) {
-		{
-			RenderPassScope pass = ssaoTarget_.beginPass(commands);
-			setTargetViewport(commands, ssaoTarget_, conventions_);
-			ssao_.record(scene_.colorImage().id(), scene_.depthImage().id(),
-				scene_.colorImage(1).id(), scene_.colorImage(2).id(), inverseViewProjection,
-				description_.ao, ssaoTarget_.width(), ssaoTarget_.height());
-		}
+		ssao_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+			scene_.colorImage(1).id(), scene_.colorImage(2).id(), inverseViewProjection,
+			description_.ao, ssaoTarget_.width(), ssaoTarget_.height(),
+			ssaoTarget_.colorImage().id());
 		sceneColour = ssaoTarget_.colorImage().id();
 	}
 
@@ -856,19 +1544,27 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	// colour, depth, geometric normal and the two forward MRT records and writes a separate
 	// resolved scene-colour target (a pass may not sample the image it writes).
 	if (description_.transmissionEnabled && transmission_.isValid() && transmissionTarget_.isValid()) {
-		{
-			RenderPassScope pass = transmissionTarget_.beginPass(commands);
-			setTargetViewport(commands, transmissionTarget_, conventions_);
-			transmission_.record(scene_.colorImage().id(), scene_.depthImage().id(),
-				transmissionSurface_.colorImage().id(),
-				transmissionSurface_.depthImage().id(),
-				transmissionSurface_.colorImage(1).id(),
-				transmissionSurface_.colorImage(3).id(),
-				transmissionSurface_.colorImage(4).id(),
-				inverseViewProjection, cameraPosition,
-				description_.transmission, transmissionTarget_.width(),
-				transmissionTarget_.height());
+		// The Hi-Z chain: a caller that recorded it early (`recordDepthHierarchy`, for a pass
+		// ahead of this resolve) has already published it; otherwise build it from the scene
+		// depth now. Either way the transmission pass reads the farthest channel.
+		if (depthHierarchy_.isValid() && !depthHierarchyRecorded_) {
+			depthHierarchy_.record(scene_.depthImage().id());
 		}
+		const Kld::HandleId hierarchy =
+			depthHierarchy_.isValid() ? depthHierarchy_.farthestImageHandle() : 0u;
+		const std::uint32_t hierarchyLevels =
+			depthHierarchy_.isValid() ? depthHierarchy_.levelCount() : 0u;
+		transmission_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+			transmissionSurface_.colorImage().id(),
+			transmissionSurface_.depthImage().id(),
+			transmissionSurface_.colorImage(1).id(),
+			transmissionSurface_.colorImage(3).id(),
+			transmissionSurface_.colorImage(4).id(),
+			inverseViewProjection, cameraPosition,
+			description_.transmission, transmissionTarget_.width(),
+			transmissionTarget_.height(), transmissionTarget_.colorImage().id(),
+			hierarchy, hierarchyLevels);
+		depthHierarchyRecorded_ = false;
 		sceneColour = transmissionTarget_.colorImage().id();
 	}
 
@@ -882,12 +1578,9 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	// 0b2. Optional bounded fog composite. It writes a separate scene target so the pass never
 	// samples the image it writes; the fogged colour feeds TAA and bloom.
 	if (description_.fog.enabled && fog_.isValid() && fogTarget_.isValid()) {
-		{
-			RenderPassScope pass = fogTarget_.beginPass(commands);
-			setTargetViewport(commands, fogTarget_, conventions_);
-			fog_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
-				cameraPosition, description_.fog, fogTarget_.width(), fogTarget_.height());
-		}
+		fog_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
+			cameraPosition, description_.fog, fogTarget_.width(), fogTarget_.height(),
+			fogTarget_.colorImage().id());
 		sceneColour = fogTarget_.colorImage().id();
 	}
 
@@ -902,9 +1595,59 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		dof_.record(sceneColour, scene_.depthImage().id());
 		sceneColour = dof_.resultImage();
 	}
-	if (description_.motionBlurEnabled && motionBlur_.isValid() && velocityTexture != 0) {
-		motionBlur_.record(sceneColour, velocityTexture);
+	if (description_.bokehEnabled && bokeh_.isValid()) {
+		bokeh_.record(sceneColour, scene_.depthImage().id());
+		sceneColour = bokeh_.resultImage();
+	}
+	// 0c1. Optional motion blur. The velocity texture is the caller's when one is supplied;
+	//      otherwise the chain produces it from the scene depth and the previous view-projection
+	//      (`VelocityPass`), and skips the stage on a first frame (identity previous projection)
+	//      rather than reprojecting through it.
+	Kld::HandleId velocityImage = velocityTexture;
+	if (description_.motionBlurEnabled && velocityImage == 0 && velocity_.isValid()
+			&& previousViewProjection != glm::mat4(1.0f)) {
+		velocity_.record(scene_.depthImage().id(), inverseViewProjection, previousViewProjection);
+		velocityImage = velocity_.resultImage();
+	}
+	if (description_.motionBlurEnabled && motionBlur_.isValid() && velocityImage != 0) {
+		motionBlur_.record(sceneColour, velocityImage);
 		sceneColour = motionBlur_.resultImage();
+	}
+
+	// 0d. Optional histogram auto exposure. It measures the final pre-bloom colour and the grading
+	//     pass multiplies the derived exposure into `GradeSettings::exposure`; the scene image
+	//     itself is untouched.
+	if (description_.autoExposure.enabled && autoExposure_.isValid()) {
+		autoExposure_.record(sceneColour, deltaSeconds);
+	}
+	const Kld::HandleId exposureImage =
+		description_.autoExposure.enabled && autoExposure_.isValid()
+		? autoExposure_.exposureImage()
+		: Kld::HandleId(0);
+
+	// 0d0. Optional selection outline. The mask pass depth-tested the selected geometry against
+	//      the scene depth, so the mask holds only its visible fragments; the composite tints the
+	//      mask's inner silhouette boundary over the scene colour. It runs after the exposure
+	//      measurement, so selecting an object never moves the exposure adaptation.
+	if (description_.outlineEnabled && outline_.isValid()) {
+		outline_.record(sceneColour, description_.outline);
+		sceneColour = outline_.resultImage();
+	}
+
+	// 0d0b. Optional screen-space god rays. The radial bright pass runs before the lens-flare
+	//       layer and bloom so the shafts are part of the scene radiance the bright pass sees.
+	if (description_.godRays.enabled && godRays_.isValid()) {
+		godRays_.record(sceneColour);
+		sceneColour = godRays_.resultImage();
+	}
+
+	// 0d1. Optional image-space lens flare. It runs after the exposure measurement - a flare is an
+	//      optical artifact and must not move the exposure - and before bloom, so the bright pass
+	//      sees the flare layer like any other radiance.
+	if (description_.lensFlareEnabled && lensFlare_.isValid() && !screenFlares.empty()) {
+		lensFlare_.setFlares(screenFlares);
+		lensFlare_.record(sceneColour);
+		sceneColour = lensFlare_.resultImage();
 	}
 
 	// 1. Bloom, from the (possibly AO-modulated, transmission-resolved and temporally resolved)
@@ -913,30 +1656,39 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//    which is what `buildPlan` describes.
 	const Kld::HandleId bloom = bloom_.record(sceneColour);
 
-	// 2. Tonemap + exposure + the CLUT. The grading pass records no pass bracket of its own
-	//    (`GFX/LteColorGrading.hpp`), so the chain opens it. With no AA selected the composite
+	// 2. Tonemap + exposure + the CLUT as a compute dispatch. With no AA selected the composite
 	//    writes the caller's target directly; otherwise it writes the LDR intermediate.
 	if (description_.antialias == AntialiasMode::None) {
-		RenderPassScope pass = output.beginPass(commands);
-		setTargetViewport(commands, output, conventions_);
-		grade_.record(bloom, grade, lut);
+		grade_.record(bloom, grade, output.colorImage().id(), output.width(), output.height(),
+				lut, exposureImage);
 		return;
 	}
-	{
-		RenderPassScope pass = ldr_.beginPass(commands);
-		setTargetViewport(commands, ldr_, conventions_);
-		grade_.record(bloom, grade, lut);
-	}
+	grade_.record(bloom, grade, ldr_.colorImage().id(), ldr_.width(), ldr_.height(), lut,
+			exposureImage);
 
-	// 3. The selected AA resolve, into the caller's target.
-	{
-		RenderPassScope pass = output.beginPass(commands);
-		setTargetViewport(commands, output, conventions_);
-		if (description_.antialias == AntialiasMode::Fxaa)
-			fxaa_.record(ldr_.colorImage().id());
-		else
-			smaa_.record(ldr_.colorImage().id());
+	// 3. The selected AA resolve, dispatched into the caller's target.
+	if (description_.antialias == AntialiasMode::Fxaa)
+		fxaa_.record(ldr_.colorImage().id(), output.colorImage().id());
+	else
+		smaa_.record(ldr_.colorImage().id(), output.colorImage().id());
+}
+
+void HdrChain::recordDepthHierarchy(Kld::HandleId sceneDepth)
+{
+	if (!depthHierarchy_.isValid() || sceneDepth == 0u) {
+		return;
 	}
+	depthHierarchy_.record(sceneDepth);
+	depthHierarchyRecorded_ = true;
+}
+
+void HdrChain::recordExposureReadback(CommandBuffer& commands, Kld::ImageReadbackCallback callback,
+		void* userData) const
+{
+	if (callback == nullptr || !description_.autoExposure.enabled || !autoExposure_.isValid()) {
+		return;
+	}
+	autoExposure_.recordReadback(commands, callback, userData);
 }
 
 void HdrChain::buildPlan(LinearFrameGraph& graph) const
@@ -988,6 +1740,19 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 
 	FrameGraphResourceId transmissionId = sceneId;
 	if (description_.transmissionEnabled) {
+		// The scene's two-channel Hi-Z chain: the transmission march skips with its farthest
+		// channel (bytes: the two R32F chains at level 0, one per channel).
+		FrameGraphResourceDesc hierarchy;
+		hierarchy.name = "depthHierarchy";
+		hierarchy.kind = FrameGraphResourceKind::Texture;
+		hierarchy.bytes = std::uint32_t(description_.width) * description_.height * 4u * 2u;
+		const FrameGraphResourceId hierarchyId = graph.declareResource(hierarchy);
+		FrameGraphPassDesc hierarchyPass;
+		hierarchyPass.name = "depthHierarchy";
+		hierarchyPass.reads = { sceneId };
+		hierarchyPass.writes = { hierarchyId };
+		hierarchyPass.queue = FrameGraphQueue::Compute;
+		graph.addPass(hierarchyPass);
 		FrameGraphResourceDesc transmission;
 		transmission.name = "transmission";
 		transmission.kind = FrameGraphResourceKind::RenderTarget;
@@ -995,7 +1760,7 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		transmissionId = graph.declareResource(transmission);
 		FrameGraphPassDesc transmissionPass;
 		transmissionPass.name = "transmission";
-		transmissionPass.reads = { sceneId };
+		transmissionPass.reads = { sceneId, hierarchyId };
 		transmissionPass.writes = { transmissionId };
 		graph.addPass(transmissionPass);
 	}
@@ -1055,7 +1820,31 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		graph.addPass(dofPass);
 		bloomInputId = dofId;
 	}
+	if (description_.bokehEnabled) {
+		FrameGraphResourceDesc bokeh;
+		bokeh.name = "bokeh";
+		bokeh.kind = FrameGraphResourceKind::RenderTarget;
+		bokeh.bytes = sceneBytes;
+		const FrameGraphResourceId bokehId = graph.declareResource(bokeh);
+		FrameGraphPassDesc bokehPass;
+		bokehPass.name = "bokeh";
+		bokehPass.reads = { bloomInputId };
+		bokehPass.writes = { bokehId };
+		graph.addPass(bokehPass);
+		bloomInputId = bokehId;
+	}
 	if (description_.motionBlurEnabled) {
+		FrameGraphResourceDesc velocity;
+		velocity.name = "velocity";
+		velocity.kind = FrameGraphResourceKind::RenderTarget;
+		velocity.bytes = std::uint32_t(description_.width) * description_.height * 4u;
+		const FrameGraphResourceId velocityId = graph.declareResource(velocity);
+		FrameGraphPassDesc velocityPass;
+		velocityPass.name = "velocity";
+		velocityPass.queue = FrameGraphQueue::Compute;
+		velocityPass.reads = { sceneId };
+		velocityPass.writes = { velocityId };
+		graph.addPass(velocityPass);
 		FrameGraphResourceDesc motionBlur;
 		motionBlur.name = "motionblur";
 		motionBlur.kind = FrameGraphResourceKind::RenderTarget;
@@ -1069,6 +1858,76 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		bloomInputId = motionBlurId;
 	}
 
+	FrameGraphResourceId exposureId {};
+	if (description_.autoExposure.enabled) {
+		const ExposureHistogramShape histogramShape = exposureHistogramShape(
+			description_.width, description_.height, description_.autoExposure);
+		FrameGraphResourceDesc histogram;
+		histogram.name = "exposureHistogram";
+		histogram.kind = FrameGraphResourceKind::Buffer;
+		histogram.bytes = histogramShape.tileBufferBytes();
+		const FrameGraphResourceId histogramId = graph.declareResource(histogram);
+		FrameGraphResourceDesc exposure;
+		exposure.name = "exposure";
+		exposure.kind = FrameGraphResourceKind::Texture;
+		exposure.bytes = 16;
+		exposureId = graph.declareResource(exposure);
+		FrameGraphPassDesc histogramPass;
+		histogramPass.name = "exposure.histogram";
+		histogramPass.queue = FrameGraphQueue::Compute;
+		histogramPass.reads = { bloomInputId };
+		histogramPass.writes = { histogramId };
+		graph.addPass(histogramPass);
+		FrameGraphPassDesc adaptPass;
+		adaptPass.name = "exposure.adapt";
+		adaptPass.queue = FrameGraphQueue::Compute;
+		adaptPass.reads = { histogramId };
+		adaptPass.writes = { exposureId };
+		graph.addPass(adaptPass);
+	}
+
+	if (description_.outlineEnabled) {
+		FrameGraphResourceDesc outline;
+		outline.name = "outline";
+		outline.kind = FrameGraphResourceKind::RenderTarget;
+		outline.bytes = sceneBytes;
+		const FrameGraphResourceId outlineId = graph.declareResource(outline);
+		FrameGraphPassDesc outlinePass;
+		outlinePass.name = "outline";
+		outlinePass.reads = { bloomInputId };
+		outlinePass.writes = { outlineId };
+		graph.addPass(outlinePass);
+		bloomInputId = outlineId;
+	}
+
+	if (description_.godRays.enabled) {
+		FrameGraphResourceDesc godRays;
+		godRays.name = "godrays";
+		godRays.kind = FrameGraphResourceKind::RenderTarget;
+		godRays.bytes = sceneBytes;
+		const FrameGraphResourceId godRayId = graph.declareResource(godRays);
+		FrameGraphPassDesc godRayPass;
+		godRayPass.name = "godrays";
+		godRayPass.reads = { bloomInputId };
+		godRayPass.writes = { godRayId };
+		graph.addPass(godRayPass);
+		bloomInputId = godRayId;
+	}
+
+	if (description_.lensFlareEnabled) {
+		FrameGraphResourceDesc lensFlare;
+		lensFlare.name = "lensflare";
+		lensFlare.kind = FrameGraphResourceKind::RenderTarget;
+		lensFlare.bytes = sceneBytes;
+		const FrameGraphResourceId lensFlareId = graph.declareResource(lensFlare);
+		FrameGraphPassDesc lensFlarePass;
+		lensFlarePass.name = "lensflare";
+		lensFlarePass.reads = { bloomInputId };
+		lensFlarePass.writes = { lensFlareId };
+		graph.addPass(lensFlarePass);
+		bloomInputId = lensFlareId;
+	}
+
 	FrameGraphPassDesc bloomPass;
 	bloomPass.name = "bloom";
 	bloomPass.reads = { bloomInputId };
@@ -1078,6 +1937,9 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	FrameGraphPassDesc tonemapPass;
 	tonemapPass.name = "tonemap";
 	tonemapPass.reads = { bloomId };
+	if (description_.autoExposure.enabled) {
+		tonemapPass.reads.push_back(exposureId);
+	}
 	tonemapPass.writes = { hasAntialias ? ldrId : outputId };
 	if (!hasAntialias)
 		tonemapPass.sideEffects = true;

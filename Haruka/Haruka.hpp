@@ -47,6 +47,7 @@
 #include <Haruka/FX/HrkReverb.hpp>
 #include <Haruka/FX/HrkSampleLevelEffect.hpp>
 
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <Haruka/IO/HrkModuleStreamer.hpp>
 #include <Haruka/IO/HrkPlaybackState.hpp>
 #include <Haruka/IO/HrkPlaybackStatePlayable.hpp>

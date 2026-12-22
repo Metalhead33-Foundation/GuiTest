@@ -3,7 +3,7 @@
 /**
  * @file LtePostChain.hpp
  * @brief The HDR chain of `docs/graphics/RENDERING_ROADMAP.md` §5.7 and §7.5: an `RGBA16F` scene
- *        target, bloom, the tonemap + CLUT composite and a one-pass spatial AA.
+ *        target, bloom, the tonemap + CLUT composite and the full three-pass SMAA 1x resolve.
  *
  * Tier 2 is one change plus a discipline: the scene renders into an `RGBA16F` target, every
  * composite stays in linear radiance, and exactly one pass at the end turns that radiance into
@@ -34,7 +34,7 @@
  * | bright pass | @ref Lotte::Gfx::bloomPrefilter | the soft-knee curve: below the threshold the contribution is exactly zero |
  * | mip chain + combine | @ref Lotte::Gfx::BloomPyramid | **energy**: a bright square's total output does not grow when the level count changes, it only spreads |
  * | tonemap + CLUT | `GradeSettings::shade` (`GFX/LteColorGrading.hpp`) | the curve, at fixed inputs |
- * | AA resolve | @ref Lotte::Gfx::smaaResolve | flat areas are untouched, a hard step is blended by at most `maxBlend` |
+ * | AA resolve | @ref Lotte::Gfx::smaaResolveImage / @ref Lotte::Gfx::smaaResolve | the full luma-edge SMAA 1x chain over the embedded AreaTex/SearchTex tables: flat areas are untouched, staircase edges are softened by the area weights |
  *
  * The energy property is the reason `BloomPyramid` is a class rather than a function: it is only
  * true if the downsample is an area average (a 2x2 box, which preserves the integral), the upsample
@@ -43,12 +43,19 @@
  *
  * @section lte_post_chain_aa What the AA pass is, and is not
  *
- * The pass is a **one-pass morphological resolve**: the fragment stage finds the largest luma
- * contrast in a 3x3 neighbourhood and blends towards that neighbour by at most `maxBlend`. That is
- * MLAA's single-pass form, not full SMAA: SMAA's precomputed area and search textures are a
- * quality tier, and they are three passes rather than one. The roadmap's "one AA (SMAA or TAA)"
- * is satisfied by a resolve whose contract is stated, tested and replaceable - a second pass would
- * change the plan's shape, not the caller's code.
+ * `SmaaPass` is **full SMAA 1x**: three compute dispatches (luma edge detection into an
+ * `RGBA8U` edge image, blending-weight calculation from the canonical AreaTex/SearchTex
+ * lookups into an `RGBA8U` weight image, and neighborhood blending into the destination),
+ * bracket-free because every stage writes a storage image. The AreaTex (160 x 560, RG8U)
+ * and SearchTex (64 x 16, R8U) data live in `GFX/LteSmaaTableData.inc` with their MIT
+ * attribution; `SmaaPass` uploads them once and `smaaResolveImage` reads the same bytes.
+ *
+ * The path is luma-edge SMAA 1x: no color/depth predication, no temporal 2x/4x subsampling
+ * index (TAA is the temporal path), and no per-object blur. `SmaaSettings::maxBlend` stays for
+ * source compatibility as a blend-strength scale (`0.5` = full SMAA; lower weakens the final
+ * neighbourhood mix), while the standard search-step/corner/contrast knobs are exposed on the
+ * same struct. The frame-graph node remains one `smaa` node, like the multi-dispatch `bloom`
+ * node; it expands to the three dispatches.
  *
  * @section lte_post_chain_reuse What this is built from
  *
@@ -59,6 +66,7 @@
  * | the scene/HDR targets and the pass brackets | `RenderTarget` / `RenderPassScope` (`GFX/LteRenderTarget.hpp`) | a second begin/end pair |
  * | the two-buffer requirement of a multi-pass filter | the down/up `RenderTarget` arrays - a pass never reads the target it writes, which is the rule `Gfx::PingPong` exists to state (`GFX/LtePingPong.hpp`, `docs/graphics/BLUR.md` §1) | a private swap flag |
  * | bilinear fetches with the clamped edge rule | `Elv::Util::bilinearSample` (`Elvavena/Util/Math/ElvInterpolation.hpp`) | a hand-written 4-tap lerp ladder |
+ * | the SMAA edge/area lookup tables | canonical SMAA `AreaTex`/`SearchTex` byte arrays in `GFX/LteSmaaTableData.inc` (MIT, Jimenez et al.) and `ResourceFactory::createTexture2D` | a runtime area/pattern generator or a second LUT container |
  * | the order of the passes | `LinearFrameGraph` (`GFX/LteFrameGraph.hpp`), built by @ref Lotte::Gfx::HdrChain::buildPlan | a second scheduler |
  * | pipelines, samplers and payload lifetime | `ResourceFactory` (`GFX/LteResourceFactory.hpp`) | a second resource cache |
  * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |
@@ -73,10 +81,16 @@
 #include <Lotte/GFX/LteSsao.hpp>
 #include <Lotte/GFX/LteFroxelFog.hpp>
 #include <Lotte/GFX/LteTaa.hpp>
+#include <Lotte/GFX/LteDepthHierarchy.hpp>
 #include <Lotte/GFX/LteTransmission.hpp>
 #include <Lotte/GFX/LteWboitPass.hpp>
+#include <Lotte/GFX/LteOutlinePass.hpp>
 #include <Lotte/GFX/LteDofPass.hpp>
+#include <Lotte/GFX/LteBokehDof.hpp>
+#include <Lotte/GFX/LteAutoExposure.hpp>
 #include <Lotte/GFX/LteMotionBlurPass.hpp>
+#include <Lotte/GFX/LteLensFlare.hpp>
+#include <Lotte/GFX/LteGodRays.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -195,29 +209,68 @@ private:
 	std::uint32_t height_ = 0;
 };
 
-/** @brief The AA resolve's constants, in the layout the shader's uniform block expects. */
+/// @brief Canonical SMAA AreaTex dimensions (RG8U, 160 x 560).
+inline constexpr std::uint32_t SmaaAreaTexWidth = 160;
+inline constexpr std::uint32_t SmaaAreaTexHeight = 560;
+/// @brief Canonical SMAA SearchTex dimensions (R8U, 64 x 16).
+inline constexpr std::uint32_t SmaaSearchTexWidth = 64;
+inline constexpr std::uint32_t SmaaSearchTexHeight = 16;
+
+/// @brief Raw AreaTex bytes (row-major RG8U, `SmaaAreaTexWidth * SmaaAreaTexHeight * 2`).
+[[nodiscard]] MH_LOTTE_API std::span<const std::uint8_t> smaaAreaTexels() noexcept;
+/// @brief Raw SearchTex bytes (row-major R8U, `SmaaSearchTexWidth * SmaaSearchTexHeight`).
+[[nodiscard]] MH_LOTTE_API std::span<const std::uint8_t> smaaSearchTexels() noexcept;
+
+/** @brief The full SMAA 1x resolve's constants, in the layout the compute blocks expect. */
 struct SmaaSettings {
-	/// @brief Luma range below which a neighbourhood is considered flat and left untouched.
+	/// @brief Luma delta threshold for edge detection (`SMAA_THRESHOLD`, reference default 0.1).
 	float threshold = 0.1f;
-	/// @brief Largest blend applied towards the highest-contrast neighbour, in `[0, 0.5]`.
+	/// @brief Local-contrast adaptation factor (`SMAA_LOCAL_CONTRAST_ADAPTATION_FACTOR`).
+	float localContrastAdaptationFactor = 2.0f;
+	/// @brief Orthogonal edge-search limit (`16` is the reference Medium/High setting).
+	std::uint32_t maxSearchSteps = 16;
+	/// @brief Diagonal edge-search limit (`8` is the reference Medium/High setting).
+	std::uint32_t maxSearchStepsDiagonal = 8;
+	/// @brief Corner-rounding percentage (`SMAA_CORNER_ROUNDING`, 25 is the reference default).
+	float cornerRounding = 25.0f;
+	/**
+	 * @brief Blend-strength scale; `0.5` is full SMAA and lower values weaken the resolve.
+	 *
+	 * The previous one-pass morphological resolve interpreted this as its largest blend in
+	 * `[0, 0.5]`. Full SMAA keeps the field for caller compatibility: the uniform block maps
+	 * `maxBlend / 0.5` to a `[0, 1]` scale applied to the final neighbourhood blend.
+	 */
 	float maxBlend = 0.5f;
 };
 
 /**
- * @brief The AA pass's CPU reference: one display-referred pixel from its 3x3 neighbourhood.
+ * @brief The full SMAA 1x image reference: luma edges -> Area/Search weights -> neighbourhood blend.
+ * @param ldr Row-major display-referred texels, `width * height` entries.
+ * @param width Image width in texels.
+ * @param height Image height in texels.
+ * @param settings The same thresholds/search limits/corner rounding the compute passes use.
+ * @return The resolved image, row-major, with the same extents as @p ldr.
+ *
+ * The CPU twin uses the embedded canonical AreaTex/SearchTex data and
+ * `Elv::Util::bilinearSample` for the clamped bilinear fetches. It is intentionally
+ * unoptimised and is meant for tests and reference comparisons, not per-frame use.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<glm::fvec3> smaaResolveImage(
+	std::span<const glm::fvec3> ldr, std::uint32_t width, std::uint32_t height,
+	const SmaaSettings& settings = {});
+
+/**
+ * @brief The AA pass's single-pixel CPU reference.
  * @param ldr Row-major display-referred texels, `width * height` entries.
  * @param width Image width in texels.
  * @param height Image height in texels.
  * @param x Column of the pixel to resolve; coordinates outside the image are clamped.
  * @param y Row of the pixel to resolve.
- * @param settings Threshold and maximum blend.
+ * @param settings Threshold and full SMAA quality settings.
  * @return The resolved colour; the input pixel itself when the neighbourhood is flat.
  *
- * The rule is the one the fragment shader implements: find the largest absolute luma difference
- * between the centre and its four direct neighbours, normalise it by the neighbourhood's luma
- * range, and blend towards that neighbour by `clamp01(difference / range) * maxBlend`. A flat
- * region has `range <= threshold` and comes back bit-for-bit unchanged, which is what keeps the
- * pass from softening texture detail.
+ * Convenience wrapper over @ref smaaResolveImage for callers that inspect one pixel. Flat
+ * regions remain bit-for-bit unchanged because no edge reaches them.
  */
 [[nodiscard]] MH_LOTTE_API glm::fvec3 smaaResolve(std::span<const glm::fvec3> ldr,
 												  std::uint32_t width, std::uint32_t height,
@@ -230,9 +283,11 @@ struct BloomUniforms {
 	float threshold = 1.0f;              ///< Bright-pass threshold.
 	float softKnee = 0.5f;               ///< Bright-pass knee width.
 	float weight = 0.5f;                 ///< Weight of the current level in the combine.
-	float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Keeps the block 32 bytes.
+	float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Shader `physical` plus two pad floats.
+	/// @brief x/y one destination texel, z/w destination size: the dispatch's own grid.
+	glm::fvec4 targetRect { 1.0f, 1.0f, 1.0f, 1.0f };
 };
-static_assert(sizeof(BloomUniforms) == 32, "the bloom block must stay one 32-byte uniform block");
+static_assert(sizeof(BloomUniforms) == 48, "the bloom block must stay one 48-byte uniform block");
 
 /**
  * @brief Records the bloom mip chain into one `RGBA16F` target pair per level.
@@ -299,15 +354,15 @@ private:
 					 Kld::HandleId source1);
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline prefilterPipeline_;
-	Lotte::Pipeline downsamplePipeline_;
-	Lotte::Pipeline combinePipeline_;
+	Lotte::ComputePipeline prefilterPipeline_;
+	Lotte::ComputePipeline downsamplePipeline_;
+	Lotte::ComputePipeline combinePipeline_;
 	/// @brief Level targets of the downsample walk; the combine walk reads them.
 	std::array<RenderTarget, BloomSettings::MaximumLevels> downPoly_;
 	/// @brief Level targets of the combine walk; each holds one level's accumulated result.
 	std::array<RenderTarget, BloomSettings::MaximumLevels> upPoly_;
 	Sampler sampler_;
-	/// @brief One 32-byte block per level; created once, so a frame allocates no buffer.
+	/// @brief One 48-byte block per level; created once, so a frame allocates no buffer.
 	std::array<Buffer, BloomSettings::MaximumLevels> buffers_;
 	std::array<std::shared_ptr<BloomUniforms>, BloomSettings::MaximumLevels> bufferData_;
 	/// @brief Full-resolution scene-plus-bloom image the tonemap reads.
@@ -319,11 +374,17 @@ private:
 };
 
 /**
- * @brief Records the one-pass AA resolve from a display-referred image into whatever pass is open.
+ * @brief Records the full three-pass SMAA 1x resolve into a storage image.
  *
- * `record` draws three vertices, so the caller brackets it with its own target's pass. That is the
- * same contract as `ColorGradingPass`, and it is what makes the pass usable both as the last stage
- * of @ref HdrChain and inside an application's own final pass.
+ * `record` dispatches three compute grids: luma edge detection into an internal `RGBA8U`
+ * target, blending-weight calculation from the embedded AreaTex/SearchTex tables into a
+ * second `RGBA8U` target, and neighborhood blending from the source + weights into
+ * @p destination. The destination must be a storage-capable image (a `RenderTarget`
+ * colour attachment qualifies; see `GFX/LteRenderTarget.hpp`).
+ *
+ * The pass is luma-edge SMAA 1x: no color/depth predication and no temporal 2x/4x
+ * subsampling (`subsampleIndices` is zero). The settings and the CPU twin
+ * @ref smaaResolveImage use the same lookup tables.
  */
 class MH_LOTTE_API SmaaPass {
 public:
@@ -336,12 +397,12 @@ public:
 	SmaaPass& operator=(SmaaPass&&) noexcept;
 
 	/**
-	 * @brief Records the pipeline, the sampler and the AA block.
+	 * @brief Records the three pipelines, the LUT textures, the intermediate targets and the block.
 	 * @param factory Factory that records the create/destroy commands.
 	 * @param width Width of the display-referred source in pixels; must be non-zero.
 	 * @param height Height of the display-referred source in pixels; must be non-zero.
-	 * @param settings Threshold and maximum blend.
-	 * @param conventions Clip-space conventions of the target; the vertex stage needs the y sign.
+	 * @param settings Edge/search/corner settings and blend scale.
+	 * @param conventions Clip-space conventions of the target (kept for API compatibility).
 	 * @return The pass.
 	 * @throws std::invalid_argument When an extent is zero.
 	 *
@@ -353,37 +414,64 @@ public:
 						   const SmaaSettings& settings = {},
 						   ClipSpaceConventions conventions = {});
 
-	/** @brief True when the pipeline exists. */
-	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
-	/** @brief The graphics pipeline handle the pass binds. */
-	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
-	/** @brief The settings the block was built from. */
+	/** @brief True when all three pipelines, the LUTs and the intermediate targets exist. */
+	[[nodiscard]] bool isValid() const noexcept;
+	/** @brief The final neighborhood-blend compute pipeline handle. */
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return blendPipeline_.id(); }
+	/** @brief The luma edge-detection pipeline handle. */
+	[[nodiscard]] Kld::HandleId edgePipeline() const noexcept { return edgePipeline_.id(); }
+	/** @brief The blending-weight pipeline handle. */
+	[[nodiscard]] Kld::HandleId weightsPipeline() const noexcept { return weightsPipeline_.id(); }
+	/** @brief The final neighborhood-blending pipeline handle. */
+	[[nodiscard]] Kld::HandleId blendPipeline() const noexcept { return blendPipeline_.id(); }
+	/** @brief The settings the pass was built from. */
 	[[nodiscard]] const SmaaSettings& settings() const noexcept { return settings_; }
+	/** @brief Internal `RGBA8U` luma-edge target. */
+	[[nodiscard]] const RenderTarget& edgesTarget() const noexcept { return edges_; }
+	/** @brief Internal `RGBA8U` blending-weight target. */
+	[[nodiscard]] const RenderTarget& weightsTarget() const noexcept { return weights_; }
+	/** @brief The embedded AreaTex (160 x 560, RG8U) bound by the weights pass. */
+	[[nodiscard]] Kld::HandleId areaTexture() const noexcept { return areaTexture_.id(); }
+	/** @brief The embedded SearchTex (64 x 16, R8U) bound by the weights pass. */
+	[[nodiscard]] Kld::HandleId searchTexture() const noexcept { return searchTexture_.id(); }
 
 	/**
-	 * @brief Records one fullscreen resolve.
+	 * @brief Records one full SMAA resolve: edge -> weights -> blend.
 	 * @param source Display-referred colour image to resolve (a render target's colour image).
+	 * @param destination Storage-capable destination image (a render target's colour image).
 	 * @throws std::logic_error When the pass is invalid.
 	 */
-	void record(Kld::HandleId source);
+	void record(Kld::HandleId source, Kld::HandleId destination);
 
 private:
-	/// @brief The block the shader reads, std140-aligned to 32 bytes.
+	/// @brief The 48-byte block all three SMAA compute shaders read.
 	struct Uniforms {
-		glm::fvec2 texelSize { 1.0f, 1.0f };   ///< One texel of the source.
-		float threshold = 0.1f;                ///< Flat-neighbourhood cutoff.
-		float maxBlend = 0.5f;                 ///< Largest blend applied.
-		float flipV = 0.0f;                    ///< 1 flips the sampled v (the resolve always does).
-		float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Keeps the block 32 bytes.
+		glm::fvec2 texelSize { 1.0f, 1.0f };              ///< One source texel.
+		float flipV = 1.0f;                              ///< 1 uses the post-chain y-down convention.
+		float blendScale = 1.0f;                         ///< 1 at maxBlend 0.5; lower weakens blending.
+		float threshold = 0.1f;                          ///< Edge threshold.
+		float localContrastAdaptationFactor = 2.0f;       ///< Edge contrast adaptation.
+		float cornerRounding = 25.0f;                    ///< Corner rounding percentage.
+		float pad0 = 0.0f;                               ///< Alignment pad.
+		std::uint32_t maxSearchSteps = 16;               ///< Orthogonal search limit.
+		std::uint32_t maxSearchStepsDiagonal = 8;        ///< Diagonal search limit.
+		std::uint32_t pad1 = 0;                          ///< Alignment pad.
+		std::uint32_t pad2 = 0;                          ///< Alignment pad.
 	};
-	static_assert(sizeof(Uniforms) == 32, "the AA block must stay one 32-byte uniform block");
+	static_assert(sizeof(Uniforms) == 48, "the SMAA block must stay one 48-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline edgePipeline_;
+	Lotte::ComputePipeline weightsPipeline_;
+	Lotte::ComputePipeline blendPipeline_;
 	Sampler sampler_;
+	Texture areaTexture_;
+	Texture searchTexture_;
+	RenderTarget edges_;
+	RenderTarget weights_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
-	/// @brief The source extents the block was built from.
+	/// @brief The source extents the targets and block were built from.
 	std::uint32_t width_ = 0;
 	std::uint32_t height_ = 0;
 	SmaaSettings settings_ {};
@@ -411,7 +499,7 @@ struct FxaaSettings {
  * @param settings Thresholds and maximum blend.
  * @return The resolved colour; the input pixel itself when the neighbourhood is flat or sub-threshold.
  *
- * The rule is the one `fxaa.frag.hlsl` implements: compare the centre with its four cardinal
+ * The rule is the one `fxaa.comp.hlsl` implements: compare the centre with its four cardinal
  * neighbours, take their Rec. 709 luma range, classify the edge axis from the second difference,
  * choose the neighbour with the larger luma difference, and blend towards it by
  * `clamp01(difference / range) * clamp01(maxBlend)`. It is the cheap luma-edge FXAA family, not a
@@ -454,17 +542,18 @@ public:
 
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
-	/** @brief The graphics pipeline handle the pass binds. */
+	/** @brief The compute pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
 	/** @brief The settings the block was built from. */
 	[[nodiscard]] const FxaaSettings& settings() const noexcept { return settings_; }
 
 	/**
-	 * @brief Records one fullscreen FXAA resolve.
+	 * @brief Records one FXAA resolve dispatch.
 	 * @param source Display-referred colour image to resolve (a render target's colour image).
+	 * @param destination Storage-capable destination image (a render target's colour image).
 	 * @throws std::logic_error When the pass is invalid.
 	 */
-	void record(Kld::HandleId source);
+	void record(Kld::HandleId source, Kld::HandleId destination);
 
 private:
 	/// @brief The block the shader reads, std140-aligned to 32 bytes.
@@ -479,10 +568,13 @@ private:
 	static_assert(sizeof(Uniforms) == 32, "the FXAA block must stay one 32-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
+	/// @brief The source extents the dispatch grid is computed from.
+	std::uint32_t width_ = 0;
+	std::uint32_t height_ = 0;
 	FxaaSettings settings_ {};
 	ClipSpaceConventions conventions_;
 };
@@ -490,7 +582,7 @@ private:
 /** @brief Which anti-aliasing resolve the chain records after the tonemap. */
 enum class AntialiasMode : std::uint8_t {
 	None,  ///< No AA pass; the tonemap writes straight into the output target.
-	Smaa,  ///< The existing one-pass morphological resolve (`SmaaPass`).
+	Smaa,  ///< Full three-pass SMAA 1x (`SmaaPass`, AreaTex/SearchTex LUTs).
 	Fxaa   ///< Luma-edge FXAA (`FxaaPass`).
 };
 
@@ -500,9 +592,29 @@ struct HdrChainDescription {
 	std::uint16_t width = 0;
 	/// @brief Scene height in pixels; must be non-zero.
 	std::uint16_t height = 0;
+	/**
+	 * @brief Multisample count for the scene target (`1` = single-sample).
+	 *
+	 * When above one, @ref HdrChain::resolve records the scene target's colour and depth
+	 * resolves before any post stage samples `sceneTarget().colorImage()` or
+	 * `sceneTarget().depthImage()`, so SSAO, TAA, fog and the other depth consumers see the
+	 * resolved single-sample images. Requires a Kaldi device that supports depth resolve for
+	 * Vulkan; GL and Direct3D resolve depth directly.
+	 */
+	std::uint8_t sceneSamples = 1;
+	/**
+	 * @brief Texel format of the display-referred LDR target (the AA source); `RGBA8U` by default.
+	 *
+	 * `RGB10A2U` opts the chain's LDR stage into a 10-bit output - the matching choice to a 10-bit
+	 * presentation (`HalCapabilities::presentationFormat`). Set @ref GradeSettings::ditherDepth to
+	 * @ref DitherDepth::TenBit alongside it so the dither step matches the target, and check
+	 * `HalCapabilities::supportsTenBitStorageImage`: every pass of the chain writes its
+	 * destination through a storage image.
+	 */
+	Kld::TextureFormat outputFormat = Kld::TextureFormat::RGBA8U;
 	/// @brief Bright-pass and mip-chain settings.
 	BloomSettings bloom;
-	/// @brief AA resolve settings for the morphological pass.
+	/// @brief AA resolve settings for the full SMAA 1x pass.
 	SmaaSettings smaa;
 	/// @brief AA resolve settings for the FXAA pass.
 	FxaaSettings fxaa;
@@ -510,7 +622,7 @@ struct HdrChainDescription {
 	FogSettings fog;
 	/// @brief Optional pre-bloom temporal resolve; disabled by default.
 	TaaSettings taa;
-	/// @brief Which AA resolve to record; defaults to the existing morphological pass.
+	/// @brief Which AA resolve to record; defaults to full SMAA 1x.
 	AntialiasMode antialias = AntialiasMode::Smaa;
 	/// @brief Optional normal/depth AO stage before bloom.
 	SsaoSettings ao;
@@ -522,14 +634,40 @@ struct HdrChainDescription {
 	bool transmissionEnabled = false;
 	/// @brief Optional weighted-blended OIT resolve before fog/TAA; disabled by default.
 	bool wboitEnabled = false;
+	/// @brief WBOIT layers per pixel, `1..Material::kWboitMaxLayers` (`Material/LteTransparency.hpp`).
+	///
+	/// `1` is the plain single-bucket WBOIT; `2` or `3` enables the stochastic layered variant
+	/// (`WboitPass` picks a layer per fragment with `Material::wboitLayerIndex` and composites the
+	/// layers by mean depth). Ignored when @ref wboitEnabled is false.
+	std::uint8_t wboitLayers = 1;
+	/// @brief Optional selection-outline composite before bloom; disabled by default.
+	///
+	/// The caller fills `HdrChain::outline()`'s mask target before @ref HdrChain::resolve; the
+	/// mask is depth-tested against the scene depth in the mask pass, and the composite tints its
+	/// inner silhouette boundary over the resolved scene colour.
+	bool outlineEnabled = false;
+	/// @brief Selection-outline colour, opacity and thickness (`OutlineSettings`).
+	OutlineSettings outline;
 	/// @brief Optional bounded depth-of-field after TAA; disabled by default.
 	DofSettings dof;
 	/// @brief Enables @ref dof.
 	bool dofEnabled = false;
+	/// @brief Optional near/far bokeh depth of field after DOF; disabled by default.
+	BokehSettings bokeh;
+	/// @brief Enables @ref bokeh.
+	bool bokehEnabled = false;
 	/// @brief Optional per-pixel motion blur after TAA/DOF; disabled by default.
 	MotionBlurSettings motionBlur;
 	/// @brief Enables @ref motionBlur when a velocity texture is supplied to @ref HdrChain::resolve.
 	bool motionBlurEnabled = false;
+	/// @brief Optional additive image-space lens flare over the resolved `ScreenFlare` list.
+	LensFlareLookSettings lensFlare;
+	/// @brief Enables @ref lensFlare when @ref HdrChain::resolve receives a non-empty flare list.
+	bool lensFlareEnabled = false;
+	/// @brief Optional screen-space light shafts (crepuscular rays) before bloom.
+	GodRaySettings godRays;
+	/// @brief Optional histogram auto exposure measured before bloom; disabled by default.
+	ExposureSettings autoExposure;
 };
 
 /**
@@ -574,10 +712,15 @@ public:
 			&& (!description_.taa.enabled || taa_.isValid())
 			&& (!description_.transmissionEnabled
 				|| (transmission_.isValid() && transmissionTarget_.isValid()
-					&& transmissionSurface_.isValid()))
+					&& transmissionSurface_.isValid() && depthHierarchy_.isValid()))
 		&& (!description_.wboitEnabled || wboit_.isValid())
+		&& (!description_.outlineEnabled || outline_.isValid())
 		&& (!description_.dofEnabled || dof_.isValid())
-		&& (!description_.motionBlurEnabled || motionBlur_.isValid());
+		&& (!description_.bokehEnabled || bokeh_.isValid())
+		&& (!description_.autoExposure.enabled || autoExposure_.isValid())
+		&& (!description_.motionBlurEnabled || (motionBlur_.isValid() && velocity_.isValid()))
+		&& (!description_.lensFlareEnabled || lensFlare_.isValid())
+		&& (!description_.godRays.enabled || godRays_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
@@ -592,8 +735,32 @@ public:
 	[[nodiscard]] Kld::HandleId bloomTexture() const noexcept { return bloom_.bloomTexture(); }
 	/** @brief The bloom pass, for a caller that wants its extents or its level count. */
 	[[nodiscard]] const BloomPass& bloom() const noexcept { return bloom_; }
+	/** @brief The optional screen-space god-ray pass. */
+	[[nodiscard]] const GodRaysPass& godRays() const noexcept { return godRays_; }
 	/** @brief The chain's description. */
 	[[nodiscard]] const HdrChainDescription& description() const noexcept { return description_; }
+	/**
+	 * @brief The 1x1 `RGBA32F` exposure state the last @ref resolve wrote (`r` luminance, `g`
+	 *        exposure), or `0` when @ref HdrChainDescription::autoExposure is disabled.
+	 */
+	[[nodiscard]] Kld::HandleId exposureImage() const noexcept
+	{
+		return description_.autoExposure.enabled && autoExposure_.isValid()
+			? autoExposure_.exposureImage()
+			: Kld::HandleId(0);
+	}
+	/**
+	 * @brief Records the readback of @ref exposureImage for a HUD or eye-adaptation readout.
+	 * @param commands Command buffer to append the `OpReadImage2D` to.
+	 * @param callback Receives the `RGBA32F` pixel bytes; decode them with
+	 *        @ref decodeExposureReadback.
+	 * @param userData Passed through to @p callback unchanged.
+	 *
+	 * Call it after @ref resolve - the state image then holds the adaptation this frame wrote. A
+	 * null callback or a chain without auto exposure records nothing.
+	 */
+	void recordExposureReadback(CommandBuffer& commands, Kld::ImageReadbackCallback callback,
+			void* userData) const;
 	/**
 	 * @brief Replaces the AO stage's scene-scale settings for subsequent resolves.
 	 * @param settings Radius/strength/bias/world-radius; the default Sponza-scale values are
@@ -602,7 +769,11 @@ public:
 	void setSsaoSettings(const SsaoSettings& settings) noexcept { description_.ao = settings; }
 
 	/** @brief Clears temporal history on the next resolve (resize, teleport, scene change). */
-	void resetHistory() noexcept { taa_.resetHistory(); }
+	void resetHistory() noexcept
+	{
+		taa_.resetHistory();
+		autoExposure_.resetHistory();
+	}
 
 	/**
 	 * @brief Records bloom, the tonemap composite and the AA resolve.
@@ -619,18 +790,66 @@ public:
 	 * @param cameraPosition World-space camera position for the screen-space transmission pass.
 	 * @param previousViewProjection Previous frame's unjittered **canonical** view-projection for
 	 *        temporal AA.
-	 * @param velocityTexture Optional screen-space velocity image for the motion-blur stage; `0`
-	 *        skips motion blur and falls back to the previous stage's colour.
+	 * @param velocityTexture Optional screen-space velocity image for the motion-blur stage. `0`
+	 *        lets the chain produce one itself (`VelocityPass`, from depth and
+	 *        @p previousViewProjection); a first frame (`previousViewProjection` identity) skips
+	 *        the stage and keeps the previous stage's colour.
+	 * @param deltaSeconds Frame time in seconds for the optional histogram auto exposure; `0`
+	 *        freezes a non-reset adaptation (the first frame and @ref resetHistory seed from the
+	 *        measured luminance).
+	 * @param screenFlares Resolved screen flares for the optional image-space lens flare
+	 *        (`GFX/LteLensFlare.hpp`); empty skips the stage. It is recorded between the
+	 *        exposure measurement and bloom, so the flare layer neither moves the exposure nor
+	 *        escapes the bloom.
 	 * @throws std::logic_error When the chain or @p output is invalid.
 	 *
 	 * The scene must already have been drawn into @ref sceneTarget() this frame; the method does
 	 * not open a pass on it, so a caller may record the scene and the resolve into one submission.
+	 * When @ref HdrChainDescription::autoExposure is enabled, the histogram and adapt passes run
+	 * on the final pre-bloom scene colour and the grading pass multiplies the derived exposure
+	 * into `GradeSettings::exposure`; the histogram never modifies the scene image.
 	 */
 	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0,
 		const glm::mat4& inverseViewProjection = glm::mat4(1.0f),
 		const glm::vec3& cameraPosition = glm::vec3(0.0f),
 		const glm::mat4& previousViewProjection = glm::mat4(1.0f),
-		Kld::HandleId velocityTexture = 0);
+		Kld::HandleId velocityTexture = 0, float deltaSeconds = 0.0f,
+		std::span<const ScreenFlare> screenFlares = {});
+
+	/**
+	 * @brief Records this frame's Hi-Z chain from @p sceneDepth (the scene target's depth).
+	 *
+	 * The chain is the scene's, built once per frame: a caller that records a pass consuming it
+	 * *before* @ref resolve (a screen-space reflection resolve recorded ahead of the chain) calls
+	 * this first and takes the handles from @ref depthHierarchyNearestImage /
+	 * @ref depthHierarchyFarthestImage; @ref resolve then reuses the recorded chain for the
+	 * transmission resolve instead of building it again. Without a call, @ref resolve records it
+	 * itself before the transmission pass. Call at most once per frame; the flag clears when
+	 * @ref resolve uses the chain.
+	 *
+	 * The chain exists when @ref HdrChainDescription::transmissionEnabled is set; otherwise the
+	 * handles are `0` and @ref resolve keeps the bounded transmission march.
+	 */
+	void recordDepthHierarchy(Kld::HandleId sceneDepth);
+	/** @brief The chain's nearest-channel image (reflection skip), or `0` when it has none. */
+	[[nodiscard]] Kld::HandleId depthHierarchyNearestImage() const noexcept
+	{
+		return depthHierarchy_.isValid() ? depthHierarchy_.nearestImageHandle() : 0u;
+	}
+	/** @brief The chain's farthest-channel image (refraction skip), or `0` when it has none. */
+	[[nodiscard]] Kld::HandleId depthHierarchyFarthestImage() const noexcept
+	{
+		return depthHierarchy_.isValid() ? depthHierarchy_.farthestImageHandle() : 0u;
+	}
+	/** @brief The chain's level count, or `0` when it has no chain. */
+	[[nodiscard]] std::uint32_t depthHierarchyLevels() const noexcept
+	{
+		return depthHierarchy_.isValid() ? depthHierarchy_.levelCount() : 0u;
+	}
+
+	/** @brief The WBOIT pass, for a caller that fills its emit targets before @ref resolve. */
+	[[nodiscard]] WboitPass& wboit() noexcept { return wboit_; }
+	[[nodiscard]] const WboitPass& wboit() const noexcept { return wboit_; }
 
 	/** @brief The WBOIT accumulation target when enabled; invalid otherwise. */
 	[[nodiscard]] const RenderTarget& wboitAccumulationTarget() const noexcept
@@ -643,14 +862,27 @@ public:
 		return wboit_.revealageTarget();
 	}
 
+	/** @brief The selection-outline pass, for a caller that fills its mask before @ref resolve. */
+	[[nodiscard]] OutlinePass& outline() noexcept { return outline_; }
+	[[nodiscard]] const OutlinePass& outline() const noexcept { return outline_; }
+	/** @brief The selection mask target when enabled; invalid otherwise. */
+	[[nodiscard]] const RenderTarget& outlineMaskTarget() const noexcept
+	{
+		return outline_.maskTarget();
+	}
+
 	/**
 	 * @brief Fills @p graph with the four-pass plan this chain records.
 	 * @param graph Graph to reset and rebuild; its previous contents are dropped.
 	 *
 	 * The resources are the scene target, the bloom result, the LDR intermediate and the frame's
-	 * output, and the passes are `scene` -> `bloom` -> `tonemap` -> `smaa`. Compiling the graph is
-	 * the caller's job, because only the caller knows whether it wants the hazard plan or the alias
-	 * plan as well - `docs/graphics/FRAME_GRAPH.md` §5 records what a graph still defers.
+	 * output, and the passes are `scene` -> `bloom` -> `tonemap` -> `smaa`; optional stages add
+	 * their own nodes (`depthHierarchy` -> `transmission`, `wboit`, `fog`, `taa`, `dof`, `bokeh`, `velocity`,
+	 * `motionblur`, `lensflare`) and
+	 * auto exposure adds `exposure.histogram` -> `exposure.adapt` before bloom, with the tonemap
+	 * reading the `exposure` resource. Compiling the graph is the caller's job, because only the
+	 * caller knows whether it wants the hazard plan or the alias plan as well -
+	 * `docs/graphics/FRAME_GRAPH.md` §5 records what a graph still defers.
 	 */
 	void buildPlan(LinearFrameGraph& graph) const;
 
@@ -668,6 +900,11 @@ private:
 	RenderTarget transmissionSurface_;
 	/// @brief Optional transmission-resolved scene colour.
 	RenderTarget transmissionTarget_;
+	/// @brief The scene's two-channel Hi-Z chain (nearest for SSR, farthest for the transmission
+	///        march); created with @ref HdrChainDescription::transmissionEnabled.
+	DepthHierarchyPass depthHierarchy_;
+	/// @brief True between @ref recordDepthHierarchy and the @ref resolve that consumes the chain.
+	bool depthHierarchyRecorded_ = false;
 	BloomPass bloom_;
 	ColorGradingPass grade_;
 	SmaaPass smaa_;
@@ -677,8 +914,14 @@ private:
 	TaaPass taa_;
 	TransmissionPass transmission_;
 	WboitPass wboit_;
+	OutlinePass outline_;
 	DofPass dof_;
+	BokehDofPass bokeh_;
+	AutoExposurePass autoExposure_;
 	MotionBlurPass motionBlur_;
+	VelocityPass velocity_;
+	LensFlarePass lensFlare_;
+	GodRaysPass godRays_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};
 };

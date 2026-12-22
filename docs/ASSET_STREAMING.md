@@ -2,10 +2,10 @@
 
 *Where the engine's responsibility for assets ends and a game's world begins*
 
-Status: boundary study (revision 1 — 2026-12-18). This note answers one design question:
+Status: boundary study (revision 2 — 2026-12-22). This note answers one design question:
 should a generic engine own a *world-data format*? It records the boundary the tree follows,
-the runtime pieces that already cross it, and what a game owns instead. It opens no
-implementation by itself.
+the runtime pieces that already cross it, what a game owns instead, and why the question of
+serialising a scene graph is deliberately deferred. It opens no implementation by itself.
 
 ## 1. Start from the question
 
@@ -15,6 +15,7 @@ implementation by itself.
 | decide whether a feature belongs in Lotte, Euphemy or the game | §2 |
 | add a streaming asset store or a GPU upload path | §3 (what already exists) |
 | design how a game's cells, chunks or maps are loaded | §4, §5 |
+| decide whether a scene graph should be serialisable | §2, §5, §6 |
 | wonder what remains undecided | §6 |
 | know what is deliberately excluded | §7 |
 
@@ -36,6 +37,32 @@ A runtime scene graph is an engine **rendering** concept: the renderer needs a l
 instances and features for the frame it is drawing. That is different from a persistent world
 format. The renderer consumes a scene; the game owns where that scene came from and how it
 is partitioned on disk.
+
+### Scene graph serialization: deliberately deferred
+
+`Lotte/Scene` is a **middleware** layer, not a world model. It sits between the low-level
+renderer vocabulary (meshes, materials, textures, shaders, `SceneTransform`/`SceneStaticMesh`/
+`SceneMorphNode`, camera and light nodes, `SceneDrawList`) and the high-level policies a game
+brings (ECS/entity systems, Doom/Quake-style BSP or Build-style sectors, Elder Scrolls-style
+cells and grids, streaming policy, gameplay state). It is glue: it answers “what does the
+renderer need this frame”, not “what exists in the game world”.
+
+That makes “should a scene be serialisable?” a real question without an obvious yes. A
+serialized scene graph would either:
+
+- duplicate game-world semantics under an engine-owned schema, making every genre pay for
+  rules it does not use; or
+- encode a **renderer runtime snapshot** (nodes, transforms, material/mesh references, morph
+  weights, lights, bounds, derived state) that is closer to a cooked cache than to an
+  authoring format, with no single owner for handles, versions and streaming policy.
+
+**Decision in this revision: defer the answer.** Do not add a scene serialization API, scene
+file format or `SceneDescription` save/load path to core Lotte, Euphemy or Elvavena now. A
+future need must be argued per layer: game worlds and cells stay game-owned; individual
+renderer payloads stay separately versioned helpers (rule 3 below); and if a reusable cooked
+scene snapshot is ever justified, it belongs to an optional tooling/game framework with no
+world schema and no serialized GPU handles. The full asset-format and tooling direction lives
+in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md).
 
 ### Why the four genres settle it
 
@@ -61,6 +88,7 @@ must first say why these do not answer it.
 |---|---|---|
 | [`Euphemy/Asset/EuphAssetRuntime.hpp`](../Euphemy/Asset/EuphAssetRuntime.hpp) | `AssetCatalog` (ids, paths, dependency edges), `DependencyGraph` (cycle/missing checks, load order), `ResourceRegistry` (generation-checked handles, flags, costs, CPU payloads), `ResidencyManager` (budgets, pinning, eviction), `StreamingScheduler` (dependency-ordered read, decode and commit on a caller-owned thread pool) | no concrete I/O or codecs (callbacks supply them), no GPU knowledge, no serialization, no world or cell semantics |
 | [`Lotte/Asset/LteGpuAssetStreamer.hpp`](../Lotte/Asset/LteGpuAssetStreamer.hpp) | `GpuAssetStreamer` over a Euphemy `ResourceRegistry`: upload/destroy queues, buffer and texture recording into move-only `GpuCommandBatch` objects, GPU byte budgets, pins/strong refs, mip clamping, commit/fail/eviction transitions | no CPU catalog or dependency policy, no world schema, no renderer feature-specific upload format beyond its payload hooks |
+| [`Haruka/IO/HrAudioBudget.hpp`](../Haruka/IO/HrAudioBudget.hpp) | `AudioMemoryBudget` (`AudioAssetStreamer` alias) over the same Euphemy `ResourceRegistry`/`ResidencyManager`: it derives from `std::pmr::memory_resource` so every Haruka buffer/container allocated through its optional `AudioMemoryBudget* budget` parameter is charged to both `CpuBytes` and `AudioBytes`, giving audio and non-audio one CPU RAM ceiling; `AudioMemoryReservation` remains the explicit lease API, and `makeSoundBuffer`/streamers use the PMR path | no codec or file decoding, no GPU budget, no world semantics; decoder-internal raw allocations remain the codec's responsibility |
 | [`Elvavena/Io/ElvVersionedArchive.hpp`](../Elvavena/Io/ElvVersionedArchive.hpp), [`ElvPackageManifest.hpp`](../Elvavena/Io/ElvPackageManifest.hpp), [`ElvPackageLinker.hpp`](../Elvavena/Io/ElvPackageLinker.hpp) | self-describing versioned archive with tagged scalar/string fields; package name, semantic version and dependency ranges; `PackageResolver` load order and `PackageLinker` field lookup | large binary chunk streaming and alignment tables; world semantics |
 | [`Euphemy/Io/EuphFile.hpp`](../Euphemy/Io/EuphFile.hpp), [`EuphMemoryMapped.hpp`](../Euphemy/Io/EuphMemoryMapped.hpp), [`EuphZstd.hpp`](../Euphemy/Io/EuphZstd.hpp), [`EuphCryptoProxyDevice.hpp`](../Euphemy/Io/EuphCryptoProxyDevice.hpp), and `Elvavena/Io/ElvIoAsync.hpp` | file and memory-mapped devices, Zstd streams, transparent encrypt/decrypt device proxies, async device reads/writes with cancellation | game-specific chunk manifests, world formats, key management policy |
 | [`Lotte/GFX/LteWorldData.hpp`](../Lotte/GFX/LteWorldData.hpp), [`LteProbeGrid.hpp`](../Lotte/Material/LteProbeGrid.hpp), `LtePortalConsumer.hpp`, `LteReflection.hpp`, `LteOcclusion.hpp` | renderer runtime data and math: `LightgridField`, `FogVolumeScene`, `SkyShell`, `IrradianceProbeGrid` and trilinear sampling, portal/mirror consumers, occlusion depth structures | any persistent world file, partition policy or gameplay entity model |
@@ -108,6 +136,11 @@ They are **application or tooling policy**, not engine schema:
 5. **Reuse check.** Before adding any streaming, residency or upload type, update the table in
    [`REUSE.md`](REUSE.md) with the finding against `EuphAssetRuntime`, `GpuAssetStreamer`,
    `VersionedArchive` and the package manifest/linker.
+6. **No scene serialization in core while the question is deferred.** Do not add a scene file
+   format, `SceneDescription` save/load API or serialized GPU-handle snapshot to `Lotte/Scene`
+   without a concrete consumer and an explicit ownership decision. Game worlds stay game-owned;
+   renderer payloads stay separately versioned helpers; cooked scene snapshots, if they are
+   ever justified, belong to optional tooling/game framework code.
 
 ## 6. Open questions
 
@@ -117,11 +150,14 @@ They are **application or tooling policy**, not engine schema:
 | Which renderer payloads deserve first-class engine codecs? | start with `IrradianceProbeGrid`; add fog/sky/portal/occluder codecs only when a game needs to ship them |
 | Where does the reference world model live? | Sandbox or a game module; JSON schema and cell policy are game-owned |
 | How are frames scheduled between `StreamingScheduler` and `GpuAssetStreamer`? | application owns the frame loop and thread pool; render-thread batches only |
+| Should a scene graph be serialisable/deserialisable? | deliberately deferred; no core scene format or save/load API until a concrete consumer establishes layer ownership |
 
 ## 7. Deliberately excluded
 
 - No engine world file, world JSON schema, cell/partition semantics, gameplay entity or
   marker serialisation, quest/trigger/nav data, or save-game format.
+- No core scene-graph serialization/deserialization format or save/load API in this revision;
+  the question is deliberately deferred (see §2).
 - No second CPU streaming runtime or second GPU upload queue beside the existing ones.
 - No new mesh/texture container; glTF, `LteMeshFormat` and the existing image/KTX2 paths stay
   the interchange and payload containers.
@@ -131,6 +167,8 @@ They are **application or tooling policy**, not engine schema:
 ## 8. References
 
 - [`index.md`](index.md) — the documentation root this note belongs to.
+- [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) — the asset transformation pipeline, canonical
+  formats and the tooling-first direction.
 - [`REUSE.md`](REUSE.md) — the reuse-before-invention rule and the header inventory.
 - [`networking/PLATFORM.md`](networking/PLATFORM.md) — device, async I/O and streaming-buffer
   contracts.

@@ -74,6 +74,26 @@ struct MeshView {
 };
 
 /**
+ * @brief Records one vertex buffer stream binding.
+ * @param commands Dispatcher that receives the commands.
+ * @param buffer Vertex/integer buffer handle to bind.
+ * @param stride Byte stride between consecutive elements of the stream.
+ * @param binding Vertex buffer binding slot; `0` is the per-vertex stream, `1` the per-instance stream.
+ * @param instanceDivisor `0` for a per-vertex stream, `1` for a per-instance stream.
+ *
+ * The single place the `OpBindVertexBuffer` payload is built: `recordBind` uses it for the mesh's
+ * per-vertex stream and `ShellPass` for its per-instance stream, so the binding index and divisor
+ * cannot drift between the two.
+ */
+inline void recordBindVertexStream(CommandBuffer& commands, Kld::HandleId buffer,
+								   std::uint32_t stride, std::uint32_t binding = 0,
+								   std::uint32_t instanceDivisor = 0)
+{
+	commands.push({ Kld::Opcode::BindVertexBuffer, { .opBindVertexBuffer = {
+		binding, buffer, 0, stride, instanceDivisor } } });
+}
+
+/**
  * @brief Records the buffer bindings of a mesh.
  * @param commands Dispatcher that receives the commands.
  * @param mesh Mesh to bind.
@@ -81,8 +101,8 @@ struct MeshView {
  */
 inline void recordBind(CommandBuffer& commands, const MeshView& mesh, std::uint32_t binding = 0)
 {
-	commands.push({ Kld::Opcode::BindVertexBuffer, { .opBindVertexBuffer = {
-		binding, mesh.vertexBuffer, 0, std::uint32_t(mesh.layout ? mesh.layout->stride : 0), 0 } } });
+	recordBindVertexStream(commands, mesh.vertexBuffer,
+						   std::uint32_t(mesh.layout ? mesh.layout->stride : 0), binding, 0);
 	commands.push({ Kld::Opcode::BindIndexBuffer, { .opBindIndexBuffer = { mesh.indexBuffer, 0, mesh.indexType } } });
 }
 

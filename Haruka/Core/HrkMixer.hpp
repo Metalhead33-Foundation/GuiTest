@@ -42,9 +42,9 @@ private:
 	FrameCount process();
 public:
 	/** @brief Creates a mixer with the requested output format and scratch buffer size. */
-	Mixer(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	Mixer(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, AudioMemoryBudget* budget = nullptr);
 	/** @brief Reinitializes the mixer format and scratch buffer. */
-	void reset(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	void reset(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, AudioMemoryBudget* budget = nullptr);
 	/** @brief Mixes child playables into the provided output packet. */
 	FrameCount outputTo(Output& output) override;
 	/** @brief Returns the mixer channel count. */

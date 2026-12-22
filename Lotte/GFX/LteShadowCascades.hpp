@@ -30,6 +30,8 @@
  * | per-cascade caster bounds | `Elv::Util::Aabb` (`ElvBounds.hpp`) when a caller culls casters | a second box type |
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <array>
@@ -39,6 +41,8 @@
 
 namespace Lotte {
 namespace Gfx {
+
+struct FrameUniforms;
 
 /**
  * @brief The camera a cascade set is built for, as parameters rather than an object.
@@ -167,6 +171,79 @@ struct Cascade {
  */
 [[nodiscard]] MH_LOTTE_API std::vector<Cascade> computeCascades(
 	const CascadeView& view, const glm::vec3& lightDirection, const CascadeSettings& settings);
+
+/// @brief Default columns of the cascade depth atlas (`3 x 1` for the three cascades).
+inline constexpr std::uint32_t CascadeShadowAtlasColumns = 3;
+/// @brief Default rows of the cascade depth atlas.
+inline constexpr std::uint32_t CascadeShadowAtlasRows = 1;
+
+/**
+ * @brief Tile of cascade @p cascade in a default `3 x 1` cascade depth atlas.
+ * @param cascade Cascade index in `[0, 3)`.
+ * @param tileSize Edge length of one square cascade tile in pixels.
+ * @return Tile rectangle in top-left pixels; empty for an invalid cascade.
+ */
+[[nodiscard]] MH_LOTTE_API PixelRect cascadeShadowAtlasTile(std::uint32_t cascade,
+		std::uint16_t tileSize) noexcept;
+
+/**
+ * @brief One depth target holding every cascade as a square tile.
+ *
+ * The atlas keeps the three cascade maps in one depth image while the forward shader still binds
+ * that image at the cascade slots; `FrameUniforms::shadowAtlas` tells it the tile grid so each
+ * sample remaps into the selected cascade. `ShadowPass` already records into a `PixelRect` tile,
+ * so no atlas-specific depth pass is needed.
+ *
+ * @section lte_cascade_atlas_reuse What this is built from
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | depth target and pass | `RenderTarget`, `RenderPassScope` (`GFX/LteRenderTarget.hpp`) | a second framebuffer wrapper |
+ * | tile recording | `ShadowPass::record(..., PixelRect, ...)` (`GFX/LteShadowMap.hpp`) | a second depth-only draw path |
+ * | frame metadata | `FrameUniforms::shadowAtlas` (`GFX/LteForwardPass.hpp`) | a second uniform layout |
+ */
+class MH_LOTTE_API CascadeShadowAtlas {
+public:
+	CascadeShadowAtlas() = default;
+	~CascadeShadowAtlas() = default;
+	CascadeShadowAtlas(const CascadeShadowAtlas&) = delete;
+	CascadeShadowAtlas& operator=(const CascadeShadowAtlas&) = delete;
+	CascadeShadowAtlas(CascadeShadowAtlas&&) noexcept = default;
+	CascadeShadowAtlas& operator=(CascadeShadowAtlas&&) noexcept = default;
+
+	/**
+	 * @brief Creates one depth target with @p cascadeCount square tiles.
+	 * @param factory Factory recording the target.
+	 * @param tileSize Edge length of one tile in pixels; zero throws.
+	 * @param cascadeCount Number of cascade tiles, `1..3`; zero throws.
+	 * @param columns Preferred atlas columns; clamped to @p cascadeCount and at least one.
+	 */
+	[[nodiscard]] static CascadeShadowAtlas create(ResourceFactory& factory,
+			std::uint16_t tileSize, std::uint32_t cascadeCount = 3,
+			std::uint32_t columns = CascadeShadowAtlasColumns);
+
+	[[nodiscard]] bool isValid() const noexcept { return target_.isValid(); }
+	/// @brief The shared target whose depth attachment holds every tile.
+	[[nodiscard]] const RenderTarget* target() const noexcept
+	{ return isValid() ? &target_ : nullptr; }
+	/// @brief Depth image of the atlas, or zero when invalid.
+	[[nodiscard]] Kld::HandleId depthImage() const noexcept
+	{ return isValid() ? target_.depthImage().id() : Kld::HandleId{ 0 }; }
+	[[nodiscard]] std::uint16_t tileSize() const noexcept { return tileSize_; }
+	[[nodiscard]] std::uint32_t cascadeCount() const noexcept { return cascadeCount_; }
+	[[nodiscard]] std::uint32_t columns() const noexcept { return columns_; }
+	[[nodiscard]] std::uint32_t rows() const noexcept { return rows_; }
+	/// @brief Tile for @p cascade, or an empty rect when out of range.
+	[[nodiscard]] PixelRect tile(std::uint32_t cascade) const noexcept;
+	/// @brief Writes this atlas' grid into @p frame's `shadowAtlas`/`shadowQuality`.
+	void applyTo(FrameUniforms& frame) const noexcept;
+
+private:
+	RenderTarget target_;
+	std::uint16_t tileSize_ = 0;
+	std::uint32_t cascadeCount_ = 0;
+	std::uint32_t columns_ = 0;
+	std::uint32_t rows_ = 0;
+};
 
 } // namespace Gfx
 } // namespace Lotte

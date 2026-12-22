@@ -60,7 +60,9 @@ private:
 /**
  * @brief Builds a D3D12 input layout from a Kaldi vertex descriptor.
  *
- * Attributes are placed in input slot 0 with `D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA`.
+ * Attributes are placed in input slot 0 with `D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA`; an
+ * attribute with `Kld::VertexStepMode::Instance` goes to input slot 1 with
+ * `D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA` and `InstanceDataStepRate = 1`.
  * @see D3D11::makeInputLayout for the semantic-name fallback rules.
  */
 InputLayout makeInputLayout(const Kld::VertexDescriptor& descriptor, const char* fallbackSemantic = "TEXCOORD");

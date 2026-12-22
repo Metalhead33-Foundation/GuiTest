@@ -78,13 +78,13 @@ public:
 	 * @param cutoff Initial corner/centre frequency in Hz.
 	 * @param q Initial quality factor.
 	 * @param gainDecibels Initial peak/shelf gain in dB.
-	 * @param memRes Memory resource for per-channel state.
+	 * @param budget Audio memory budget (null = default resource) for per-channel state.
 	 * @param doublePrecision Use double-precision filter state for extreme Q/low frequencies.
 	 */
 	explicit BiquadFilter(ChannelCount channels, SampleRate sampleRate,
 		BiquadType type = BiquadType::Lowpass, SampleRate cutoff = SampleRate(1000),
 		float q = 0.70710678f, float gainDecibels = 0.0f,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource(),
+		AudioMemoryBudget* budget = nullptr,
 		bool doublePrecision = false);
 
 	/** @brief Filters every channel plane or interleaved block in place. */

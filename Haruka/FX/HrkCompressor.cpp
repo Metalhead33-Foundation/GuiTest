@@ -34,10 +34,10 @@ float gainReductionDb(float levelDb, float thresholdDb, float ratio, float kneeD
 
 } // namespace
 
-Compressor::Compressor(ChannelCount channels, SampleRate rate, std::pmr::memory_resource* memRes)
+Compressor::Compressor(ChannelCount channels, SampleRate rate, AudioMemoryBudget* budget)
 	: channelCount(channels), sampleRate(rate)
 {
-	(void)memRes;
+	(void)budget;
 }
 
 void Compressor::process(const ModificationStream& stream)

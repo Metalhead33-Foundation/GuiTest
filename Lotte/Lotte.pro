@@ -41,10 +41,22 @@ SOURCES += \
     Asset/LteAssimpMaterial.cpp \
     Asset/LteAssimpMesh.cpp \
     Asset/LteAnimationMetadata.cpp \
+    Scene/LteSceneNode.cpp \
+    Scene/LteSceneTraversal.cpp \
+    Scene/LteScenePicking.cpp \
+    Scene/LteSceneAnimation.cpp \
+    Scene/LteSceneRender.cpp \
+    Scene/LteScenePaging.cpp \
+    Scene/LteSceneTerrain.cpp \
+    Scene/LteSceneParticles.cpp \
+    Scene/LteSceneManipulator.cpp \
+    Scene/LteSceneVolume.cpp \
+    GFX/LteMorphUpload.cpp \
     GFX/LteDecalMeshPass.cpp \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
     GFX/LteHiZTrace.cpp \
+    GFX/LteDepthHierarchy.cpp \
     GFX/LteOccluderPass.cpp \
     GFX/LteDeferredDetail.cpp \
     Gui/Controls/LteAssetPicker.cpp \
@@ -61,6 +73,7 @@ SOURCES += \
     GFX/LteClusterPass.cpp \
     GFX/LteSsao.cpp \
     GFX/LteSkybox.cpp \
+    GFX/LteIblPrefilter.cpp \
     GFX/LteTransmission.cpp \
     GFX/LteInstancing.cpp \
     GFX/LtePipeline.cpp \
@@ -75,8 +88,15 @@ SOURCES += \
     GFX/LteFroxelFog.cpp \
     GFX/LteTaa.cpp \
     GFX/LteBlur.cpp \
+    GFX/LteDualKawase.cpp \
     GFX/LteWboitPass.cpp \
+    GFX/LteOutlinePass.cpp \
     GFX/LteDofPass.cpp \
+    GFX/LteBokehDof.cpp \
+    GFX/LteAutoExposure.cpp \
+    GFX/LteShellPass.cpp \
+    GFX/LteGrass.cpp \
+    GFX/LteWaterPass.cpp \
     GFX/LteMotionBlurPass.cpp \
     GFX/LteParticles.cpp \
     GFX/LteGpuCulling.cpp \
@@ -84,6 +104,8 @@ SOURCES += \
     GFX/LteProbeUpdate.cpp \
     GFX/LteDecals.cpp \
     GFX/LteBezier.cpp \
+    GFX/LteLensFlare.cpp \
+    GFX/LteGodRays.cpp \
     GFX/LteFlares.cpp \
     GFX/LteWorldData.cpp \
     GFX/LteProceduralMaterialTextures.cpp \
@@ -180,6 +202,7 @@ SOURCES += \
     Material/LteProceduralMaterial.cpp \
     Material/LteEnvironment.cpp \
     Material/LteProbeGrid.cpp \
+    Material/LteLtc.cpp \
     Material/LteMaterialModel.cpp \
     Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
@@ -209,10 +232,25 @@ HEADERS += \
     Asset/LteAssimpMaterial.hpp \
     Asset/LteAssimpMesh.hpp \
     Asset/LteAnimationMetadata.hpp \
+    Scene/LteSceneTypes.hpp \
+    Scene/LteScenePhysics.hpp \
+    Scene/LteSceneResource.hpp \
+    Scene/LteSceneNode.hpp \
+    Scene/LteSceneTraversal.hpp \
+    Scene/LteScenePicking.hpp \
+    Scene/LteSceneAnimation.hpp \
+    Scene/LteSceneRender.hpp \
+    Scene/LteScenePaging.hpp \
+    Scene/LteSceneTerrain.hpp \
+    Scene/LteSceneParticles.hpp \
+    Scene/LteSceneManipulator.hpp \
+    Scene/LteSceneVolume.hpp \
+    GFX/LteMorphUpload.hpp \
     GFX/LteDecalMeshPass.hpp \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \
     GFX/LteHiZTrace.hpp \
+    GFX/LteDepthHierarchy.hpp \
     GFX/LteOccluderPass.hpp \
     GFX/LteDeferredDetail.hpp \
     Gui/Controls/LteAssetPicker.hpp \
@@ -230,6 +268,7 @@ HEADERS += \
     GFX/LteClusterPass.hpp \
     GFX/LteSsao.hpp \
     GFX/LteSkybox.hpp \
+    GFX/LteIblPrefilter.hpp \
     GFX/LteTransmission.hpp \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
@@ -247,8 +286,15 @@ HEADERS += \
     GFX/LteFroxelFog.hpp \
     GFX/LteTaa.hpp \
     GFX/LteBlur.hpp \
+    GFX/LteDualKawase.hpp \
     GFX/LteWboitPass.hpp \
+    GFX/LteOutlinePass.hpp \
     GFX/LteDofPass.hpp \
+    GFX/LteBokehDof.hpp \
+    GFX/LteAutoExposure.hpp \
+    GFX/LteShellPass.hpp \
+    GFX/LteGrass.hpp \
+    GFX/LteWaterPass.hpp \
     GFX/LteMotionBlurPass.hpp \
     GFX/LteParticles.hpp \
     GFX/LteLod.hpp \
@@ -257,6 +303,8 @@ HEADERS += \
     GFX/LteProbeUpdate.hpp \
     GFX/LteDecals.hpp \
     GFX/LteBezier.hpp \
+    GFX/LteLensFlare.hpp \
+    GFX/LteGodRays.hpp \
     GFX/LteFlares.hpp \
     GFX/LteWorldData.hpp \
     GFX/LteProceduralMaterialTextures.hpp \
@@ -362,6 +410,8 @@ HEADERS += \
     Material/LteMaterialModel.hpp \
     Material/LteShading.hpp \
     Material/LteMaterialSurface.hpp \
+    Material/LteShell.hpp \
+    Material/LteWater.hpp \
     Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
     Material/LteLtc.hpp \
@@ -410,6 +460,8 @@ DISTFILES += \
     ../docs/text/index.md \
     Lotte.pri \
     README.md \
+    Material/LteLtcTableData.inc \
+    GFX/LteSmaaTableData.inc \
     Text/MML.md
 
 # ---------------------------------------------------------------------------

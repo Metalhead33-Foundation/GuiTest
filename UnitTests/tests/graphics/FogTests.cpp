@@ -51,26 +51,44 @@ TEST_CASE("Fog phase, extinction and homogeneous integration are bounded", "[fog
 		== Catch::Approx(0.25f));
 }
 
-TEST_CASE("The CPU froxel volume stores depth-varying transmittance", "[fog][gfx]")
+TEST_CASE("The CPU froxel volume stores per-cell transmittance and integrates", "[fog][gfx]")
 {
 	FogSettings settings;
 	settings.density = 0.1f;
 	settings.maxDistance = 10.0f;
+	settings.anisotropy = 0.0f;
 	settings.scattering = glm::fvec3(1.0f);
+	settings.lightDirection = glm::fvec3(0.0f, 0.0f, -1.0f);
 	settings.lightColour = glm::fvec3(1.0f);
 	const FroxelVolume volume = buildFroxelVolume(2, 2, 4, settings);
 	REQUIRE(volume.width == 2);
 	REQUIRE(volume.depth == 4);
-	// Near slice transmits more than the far slice; edges clamp instead of wrapping.
+	const float cellTransmittance = std::exp(-0.1f * 10.0f / 4.0f);
+	// Every cell stores its own segment: homogeneous fog has the same transmittance everywhere.
 	CHECK(volume.sampleTransmittance(glm::fvec3(0.0f, 0.0f, 0.0f))
-		> volume.sampleTransmittance(glm::fvec3(0.0f, 0.0f, 1.0f)));
+		== Catch::Approx(cellTransmittance).margin(1e-5f));
+	CHECK(volume.sampleTransmittance(glm::fvec3(0.0f, 0.0f, 1.0f))
+		== Catch::Approx(cellTransmittance).margin(1e-5f));
 	CHECK(volume.sampleTransmittance(glm::fvec3(-1.0f, -1.0f, 0.0f))
 		== Catch::Approx(volume.sampleTransmittance(glm::fvec3(0.0f, 0.0f, 0.0f))));
-	CHECK(volume.sampleInscatter(glm::fvec3(0.5f, 0.5f, 0.5f)).x > 0.0f);
+	CHECK(volume.sampleInscatter(glm::fvec3(0.5f, 0.5f, 0.5f)).x
+		== Catch::Approx(1.0f - cellTransmittance).margin(1e-4f));
+	// The CPU integrator matches the homogeneous analytic segment reference.
+	const glm::fvec3 scene(0.25f);
+	const glm::fvec3 viewDirection(0.0f, 0.0f, -1.0f);
+	const glm::fvec2 uv(0.5f, 0.5f);
+	for (const float distance : { 0.0f, 4.0f, 10.0f }) {
+		const glm::fvec3 froxel = integrateFroxelVolume(scene, viewDirection, distance, uv,
+			volume, settings);
+		const glm::fvec3 analytic = integrateFogSegment(scene, viewDirection, distance,
+			settings);
+		CHECK(glm::length(froxel - analytic) < 2e-4f);
+	}
 	// An empty volume is the identity.
 	FroxelVolume empty;
 	CHECK(empty.sampleTransmittance(glm::fvec3(0.5f)) == Catch::Approx(1.0f));
 	CHECK(empty.sampleInscatter(glm::fvec3(0.5f)) == glm::fvec3(0.0f));
+	CHECK(integrateFroxelVolume(scene, viewDirection, 10.0f, uv, empty, settings) == scene);
 }
 
 TEST_CASE("The HDR chain orders fog before TAA and bloom", "[fog][postchain][lotte]")
@@ -96,7 +114,8 @@ TEST_CASE("The HDR chain orders fog before TAA and bloom", "[fog][postchain][lot
 	CHECK(graph.passes()[4].name == "tonemap");
 }
 
-TEST_CASE("The fog pass records one fullscreen composite", "[fog][gfx][lotte]")
+TEST_CASE("The fog pass records the cluster-grid fill and the fullscreen composite",
+	  "[fog][gfx][lotte]")
 {
 	FroxelFogPass empty;
 	CHECK_FALSE(empty.isValid());
@@ -104,16 +123,74 @@ TEST_CASE("The fog pass records one fullscreen composite", "[fog][gfx][lotte]")
 	Lotte::Gfx::ResourceFactory factory(commands);
 	FroxelFogPass pass = FroxelFogPass::create(factory);
 	REQUIRE(pass.isValid());
+	CHECK(pass.grid().x == 16u);
+	CHECK(pass.grid().y == 8u);
+	CHECK(pass.grid().z == 24u);
+	CHECK(pass.volumeCellCount() == 16u * 8u * 24u);
+	CHECK(pass.volumeTexture() != 0u);
+	CHECK(pass.fillPipeline() != 0u);
+	CHECK(pass.compositePipeline() != 0u);
+	const std::vector<Kld::GfxOp> creation = writeOps(commands);
+	const auto volumeCreate = std::find_if(creation.begin(), creation.end(),
+		[](const Kld::GfxOp& op) { return op.opcode == Kld::Opcode::CreateTexture3D; });
+	REQUIRE(volumeCreate != creation.end());
+	CHECK(volumeCreate->opt.opCreateTexture3D.width == 16u);
+	CHECK(volumeCreate->opt.opCreateTexture3D.height == 8u);
+	CHECK(volumeCreate->opt.opCreateTexture3D.depth == 24u);
+	CHECK(volumeCreate->opt.opCreateTexture3D.format == Kld::TextureFormat::RGBA16F);
+	CHECK((volumeCreate->opt.opCreateTexture3D.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+	CHECK((volumeCreate->opt.opCreateTexture3D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
+
 	const std::size_t before = writeOps(commands).size();
-	pass.record(1, 2, glm::inverse(glm::mat4(1.0f)), glm::vec3(0.0f), FogSettings {}, 32, 16);
+	pass.record(1, 2, glm::inverse(glm::mat4(1.0f)), glm::vec3(0.0f), FogSettings {}, 32, 16, 3);
 	const std::vector<Kld::GfxOp> all = writeOps(commands);
 	const std::vector<Kld::GfxOp> ops(
 		all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
-	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
-		return op.opcode == Kld::Opcode::DrawTriangles;
-	}) == 1);
-	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
-		return op.opcode == Kld::Opcode::BindTexture;
-	}) == 2);
-	CHECK_THROWS(empty.record(1, 2, glm::mat4(1.0f), glm::vec3(0.0f), FogSettings {}, 32, 16));
+	const auto count = [&](Kld::Opcode opcode) {
+		return std::count_if(ops.begin(), ops.end(),
+			[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; });
+	};
+	CHECK(count(Kld::Opcode::BindComputePipeline) == 2);
+	CHECK(count(Kld::Opcode::DispatchCompute) == 2);
+	CHECK(count(Kld::Opcode::BindStorageImage) == 2);
+	CHECK(count(Kld::Opcode::BindTexture) == 3);
+	CHECK(count(Kld::Opcode::BindUniformBuffer) == 2);
+	CHECK(count(Kld::Opcode::ImageBarrier) == 2);
+	CHECK(count(Kld::Opcode::BindSampler) == 1);
+
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> dispatches;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::DispatchCompute) {
+			dispatches.emplace_back(op.opt.opDispatchCompute.groupCountX,
+				op.opt.opDispatchCompute.groupCountY
+					* op.opt.opDispatchCompute.groupCountZ);
+		}
+	}
+	REQUIRE(dispatches.size() == 2u);
+	CHECK(dispatches[0].first == 2u);   // 16 / 8
+	CHECK(dispatches[0].second == 6u);  // (8 / 8) * (24 / 4)
+	CHECK(dispatches[1].first == 4u);   // 32 / 8
+	CHECK(dispatches[1].second == 2u);  // 16 / 8
+
+	bool sawVolumeBind = false;
+	bool sawVolumeSample = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindStorageImage
+		    && op.opt.opBindStorageImage.image == pass.volumeTexture()) {
+			sawVolumeBind = true;
+			CHECK(op.opt.opBindStorageImage.access == Kld::StorageAccess::WriteOnly);
+		}
+		if (op.opcode == Kld::Opcode::BindTexture
+		    && op.opt.opBindTexture.type == Kld::TextureBindingType::Texture3D) {
+			sawVolumeSample = true;
+			CHECK(op.opt.opBindTexture.slot == 2u);
+			CHECK(op.opt.opBindTexture.texture == pass.volumeTexture());
+		}
+	}
+	CHECK(sawVolumeBind);
+	CHECK(sawVolumeSample);
+	CHECK_THROWS(empty.record(1, 2, glm::mat4(1.0f), glm::vec3(0.0f), FogSettings {}, 32, 16, 3));
+	ClusterGrid badGrid;
+	badGrid.z = 0;
+	CHECK_THROWS(FroxelFogPass::create(factory, {}, badGrid));
 }

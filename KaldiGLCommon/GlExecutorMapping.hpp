@@ -286,6 +286,7 @@ inline std::uint32_t clientPixelSize(GLenum format, GLenum type) noexcept
 	}
 	switch (type) {
 		case GL_UNSIGNED_INT_24_8: return 4u;
+		case GL_UNSIGNED_INT_2_10_10_10_REV: return 4u;
 		case GL_UNSIGNED_SHORT_5_6_5:
 		case GL_UNSIGNED_SHORT_5_5_5_1:
 		case GL_UNSIGNED_SHORT_4_4_4_4: return 2u;

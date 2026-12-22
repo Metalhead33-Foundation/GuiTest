@@ -209,7 +209,12 @@ Kld::HalCapabilities probeCapabilities(ID3D11Device* device) noexcept
 	// Explicit swapchains are a validated view of the context's own swap chain, exactly as in
 	// the GL backend.
 	capabilities.supportsExplicitSwapchains = true;
-	capabilities.version = Kld::KaldiHalVersion1_3;
+	// Ten-bit output (HAL 1.4): not offered here. The swap chain is a bit-blt
+	// (`DXGI_SWAP_EFFECT_DISCARD`) chain on an 8-bit back buffer, and a ten-bit back buffer needs
+	// a flip-model chain this context does not create yet; `presentationFormat` therefore stays
+	// `INVALID` (8-bit) and `supportsTenBitStorageImage` stays false, while `D3DUtil` translates
+	// `RGB10A2U` to `DXGI_FORMAT_R10G10B10A2_UNORM` already.
+	capabilities.version = Kld::KaldiHalVersion1_4;
 	// Debug names through SetPrivateData are not label regions, and the D3D11
 	// annotation layer/PIX markers are not wired up yet, so markers are not
 	// consumed by this backend today.

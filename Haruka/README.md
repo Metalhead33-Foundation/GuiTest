@@ -80,7 +80,8 @@ with runtime device re-selection are in place.
 
 | Header | Contents |
 |---|---|
-| `HrkSoundBuffer.hpp` / `.cpp` | `SoundBufferMetadata`, the intrusive reference-counted `SoundBufferHandle` and `makeSoundBuffer()`; the handle is `Elv::Util::IntrusiveArray<float, SoundBufferMetadata, 32>` |
+| `HrkSoundBuffer.hpp` / `.cpp` | `SoundBufferMetadata`, the intrusive reference-counted `SoundBufferHandle` and `makeSoundBuffer()`; the handle is `Elv::Util::IntrusiveArray<float, SoundBufferMetadata, 32>`; an optional `AudioMemoryBudget` reserves the sample slab before allocation and returns it with the last handle |
+| `HrAudioBudget.hpp` / `.cpp` | `AudioMemoryBudget` (`AudioAssetStreamer` alias) bridges Haruka audio allocations to Euphemy `ResourceRegistry`/`ResidencyManager`: every audio reservation charges `BudgetKind::CpuBytes` and `BudgetKind::AudioBytes`, shares a combined CPU ceiling with non-audio assets, and returns `AudioMemoryReservation` RAII leases; `RingBufferedStreamer` accounts and updates its ring allocation on configure/resize |
 | `HrHrtfDataset.hpp` / `.cpp` | `HrtfDataset`, `HrtfField`, `parseMhr()`, `loadMhr()` - `.mhr` OpenAL Soft HRTF dataset loader for both legacy `MinPHR02` (16/24-bit, sample delays) and current `MinPHR03` (packed 24-bit, 6.2 fixed-point delays), using `Elv::Io::DataStream<Little>` and `Elv::Io::Device`/`Elv::Io::System` |
 | `HrkWaveMetadata.hpp` / `.cpp` | `WaveLoopInfo`, `parseWaveLoopInfo` (RIFF `smpl` chunk: `start`, exclusive `end + 1`, `playCount`; malformed/missing -> invalid) and `waveFrameAfterLoop`; `[audio][wave]` |
 | `HrkPlaybackState.hpp` / `.cpp` | `PlaybackState` - cursor, play status and repeat flag |
@@ -91,6 +92,32 @@ with runtime device re-selection are in place.
 | `HrkModuleStreamer.hpp` / `.cpp` | `ModuleStreamer` - `RingBufferedStreamer` backed by `Euph::Media::Audio::ModuleRenderer` (libopenmpt); `isValid()` exposes whether the underlying module parsed |
 | `HrkPortAudioDevice.hpp` / `.cpp` | `PortAudioDevice` - one PortAudio output stream that pulls a `Playable` from its callback, plus `portAudioAvailable()` and `outputDeviceNames()`. The stream opens **paused**, `lock()`/`unlock()` give the "callback is not running" guarantee through two atomics, and `isValid()`/`errorMessage()` report a missing host API, sound card or PortAudio build. Device choice is **verified and routed**: candidates must deliver a callback, routed session sinks (`pipewire`/`pulse`/`jack`/`dmix`) are preferred over `sysdefault`/`hw:`, and `deviceIndex`/`preferredName` pin one. A supervisor thread watches `Pa_IsStreamActive` and callback progress while the device is wanted; on device loss it closes the stream, rebuilds the same candidate policy without the lost sink first, verifies and resumes the replacement (or leaves `isValid()` false with `errorMessage()` while retrying). `reconnects()`, `autoReconnect()`/`setAutoReconnect()` and `stallTimeoutMilliseconds()`/`setStallTimeoutMilliseconds()` expose and control the policy |
 
+
+### Audio RAM budget
+
+Audio is not free: `SoundBufferHandle` owns its entire decoded sample slab, and every scratch
+buffer, delay line, reverb network, impulse response, stream ring and panner/resampler buffer
+costs RAM too. `HrAudioBudget.hpp` bridges all Haruka PMR allocations to Euphemy's
+`ResourceRegistry`/`ResidencyManager`:
+
+- `AudioMemoryBudget` (`AudioAssetStreamer` alias) derives from `std::pmr::memory_resource` and
+  wraps an optional backing `std::pmr::memory_resource*`. Every Haruka constructor that previously
+  took `std::pmr::memory_resource* memRes` now takes `AudioMemoryBudget* budget = nullptr`; a
+  non-null budget accounts every allocation in both `BudgetKind::CpuBytes` and
+  `BudgetKind::AudioBytes` before delegating to its backing resource. Sharing one registry/residency
+  with other asset kinds gives a combined CPU RAM ceiling plus an optional audio-specific ceiling.
+- `AudioMemoryReservation` remains the explicit RAII lease API for callers reserving outside a PMR
+  container; `makeSoundBuffer(..., AudioMemoryBudget*)` and every Haruka container allocate through
+  the budget's PMR resource directly, so their memory returns automatically with the handle/object.
+- `Mixer`, `Resampler`, `MatrixPanner`, `AmbisonicPanner`, sound effects (biquad/chorus/flanger/
+  distortion/echo/reverb/equalizer/compressor/ring modulator/effect slots), `ImpulseResponse`,
+  `Convolver` bookkeeping, spatial/HRTF renderers, streamers and sound buffers all forward the
+  budget's resource to their PMR containers. Over-budget allocations throw `std::bad_alloc` (or
+  return an invalid `SoundBufferHandle` from `makeSoundBuffer`).
+- Reservations/allocations are refused when the requested bytes would exceed either ceiling;
+  evictable entries are reclaimed through the shared `ResidencyManager` when it is over budget.
+  Codec-internal raw allocations (for example inside libsndfile/openmpt/FFTConvolver internals)
+  remain outside the PMR bridge.
 
 ## Deliberate design boundaries
 

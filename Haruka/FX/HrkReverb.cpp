@@ -1,4 +1,5 @@
 #include "HrkReverb.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
@@ -183,9 +184,9 @@ sImpulseResponse createReverbImpulseResponse(SampleRate inputSampleRate, ReverbP
 
 
 Reverb::Reverb(ChannelCount channelsCount, SampleRate rate, ReverbPreset preset,
-	std::pmr::memory_resource* memRes)
+	AudioMemoryBudget* budget)
 	: channelCount(channelsCount), sampleRate(rate), parameters(reverbPresetParameters(preset)),
-	  channels(memRes)
+	  channels(audioMemoryResource(budget))
 {
 	const double rateValue = rate.var > 0 ? double(rate.var) : 44100.0;
 	const std::size_t maxComb = std::size_t(std::ceil(double(combBase[combCount - 1]) * 1.5
@@ -197,22 +198,22 @@ Reverb::Reverb(ChannelCount channelsCount, SampleRate rate, ReverbPreset preset,
 	channels.reserve(std::size_t(channelsCount.var));
 	for (std::size_t channel = 0; channel < std::size_t(channelsCount.var); ++channel) {
 		ChannelState state;
-		state.combs = std::pmr::vector<CombFilter>(memRes);
+		state.combs = std::pmr::vector<CombFilter>(audioMemoryResource(budget));
 		state.combs.reserve(combCount);
 		for (std::size_t index = 0; index < combCount; ++index) {
 			CombFilter comb;
-			comb.buffer = std::pmr::vector<float>(maxComb, 0.0f, memRes);
+			comb.buffer = std::pmr::vector<float>(maxComb, 0.0f, audioMemoryResource(budget));
 			state.combs.push_back(std::move(comb));
 		}
-		state.allpasses = std::pmr::vector<AllpassFilter>(memRes);
+		state.allpasses = std::pmr::vector<AllpassFilter>(audioMemoryResource(budget));
 		state.allpasses.reserve(allpassCount);
 		for (std::size_t index = 0; index < allpassCount; ++index) {
 			AllpassFilter allpass;
-			allpass.buffer = std::pmr::vector<float>(maxAllpass, 0.0f, memRes);
+			allpass.buffer = std::pmr::vector<float>(maxAllpass, 0.0f, audioMemoryResource(budget));
 			state.allpasses.push_back(std::move(allpass));
 		}
-		state.preDelay = std::pmr::vector<float>(maxPreDelay, 0.0f, memRes);
-		state.echoLine = std::pmr::vector<float>(maxEchoFrames, 0.0f, memRes);
+		state.preDelay = std::pmr::vector<float>(maxPreDelay, 0.0f, audioMemoryResource(budget));
+		state.echoLine = std::pmr::vector<float>(maxEchoFrames, 0.0f, audioMemoryResource(budget));
 		channels.push_back(std::move(state));
 	}
 	refreshDerived();

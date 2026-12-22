@@ -88,7 +88,7 @@ frames that came from it and not from the real screen.
 
 ## JavaScript
 
-The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*.
+The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*. The related asset-tooling and GUI-editor direction, explicitly marked speculative, is in [`docs/ASSET_PIPELINE.md`](../docs/ASSET_PIPELINE.md).
 
 The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
 
@@ -112,13 +112,15 @@ loading cover), and the live scene overlays a smoothed frames-per-second readout
 screen.
 
 `Game > sScene` stores the scene chosen from the picker. The list comes from `System.scenes()`:
-`GltfSceneView::discoverScenes` puts **Sponza Demo** first and then every mounted
-`glTF-Sample-Assets/Models` directory that has a `.gltf` under `glTF/` (or directly in the model
-folder), parsing each document's buffer list so multi-buffer and data-URI models load as well as
-single-buffer ones. `Continue Game` starts disabled and becomes enabled only after New Game
-actually creates a scene; Esc pauses the running scene instead of destroying it, the menu comes
-back with Continue enabled, and Esc again or Continue resumes it. `New Game` from the paused
-menu replaces the parked scene with the newly selected one.
+`GltfSceneView::discoverScenes` puts **Sponza Demo** first, then the built-in **Water Viewer**
+(`SceneDescription::waterViewer`: no glTF sources at all - just the FFT ocean and the 100-unit
+water grid, with the water stage forced on and its own camera floating above the surface), and
+then every mounted `glTF-Sample-Assets/Models` directory that has a `.gltf` under `glTF/` (or
+directly in the model folder), parsing each document's buffer list so multi-buffer and data-URI
+models load as well as single-buffer ones. `Continue Game` starts disabled and becomes enabled
+only after New Game actually creates a scene; Esc pauses the running scene instead of destroying
+it, the menu comes back with Continue enabled, and Esc again or Continue resumes it. `New Game`
+from the paused menu replaces the parked scene with the newly selected one.
 
 `Sandbox.pro` runs `tsc` into the shadow build's `scripts/` directory; there is no
 copy-the-JavaScript rule left. A local `npm install` in this directory installs the pinned
@@ -362,27 +364,40 @@ colour, packed metallic/roughness, normal and emissive slots - with decode-targe
 generating a mip chain and trilinear filtering. The older `SponzaPBR_textures.zip` is mounted for
 compatibility but the New Sponza document does not reference it. The scene also mounts the three
 skybox packs under `/skybox/{cloudy,planet,seamless}` and loads
-`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass and the forward
-pass's skybox-driven IBL: the sky tints the diffuse and specular ambient terms, the constant
+`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass. `GltfSceneView::recordEnvironmentIbl()` runs the GPU `IblPrefilterPass` over that cube, producing the six-layer irradiance and prefiltered-radiance `Texture2DArray`s and the split-sum BRDF LUT the forward pass samples through `setEnvironmentIbl`: the sky tints the diffuse and specular ambient terms, the constant
 ambient fallback is small, and SSAO (using the MRT geometric-normal and ambient-only attachments,
 a world-space falloff radius and a projected tap radius) darkens only the ambient term where
 geometry is occluded. The sky intensity is held at 0.3 against a 13.75/13.2/12.1 sun with
 `exposure = 0.9`, and the main-light shadow visibility attenuates sky ambient by the frame's
 `ambient.w` strength (0.85) so the side aisles and arch recesses darken while sunlit floor and
 upper-arch patches stay bright. The composite applies luminance-scaled animated film grain and the 4x4
-ordered-dither table before the RGBA8 write. The demo also feeds one warm rectangular area light and
+ordered-dither table before the RGBA8 write. The demo also feeds one warm rectangular area light
+(evaluated through the 64 x 64 Heitz LTC table in `ltc_quad.hlsl`), resolves the imported glTF
+materials' per-binding samplers for the forward pass, and
 the first point light's six-face cube shadow through the forward pass. Every other sample-asset
 scene is auto-framed from its bounds, scales the SSAO world radius/bias to its size, uses the
 generic sun/sky/exposure balance and one directional shadow cascade instead of Sponza's three.
-The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048).
+The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048), and
+`uSsaoVariant` picks the SSAO estimator (0 the golden-angle spiral, 1 HBAO, 2 SAO, 3 GTAO) for
+every `HdrChain` the view creates (`SsaoSettings::variant`). `uShadowQuality` (0 Low 512/2x2,
+1 Medium 1024/3x3, 2 High 2048/5x5; default `1`) selects the cascade shadow tier and `uShadowFilter`
+(0 PCF, 1 PCSS, 2 VSM) selects the shader shadow filter; Sponza's three cascades therefore use
+the 3x3 PCF Medium grid out of the box instead of the undersampled 512/2x2 Low preset.
 Transparent (`BLEND`) materials are ordered after the opaque and alpha-tested queues,
 back-to-front, so they blend over what is already drawn instead of being overwritten by the
-opaque bed behind them. Shadow visibility uses a bilinear-weighted 2x2 PCF footprint (direction
-and the first spot/point maps), so shadow edges vary continuously across texel boundaries rather
-than stepping through a nearest grid. glTF node rotation/translation/scale channels are imported
-as accessor-backed clips and played by refreshing the affected baked vertex ranges each frame;
-`KHR_animation_pointer` `baseColorFactor` channels drive the material colour as well (morph
-weights and skinning remain unimplemented). On teardown the scene destroys every
+opaque bed behind them. Shadow visibility uses the selected PCF grid (rotated per pixel by a
+screen-space interleaved-gradient dither), PCSS blocker/variable penumbra or VSM moment filter
+over the cascade atlas and the four-slot spot/point shadow atlases, so shadow edges vary
+continuously across texel boundaries rather
+than stepping through a nearest grid. The glTF hierarchy is a `Lotte::Scene::SceneGraph` of
+`SceneTransform` nodes; node rotation/translation/scale channels and morph-weight clips are
+imported into `SceneAnimation` tracks and driven by `SceneAnimationManager`, with affected baked
+vertex ranges refreshed when a transform changes. Morph targets are built from the glTF accessor
+deltas (`Asset::buildMorphTargetSet`), carried by `SceneMorphNode`/`Gfx::MorphTargetSet`, uploaded
+as `UploadedMorphTargets`, and rendered through the morph-capable forward/shadow shaders; arbitrary
+target counts are supported, so the Morph Stress Test's eight targets and its `weights` clips
+animate (skinning remains unimplemented). `KHR_animation_pointer` `baseColorFactor` channels drive
+the material colour as well. On teardown the scene destroys every
 `GpuAssetStreamer` handle it owns, and uploaded CPU texture payloads become `Evictable`; the CPU
 scheduler evicts under budget pressure, while a GPU upload that runs out of budget automatically
 destroys unpinned `Evictable` resources first and reports `BudgetExceeded` only when no candidate
@@ -396,8 +411,21 @@ can make room.
 | mouse | Look; the pitch stops just short of vertical |
 | `Esc` | Pause the scene and show the menu (press only - the release does nothing). Press Esc again or click Continue Game to resume |
 
+A left click picks the primitive under the cursor (`GltfSceneView::select`): the hit becomes the
+selected item and the HDR chain's outline stage (`HdrChainDescription::outlineEnabled`,
+`OutlinePass`) draws an inner silhouette outline around its visible fragments, depth-tested
+against the scene depth so occluders are never painted over; a click on empty space clears the
+selection and the mask.
+
 The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
 a demo that pretended to have them would be mistaken for one.
+
+The eight-target **Morph Stress Test** capture is scripted in
+[`headless/morph_stress.json`](headless/morph_stress.json) (`[Game] sScene=MorphStressTest`). Run
+it with `DISPLAY` unset so `--headless` starts its own Xvfb, and compare the three frames: the
+`weights` clips raise the blocks over time through `lambert_morph.vert` and the morph shadow
+variant. The frames are `/tmp/morph-out/morph-01.png`, `morph-02.png`, `morph-03.png` for
+`--out /tmp/morph-out`.
 
 ### How it is built
 
@@ -497,7 +525,10 @@ hint, the pop-up stack and a live layout change. `headless/nested.json` exercise
 A `camera` step sets the active scene camera (`position`, `yaw`, `pitch`, `fov` are all optional),
 and `--fixed-dt <seconds>` replaces the wall-clock frame delta for deterministic animations. The
 shadow stability capture sets live in `headless/shadow_static.json`,
-`headless/shadow_translate.json` and `headless/shadow_rotate.json`; run them with `--headless
+`headless/shadow_translate.json` and `headless/shadow_rotate.json`; the shadow quality/filter
+capture matrix lives in `headless/shadow_quality_{low,medium,high}.json` and
+`headless/shadow_filter_{pcf,pcss,vsm}.json` (set `[Graphics] uShadowQuality=0..2` and
+`uShadowFilter=0..2` in `overwrite/config.ini` before each run). Run them with `--headless
 --fixed-dt 0.0166667`, then analyse their PNG directory without creating a display:
 
 ```bash
@@ -873,9 +904,9 @@ opened directly by the font loader.
 - `sRenderer` is `forward` today; `deferred` is stored and logged as a forward fallback until
   the G-buffer renderer exists. The Graphics screen edits it without hard-coding the option list
   in C++.
-- `sAntiAliasing` selects `off` (default), `fxaa`, `smaa`, or `taa` (pre-bloom temporal resolve with
-  Halton camera jitter and history reset on scene/resize); the
-  setting is opt-in and applies when a scene is created.
+- `sAntiAliasing` selects `off` (default), `fxaa`, `smaa` (full three-pass SMAA 1x with the
+  embedded AreaTex/SearchTex LUTs), or `taa` (pre-bloom temporal resolve with Halton camera jitter
+  and history reset on scene/resize); the setting is opt-in and applies when a scene is created.
 - `bProceduralMaterial` (default `false`) runs the procedural material compute pass and its
   texture-pack pass each frame, then binds the generated base-colour, metallic-roughness, normal,
   occlusion and emissive textures to the scene's forward draws. `sProceduralRecipe` selects
@@ -889,9 +920,88 @@ opened directly by the font loader.
   `uIconSize` sets the icon canvas edge (default 128). Capture with
   `Sandbox/headless/icon_compute.json`.
 - `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
-  depth-of-field stages in `HdrChainDescription`; capture with
-  `Sandbox/headless/post_effects.json`. Motion blur still needs a Sandbox velocity-texture
-  producer, and the fog stage has a separate runtime issue so it is not exposed from Sandbox yet.
+  depth-of-field stages in `HdrChainDescription`. With `bWboit` on, the view installs the emit
+  pipelines (`wboit_accumulate.frag`/`wboit_revealage.frag` over `lambert.vert`) and routes the
+  transparent queue through `WboitPass::recordEmit` instead of blending those draws into the scene
+  target; the emit targets share the scene depth, so fragments behind opaque geometry are rejected,
+  and the chain's resolve then composites the result. `uWboitLayers` (1..3, default 1) selects the
+  stochastic layered variant: each fragment picks a layer from `Material::wboitLayerIndex` seeded by
+  the frame index, and the layered resolve sorts the layers by mean depth; a temporal resolve
+  (`sAntiAliasing=taa`) is what averages the stochastic layers. Capture with
+  `Sandbox/headless/post_effects.json`.
+- `bFog` (default `false`) enables the froxel fog pass (`HdrChainDescription::fog`,
+  `FroxelFogPass`, `fog.fill` + `fog.comp`): a cluster-grid 3D storage texture is filled with
+  per-cell transmittance and phase-free in-scatter, then sampled along a bounded view ray with
+  Henyey-Greenstein scattering, ordered before TAA in the chain. Capture with
+  `Sandbox/scripts/gpu-fog.json`.
+- `bMotionBlur` (default `false`) enables the bounded motion-blur stage; `HdrChain` supplies the
+  velocity texture itself (`VelocityPass`, `velocity.comp.hlsl`) from the scene depth and the
+  previous view-projection when the caller passes none. Capture with
+  `Sandbox/scripts/gpu-motionblur.json` (a static camera writes zero velocity, so the capture
+  shows the stage running rather than a blur).
+- `bTenBitOutput` (default `false`) is the opt-in for a 10-bit presentation: it travels to the
+  backend as `MhRenderingDeviceCreationInfo::tenBitOutput`, and the view uses a ten-bit output
+  target (display target `RGB10A2U`, `HdrChainDescription::outputFormat`, `DitherDepth::TenBit`)
+  only when the device reports both `HalCapabilities::presentationFormat` = `RGB10A2U` and
+  `supportsTenBitStorageImage`. On an 8-bit device - and on the GL backend, whose visual belongs
+  to the window - the request degrades to 8-bit and the startup `Presentation:` log line says
+  so. The X11 capture decodes through the visual's channel masks, so a 30-bit visual captures
+  like a 24-bit one.
+- `bProbes` (default `false`) adds an irradiance probe grid: `ProbeUpdatePass` fills a fixed
+  8 x 4 x 8 grid over the scene each frame from the frame ambient and the scene's punctual
+  lights (`Material::PunctualLight`/`incidentLight`), then runs `[Graphics] uProbeBounces`
+  (default `2`) diffuse ping-pong passes over the six grid neighbours capped by `ProbeBudget`;
+  the forward shader (`lambert.frag.hlsl`, storage-buffer slot 5, `ForwardPass::setProbeBuffer`)
+  samples the final buffer trilinearly for the diffuse ambient term instead of the constant
+  `ambient` (or the sky cube's diffuse sample). Capture with `Sandbox/scripts/gpu-probes.json`.
+- `bLensFlare` (default `false`) enables the additive image-space lens-flare look in `HdrChain`:
+  one projected light sprite feeds `resolveScreenFlares`, and the pass runs the angular
+  noise-mask streak and per-ghost chromatic aberration over it. Capture with
+  `Sandbox/scripts/gpu-lensflare.json`.
+- `bInstanced` (default `true`) honours `EXT_mesh_gpu_instancing`: a node whose document node
+  carries the extension (`GltfNode::instancing`) is built once and drawn through
+  `ForwardPass::createInstanced` (`lambert_instanced.vert.hlsl`) with one `InstanceRecord` per
+  instance (`TRANSLATION`/`ROTATION`/`SCALE` read through `readFloatAccessor`). The records are
+  world-space conjugates of the node transform, because the vertex buffer is baked in world space
+  like every other Sandbox draw; the item's cull box is the union of every transformed instance
+  box. `bInstanced=0` ignores the extension and draws the node once at its own transform - the
+  A/B for `Sandbox/scripts/gpu-instancing.json` `sScene=SimpleInstancing` (125 instances).
+  The shadow stage has the instanced sibling too: `ShadowPass::createInstanced`
+  (`shadow_instanced.vert.hlsl`, sharing `instance_common.hlsl` with the forward module) draws
+  every instance into the directional cascades, the spot map and the point atlas, so an
+  `EXT_mesh_gpu_instancing` node casts all of its shadows instead of one.
+- `bGrass` (default `false`) adds the chunked grass field (`GrassScatterPass` + `GrassDraw`):
+  a 64 x 64 procedural field, the chunk cull, the vote/compact passes and one indexed-indirect
+  draw per LOD, plus the depth-only `recordShadow` into the directional cascades. Capture with
+  `Sandbox/scripts/gpu-grass.json`.
+- `bWater` (default `false`) adds the FFT ocean and the water surface: `OceanFftPass` (the six
+  dispatches of `ocean_spectrum/evolve/fft/assemble/foam.comp`) recorded at the start of the scene
+  pass, then `WaterPass` over a 64 x 64 `waterGridMesh` after the geometry, sampling the cascade
+  arrays, the diffused foam array, the sky cube as the environment and the screen-space reflection
+  at slot 17. The cascade spectra come from `oceanCascadeSpectra` (`OceanWindSea`: alpha 0.0162,
+  peak 2.6x each cascade's lowest band frequency, fade 0.9 / k_nyquist) instead of four identical
+  default spectra, the foam thresholds are calibrated to this steeper sea (bias 0.55, threshold
+  0.05, add 0.1, decay 0.0175, diffusion 0; the reference scene's bias 0.85 foams 35 % of texels
+  here and the sea turns to milk within ~2 s), the vertex stage reads the arrays' mip chain at
+  `cascade + vertexLodBias` and the fragment stage samples them at the undisplaced parameter
+  coordinates (`surfaceXZ`). Foam combines across cascades as a coverage union
+  (`waterFoamCombine`), not a sum. The
+  reflection is traced in two steps: `WaterPass::recordSurface` draws the grid's encoded meso
+  normal and depth into a small target, then `ScreenSpaceReflectionPass` marches from those water
+  pixels against the opaque colour/depth/normal, so the water reflects the scene geometry. The
+  resolve runs on the scene's two-channel Hi-Z chain (`HdrChain::recordDepthHierarchy`, one
+  dispatch per level; the reflection pass reads its nearest channel, the transmission resolve
+  the farthest one, and the water block records it once before both), so the ray skips the tiles
+  it passes in front of and the 32-iteration budget reaches the far end of `maxDistance`; the
+  resolve is bound as the reflection at slot 17 (a miss keeps the sky cube). Capture with
+  `Sandbox/scripts/gpu-water.json`. The built-in **Water Viewer** scene (`sScene=Water Viewer`,
+  capture `Sandbox/scripts/gpu-water-viewer.json`) is the same water stage with no glTF model:
+  the ocean grid alone under the sky cube, with the sun set to the cube's own bright blob (the
+  spot on its +X face, ~14.6 degrees up) and the camera looking across the grid towards it, so
+  the GGX glitter path and the sky reflection's sun coincide. Its sky reflection linearizes the
+  cube sample (`srgbToLinear`, as the skybox pass does) and picks the larger of the roughness mip
+  and a derivative-based mip for the reflection vector - the cube's compact sun otherwise breaks
+  into aliased white patches on the ripples.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses
@@ -958,8 +1068,8 @@ here - the reproducible round-trip coverage lives in `UnitTests`.
 ## GPU capture smoke scripts
 
 The `scripts/gpu-*.json` files are headless capture templates for the advanced renderer passes:
-`gpu-decal-depth.json`, `gpu-tessellation.json`, `gpu-portal.json`, `gpu-hiz-trace.json` and
-`gpu-ssr-detail.json`. They follow the `Headless` step format (`waitScene`, `wait`, `frame`,
+`gpu-decal-depth.json`, `gpu-tessellation.json`, `gpu-portal.json`, `gpu-hiz-trace.json`,
+`gpu-ssr-detail.json`, `gpu-grass.json` and `gpu-water.json`. They follow the `Headless` step format (`waitScene`, `wait`, `frame`,
 `quit`) and write a PNG capture under the run's output directory. Run them without touching the
 developer display, for example:
 

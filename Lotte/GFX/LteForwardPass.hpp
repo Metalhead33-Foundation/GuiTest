@@ -25,7 +25,7 @@
  * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (464 and 64 bytes; 864 with point-shadow matrices) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (2912 bytes with the shadow arrays and 64 bytes surface) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
  * alternative is one GPU buffer allocation per frame for a 464-byte payload.
@@ -49,6 +49,26 @@
  *    `DirectionalShadowMap::applyTo(FrameUniforms&)`. The CPU reference for the same lookup is
  *    `DirectionalShadowMap::visibility`, and `[shadow]` pins the two against each other.
  *
+ * @section lte_forward_pass_instancing The instanced variant
+ *
+ * `createInstanced` builds the same pass around `lambert_instanced.vert.hlsl` instead of
+ * `lambert.vert.hlsl`: the vertex module reads one `Gfx::InstanceRecord` per `SV_InstanceID` from
+ * the read-only storage buffer at slot 1 of set 3 (the slot beside `palette`'s slot 0 and the
+ * cluster lists' slots 2/4), applies its model matrix to the *local* vertex position, its cofactor
+ * to the normal and tangent and its tint to the vertex colour, and the floating origin is added
+ * after the transform - the same order `lambert_skinned.vert.hlsl` applies a palette in. The
+ * fragment module is the unchanged `lambert.frag`, so every material feature the world-space pass
+ * has (textures, shadows, clusters, the BRDF ladder) is the same code for an instance.
+ *
+ * The layout declares slot 1 for every pipeline, like the palette at slot 0: a non-instanced pass
+ * binds a one-record identity fallback, so the descriptor is valid and the vertex shader never
+ * reads it. An instanced pass takes the caller's `InstanceBuffer::handle()` through
+ * @ref Lotte::Gfx::ForwardPass::setInstanceBuffer and refuses a draw whose
+ * `MeshDrawRange::instanceCount` exceeds the uploaded count, rather than reading past the
+ * buffer. The draw itself is
+ * `Gfx::recordDrawInstanced` (`GFX/LteMesh.hpp`) - the same op-stream vocabulary, one
+ * `instanceCount` field the range already carries.
+ *
  * @section lte_forward_pass_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
@@ -58,8 +78,13 @@
  * | the pass bracket and its descriptor | `RenderTarget::beginPass` / `RenderPassScope` | a second begin/end pair |
  * | the camera and its backend-adapted projection | `Gfx::Camera` | a second view-projection |
  * | the mesh bindings and the indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` (`GFX/LteMesh.hpp`) | a third copy of the stride and byte-offset arithmetic |
+ * | the per-instance record and its upload | `InstanceRecord`, `instanceTexels`, `InstanceBuffer` (`GFX/LteInstancing.hpp`) | a second matrix-texel packing or a fatter instance struct |
+ * | morph target upload and weights | `MorphTargetSet`, `UploadedMorphTargets`, `MorphUniforms` (`GFX/LteMorphUpload.hpp`) | a second morph data model or weight format |
+ * | the instanced draw | `recordDrawInstanced` (`GFX/LteMesh.hpp`), `MeshDrawRange::instanceCount` | a second draw op |
  * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |
  * | pipelines, buffers and their payload lifetime | `Gfx::ResourceFactory`, `Gfx::Pipeline` | a second resource cache |
+ * | per-binding material samplers | `Material::SamplerDescription`, `Material::samplerFor`, `ResourceFactory::createSampler` | a second sampler-resolution order or a private sampler cache |
+ * | precomputed IBL arrays | `Gfx::IblPrefilterPass` outputs (`GFX/LteIblPrefilter.hpp`), `StorageTextureArray` layout, `ibl_common.hlsl` face mapping | a cubemap upload/readback path or a second face-mapping table |
  *
  * @section lte_forward_pass_limits What this pass deliberately is not
  *
@@ -68,11 +93,20 @@
  * later step. No MSAA (§3.2), no resize policy (the caller recreates the target), and no frame graph
  * translation (§7.1 lists all three as not yet owned). What it does own is the ordering, because the
  * ordering is the part a backend cannot fix for you.
+ *
+ * The sampler table is capped at 16 bindings by D3D11/12. Slot 0 is the shadow lookup and slot 6
+ * the environment/IBL/portal lookup; the 14 material channels cover the five core textures
+ * individually and share a channel for the extension companion textures (`forwardSamplerSlotFor`
+ * documents the exact mapping). A caller with >16 distinct sampler states in one material is
+ * outside what the portable shader can express; the family channel uses the first bound slot's
+ * sampler.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
+#include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
@@ -84,6 +118,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -126,6 +162,41 @@ struct MaterialTextureHandles {
 	Kld::HandleId portal = 0;
 };
 
+/// @brief Sampler binding slots the forward shader declares: D3D11/12's per-stage ceiling.
+inline constexpr std::uint32_t ForwardPassSamplerSlotLimit = 16;
+
+/**
+ * @brief The sampler description each forward material sampler binding uses for one draw.
+ *
+ * Indexed by the forward shader's sampler binding slot (`0..15`). Slot 0 is the shadow lookup
+ * and slot 6 the environment/IBL/portal lookup, both owned by the pass; the material channels
+ * are 1..5 and 7..15. `materialSamplerDescriptions(material)` fills them from
+ * `Material::samplerFor`, so the model's per-binding -> override -> default order is reused
+ * rather than re-derived here.
+ */
+struct MaterialSamplerDescriptions {
+	std::array<Material::SamplerDescription, ForwardPassSamplerSlotLimit> slots {};
+};
+
+/**
+ * @brief The forward shader's sampler binding slot for one material texture slot.
+ * @param slot Material texture slot.
+ * @return `1..5` or `7..15` for a slot the forward shader binds; `0` for a legacy/unbound slot.
+ *
+ * There are 16 sampler bindings on every backend (D3D11/12's per-stage limit): 0 shadow, 6
+ * environment/IBL/portal, and 14 material channels. The five core textures each own a channel;
+ * the extension companion textures share a feature-family channel (clearcoat, sheen,
+ * transmission, iridescence, anisotropy/multiscatter, specular), while detail, macro and height
+ * have their own. `materialSamplerDescriptions` resolves a family channel from the first bound
+ * slot in it, which is the documented limit of fitting the forward shader inside 16 bindings.
+ */
+[[nodiscard]] MH_LOTTE_API std::uint32_t forwardSamplerSlotFor(
+	Material::TextureSlot slot) noexcept;
+
+/// @brief Resolves the 16 sampler binding descriptions from @p material's bindings.
+[[nodiscard]] MH_LOTTE_API MaterialSamplerDescriptions materialSamplerDescriptions(
+	const Material::MaterialDescription& material) noexcept;
+
 /**
  * @brief The extension factors the forward fragment shader reads, in its `b3` block layout.
  *
@@ -150,13 +221,32 @@ struct MaterialSurfaceUniforms {
 	glm::fvec4 macro { 0.0f, 1.0f, 0.0f, 0.0f };
 	/** @brief Portal/mirror sampling: `x` enabled, `y/z` reciprocal target width/height, `w` reserved. */
 	glm::fvec4 portal { 0.0f, 0.0f, 0.0f, 0.0f };
+	/** @brief SPOM switches: `x` silhouette clip, `y` curved horizon, `z` self-shadow, `w` steps. */
+	glm::fvec4 parallax { 0.0f, 0.0f, 0.0f, 16.0f };
+	/** @brief SPOM height-field curvature: `xy` per-axis curvature, `zw` reserved. */
+	glm::fvec4 curvature { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// Per-slot affine UV rows: row0 = (a, b, offsetX, texCoordSet), row1 = (c, d, offsetY, 0).
 	/// Slots are indexed by `TextureSlot`; `HeightMap` (5) carries the identity.
 	glm::fvec4 uvRow0[Material::MaterialUniformSlotCount] {};
 	glm::fvec4 uvRow1[Material::MaterialUniformSlotCount] {};
 };
-static_assert(sizeof(MaterialSurfaceUniforms) == 848,
-			  "MaterialSurfaceUniforms must stay one 848-byte std140 uniform block");
+/**
+ * @brief Per-object transform and tint block (`b4`, vertex stage).
+ *
+ * `model` maps local vertex positions/normals/tangents into world space before the floating-origin
+ * offset; `tint` multiplies the vertex colour. The layout is the same model-columns-plus-tint
+ * convention as `Gfx::InstanceRecord` (four `float4` columns + one `float4`), so a scene graph
+ * node can feed either the static or the instanced vertex module with one convention. The default
+ * is identity, which keeps every existing world-space caller and capture unchanged.
+ */
+struct ObjectUniforms {
+	glm::mat4 model { 1.0f };
+	glm::fvec4 tint { 1.0f, 1.0f, 1.0f, 1.0f };
+};
+static_assert(sizeof(ObjectUniforms) == 80,
+			  "ObjectUniforms must stay the 80-byte model-columns-plus-tint block");
+static_assert(sizeof(MaterialSurfaceUniforms) == 880,
+			  "MaterialSurfaceUniforms must stay one 880-byte std140 uniform block");
 
 /**
  * @brief Sampled-texture slots the forward shader declares, one per bound texture.
@@ -171,8 +261,19 @@ static_assert(sizeof(MaterialSurfaceUniforms) == 848,
  * (`Gfx::PointShadowAtlasColumns` x `Gfx::PointShadowAtlasRows`) for exactly this reason.
  */
 inline constexpr std::uint32_t ForwardPassSampledTextureSlotLimit = 32;
-/// @brief Rows of the pass's sampled-texture table: 0..11 and 17..33 of the shader's slots.
-inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 29;
+/// @brief Rows of the pass's sampled-texture table: 0..14 and 17..33 of the shader's slots.
+inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 32;
+/// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`).
+inline constexpr std::uint32_t ForwardPassProbeLimit = 1024;
+/**
+ * @brief Most instances the instanced pipeline's storage binding declares.
+ *
+ * The instance record is `InstanceTexels` (five) `float4`s (`GFX/LteInstancing.hpp`), the same
+ * texel form `Gfx::instanceTexels` packs and `lambert_instanced.vert.hlsl` indexes by
+ * `SV_InstanceID`. A GPU-driven path that uploads more binds its own buffer and its own byte
+ * size, exactly like the skin palette: this is the declared range, not a hard limit of the draw.
+ */
+inline constexpr std::uint32_t ForwardPassInstanceLimit = 256;
 
 /**
  * @brief Packs a material's core surface fields into the forward shader's factor block.
@@ -201,6 +302,11 @@ inline constexpr std::size_t MaxPunctualLights = 32;
 
 /// @brief Maximum number of rectangular area lights one frame carries.
 inline constexpr std::size_t MaxAreaLights = 8;
+
+/** @brief Maximum number of spot lights with a shadow map in one frame. */
+inline constexpr std::uint32_t MaxSpotShadowLights = 4;
+/** @brief Maximum number of point lights with a shadow atlas in one frame. */
+inline constexpr std::uint32_t MaxPointShadowLights = 4;
 
 /** @brief The punctual-light uniform block, kept separate from the frame block. */
 struct PunctualLightBlock {
@@ -269,7 +375,7 @@ struct FrameUniforms {
 	glm::fvec4 shadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief `x`/`y` are the first/second cascade far distances; `z` is count; `w` the blend band fraction.
 	glm::fvec4 shadowCascadeSplits { 1.0e9f, 1.0e9f, 1.0f, 0.0f };
-	/// @brief The first spot light's perspective shadow camera.
+	/// @brief Legacy single-spot mirror of slot 0 (`spotShadowViewProjections[0]`).
 	glm::mat4 spotViewProjection { 1.0f };
 	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
 	glm::fvec4 spotShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
@@ -288,11 +394,42 @@ struct FrameUniforms {
 	glm::fvec4 alphaTestParameters { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief Floating-origin translation added back to local-space vertex positions.
 	glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief The probe grid the fragment shader's ambient term reads (`IrradianceProbeGrid`).
+	 *
+	 * `xyz` is the grid's world-space minimum; `w` is `1` when a probe grid is bound, and the
+	 * shader falls back to the constant `ambient` term (or the sky cube) while it is `0`.
+	 */
+	glm::fvec4 probeBoundsMin { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief Probe grid world-space maximum (`xyz`); `w` reserved.
+	glm::fvec4 probeBoundsMax { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief Probe counts along x/y/z; `w` reserved. A zero count disables the grid lookup.
+	glm::fvec4 probeCounts { 0.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief Shadow atlas metadata: `x/y` cascade atlas columns/rows (`0` = separate cascade
+	 * textures); `z` spot atlas columns; `w` point atlas columns.
+	 */
+	glm::fvec4 shadowAtlas { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief `x` PCF grid size (2, 3 or 5), `y` spot atlas rows, `z` point atlas rows, `w` filter mode.
+	glm::fvec4 shadowQuality { 2.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief Shader-side soft-shadow parameters: PCSS uses `(lightSize, blockerRadius, samples,
+	 * maxPenumbra)`; VSM uses `(minVariance, lightBleedReduction, 0, 0)`.
+	 */
+	glm::fvec4 shadowFilterParameters { 0.02f, 0.02f, 12.0f, 0.1f };
+	/// @brief Per-slot spot shadow constants: enabled, texel, normal bias, light index.
+	std::array<glm::fvec4, MaxSpotShadowLights> spotShadowArrayParameters {};
+	/// @brief Per-slot spot shadow light camera.
+	std::array<glm::mat4, MaxSpotShadowLights> spotShadowViewProjections {};
+	/// @brief Per-slot point shadow constants: enabled, texel, normal bias, light index.
+	std::array<glm::fvec4, MaxPointShadowLights> pointShadowArrayParameters {};
+	/// @brief Per-slot, per-face point shadow light cameras (`[slot][face]`).
+	std::array<std::array<glm::mat4, 6>, MaxPointShadowLights> pointShadowViewProjections {};
 };
 
-/// @brief The frame block must stay one 896-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 896,
-			  "FrameUniforms must stay one 896-byte std140 uniform block");
+/// @brief The frame block must stay one 2912-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 2912,
+			  "FrameUniforms must stay one 2912-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.
@@ -302,6 +439,18 @@ static_assert(sizeof(FrameUniforms) == 896,
  */
 [[nodiscard]] MH_LOTTE_API FrameUniforms frameUniformsOf(const Camera& camera,
 														  const Material::LightSet& lights) noexcept;
+
+struct PortalChildPass;
+
+/**
+ * @brief Derives the frame block for a portal child pass from the main frame.
+ * @param parent Main-view frame block (lights, shadows, environment and probe fields reused).
+ * @param pass Child pass from @ref recordPortalChildViews; its oblique projection and virtual
+ *        eye replace the main view's camera fields.
+ * @return A frame block ready for `ForwardPass::record` into the child target.
+ */
+[[nodiscard]] MH_LOTTE_API FrameUniforms portalChildFrame(const FrameUniforms& parent,
+		const PortalChildPass& pass) noexcept;
 
 /**
  * @brief Records the forward pass: one pipeline, one mesh range, one draw.
@@ -350,6 +499,38 @@ public:
 							  bool skinned = false,
 							  GraphicsPipelineCache* cache = nullptr);
 
+	/**
+	 * @brief Creates the instanced pipeline: the per-instance SSBO at slot 1 of set 3.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param pipeline The shader binaries and vertex input; the vertex module is
+	 *        `lambert_instanced.vert.hlsl`, which reads the `Gfx::InstanceRecord` texel form by
+	 *        `SV_InstanceID`, and the fragment module is the same `lambert.frag` a world-space
+	 *        pass draws with.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle.
+	 * @return The pass.
+	 * @throws std::invalid_argument When @p pipeline has no shader binary.
+	 *
+	 * One vertex buffer is drawn once per instance, so the caller supplies an `InstanceBuffer`
+	 * through @ref setInstanceBuffer and the draw count rides `MeshDrawRange::instanceCount`.
+	 * The instance transform is applied to the *local* vertex position and the floating origin is
+	 * added afterwards, the same order `lambert_skinned.vert.hlsl` applies its palette in.
+	 */
+	static ForwardPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+									   GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates a pass with the morph-target bindings (`lambert_morph[_skinned].vert`).
+	 * @param factory Resource factory that owns the buffers and pipeline.
+	 * @param pipeline `lambert_morph.vert` or `lambert_morph_skinned.vert` + `lambert.frag`.
+	 * @param skinned True for the hard-skinned morph vertex module.
+	 * @param cache Optional pipeline cache.
+	 *
+	 * The layout adds uniform slot 5 (`MorphUniforms`) and storage slot 6 (`morphTexels`) to the
+	 * base layout; a pass without `setMorphTargets` binds the pass-owned zero-target fallback,
+	 * which is identical to the non-morph vertex path.
+	 */
+	static ForwardPass createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
+
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
@@ -381,6 +562,42 @@ public:
 		clusterIndices_ = indicesBuffer;
 	}
 
+	/**
+	 * @brief Selects the per-instance storage buffer bound at slot 1 of set 3.
+	 * @param buffer `InstanceBuffer::handle()` of the `instanceTexels` upload, or `0` to clear.
+	 * @param count Instances in @p buffer; the bound byte size is `count * InstanceTexels` `vec4`s.
+	 *
+	 * The instanced pipeline reads the record by `SV_InstanceID`, so the count is the upper bound
+	 * of the `MeshDrawRange::instanceCount` a draw may request: `record` refuses a range that
+	 * draws more instances than were uploaded rather than reading past the buffer. A non-instanced
+	 * pass ignores the setting - its vertex shader never declares the binding.
+	 */
+	void setInstanceBuffer(Kld::HandleId buffer, std::uint32_t count) noexcept
+	{
+		instanceBuffer_ = buffer;
+		instanceCount_ = buffer != 0 ? count : 0;
+	}
+	/** @brief True when the pass was created through @ref createInstanced. */
+	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
+	/** @brief True when the pass was created through @ref createMorphed. */
+	[[nodiscard]] bool morphing() const noexcept { return morphing_; }
+	/**
+	 * @brief Selects the morph buffer bound by subsequent draws.
+	 * @param targets Uploaded morph targets, or null to bind the zero-target fallback.
+	 * @param vertexBase First vertex of the target range in the mesh's vertex buffer.
+	 *
+	 * Only a pass created through @ref createMorphed has the slot-5/slot-6 bindings.
+	 */
+	void setMorphTargets(const UploadedMorphTargets* targets, std::uint32_t vertexBase = 0u);
+	/** @brief Clears the morph target selection (zero-target fallback). */
+	void clearMorphTargets() noexcept { setMorphTargets(nullptr); }
+	[[nodiscard]] Kld::HandleId morphBuffer() const noexcept { return morphBuffer_; }
+	[[nodiscard]] const MorphUniforms& morphUniforms() const noexcept { return lastMorph_; }
+	/** @brief The per-instance storage buffer set through @ref setInstanceBuffer, or `0`. */
+	[[nodiscard]] Kld::HandleId instanceBuffer() const noexcept { return instanceBuffer_; }
+	/** @brief Number of instances in @ref instanceBuffer(). */
+	[[nodiscard]] std::uint32_t instanceCount() const noexcept { return instanceCount_; }
+
 	/** @brief Selects the spot shadow depth image bound at sampled-texture slot 9. */
 	void setSpotShadowTexture(Kld::HandleId texture) noexcept { spotShadowTexture_ = texture; }
 
@@ -391,6 +608,39 @@ public:
 	 * so a frame without a sky falls back to the constant ambient term.
 	 */
 	void setEnvironmentTexture(Kld::HandleId texture) noexcept { environmentTexture_ = texture; }
+
+	/**
+	 * @brief Selects the precomputed IBL set at sampled-texture slots 12, 13 and 14.
+	 *
+	 * `irradianceCube` and `prefilteredCube` are six-layer `Texture2DArray` handles in the
+	 * canonical face order `+X,-X,+Y,-Y,+Z,-Z` (the layout `IblPrefilterPass` writes and
+	 * `Material::CubemapEnvironment` documents); the irradiance array is slot 12, the GGX-prefiltered
+	 * radiance array with one roughness mip per level is slot 13, and `brdfLut` is the 2D
+	 * split-sum table sampled at slot 14 as `(roughness, N dot V)`. The shader uses the set
+	 * when `FrameUniforms::environmentParameters.x > 1.5`; a zero handle binds the pass's
+	 * black 1x1x6 array / black 1x1 LUT and the sky-cube approximation stays active at `x == 1`.
+	 */
+	void setEnvironmentIbl(Kld::HandleId irradianceCube, Kld::HandleId prefilteredCube,
+			Kld::HandleId brdfLut) noexcept
+	{
+		irradianceCube_ = irradianceCube;
+		prefilteredCube_ = prefilteredCube;
+		brdfLut_ = brdfLut;
+	}
+
+	/**
+	 * @brief Selects the `float4`-per-probe storage buffer bound at storage-buffer slot 5.
+	 *
+	 * Pass `ProbeUpdatePass::probeBuffer()` and its byte size; `0` binds the pass's zeroed
+	 * fallback of @ref ForwardPassProbeLimit probes. The shader reads the buffer only when
+	 * `FrameUniforms::probeBoundsMin.w > 0.5` and `probeCounts.x > 0.5`, so the binding is
+	 * always valid and the constant ambient path stays the default.
+	 */
+	void setProbeBuffer(Kld::HandleId buffer, std::uint32_t bytes) noexcept
+	{
+		probeBuffer_ = buffer;
+		probeBytes_ = bytes;
+	}
 
 	/**
 	 * @brief Selects the depth image of the first point light's cube shadow atlas.
@@ -419,6 +669,16 @@ public:
 	 * blocks, and a default block leaves every surface feature inert.
 	 */
 	void setMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
+	/**
+	 * @brief Selects the per-object transform/tint block used by subsequent draws.
+	 * @param object Model matrix (local-to-world) and vertex tint.
+	 *
+	 * Defaults to identity; a caller that draws world-space geometry can leave it untouched.
+	 * The block is uploaded before the next render pass opens, like the material block.
+	 */
+	void setObjectUniforms(const ObjectUniforms& object);
+	/** @brief The current per-object block (identity unless set). */
+	[[nodiscard]] const ObjectUniforms& objectUniforms() const noexcept { return lastObject_; }
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -516,6 +776,30 @@ public:
 				const MaterialTextureHandles& textures, const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one draw with the material's resolved per-binding sampler descriptions.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMaps Cascade 0/1/2 depth images; a zero entry binds the fully-lit fallback.
+	 * @param textures Material texture handles.
+	 * @param samplers Resolved sampler descriptions for the 16 sampler binding slots; see
+	 *        @ref materialSamplerDescriptions and @ref forwardSamplerSlotFor.
+	 * @param options Clear choices of the pass.
+	 *
+	 * The pass creates and caches one @ref Kld::Sampler per distinct
+	 * `Material::SamplerDescription` before opening the pass, reusing
+	 * @ref ResourceFactory::createSampler.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				const MaterialTextureHandles& textures,
+				const MaterialSamplerDescriptions& samplers,
+				const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one pass and one draw into a target, without a shadow map.
 	 * @param target Target whose pass brackets the draw.
 	 * @param frame Camera and lights for this frame.
@@ -575,6 +859,9 @@ public:
 private:
 	/// @brief The heap block `CreatePipeline` keeps pointers into until submission.
 	struct Layout;
+	/// @brief Shared creation path; @p skinned and @p instanced select the storage layouts.
+	static ForwardPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+							 bool instanced, bool morphing, GraphicsPipelineCache* cache);
 	/// @brief Rebuilds the frame buffer when @p frame differs from the last upload.
 	void uploadFrame(const FrameUniforms& frame);
 	/// @brief Rebuilds the surface buffer when @p surface differs from the last upload.
@@ -583,6 +870,10 @@ private:
 	void uploadLights(const PunctualLightBlock& lights);
 	/// @brief Rebuilds the material-surface factor buffer when it changed.
 	void uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
+	/// @brief Rebuilds the per-object transform/tint buffer when it changed.
+	void uploadObject(const ObjectUniforms& object);
+	/// @brief Rebuilds the morph descriptor buffer when it changed.
+	void uploadMorphUniforms(const MorphUniforms& morph);
 	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
 	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
 	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
@@ -593,12 +884,15 @@ private:
 	Kld::HandleId flatNormalTexture(Kld::HandleId texture);
 	/// @brief A black fallback for the emissive slot.
 	Kld::HandleId blackTexture(Kld::HandleId texture);
+	/// @brief Returns the cached or newly created sampler for @p description.
+	Kld::HandleId samplerHandle(const Material::SamplerDescription& description);
 	/// @brief Shared recording path; @p palette is null for an unskinned draw.
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
 					const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 					const MaterialTextureHandles& textures,
+					const MaterialSamplerDescriptions& samplers,
 					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
@@ -623,6 +917,20 @@ private:
 	std::shared_ptr<MaterialSurfaceUniforms> materialSurfaceData_;
 	bool hasMaterialSurface_ = false;
 	MaterialSurfaceUniforms lastMaterialSurface_ {};
+	/// @brief The per-object model/tint block at uniform binding 4.
+	Buffer objectBuffer_;
+	std::shared_ptr<ObjectUniforms> objectData_;
+	bool hasObject_ = false;
+	ObjectUniforms lastObject_ {};
+	/// @brief Morph bindings (slot 5 uniform / slot 6 storage), created only for createMorphed.
+	bool morphing_ = false;
+	Buffer morphUniformBuffer_;
+	std::shared_ptr<MorphUniforms> morphUniformData_;
+	MorphUniforms lastMorph_ {};
+	bool hasMorph_ = false;
+	Kld::HandleId morphBuffer_ = 0;
+	std::uint32_t morphBytes_ = 0;
+	Buffer morphFallback_;
 	/// @brief Neutral fallbacks for the iridescence-thickness and anisotropy slots.
 	std::optional<Texture> halfGrayFallback_;
 	std::optional<Texture> anisotropyFallback_;
@@ -632,16 +940,26 @@ private:
 	Material::SurfaceConstants lastSurface_ {};
 	/// @brief True when the pipeline was created with the palette storage layout.
 	bool skinning_ = false;
+	/// @brief True when the pipeline was created with the instance storage layout.
+	bool instanced_ = false;
+	/// @brief Per-instance storage buffer set by the caller, or `0`.
+	Kld::HandleId instanceBuffer_ = 0;
+	/// @brief Number of instances in @ref instanceBuffer_.
+	std::uint32_t instanceCount_ = 0;
+	/// @brief One identity `InstanceRecord` bound when an instanced pass has no buffer set.
+	Buffer instanceFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> instanceFallbackData_;
 	/// @brief The sampler every shadow lookup uses.
 	Sampler shadowSampler_;
 	/// @brief 1x1 `R32F` texture holding `1.0`, bound when the caller passes no map.
 	std::optional<Texture> shadowFallback_;
 	/// @brief What @ref shadowFallback_'s texel points at; the upload reads it at submission.
 	std::shared_ptr<float> shadowFallbackData_;
-	/// @brief The sampler every base-colour lookup uses: linear filtering, wrapping. A level's
-	///        textures tile, and the shadow sampler's nearest/clamp would turn a tiled wall into
-	///        a smear of its edge texels.
+	/// @brief The default material sampler (repeat, trilinear), reused for every channel whose
+	///        description is `Material::defaultSampler`.
 	Sampler baseSampler_;
+	/// @brief Created material samplers keyed by their `SamplerDescription`, kept alive by the pass.
+	std::vector<std::pair<Material::SamplerDescription, Sampler>> materialSamplers_;
 	/// @brief 1x1 white texture bound when the material names no base-colour texture.
 	std::optional<Texture> baseFallback_;
 	/// @brief What @ref baseFallback_'s texel points at.
@@ -661,14 +979,28 @@ private:
 	Kld::HandleId spotShadowTexture_ = 0;
 	/// @brief Environment cubemap for sky IBL, or 0 for the black fallback cube.
 	Kld::HandleId environmentTexture_ = 0;
+	/// @brief Precomputed IBL set (irradiance array, prefiltered array, BRDF LUT); 0 = fallbacks.
+	Kld::HandleId irradianceCube_ = 0;
+	Kld::HandleId prefilteredCube_ = 0;
+	Kld::HandleId brdfLut_ = 0;
 	/// @brief Point-shadow face atlas depth image, or 0 for the fully-lit fallback.
 	Kld::HandleId pointShadowAtlas_ = 0;
+	/// @brief Probe grid storage buffer and its byte size; 0 selects the zeroed fallback.
+	Kld::HandleId probeBuffer_ = 0;
+	std::uint32_t probeBytes_ = 0;
+	/// @brief The default 64 x 64 LTC table bound at storage slot 3 of set 3.
+	Buffer ltcTableBuffer_;
+	std::shared_ptr<std::vector<glm::fvec4>> ltcTableData_;
 	Sampler environmentSampler_;
 	Texture environmentFallback_;
+	Texture environmentArrayFallback_;
 	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.
 	Buffer clusterCountsFallback_;
 	Buffer clusterIndicesFallback_;
 	Buffer paletteFallback_;
+	/// @brief Zeroed probe grid bound when the caller sets no probe buffer.
+	Buffer probeFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> probeFallbackData_;
 };
 
 } // namespace Gfx

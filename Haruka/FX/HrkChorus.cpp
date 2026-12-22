@@ -18,8 +18,8 @@ float clampFinite(float value, float fallback) noexcept
 
 } // namespace
 
-Chorus::Chorus(ChannelCount channels, SampleRate rate, std::pmr::memory_resource* memRes)
-	: channelCount(channels), sampleRate(rate), delayLine(channels, rate, 0.032f, memRes)
+Chorus::Chorus(ChannelCount channels, SampleRate rate, AudioMemoryBudget* budget)
+	: channelCount(channels), sampleRate(rate), delayLine(channels, rate, 0.032f, budget)
 {
 }
 

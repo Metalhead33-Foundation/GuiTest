@@ -55,10 +55,10 @@ public:
 	 * @brief Creates a convolver with one FFT stage per channel.
 	 * @param channels Channel count of the streams this effect will process.
 	 * @param blockSize FFT block size in samples.
-	 * @param memRes Memory resource backing the per-channel bookkeeping vectors.
+	 * @param budget Audio memory budget (null = default resource) backing the per-channel bookkeeping vectors.
 	 */
 	explicit Convolver(ChannelCount channels, SampleCount blockSize = DEFAULT_BLOCK_SIZE,
-					   std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+					   AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Convolves every channel plane of the block in place. */
 	void process(const ModificationStream& stream) override;

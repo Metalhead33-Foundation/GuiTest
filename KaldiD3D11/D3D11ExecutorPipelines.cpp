@@ -355,6 +355,14 @@ Kld::HalStatus CommandExecutor::bindTexture(const Kld::OpBindTexture& op)
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "the resource has no shader-resource view; a depth image is not sampleable");
 	}
+	if (op.type == Kld::TextureBindingType::ArrayTexture2D && !object->arrayTexture) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the texture was not created as a 2D array");
+	}
+	if (object->arrayTexture && op.type != Kld::TextureBindingType::ArrayTexture2D) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "a 2D array texture must be bound as ArrayTexture2D");
+	}
 	ID3D11DeviceContext* context = context_.deviceContext();
 	context->PSSetShaderResources(op.slot, 1, &object->srv);
 	context->VSSetShaderResources(op.slot, 1, &object->srv);
@@ -449,6 +457,37 @@ Kld::HalStatus CommandExecutor::bindStorageBuffer(const Kld::OpBindStorageBuffer
 	return Kld::HalOk;
 }
 
+namespace {
+
+/** @brief Returns (and caches) the UAV of one array layer, or of the whole array when layered. */
+ID3D11UnorderedAccessView* arrayUav(ID3D11Device* device, TextureObject& object,
+		std::uint8_t mipLevel, std::uint16_t layer, bool layered) noexcept
+{
+	const std::uint32_t key = (std::uint32_t(layered ? 1 : 0) << 24)
+		| (std::uint32_t(mipLevel) << 16) | std::uint32_t(layer);
+	for (const auto& entry : object.layerUavs) {
+		if (entry.first == key) {
+			return entry.second;
+		}
+	}
+	const std::uint32_t first = layered ? 0u
+		: std::min<std::uint32_t>(layer, object.layers > 0 ? object.layers - 1 : 0);
+	D3D11_UNORDERED_ACCESS_VIEW_DESC desc {};
+	desc.Format = object.format;
+	desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
+	desc.Texture2DArray.MipSlice = mipLevel;
+	desc.Texture2DArray.FirstArraySlice = first;
+	desc.Texture2DArray.ArraySize = layered ? object.layers : 1u;
+	ID3D11UnorderedAccessView* view = nullptr;
+	if (FAILED(device->CreateUnorderedAccessView(object.resource, &desc, &view))) {
+		return nullptr;
+	}
+	object.layerUavs.emplace_back(key, view);
+	return view;
+}
+
+} // namespace
+
 Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& op)
 {
 	if (capabilities_.maxStorageImageBindings != 0
@@ -457,13 +496,62 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	TextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// An array texture is a texture, not an image: a compute kernel writes it through its
+		// storage usage, so the lookup falls through to the texture table.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
+	}
+	ID3D11DeviceContext* context = context_.deviceContext();
+	if (object->arrayTexture) {
+		if (!object->storage) {
+			return fail(Kld::HalStatusCode::InvalidResourceState,
+				    "the array texture was not created with STORAGE usage");
+		}
+		ID3D11UnorderedAccessView* view = arrayUav(context_.device(), *object, op.mipLevel,
+							   op.layer, op.layered);
+		if (view == nullptr) {
+			return fail(Kld::HalStatusCode::AllocationFailed,
+				    "CreateUnorderedAccessView (array slice) failed");
+		}
+		context->CSSetUnorderedAccessViews(op.slot, 1, &view, nullptr);
+		return Kld::HalOk;
+	}
+	if (object->threeDimensional) {
+		if (!object->storage) {
+			return fail(Kld::HalStatusCode::InvalidResourceState,
+				    "the 3D texture was not created with STORAGE usage");
+		}
+		if (op.mipLevel == 0 && object->uav != nullptr) {
+			context->CSSetUnorderedAccessViews(op.slot, 1, &object->uav, nullptr);
+			return Kld::HalOk;
+		}
+		if (op.mipLevel >= object->levels) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "the 3D storage image mip level is outside the chain");
+		}
+		D3D11_UNORDERED_ACCESS_VIEW_DESC viewDesc {};
+		viewDesc.Format = object->format;
+		viewDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+		viewDesc.Texture3D.MipSlice = op.mipLevel;
+		viewDesc.Texture3D.FirstWSlice = 0;
+		viewDesc.Texture3D.WSize = std::max(1u, object->depth >> op.mipLevel);
+		ID3D11UnorderedAccessView* view = nullptr;
+		if (FAILED(context_.device()->CreateUnorderedAccessView(object->resource, &viewDesc,
+				&view))) {
+			return fail(Kld::HalStatusCode::AllocationFailed,
+				    "CreateUnorderedAccessView (3D mip) failed");
+		}
+		context->CSSetUnorderedAccessViews(op.slot, 1, &view, nullptr);
+		view->Release();
+		return Kld::HalOk;
 	}
 	if (object->uav == nullptr) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "the image was not created with STORAGE usage");
 	}
-	context_.deviceContext()->CSSetUnorderedAccessViews(op.slot, 1, &object->uav, nullptr);
+	context->CSSetUnorderedAccessViews(op.slot, 1, &object->uav, nullptr);
 	return Kld::HalOk;
 }
 

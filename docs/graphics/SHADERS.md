@@ -54,17 +54,70 @@ The consequences that matter when authoring a shader:
   `Xid 31`). The whole tree carried that bug until the cbuffers were moved to set 2;
   `UnitTests "[embedded]"` plus a reflection check of the embedded modules is what keeps
   them there.
-- **A fullscreen pass flips its sampled `v`.** `grade.fullscreen` writes canonical
-  (`+y` up) clip positions and is never rewritten per backend, so the attribute `uv`
-  counts up from the bottom on a y-down backend (Vulkan) and from the top on a y-up one
-  (OpenGL). The fragment stage compensates on the *texture coordinate*, not on the
-  position: the image-space post passes (`grading`, `fxaa`, `smaa`, `blur`, `wboit`,
-  `dof`, `motion_blur`, the three `bloom` passes) sample `float2(uv.x, 1 - uv.y)`; the
-  passes that reconstruct world positions from depth (`ssao`, `fog`, `transmission`,
-  `taa`, `ssr`) first turn the attribute into a top-left uv (`texelSize.z` is the y-up
-  flag, 1 on OpenGL) and sample from there; the skybox does the same with
-  `skyParameters.y`. Getting one of them wrong shows up as a vertically inverted 3D
-  frame while the 2D interface stays upright, because the GUI draws in pixel space.
+- **A framebuffer effect is a compute dispatch, not a fullscreen fragment pass.** Every effect
+  whose vertex stage only emitted the full-screen triangle is now a compute shader: `blur.comp`,
+  the three `bloom.*` stages, `grade.composite`, the three SMAA stages (`smaa.edge`, `smaa.weights`,
+  `smaa.resolve`, sharing `smaa_common.hlsl`), the IBL prefilter stages (`ibl.irradiance`,
+  `ibl.prefilter`, `ibl.brdf`, sharing `ibl_common.hlsl`), `fog.fill` (the cluster-grid 3D
+  storage volume fill) and `fog.comp` (the bounded view-ray composite), `fxaa.resolve`, `taa.comp`,
+  `dof.comp`, the four bokeh stages (`bokeh_coc.comp`, `bokeh_fill.comp`, `bokeh_gather.comp`,
+  `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
+  `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),
+  `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`, `transmission.resolve`, `ssr.comp`,
+  `wboit_accumulate.frag`/`wboit_revealage.frag` (the two-pass-per-layer WBOIT emit stage, sharing
+  `wboit_common.hlsl` and `lambert.vert`; the accumulate fragment is an MRT writer whose
+  attachment 1 carries the weighted depth moment), `wboit_resolve_layered.comp` (up to three
+  stochastic layers sorted by mean depth), `outline.comp` (the selection-outline mask edge
+  composite),
+  `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:
+  `luminance.hlsl` (the Rec. 709 dot product the grading, bloom, AA, bokeh and histogram stages
+  use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and
+  functions shared by `lambert.frag` and the shell `shell.frag`), `ltc_quad.hlsl` (the 64 x 64
+  Heitz LTC table lookup, edge polynomial, horizon clip and transformed-quad integral shared by
+  `lambert.frag`; the table is the storage buffer at slot 3 of set 3, twin of
+  `Material::LtcTable`/`LtcDetail::evaluateQuad`), `procedural_noise.hlsl` (the
+  cell hash and `procInterleavedGradientNoise` the forward, grading and shell stages use), and
+  `shell_common.hlsl` (`ShellConstants` plus the shell layer/coverage/AO formulas),
+  `clip_volume.hlsl` (`procClipBoxVisible`, the GPU twin of `Elv::Util::clipBoxVisible`, shared
+  by `gpu_cull.comp`), `frame_constants.hlsl` (the `FrameUniforms` block, included by
+  `shell_common.hlsl`, `shadow_visibility.hlsl`, `ocean_common.hlsl`, `water_common.hlsl` and the
+  grass stages), `grass_common.hlsl` (`GrassInstance`, `GrassConstants`, used by
+  `grass.vert`/`grass.frag`), `wboit_common.hlsl` (the emit info block, the weight and stochastic
+  layer twins, and the one-sun shade the two WBOIT emit fragments share),
+  `instance_common.hlsl` (`InstanceTexel`/`instanceRecord`, the `Gfx::InstanceRecord` texel
+  decode shared by `lambert_instanced.vert` and `shadow_instanced.vert`),
+  `shadow_visibility.hlsl` (the cascade/spot/point shadow lookups
+  shared by `lambert.frag` and `water.frag`), `ocean_common.hlsl` (`OceanFftBlock` and the JONSWAP
+  / TMA / dispersion / evolve twins of `GFX/LteOcean.hpp`, used by the four `ocean_*.comp`
+  modules) and `water_common.hlsl` (`WaterBlock` and the water normal/Fresnel/scatter twins of
+  `Material/LteWater.hpp`). `pbr_shading.hlsl` also owns `shadeDirectionalPbr` - the one-sun core
+  of `Material::shadePbr` that `shell.frag` and `grass.frag` share. The non-compute stages are
+  the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned, shadow (static, skinned and
+  instanced), decal, occluder, bezier and particle pairs, `outline.frag` (the constant
+  selection-mask fragment paired with `lambert.vert`/`lambert_instanced.vert`), `gui.*`, `text.*`),
+  the shell pair (`shell.vert`/`shell.frag`, draw
+  attributes at locations 0..2 plus a per-instance attribute at location 3), the grass pair
+  (`grass.vert`/`grass.frag`, blade mesh channels at locations 0..2, instanced over the
+  `grass_scatter.comp` storage buffer with the `GpuCullPass` visibility buffer) and the water pair
+  (`water.vert`/`water.frag`, one `POSITION` channel, sampling the cascade `Texture2DArray`s the
+  ocean kernels write). The array-writing ocean stages (`ocean_fft.comp` is in-place over a
+  storage buffer; `ocean_assemble.comp` writes layered `RWTexture2DArray` storage images). The compute
+  module writes its
+  destination through a storage image in **set 4**
+  (`[[vk::binding(0, 4)]] RWTexture2D<float4>`) and dispatches an 8 x 8 grid; there is no
+  `grade.fullscreen` vertex stage left. The old fullscreen triangle's attribute `uv` at memory
+  texel `(x, y)` was `((x + 0.5) / W, 1 - (y + 0.5) / H)` on **both** APIs (its `+y` landed on
+  the high row index on OpenGL and Vulkan alike), so each compute shader starts from that same
+  `uv0` and keeps the pass's existing flip flag (`texelSize.z` / `flipV` / `skyParameters.y`, 1
+  on the y-up backend) for the passes that unproject depth. That preserves the previous
+  per-backend picture bit for bit; getting a flag wrong still shows up as a vertically inverted
+  3D frame while the 2D interface stays upright, because the GUI draws in pixel space. A pass
+  that writes into a caller-supplied target (`ColorGradingPass`, the two AA passes, SSAO, fog,
+  transmission, SSR and the skybox) takes the storage-capable destination image as an explicit
+  `record` argument; every `RenderTarget` colour attachment is created with
+  `IMAGE_USAGE_STORAGE` (`GFX/LteRenderTarget.hpp`) so any colour target can be a dispatch
+  destination, and `recordBindStorageImage` / `RenderTarget::bindStorage` are the two seams that
+  bind it.
 - **Locations are the vertex descriptor indices.** `@location(0)` / `TEXCOORD0` map to
   the first attribute of `Kld::VertexDescriptor::descriptors`, because the GL and
   Vulkan backends address attributes by location and only the Direct3D input layout

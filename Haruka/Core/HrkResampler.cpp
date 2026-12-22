@@ -1,13 +1,14 @@
 #include "HrkResampler.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
 #include <cstring>
 
 namespace Hrk {
 
-Resampler::Resampler(Euph::Media::Audio::FrameCount bufferSize, Euph::Media::Audio::ChannelCount channels, float speed, ResampleType resampleType, std::pmr::memory_resource* memRes)
+Resampler::Resampler(Euph::Media::Audio::FrameCount bufferSize, Euph::Media::Audio::ChannelCount channels, float speed, ResampleType resampleType, AudioMemoryBudget* budget)
 	: channels(channels), resampleType(resampleType), bufferSize(bufferSize), speed(speed), resampler(channels,resampleType),
-	buffer(framesToSamples(bufferSize,channels).var, memRes)
+	buffer(framesToSamples(bufferSize,channels).var, audioMemoryResource(budget))
 {
 
 }

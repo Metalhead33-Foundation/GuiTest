@@ -255,3 +255,39 @@ TEST_CASE("spatial hash: candidate queries are unique, sorted and bounded",
 	CHECK(index.empty());
 	CHECK(index.cellSize() == 2.0f);
 }
+
+TEST_CASE("clipBoxVisible: the clip-space vote keeps margins and behind-eye boxes",
+		  "[elvavena][frustum]")
+{
+	const glm::mat4 view = glm::lookAtRH(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f),
+										 glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::mat4 projection =
+		glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	const glm::mat4 viewProjection = projection * view;
+	// A box in front of the camera inside the frustum is kept.
+	CHECK(Elv::Util::clipBoxVisible(viewProjection, cube(glm::vec3(0.0f))));
+	// Half the NDC width at the origin's depth (distance 5, 60 degrees vertical, aspect 1).
+	const float halfWidth = 5.0f * std::tan(glm::radians(30.0f));
+	// A box just outside the NDC right edge: rejected without a margin, kept by the 0.2 margin
+	// (`-1.2..1.2`), the padded window the GPU-vote card asks for.
+	const Aabb edge = cube(glm::vec3(halfWidth + 0.1f, 0.0f, 0.0f), 0.05f);
+	CHECK_FALSE(Elv::Util::clipBoxVisible(viewProjection, edge));
+	CHECK(Elv::Util::clipBoxVisible(viewProjection, edge, 0.2f));
+	// A negative margin is clamped to zero, not an inverted window.
+	CHECK(Elv::Util::clipBoxVisible(viewProjection, edge, -1.0f)
+		  == Elv::Util::clipBoxVisible(viewProjection, edge, 0.0f));
+	// Beyond the far plane: outside.
+	CHECK_FALSE(Elv::Util::clipBoxVisible(viewProjection, cube(glm::vec3(0.0f, 0.0f, -200.0f), 1.0f)));
+	// Behind the eye: projected corners are not a usable test, so the box is kept.
+	CHECK(Elv::Util::clipBoxVisible(viewProjection, cube(glm::vec3(0.0f, 0.0f, 10.0f))));
+	// An empty box is outside.
+	CHECK_FALSE(Elv::Util::clipBoxVisible(viewProjection, Aabb {}));
+	// In front of the camera the clip vote and the plane frustum agree.
+	const Frustum frustum = Frustum::fromViewProjection(viewProjection, Elv::Util::ClipDepthRange::ZeroToOne);
+	const std::array<Aabb, 4> boxes { cube(glm::vec3(0.0f)), cube(glm::vec3(3.1f, 0.0f, 0.0f), 0.1f),
+		cube(glm::vec3(0.0f, 0.0f, -30.0f), 1.0f), cube(glm::vec3(0.0f, 40.0f, 0.0f), 1.0f) };
+	for (const Aabb& box : boxes) {
+		const bool planeVisible = frustum.classify(box) != Visibility::Outside;
+		CHECK(planeVisible == Elv::Util::clipBoxVisible(viewProjection, box));
+	}
+}

@@ -1,4 +1,5 @@
 #include "HrkAmbisonicPanner.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
 #include <cmath>
@@ -113,16 +114,16 @@ void AmbisonicPanner::setInterleavingType(InterleavingType newInterleavingType)
 	interleavingType = newInterleavingType;
 }
 
-AmbisonicPanner::AmbisonicPanner(InterleavingType interleavingType, FrameCount frameCount, std::pmr::memory_resource* memRes)
-	: interleavingType(interleavingType), buffer(frameCount, memRes),
+AmbisonicPanner::AmbisonicPanner(InterleavingType interleavingType, FrameCount frameCount, AudioMemoryBudget* budget)
+	: interleavingType(interleavingType), buffer(frameCount, audioMemoryResource(budget)),
 	theta(0.0f), phi(0.0f), distInv(0.0f), LF(0.0f), LB(0.0f), RF(0.0f), RB(0.0f)
 {
 
 }
 
-void AmbisonicPanner::resetBuffer(FrameCount frameCount, std::pmr::memory_resource* memRes)
+void AmbisonicPanner::resetBuffer(FrameCount frameCount, AudioMemoryBudget* budget)
 {
-	buffer = std::pmr::vector<float>(frameCount, memRes);
+	buffer = std::pmr::vector<float>(frameCount, audioMemoryResource(budget));
 }
 
 void AmbisonicPanner::updatePosition(float theta, float phi, float distInv)

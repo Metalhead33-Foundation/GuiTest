@@ -118,7 +118,8 @@ Surface directives:
 | `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
 | `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
 | `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
-| `detail "<path>" <scale> [<strength>]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
+| `detail "<path>" <scale> [<strength> [<quality>]]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength`/`detailQuality` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive; `quality` is `off`, `cheap` or `full`, default `full`). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
+| `macro "<path>" <scale> [<strength>]` | the low-frequency macro variation layer: fills `TextureSlot::Macro` and `macroScale`/`macroStrength` (same defaults and clamps as `detail`); the writer emits it as a path line, with a slot block only for metadata |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
 
@@ -463,11 +464,15 @@ textures/pbr/rusted_metal
 - The scalar lines are the core metallic-roughness properties: `baseColour` (RGB, optional
   A), `metallic`, `roughness`, `emissive`, `emissiveStrength`, `normalScale`,
   `occlusionStrength`.
-- `parallax 0.02` is the height scale in tangent-space metres. When it is non-zero the
-  forward shader runs a bounded parallax-occlusion march on `TextureSlot::HeightMap` and
-  shifts the base UV (and everything sampled with it) before shading; with no height map
-  bound, the height is zero and the UV is untouched. That is why the example binds the
-  height map slot.
+- `parallax 0.02` is the height scale in tangent-space metres; optional trailing switches are
+  `steps <n>`, `selfShadow <strength>`, `curvature <x> <y>`, `silhouette` and `curved`. When
+  the scale is non-zero the forward shader runs a bounded SPOM march on `TextureSlot::HeightMap` and shifts the base UV
+  (and everything sampled with it) before shading; with no height map bound, the height is zero
+  and the UV is untouched. `MaterialDescription` also carries the SPOM extras:
+  `parallaxSilhouetteClip`, `parallaxCurvedHorizon` + `parallaxCurvature`,
+  `parallaxSelfShadow` and `parallaxSteps`; the shader discards clipped fragments,
+  self-shadows the direct term and writes the marched hit depth through `SV_Depth`. That is why
+  the example binds the height map slot.
 - `detail "textures/pbr/rust_detail.png" 8 0.6` fills `TextureSlot::Detail` and sets the
   tiling multiplier (8) and the strength (0.6). `macro ... 0.25 0.4` does the same for the
   low-frequency `TextureSlot::Macro`. Both are multipliers over the base colour, white being
@@ -566,6 +571,18 @@ that follows parses without it. The second is an unquoted path with a space in i
 splits one path into two tokens. `ScriptParseOptions::strict` turns the recovery off and
 stops at the first diagnostic, for a converter that would rather fail fast (§3.2).
 
+### 3.4 Pass-level materials: shell, grass, water
+
+Three material models under `Lotte/Material/` are **not** `.lss` surfaces and are not converted from
+one: they are pass-level models a renderer owns, each with a CPU reference its shaders transcribe.
+`Material::LteShell` (shell texturing: thickness, strand mask, AO, LOD), the grass field settings
+(`GFX/LteGrass.hpp`) and `Material::LteWater` (FFT ocean surface: meso normal, Fresnel, subsurface
+scatter, foam, reflection) are configured through their passes' option structs (`ShellPass`,
+`GrassDraw`, `WaterPass`), not through a material script. A `.lss` file describes a glTF-style
+surface the forward pass draws; the shell, grass and water draws have their own uniform blocks. No
+`.lss` directive exists for them, and none is needed: they are one material each, not a surface
+language.
+
 ## 4. Divergence from Quake 3 and Call of Duty
 
 The dialect is *Quake-shaped*, not Quake. What was kept, what changed, and what was
@@ -584,11 +601,12 @@ becomes folklore:
 | `deformVertexes wave/normal/bulge/move/autosprite` | `deform`, same five | Kept: they are the cheap animation vocabulary that a shader-based renderer still wants for sprites and banners |
 | `animMap <fps> <frames>` | `textureAnimation <frames> <fps>` | Same thing, one order. Both orders parse, because both exist in the wild |
 | `qer_editorimage` | `editorImage` | Tooling only; kept because a converter needs somewhere to put it |
-| `gl_*` extensions, `nopicmip`, `nomipmaps`, `tessSize`, `surfaceSprite`, `entityMergable` | **dropped** | OpenGL 1.x extensions and engine hints for a fixed-function pipeline. `nopicmip` is a property of the texture asset now, `entityMergable` is what the batching key decides |
+| `gl_*` extensions, `surfaceSprite` | **dropped** | OpenGL 1.x extensions and the sprite hint have no meaning in a shader pipeline |
+| `nopicmip`, `nomipmaps`, `tessSize`, `entityMergable`, `projectionShadow`, `clampTime` | **recorded as state** (`LegacySurfaceOptions`, `.lss` surface/stage directives) | A converted asset should not silently lose its engine hints: the script keeps the switches and `LegacyPipelineState` turns them into pipeline-facing state (sampler mip policy, tessellation level, animation time clamp, billboard flag), so a renderer can honour or ignore them by name |
 | `q3map_*` directives | **dropped** | Map *compiler* directives (light, lightmap scale, terrain...). They are not runtime data at all; a map converter writes them to its own settings |
 | `videomap`, `tcGen environment` cubemap | **dropped as written**, `uvSource environment` exists | A shader samples a reflection; a `videomap` played a video through texture units. The environment *source* is the honest equivalent and is implemented as a UV source, not as the GL1 cubemap hack |
 | `lightmap` stage, `fogparms`, `skyparms`, `portal` | **state only, machinery deferred** | The model can express "this pass samples the light map" and "this surface is a portal", but there is no light-map pass, no sky renderer and no portal renderer yet. Recording the vocabulary without pretending to implement it is the point |
-| `deformVertexes autosprite2` | **dropped** | Camera-aligned quads along the view axis; `autoSprite` covers the case that matters |
+| `deformVertexes autosprite2` | `autosprite2` stage switch (recorded in `LegacySurfaceOptions`) | Kept as the billboard flag `LegacyPipelineState::billboard`; `autoSprite` remains the generic deform |
 
 Two deliberate *additions*: `depthTest`/`depthWrite`/`alphaTest` are surface-level, not
 global, because a material that cannot state its own depth policy forces every caller to
@@ -624,7 +642,11 @@ opt-in for a multi-texture material whose author decided one sampler is the whol
 that is empty too, `defaultSampler` (repeat, trilinear) applies. `samplerFor()` performs the
 resolution, so no caller re-implements it and no importer has to collapse two textures'
 samplers into one. A `.lss` script writes `sampler` at surface level for the override or in
-a stage for that stage's texture.
+a stage for that stage's texture. The forward pass consumes those descriptions through
+`ForwardPass::materialSamplerDescriptions` and binds them in the 16 sampler slots the shader
+declares (D3D11/12's per-stage cap): core maps own a slot each, extension companion textures share
+a feature-family slot (the first bound slot resolves it), and detail/macro/height have their own;
+`[forwardpass][sampler]` pins the mapping.
 
 Document indices are preserved everywhere: a message that names material 7 still names
 material 7 after the import, which matters when the log line and the file are compared.
@@ -720,7 +742,7 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
 spellings, while Lotte, `.lss` and the renderer use the same core fields, feature bits and
 `MaterialSurfaceSample`/`shadeMaterial` references. The bounded screen-space translation is
 `Material/LteTransmission.hpp` (CPU reference) and `GFX/LteTransmission.hpp/.cpp` +
-`Shaders/transmission.frag.hlsl` (pass).
+`Shaders/transmission.comp.hlsl` (pass).
 
 **Ray policy for the extension set.** Hardware ray tracing (DXR, Vulkan
 `VK_KHR_ray_tracing`) and full path tracing are **forbidden** and remain refused in
@@ -852,7 +874,7 @@ sampler count) and the channel table (`GltfAnimationClip`: target node, translat
 scale path, interpolation mode, input/output accessor indices). The keyframe bytes stay in the
 asset buffers, because external `.bin` payloads are attached after JSON import. The Sandbox
 reads those accessors, loops node TRS clips and `KHR_animation_pointer` `baseColorFactor`
-channels, and uploads updated baked vertex ranges; skin keyframes and morph weights are still
+channels, and uploads updated baked vertex ranges; skin keyframes are still
 deferred, so the plan below keeps the boundary honest:
 
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
@@ -902,9 +924,9 @@ deferred, so the plan below keeps the boundary honest:
   `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
   calls `recordUpdate()` before every draw. The Sandbox plays node TRS and material base-colour
   pointer clips by refreshing baked world-space vertex ranges (`UploadedMesh::recordVertexUpdate`)
-  and the material surface; a skin-keyframe playback layer, a texture-fallback shader variant and
-  morph-weight evaluation remain the next pieces. This is a pipeline variant decision, not a
-  missing mesh path.
+  and the material surface; morph weights now have the `UploadedMorphTargets`/morph vertex path
+  above, while a skin-keyframe playback layer and a texture-fallback shader variant remain the
+  next pieces. This is a pipeline variant decision, not a missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -957,27 +979,33 @@ Three consequences are worth stating, because they are the decisions:
   greyscale masks into one RGBA attribute.
 
 What is deliberately absent: packed formats Kaldi cannot express yet (10-10-10-2 normals, an
-11-11-10), morph-target channels, per-instance streams (they need a divisor, not a channel)
-and multi-stream descriptors (one buffer binding, as Kaldi models it). Each is a change to
-one small layer, not a redesign.
+11-11-10), morph-target channels and arbitrary N-stream descriptors. Per-instance channels are
+no longer absent: `Kld::VertexStepMode::Instance` puts an attribute on the per-instance stream
+(vertex binding 1, `VertexDescriptor::instanceStride`, step rate 1) and
+`VertexLayoutBuilder::withInstance` builds one. Each remaining item is a change to one small
+layer, not a redesign.
 
-### 8.2 Morph targets: the seam landed, the shader path is deferred
+### 8.2 Morph targets: CPU seam and shader path
 
-Morph (blend-shape) animation - a face whose nose, jaw and chin follow sliders - is a feature
-this engine intends to support. glTF expresses it as `primitives[].targets[]` (an array of
-attribute deltas) plus `mesh.weights` and per-node `weights`; the importer now records all three in
-`GltfMorphTarget`/`GltfMesh::weights`, and `Gfx::MorphTargetSet` owns the deltas, the clamped weights
-and the CPU weighted sum. The plan for the GPU half is unchanged:
+Morph (blend-shape) animation - a face whose nose, jaw and chin follow sliders - is supported
+without a second mesh type. glTF expresses it as `primitives[].targets[]` (an array of attribute
+deltas) plus `mesh.weights` and per-node `weights`; the importer records all three in
+`GltfMorphTarget`/`GltfMesh::weights`, and `Gfx::MorphTargetSet` owns the deltas, clamped weights
+and CPU weighted sum.
 
-- **A target is a channel, not a struct.** A morph target is per-vertex *deltas* for the
-  channels it touches, so it is the same channel vocabulary as §8.1 with an index: the
-  builder grows an optional second attribute array per target, and the shader blends by
-  weight in the vertex stage.
-- **Weights are uniform data, not vertex data.** A handful of scalars per mesh, uploaded like
-  the joint palette, which is why morph targets and skinning should land together: both are
-  "per-mesh parameters the vertex shader reads from a buffer".
-- **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`;
-  there is no new asset concept, only the existing weight vector.
+- **A target is per-vertex deltas, not a struct.** `Gfx::UploadedMorphTargets` packs weights first,
+  then three `float4` texels (position, normal, tangent) per target/vertex into one storage
+  buffer. Weight-only updates rewrite the prefix without re-uploading deltas.
+- **Weights are uniform data, not vertex data.** A per-draw `MorphUniforms` block carries
+  target/vertex counts and the delta offset; the morph buffer and block are slot 6/slot 5 of the
+  morph vertex variants (`lambert_morph`, `lambert_morph_skinned`, `shadow_morph`,
+  `shadow_morph_skinned`). Existing base pipelines keep their original layouts.
+- **Order.** Morph deltas are applied in local space before skinning and before `ObjectUniforms`;
+  zero weights skip reads and bounds checks keep invalid indices inert.
+- **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`; there is
+  no new asset concept, only the existing weight vector. `SceneMorphNode`/`MorphWeights` and the
+  scene render adapter connect the scene weights to the upload; instanced and motion-vector
+  previous-weight support remain future extensions.
 
 ### 8.3 The mesh pipeline: three inputs, one type, one file
 

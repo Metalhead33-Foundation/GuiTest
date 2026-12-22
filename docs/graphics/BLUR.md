@@ -2,13 +2,13 @@
 
 *Ping-pong buffers, box and Gaussian convolution, Kawase downsampling, and the bokeh exception*
 
-Status: note (revision 2 — 2026-12-09). It records the reasoning behind the blur family the
-renderer will need, and the two things that are already implemented: the **ping-pong buffer**
-(`Lotte/GFX/LtePingPong.hpp`), which is a prerequisite of every multi-pass effect rather than a
-feature in itself, and the **bloom chain** (`Lotte/GFX/LtePostChain.hpp`, §7), which is a Kawase
-downsample plus a normalised-tent upsample and ships with its CPU reference. A general separable
-box or Gaussian blur is research and a plan; the shader is not written.
-Audience: whoever writes the first general blur, and whoever wonders why the tree owns a
+Status: note (revision 3 — 2026-12-20). It records the reasoning behind the blur family and the
+pieces that are implemented: the **ping-pong buffer** (`Lotte/GFX/LtePingPong.hpp`), the
+separable **box and Gaussian blur** (`Lotte/GFX/LteBlur.hpp`), the **bloom chain**
+(`Lotte/GFX/LtePostChain.hpp`, §7) and the **dual Kawase** blur as a compute pass over
+`Gfx::StorageTarget` (`Lotte/GFX/LteDualKawase.hpp`, §5). Each ships with its CPU reference; the
+bokeh gather stays a deferred tier (§6).
+Audience: whoever writes the next blur-family pass, and whoever wonders why the tree owns a
 two-buffer helper before it owns a blur.
 
 Blur is the entry point to the post chain, not a decorative effect. Bloom is a blur of the
@@ -160,6 +160,16 @@ therefore Kawase-style downsampling with a Gaussian-ish upsample - and it is tra
 only because of the ping-pong pair plus a render target that can be sampled (§3.2 of
 `RENDERING_ROADMAP.md`, implemented in `GFX/LteRenderTarget.hpp`).
 
+The standalone construction is `Gfx::DualKawasePass` (`Lotte/GFX/LteDualKawase.hpp`,
+`Shaders/dual_kawase.comp.hlsl`): a down kernel of centre 4 plus four diagonal half-texel taps
+over 8, an up kernel of four axis taps over 1 and four diagonal taps over 2 divided by 12, and a
+chain of halving levels (`levels` 1..6) that writes and reads back. It is a **compute** pass over
+`Gfx::StorageTarget` (`GFX/LteRenderTarget.hpp`), not a fullscreen fragment pass: a storage image
+needs no rasterizer state and the dispatch is sized to each level, and `recordImageBarrier` orders
+the write behind the next read. The fragment form is still the reference semantics, and the CPU
+reference (`dualKawaseDown`, `dualKawaseUp`, `dualKawaseBlur`) is the same arithmetic the shader's
+linear sampler performs - the `[blur][kawase]` tests pin the weights, clamp and orientation.
+
 ## 6. Bokeh blur, and why it is a different animal
 
 Depth of field from a real lens is not a smoothing of the image: it is the **convolution of the
@@ -195,7 +205,7 @@ The order is deliberate: each row stands on something that exists by the time it
 | Ping-pong buffers | `GFX/LtePingPong` | **implemented**, with `[pingpong]` tests |
 | Box blur, separable, fixed radius | ping-pong, `RenderTarget`, a fullscreen pass | **implemented** (`Gfx::blurImage`, `Gfx::BlurPass`, `[blur]`); reusable pass, no post-chain consumer yet |
 | Gaussian blur, fixed tap count | the same, plus kernel weights in a uniform block | **implemented** (`Gfx::BlurPass` box/Gaussian modes, `[blur]`) |
-| Kawase downsample/upsample | ping-pong at several sizes; sampled render targets | **the 2x2 area downsample** is what `GFX/LtePostChain`'s bloom chain records (`Shaders/bloom_downsample.frag.hlsl`), with `[bloom]` pinning the integral it preserves |
+| Kawase downsample/upsample | ping-pong at several sizes; sampled render targets | **implemented** as the compute pass `Gfx::DualKawasePass` (`Shaders/dual_kawase.comp.hlsl`, `[blur][kawase]`) over `Gfx::StorageTarget`; the bloom chain also records the 2x2 area downsample (`Shaders/bloom_downsample.frag.hlsl`, `[bloom]`) |
 | Bloom | Kawase plus the grade pass's tonemap chain | **implemented** (`Gfx::BloomPass`, `Gfx::BloomPyramid`, `UnitTests '[bloom]'`) - bright pass, half-res level 0, halving downsamples, 0.5/0.5 combine walk |
 | Bokeh depth of field | depth-aware gather, tiling, temporal resolve | deferred (§6) |
 
@@ -221,17 +231,26 @@ buffer could be written, tested and reviewed before any blur existed.
   tonemapping, bloom, depth of field) and §5.10 (the grade the blur feeds).
 - [`MATERIALS.md`](MATERIALS.md) - the material model the grade and the post chain read from.
 - `Lotte/GFX/LtePingPong.hpp` - the implemented two-buffer pattern, documented in place.
+- `Lotte/GFX/LteBlur.hpp` - the implemented separable box/Gaussian CPU reference and `BlurPass`.
+- `Lotte/GFX/LteDualKawase.hpp` - the implemented dual-Kawase CPU reference and compute pass (§5):
+  level extents, down/up kernels, the full chain, and `DualKawasePass` over `Gfx::StorageTarget`.
+- `Lotte/Shaders/dual_kawase.comp.hlsl` - the compute shader the pass records.
 - `Lotte/GFX/LtePostChain.hpp` - the implemented bloom chain (§7): bright pass, area downsample,
   tent upsample, and the `BloomPyramid` CPU reference that pins its energy.
-- `Lotte/GFX/LteRenderTarget.hpp` - the sampled render target a ping-pong pair is made of.
+- `Lotte/GFX/LteRenderTarget.hpp` - the sampled render target a ping-pong pair is made of, plus
+  the `StorageTarget` and `recordImageBarrier` seam a compute pass writes through.
 - `UnitTests/tests/graphics/PingPongTests.cpp` - the executable specification of the swap semantics.
+- `UnitTests/tests/graphics/BlurTests.cpp` - the separable blur and dual-Kawase CPU references and
+  the recorded compute op stream.
 - `UnitTests/tests/graphics/PostChainTests.cpp` - the same for the bloom chain and the AA resolve.
 - Masaki Kawase, *Frame Buffer Postprocessing Effects in DOUBLE-S.T.E.A.L (Wreckless)*, GDC 2003 -
   the downsampled bilinear-tap blur.
 - Marius Bjørge (ARM), *Bandwidth-Efficient Rendering*, SIGGRAPH 2015 course notes - the
   mobile-oriented treatment of post-processing bandwidth and the origin of several of these
   figures: <https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/siggraph2015_2D00_mmg_2D00_marius_2D00_notes.pdf>
-- Garrett Gunnell, *AcerolaFX* (Godot post-processing effects) - reference implementations of the
-  Kawase and bokeh blurs: <https://github.com/GarrettGunnell/AcerolaFX>
+- Garrett Gunnell, *AcerolaFX* (ReShade HDR post-processing) - reference implementations of the
+  bloom, separable blur and bokeh blurs: <https://github.com/GarrettGunnell/AcerolaFX>
+- Garrett Gunnell, *AcerolaFX-Godot* (Godot post-processing effects) - reference implementations of
+  the Kawase and dual-Kawase blurs: <https://github.com/GarrettGunnell/AcerolaFX-Godot>
 - Jorge Jimenez, *Next Generation Post Processing in Call of Duty: Advanced Warfare*,
   SIGGRAPH 2014 - the bloom/tonemap chain the blur feeds.

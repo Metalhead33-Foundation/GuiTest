@@ -10,6 +10,12 @@
  * does not change with the camera's near/far ratio; the normal-oriented test removes the depth-only
  * pass's halos on flat surfaces and keeps occlusion where geometry actually covers the tangent
  * plane.
+ *
+ * `SsaoSettings::variant` selects the estimator: the default golden-angle spiral, or the horizon
+ * estimator's HBAO/SAO/GTAO weights (`SsaoVariant`). The variant is one shader branch over the same
+ * world-space neighbour test, so both paths share the reconstruction, the radius and the output
+ * modulation; the variant's `variantInfo` uniform carries the variant index and its
+ * direction/ring counts (the `SsaoDetail::horizonEstimate` structure, in world space).
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -45,18 +51,20 @@ public:
 	 * @param sceneNormal Sampleable world-normal attachment (encoded `normal * 0.5 + 0.5`).
 	 * @param sceneAmbient Sampleable ambient/indirect-only attachment; AO scales only this term.
 	 * @param inverseViewProjection Inverse of the frame's view-projection.
-	 * @param settings AO radius/strength/bias.
+	 * @param settings AO radius/strength/bias and the estimator variant.
 	 * @param width Target width in pixels.
 	 * @param height Target height in pixels.
+	 * @param destination Storage-capable output image (a render target's colour image).
 	 */
 	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth, Kld::HandleId sceneNormal,
 		Kld::HandleId sceneAmbient, const glm::mat4& inverseViewProjection,
-		const SsaoSettings& settings, std::uint16_t width, std::uint16_t height);
+		const SsaoSettings& settings, std::uint16_t width, std::uint16_t height,
+		Kld::HandleId destination);
 
 private:
 	struct Uniforms;
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;

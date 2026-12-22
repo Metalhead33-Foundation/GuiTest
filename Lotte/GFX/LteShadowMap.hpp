@@ -19,8 +19,10 @@
  *
  * @section lte_shadow_map_scope What is not in this file
  *
- * Cascades and spot/point maps live below this header's directional reference; shadow-volume
- * and soft-shadow quality tiers are later work. The bilinear-weighted 2x2 filter here is the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
+ * Cascades and spot/point maps live below this header's directional reference; shadow volumes are
+ * later work. The bilinear-weighted 2x2 filter here is the tier-1 PCF contract; `ShadowQualityTier`
+ * selects 2x2/3x3/5x5 grids and `ShadowFilterMode` also selects the PCSS/VSM shader branches. The
+ * forward fragment shader's transcription of it lives in
  * `Lotte/Shaders/lambert.frag.hlsl` and reads the block
  * `Lotte::Gfx::DirectionalShadowMap::applyTo` fills,
  * so the two halves are pinned against each other by `UnitTests '[shadow]'` rather than by a
@@ -28,14 +30,30 @@
  * caster; the shader module is `shadow_skinned.vert.hlsl`, which mirrors the forward skinned
  * vertex path's palette binding at slot 0 of set 3.
  *
+ * @section lte_shadow_map_instanced Instanced casters
+ *
+ * `ShadowPass::createInstanced` builds the depth-only pass around `shadow_instanced.vert.hlsl`,
+ * which reads one `Gfx::InstanceRecord` per `SV_InstanceID` from storage slot 1 of set 3 - the
+ * same slot `ForwardPass::createInstanced` uses, decoded by the shared `instance_common.hlsl` -
+ * and transforms each instance into the light camera. The instanced `record` overloads take the
+ * caller's `InstanceBuffer`; the draw count is `MeshDrawRange::instanceCount` and a range asking
+ * for more instances than were uploaded is refused, exactly like the forward instanced pass. The
+ * Sandbox routes an `EXT_mesh_gpu_instancing` node through it in the cascades, the spot map and
+ * the point atlas, so every instance casts a shadow instead of only the node's own transform.
+ *
  * @section lte_shadow_map_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
  * | the pass bracket and target depth image | `RenderTarget` / `RenderPassScope` | a second begin/end pair |
- * | the mesh binding and indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` | another stride/byte-offset recorder |
+ * | the mesh binding and indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` / `Gfx::recordDrawInstanced` (`GFX/LteMesh.hpp`) | another stride/byte-offset or instanced-draw recorder |
+ * | the per-instance record and its upload | `InstanceRecord`, `instanceTexels`, `InstanceBuffer` (`GFX/LteInstancing.hpp`) | a second matrix packing or instance buffer |
+ * | the HLSL instance-record decode | `instance_common.hlsl` (`InstanceTexel`, `instanceRecord`), shared with `lambert_instanced.vert.hlsl` | a second `StructuredBuffer` layout |
  * | pipelines and payload lifetime | `ResourceFactory` / `Pipeline` | a second resource cache |
  * | light-space camera math | `glm` | a private matrix type |
+ * | multi-light map arrays and atlases | `SpotShadowMap`/`PointShadowMap`, `pointShadowAtlasTile` (`GFX/LteShadowMap.hpp`), `RenderTarget` tiles | a second per-light map type |
+ * | shadow quality tiers and filter variants | `DirectionalShadowMapDescription` biases/resolution, `PcssSettings`/`VsmSettings` CPU references | a second shadow-filter vocabulary |
+ * | per-light face culling | `Elv::Util::Aabb`, `Elv::Util::Frustum::fromViewProjection`, `Visibility` (`Elvavena/Util/Math`) | a second culling or light-volume test |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -44,6 +62,9 @@
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <Elvavena/Util/Math/ElvBounds.hpp>
+#include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -55,8 +76,32 @@ namespace Lotte {
 namespace Gfx {
 
 class GraphicsPipelineCache;
+class InstanceBuffer;
 struct FrameUniforms;
 class UploadedSkinPalette;
+
+/** @brief Preset shadow quality tiers: resolution, bias and PCF grid size. */
+enum class ShadowQualityTier : std::uint8_t {
+	Low,    ///< 512 map, 2x2 weighted PCF.
+	Medium, ///< 1024 map, 3x3 PCF.
+	High    ///< 2048 map, 5x5 PCF.
+};
+
+/** @brief Shadow filtering mode selected in `FrameUniforms::shadowQuality.w`. */
+enum class ShadowFilterMode : std::uint8_t {
+	Pcf,  ///< Weighted 2x2 or tier-grid PCF (default).
+	Pcss, ///< Blocker search plus variable-penumbra PCF.
+	Vsm   ///< 3x3 depth-moment variance shadow map.
+};
+
+/** @brief Values one @ref ShadowQualityTier contributes to a shadow-map description. */
+struct ShadowTierSettings {
+	std::uint16_t resolution = 1024; ///< Map edge in texels.
+	float normalBias = 0.0015f;      ///< Constant normal offset in light-space depth units.
+	float slopeBias = 0.003f;        ///< Slope-scaled offset at grazing light angles.
+	std::uint8_t pcfGridSize = 2;    ///< PCF tap grid edge (`2`, `3` or `5`).
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf; ///< Filter variant for the tier.
+};
 
 /** @brief The light camera and depth map's shape. */
 struct DirectionalShadowMapDescription {
@@ -78,7 +123,22 @@ struct DirectionalShadowMapDescription {
 	float normalBias = 0.0015f;
 	/// @brief Slope-scaled depth bias applied when the light is grazing.
 	float slopeBias = 0.003f;
+	/// @brief PCF tier applied by @ref DirectionalShadowMap::configure.
+	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
+	/// @brief Shader filter variant written to `shadowQuality.w`.
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf;
 };
+
+/**
+ * @brief Returns the resolution, bias and PCF-grid preset for @p tier.
+ * @param tier Quality tier selected by the caller or a capture config.
+ * @return The preset; `Low` keeps the historical 2x2 path.
+ */
+[[nodiscard]] MH_LOTTE_API ShadowTierSettings shadowTierSettings(ShadowQualityTier tier) noexcept;
+
+/** @brief Applies a quality tier's resolution and biases to a directional description. */
+MH_LOTTE_API void applyShadowTier(DirectionalShadowMapDescription& description,
+		ShadowQualityTier tier) noexcept;
 
 /** @brief Settings for soft shadow filtering quality tiers. */
 struct PcssSettings {
@@ -148,6 +208,30 @@ public:
 	 * @return `1` fully lit, `0` fully shadowed; outside the map is lit.
 	 */
 	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL = 1.0f) const noexcept;
+	/**
+	 * @brief Visibility using an explicit PCF quality tier.
+	 * @param world Receiver position.
+	 * @param nDotL Clamped normal/light cosine for slope bias.
+	 * @param tier PCF grid preset; `Low` keeps the bilinear 2x2 path.
+	 */
+	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL,
+			ShadowQualityTier tier) const noexcept;
+	/** @brief Selects the PCF tier written by @ref applyTo. */
+	void setQualityTier(ShadowQualityTier tier) noexcept { tier_ = tier; }
+	/// @brief Current PCF tier.
+	[[nodiscard]] ShadowQualityTier qualityTier() const noexcept { return tier_; }
+	/** @brief Selects the shader filter mode (PCF, PCSS or VSM). */
+	void setFilterMode(ShadowFilterMode mode) noexcept { filterMode_ = mode; }
+	/// @brief Current shader filter mode.
+	[[nodiscard]] ShadowFilterMode filterMode() const noexcept { return filterMode_; }
+	/** @brief Settings the PCSS shader variant reads when @ref filterMode is `Pcss`. */
+	void setPcssSettings(const PcssSettings& settings) noexcept { pcss_ = settings; }
+	/// @brief Current PCSS shader settings.
+	[[nodiscard]] const PcssSettings& pcssSettings() const noexcept { return pcss_; }
+	/** @brief Settings the VSM shader variant reads when @ref filterMode is `Vsm`. */
+	void setVsmSettings(const VsmSettings& settings) noexcept { vsm_ = settings; }
+	/// @brief Current VSM shader settings.
+	[[nodiscard]] const VsmSettings& vsmSettings() const noexcept { return vsm_; }
 
 	/**
 	 * @brief Percentage-closer soft shadow visibility from a blocker search and variable PCF.
@@ -188,14 +272,18 @@ private:
 	DirectionalShadowMapDescription desc;
 	glm::mat4 viewProjection { 1.0f };
 	std::vector<float> depth;
+	ShadowQualityTier tier_ = ShadowQualityTier::Low;
+	ShadowFilterMode filterMode_ = ShadowFilterMode::Pcf;
+	PcssSettings pcss_ {};
+	VsmSettings vsm_ {};
 };
 
 /**
  * @brief One spot light's perspective shadow camera.
  *
  * The pass is the same `ShadowPass`; only the projection differs (a perspective cone instead of
- * an orthographic box). The forward shader samples this single map for the first spot light that
- * carries a valid cone, selected by `spotShadowParameters.w`.
+ * an orthographic box). `SpotShadowArray` packs up to four of these into a 2x2 atlas and the
+ * forward shader selects a slot by the light index stored in its parameters.
  */
 struct SpotShadowMapDescription {
 	std::uint16_t resolution = 1024;
@@ -208,6 +296,10 @@ struct SpotShadowMapDescription {
 	float farPlane = 40.0f;
 	float normalBias = 0.0015f;
 	float slopeBias = 0.003f;
+	/// @brief PCF tier used by the host when this spot map is configured.
+	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
+	/// @brief Shader filter variant (the cascade map owns the global filter selector).
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf;
 };
 
 class MH_LOTTE_API SpotShadowMap {
@@ -216,14 +308,68 @@ public:
 	void configure(const SpotShadowMapDescription& description);
 	[[nodiscard]] bool isValid() const noexcept { return valid_; }
 	[[nodiscard]] const glm::mat4& lightViewProjection() const noexcept { return viewProjection; }
-	/// @brief Writes this map's matrix and lookup constants into @p frame for @p lightIndex.
-	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+	/**
+	 * @brief Writes this map's matrix and lookup constants into @p frame for @p lightIndex.
+	 * @param frame Frame block to update.
+	 * @param lightIndex Index into the punctual-light block.
+	 * @param slot Spot-shadow array slot; `0` also fills the legacy single-spot fields.
+	 */
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex,
+			std::uint32_t slot = 0u) const noexcept;
 
 private:
 	SpotShadowMapDescription desc;
 	glm::mat4 viewProjection { 1.0f };
 	bool valid_ = false;
 };
+
+/// @brief Columns of the multi-spot shadow atlas (`SpotShadowAtlasRows * Columns == 4`).
+inline constexpr std::uint32_t SpotShadowAtlasColumns = 2;
+/// @brief Rows of the multi-spot shadow atlas.
+inline constexpr std::uint32_t SpotShadowAtlasRows = 2;
+
+/**
+ * @brief The tile of one spot shadow slot in the shared spot atlas.
+ * @param slot Spot shadow slot in `[0, MaxSpotShadowLights)`.
+ * @param tileSize Edge length of one square spot tile in pixels.
+ * @return The tile rectangle in top-left pixels; empty for an invalid slot.
+ */
+[[nodiscard]] MH_LOTTE_API PixelRect spotShadowAtlasTile(std::uint32_t slot,
+		std::uint16_t tileSize) noexcept;
+
+/** @brief Fixed-capacity spot shadow array sharing one 2x2 atlas and one sampler slot. */
+class MH_LOTTE_API SpotShadowArray {
+public:
+	SpotShadowArray() = default;
+	/**
+	 * @brief Configures one array slot.
+	 * @param slot Shadow slot in `[0, MaxSpotShadowLights)`.
+	 * @param lightIndex Index of the spot light in the punctual-light block.
+	 * @param description Spot camera description.
+	 * @return True when @p slot is in range; out-of-range slots are ignored.
+	 */
+	bool configure(std::uint32_t slot, std::uint32_t lightIndex,
+			const SpotShadowMapDescription& description);
+	/// @brief The map in @p slot, or null when out of range.
+	[[nodiscard]] const SpotShadowMap* map(std::uint32_t slot) const noexcept;
+	/// @brief Punctual-light index for @p slot, or 0 when out of range.
+	[[nodiscard]] std::uint32_t lightIndex(std::uint32_t slot) const noexcept;
+	/// @brief True when at least one slot is valid.
+	[[nodiscard]] bool isValid() const noexcept;
+	/// @brief Number of valid slots.
+	[[nodiscard]] std::uint32_t count() const noexcept;
+	/// @brief Writes every configured slot into @p frame's spot shadow arrays.
+	void applyTo(FrameUniforms& frame) const noexcept;
+
+private:
+	std::array<SpotShadowMap, MaxSpotShadowLights> maps_ {};
+	std::array<std::uint32_t, MaxSpotShadowLights> lightIndices_ {};
+	std::array<bool, MaxSpotShadowLights> valid_ {};
+};
+
+/** @brief Applies a quality tier's resolution and biases to a spot description. */
+MH_LOTTE_API void applyShadowTier(SpotShadowMapDescription& description,
+		ShadowQualityTier tier) noexcept;
 
 /**
  * @brief One point light's six-face cube shadow.
@@ -239,6 +385,10 @@ struct PointShadowMapDescription {
 	float nearPlane = 0.1f;
 	float normalBias = 0.0015f;
 	float slopeBias = 0.003f;
+	/// @brief PCF tier used by the host when this point map is configured.
+	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
+	/// @brief Shader filter variant (the cascade map owns the global filter selector).
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf;
 };
 
 /// @brief Number of faces of one point light's cube shadow (+X, -X, +Y, -Y, +Z, -Z).
@@ -286,8 +436,14 @@ public:
 	{
 		return viewProjections;
 	}
-	/// @brief Writes the six matrices and lookup constants into @p frame for @p lightIndex.
-	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+	/**
+	 * @brief Writes the six matrices and lookup constants into @p frame for @p lightIndex.
+	 * @param frame Frame block to update.
+	 * @param lightIndex Index into the punctual-light block.
+	 * @param slot Point-atlas array slot; `0` also fills the legacy single-atlas fields.
+	 */
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex,
+			std::uint32_t slot = 0u) const noexcept;
 
 private:
 	PointShadowMapDescription desc;
@@ -297,6 +453,90 @@ private:
 	};
 	bool valid_ = false;
 };
+
+/// @brief Point-light blocks in one multi-light face atlas (`2 x 2` blocks of six faces).
+inline constexpr std::uint32_t PointShadowArrayLightColumns = 2;
+/// @brief Rows of point-light blocks in the multi-light face atlas.
+inline constexpr std::uint32_t PointShadowArrayLightRows = 2;
+/// @brief Total atlas columns: `PointShadowAtlasColumns * PointShadowArrayLightColumns`.
+inline constexpr std::uint32_t PointShadowArrayColumns =
+	PointShadowAtlasColumns * PointShadowArrayLightColumns;
+/// @brief Total atlas rows: `PointShadowAtlasRows * PointShadowArrayLightRows`.
+inline constexpr std::uint32_t PointShadowArrayRows =
+	PointShadowAtlasRows * PointShadowArrayLightRows;
+static_assert(PointShadowArrayLightColumns * PointShadowArrayLightRows == MaxPointShadowLights,
+	      "the multi-point atlas must hold one 3x2 block per point shadow slot");
+
+/**
+ * @brief The tile of one point-shadow face in the multi-light atlas.
+ * @param lightSlot Point shadow slot in `[0, MaxPointShadowLights)`.
+ * @param face Face index in +X,-X,+Y,-Y,+Z,-Z order.
+ * @param tileSize Edge length of one square face tile in pixels.
+ * @return The tile rectangle in top-left pixels; empty for an invalid slot/face.
+ */
+[[nodiscard]] MH_LOTTE_API PixelRect pointShadowArrayAtlasTile(std::uint32_t lightSlot,
+		std::size_t face, std::uint16_t tileSize) noexcept;
+
+/** @brief Fixed-capacity point shadow array sharing one multi-light 6x4 face atlas. */
+class MH_LOTTE_API PointShadowArray {
+public:
+	PointShadowArray() = default;
+	/**
+	 * @brief Configures one array slot.
+	 * @param slot Shadow slot in `[0, MaxPointShadowLights)`.
+	 * @param lightIndex Index of the point light in the punctual-light block.
+	 * @param description Point camera description.
+	 * @return True when @p slot is in range; out-of-range slots are ignored.
+	 */
+	bool configure(std::uint32_t slot, std::uint32_t lightIndex,
+			const PointShadowMapDescription& description);
+	/// @brief The map in @p slot, or null when out of range.
+	[[nodiscard]] const PointShadowMap* map(std::uint32_t slot) const noexcept;
+	/// @brief Punctual-light index for @p slot, or 0 when out of range.
+	[[nodiscard]] std::uint32_t lightIndex(std::uint32_t slot) const noexcept;
+	/// @brief True when at least one slot is valid.
+	[[nodiscard]] bool isValid() const noexcept;
+	/// @brief Number of valid slots.
+	[[nodiscard]] std::uint32_t count() const noexcept;
+	/// @brief Writes every configured slot into @p frame's point shadow arrays.
+	void applyTo(FrameUniforms& frame) const noexcept;
+
+private:
+	std::array<PointShadowMap, MaxPointShadowLights> maps_ {};
+	std::array<std::uint32_t, MaxPointShadowLights> lightIndices_ {};
+	std::array<bool, MaxPointShadowLights> valid_ {};
+};
+
+/** @brief Applies a quality tier's resolution and biases to a point description. */
+MH_LOTTE_API void applyShadowTier(PointShadowMapDescription& description,
+		ShadowQualityTier tier) noexcept;
+
+/**
+ * @brief Tests whether any scene bound intersects a shadow camera's frustum.
+ * @param lightViewProjection Light camera matrix.
+ * @param bounds Caster bounds in world space.
+ * @param depthRange Clip depth range of @p lightViewProjection.
+ * @return False when every bound is empty or outside the light frustum.
+ *
+ * The per-light face culling seam: a light slot/face whose frustum contains no caster can skip
+ * its depth tile record, because the atlas was cleared to depth 1 once before the slot loop.
+ */
+[[nodiscard]] MH_LOTTE_API bool shadowFrustumIntersectsBounds(
+		const glm::mat4& lightViewProjection, std::span<const Elv::Util::Aabb> bounds,
+		Elv::Util::ClipDepthRange depthRange = Elv::Util::ClipDepthRange::ZeroToOne) noexcept;
+
+/// @brief True when @p map's spot cone contains at least one caster bound.
+[[nodiscard]] MH_LOTTE_API bool spotShadowIntersectsBounds(const SpotShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept;
+
+/**
+ * @brief Returns the point-shadow cube faces whose frustums contain at least one caster bound.
+ * @param map Point light map; invalid maps yield no faces.
+ * @param bounds Caster bounds in world space.
+ * @return Bitmask indexed by face (`+X,-X,+Y,-Y,+Z,-Z`), bit `f` = face `f` has a caster.
+ */
+[[nodiscard]] MH_LOTTE_API std::uint32_t cullPointShadowFaces(const PointShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept;
 
 /**
  *
@@ -327,11 +567,48 @@ public:
 	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline,
 			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
 
+	/**
+	 * @brief Records the instanced pipeline (`shadow_instanced.vert.hlsl`) and its uniform block.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param pipeline `shadow_instanced.vert` + `shadow.frag` and the caster's vertex layout.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle instead of
+	 *        creating a private pipeline.
+	 * @return The pass; its draws require an @ref InstanceBuffer through the instanced @ref record
+	 *         overloads.
+	 *
+	 * Declares the per-instance storage buffer at slot 1 of set 3, the same slot the instanced
+	 * forward pipeline uses (`instance_common.hlsl` decodes the record for both).
+	 */
+	static ShadowPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+			GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates a depth pass with morph-target bindings (`shadow_morph[_skinned].vert`).
+	 * @param factory Resource factory.
+	 * @param pipeline `shadow_morph.vert` or `shadow_morph_skinned.vert` + `shadow.frag`.
+	 * @param skinned True for the hard-skinned morph caster.
+	 * @param cache Optional pipeline cache.
+	 */
+	static ShadowPass createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
+
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
 		return (cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id()) != 0;
 	}
+	/** @brief True when the pass was created through @ref createInstanced. */
+	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
+	/** @brief True when the pass was created through @ref createMorphed. */
+	[[nodiscard]] bool morphing() const noexcept { return morphing_; }
+	/**
+	 * @brief Selects the morph buffer for subsequent shadow draws, or null to clear.
+	 * @param targets Uploaded morph targets, or null to bind the zero-target fallback.
+	 * @param vertexBase First vertex of the target range in the mesh's vertex buffer.
+	 */
+	void setMorphTargets(const UploadedMorphTargets* targets, std::uint32_t vertexBase = 0u);
+	/** @brief Clears the morph selection. */
+	void clearMorphTargets() noexcept { setMorphTargets(nullptr); }
+	[[nodiscard]] Kld::HandleId morphBuffer() const noexcept { return morphBuffer_; }
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -339,6 +616,16 @@ public:
 	}
 	/** @brief Sets the floating-origin translation added back to local caster positions. */
 	void setWorldOrigin(const glm::vec3& origin) noexcept { worldOrigin_ = origin; }
+	/**
+	 * @brief Selects the per-caster model/tint block used by subsequent shadow draws.
+	 * @param object Model matrix (local-to-world) and unused tint.
+	 *
+	 * Defaults to identity, preserving the existing world-space caster path. The block is
+	 * uploaded before the next render pass opens.
+	 */
+	void setObjectUniforms(const ObjectUniforms& object);
+	/** @brief The current per-object block (identity unless set). */
+	[[nodiscard]] const ObjectUniforms& objectUniforms() const noexcept { return lastObject_; }
 
 	/**
 	 * @brief Records one depth-only pass.
@@ -367,6 +654,38 @@ public:
 				UploadedSkinPalette& palette, const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one depth-only pass for an instanced caster.
+	 * @param target Target whose depth attachment becomes the map.
+	 * @param lightViewProjection Light camera matrix from @ref DirectionalShadowMap.
+	 * @param mesh Static caster mesh (one vertex buffer, drawn once per instance).
+	 * @param range Submesh range to draw; `range.instanceCount` is the number of instances.
+	 * @param instances Uploaded per-instance records (`InstanceBuffer::create`).
+	 * @param options Clear choices; the default clears depth to 1.
+	 * @throws std::logic_error When the pass is invalid or was not created through
+	 *         @ref createInstanced, when @p instances is invalid, or when the range asks for more
+	 *         instances than were uploaded.
+	 */
+	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+				const MeshView& mesh, const MeshDrawRange& range,
+				const InstanceBuffer& instances, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one instanced depth-only pass into a rectangular tile of @p target.
+	 * @param target Target whose depth attachment becomes the atlas.
+	 * @param tile Tile rectangle in top-left pixels.
+	 * @param lightViewProjection Light camera matrix of this face.
+	 * @param mesh Static caster mesh.
+	 * @param range Submesh range to draw; `range.instanceCount` is the number of instances.
+	 * @param instances Uploaded per-instance records.
+	 * @param options Clear choices.
+	 * @throws std::logic_error Under the same conditions as the whole-target instanced overload.
+	 */
+	void record(const RenderTarget& target, const PixelRect& tile,
+				const glm::mat4& lightViewProjection, const MeshView& mesh,
+				const MeshDrawRange& range, const InstanceBuffer& instances,
+				const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one depth-only pass into a rectangular tile of @p target.
 	 *
 	 * The viewport and the scissor are both restricted to @p tile, in the target's top-left
@@ -391,10 +710,12 @@ public:
 				const MeshDrawRange& range, const RenderPassOptions& options = {});
 
 private:
+	static ShadowPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			bool instanced, bool morphing, GraphicsPipelineCache* cache);
 	void recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 			const MeshView& mesh, const MeshDrawRange& range,
 			UploadedSkinPalette* palette, const RenderPassOptions& options,
-			const PixelRect* tile = nullptr);
+			const PixelRect* tile = nullptr, const InstanceBuffer* instances = nullptr);
 
 	struct ShadowUniforms {
 		glm::mat4 lightViewProjection { 1.0f };
@@ -409,11 +730,26 @@ private:
 	Kld::HandleId cachedPipeline_ = 0;
 	Buffer uniformBuffer_;
 	std::shared_ptr<ShadowUniforms> uniformData_;
+	Buffer objectBuffer_;
+	std::shared_ptr<ObjectUniforms> objectData_;
+	bool hasObject_ = false;
+	ObjectUniforms lastObject_ {};
+	void uploadObject(const ObjectUniforms& object);
+	void uploadMorphUniforms(const MorphUniforms& morph);
+	bool morphing_ = false;
+	Buffer morphUniformBuffer_;
+	std::shared_ptr<MorphUniforms> morphUniformData_;
+	MorphUniforms lastMorph_ {};
+	bool hasMorph_ = false;
+	Kld::HandleId morphBuffer_ = 0;
+	std::uint32_t morphBytes_ = 0;
+	Buffer morphFallback_;
 	glm::mat4 lastViewProjection_ { 1.0f };
 	glm::vec3 worldOrigin_ { 0.0f };
 	glm::vec3 lastWorldOrigin_ { 0.0f };
 	bool hasUniform_ = false;
 	bool skinning_ = false;
+	bool instanced_ = false;
 	Buffer paletteFallback_;
 };
 

@@ -221,13 +221,15 @@ so a reviewer can recognise it on sight.
 | [`ElvDataStream.hpp`](../Elvavena/Io/ElvDataStream.hpp) | you need ULEB128/SLEB128 varints, or a stream over an `Io::Device` | a private `while (byte & 0x80)` loop, or `reinterpret_cast` through a byte cursor |
 | [`ElvDither.hpp`](../Elvavena/Util/Math/ElvDither.hpp) | a value must be quantised with an ordered pattern, or alpha stippled | a new 4x4 Bayer matrix, or `if (alpha > 0.5)` |
 | [`ElvDynamicLib.hpp`](../Elvavena/Util/Core/ElvDynamicLib.hpp) | you load a plugin or a system library, or pin one that is already loaded so its teardown hooks cannot outlive its code (`retainLoadedModule`) | raw `dlopen`/`LoadLibrary` plus a hand-rolled handle guard |
+| [`ElvFft.hpp`](../Elvavena/Util/Math/ElvFft.hpp) | you need a radix-2 1D/2D complex FFT over `glm::fvec2` samples, or the power-of-two test | a private Cooley-Tukey loop, a direct DFT, or the audio `audiofft` library on renderer data |
 | [`ElvFixedPoint.hpp`](../Elvavena/Util/Math/ElvFixedPoint.hpp) | you need deterministic fixed-point arithmetic | a `float` scaled by 1000 and called "fixed point" |
 | [`ElvFixedStack.hpp`](../Elvavena/Util/Containers/ElvFixedStack.hpp) | you need scratch frames with LIFO lifetime and no allocation | a `std::vector` plus a saved index |
 | [`ElvInputMapping.hpp`](../Elvavena/Input/ElvInputMapping.hpp) | `InputDevice`, `InputActionKind`, `InputBinding`, `InputEvent`, `InputActionValue`, `InputMap` | how do I bind keys, mouse and gamepad input to named actions in contexts? |
 | [`ElvIntegralIterator.hpp`](../Elvavena/Util/Containers/ElvIntegralIterator.hpp) | you loop over a count (channels, samples, slots) | an `int` loop with an invented index typedef |
 | [`ElvLaunchOptions.hpp`](../Elvavena/Util/Runtime/ElvLaunchOptions.hpp) | `LaunchOptions` | how do I parse launch URL/command-line options into typed values? |
 | [`ElvLogging.hpp`](../Elvavena/Util/Runtime/ElvLogging.hpp) | `LogSeverity`, `LogRecord`, `LogSink`, `MemoryLogSink`, `CallbackLogSink`, `LogBus`, `ProgressState`, `ProgressReporter`, `SubsystemCommands` | how do I route log records, progress and subsystem commands without a logging library? |
-| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `div_ceil` | a private `clamp`, a `* 255 + 0.5`, a hand-rolled smoothstep |
+| [`ElvLuminance.hpp`](../Elvavena/Util/Math/ElvLuminance.hpp) | `rec709Luminance` | a `0.2126 r + 0.7152 g + 0.0722 b` in every caller |
+| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `exponentialSmooth`, `div_ceil` | a private `clamp`, a `* 255 + 0.5`, a hand-rolled smoothstep, a per-frame lerp weight |
 | [`ElvNormDenorm.hpp`](../Elvavena/Util/Math/ElvNormDenorm.hpp) | a value becomes a normalized float, or a float becomes a quantised value | `/ 255` and `* 255` inside a pixel or colour type |
 | [`ElvSpanHelpers.hpp`](../Elvavena/Util/Containers/ElvSpanHelpers.hpp) | you iterate a 2D/3D span, transform in place, or wrap a raw range | nested loops with `y * width + x` |
 | [`ElvStringUtil.hpp`](../Elvavena/Util/Core/ElvStringUtil.hpp) | you trim whitespace, fold ASCII case, or compare case-insensitively | a private `trim` loop or `std::tolower` lambda |
@@ -327,14 +329,16 @@ failure this section exists to catch.
 | [`r128.h`](../Elvavena/Util/Serialization/r128.h) | `R128`, `r128*` | where is 128-bit (64.64) arithmetic, for a value a 64-bit integer cannot hold? |
 | [`ElvFixedStack.hpp`](../Elvavena/Util/Containers/ElvFixedStack.hpp) | `FixedStack` | how do I get frame scratch with LIFO lifetime and no allocation? |
 | [`ElvFreelist.hpp`](../Elvavena/Util/Memory/ElvFreelist.hpp) | `FixedFreeListAllocator`, `StaticFreeListAllocator`, `DynamicFreeListAllocator`, `ContiguousFreeListAllocator`, `FreelistMemoryManager` | which free-list allocator fits this lifetime? |
-| [`ElvFrustum.hpp`](../Elvavena/Util/Math/ElvFrustum.hpp) | `Frustum`, `ClipDepthRange`, `cullByFrustum` | how do I extract planes and cull a span of volumes generically? |
+| [`ElvFft.hpp`](../Elvavena/Util/Math/ElvFft.hpp) | `FftDirection`, `isPowerOfTwo`, `fft1D`, `fft2D` | how do I transform a row-major `glm::fvec2` grid in place, and is this length a power of two? |
+| [`ElvFrustum.hpp`](../Elvavena/Util/Math/ElvFrustum.hpp) | `Frustum`, `ClipDepthRange`, `cullByFrustum`, `clipBoxVisible` (the padded clip-space box vote) | how do I extract planes, cull a span of volumes generically, or vote a box against the clip volume with an NDC margin? |
 | [`ElvFuzzy.hpp`](../Elvavena/Util/Math/ElvFuzzy.hpp) | `fuzzy`, `FuzzyLogicalOperatorPolicy` | how do I compare floats with a tolerance, and combine those answers? |
 | [`ElvHeapArray.hpp`](../Elvavena/Util/Memory/ElvHeapArray.hpp) | `UniqueHeapArray`, `SharedHeapArray` | how do I own a heap array whose size is only known at runtime? |
 | [`ElvIdPool.hpp`](../Elvavena/Util/Containers/ElvIdPool.hpp) | `IdPool` | how do I hand out and recycle ids across threads? |
 | [`ElvIntegralIterator.hpp`](../Elvavena/Util/Containers/ElvIntegralIterator.hpp) | `IntegralIterator`, `IntegralIterable` | how do I `for` over a count without inventing an index type? |
 | [`ElvInterpolation.hpp`](../Elvavena/Util/Math/ElvInterpolation.hpp) | `Interpolation`, `BilinearWeights`, `TrilinearWeights`, `blerp`, `tlerp`, `bilinearSample`, `trilinearSample` | how do I interpolate values or sample an image with edge rules? |
 | [`ElvIntrusiveArray.hpp`](../Elvavena/Util/Memory/ElvIntrusiveArray.hpp) | `IntrusiveArray`, `roundUpAlignment` | how do I share one ref-counted array slab between handles? |
-| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `div_ceil`, `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep` | what are the small numeric helpers (and the unorm spellings that forward)? |
+| [`ElvLuminance.hpp`](../Elvavena/Util/Math/ElvLuminance.hpp) | `rec709Luminance` | what is the linear-RGB Rec. 709 luminance of a colour? |
+| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `div_ceil`, `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `exponentialSmooth` | what are the small numeric helpers (and the unorm spellings that forward)? |
 | [`ElvNormDenorm.hpp`](../Elvavena/Util/Math/ElvNormDenorm.hpp) | `Rounding`, `_fnorm_fdenorm`, `_dnorm_ddenorm`, `fnormalize`/`fdenormalize`, `dnormalize`/`ddenormalize`, `normalizing_cast` | how does a value become a normalized float and back, and how is it rounded? |
 | [`ElvObserv.hpp`](../Elvavena/Util/Core/ElvObserv.hpp) | `Observer`, `Observable`, `Progress`, `NotifyPropertyChanged` | how do I notify dependents when a value changes? |
 | [`ElvPollingEventLoop.hpp`](../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp) | `PollingEventLoop` | how do I run a loop over an `EventPoller` with a wakeup handle? |

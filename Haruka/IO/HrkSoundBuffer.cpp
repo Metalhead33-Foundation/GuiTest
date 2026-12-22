@@ -1,10 +1,12 @@
 #include "HrkSoundBuffer.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
+#include <new>
 
 namespace Hrk {
 
 SoundBufferHandle makeSoundBuffer(const float* frames, FrameCount frameCount,
   ChannelCount channels, SampleRate sampleRate,
-  InterleavingType interleaving, std::pmr::memory_resource* memRes)
+  InterleavingType interleaving, AudioMemoryBudget* budget)
 {
 	if (frames == nullptr || frameCount.var == 0 || channels.var == 0) {
 		return SoundBufferHandle();
@@ -15,8 +17,16 @@ SoundBufferHandle makeSoundBuffer(const float* frames, FrameCount frameCount,
 	metadata.channels = channels;
 	metadata.interleaving = interleaving;
 	const std::size_t samples = std::size_t(frameCount.var) * std::size_t(channels.var);
-	SoundBufferHandle buffer = SoundBufferHandle::allocate_uninitialised(
-memRes, samples, metadata);
+	SoundBufferHandle buffer;
+	try {
+		buffer = SoundBufferHandle::allocate_uninitialised(
+			audioMemoryResource(budget), samples, metadata);
+	} catch (const std::bad_alloc&) {
+		if (budget != nullptr) {
+			return SoundBufferHandle();
+		}
+		throw;
+	}
 	if (!buffer.valid()) {
 		return buffer;
 	}

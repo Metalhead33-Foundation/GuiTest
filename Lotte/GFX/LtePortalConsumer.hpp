@@ -3,12 +3,23 @@
 /**
  * @file LtePortalConsumer.hpp
  * @brief Mirror/portal material consumer: turns a material's surface flags into a `PortalSurface`.
+ *
+ * @section lte_portal_consumer_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | portal/mirror quad, recursive views, targets and clipping | `PortalSurface`, `PortalChildView`, `buildPortalViews`, `buildPortalPairViews`, `PortalViewTargets`, `portalClipViewProjection`, `portalViewFrustum`, `portalBoundsVisible` (`GFX/LteReflection.hpp`) | a second portal-view or clip-plane implementation |
+ * | box/frustum tests | `Elv::Util::Aabb`, `Elv::Util::Frustum::fromViewProjection`, `Visibility` (`Elvavena/Util/Math`) | a private plane extractor or AABB test |
+ * | target pass clearing and lifetime | `RenderTarget::beginPass`, `RenderPassScope`, `RenderPassOptions` (`GFX/LteRenderTarget.hpp`) | a second pass recorder |
+ * | child frame uniforms and draw recording | `FrameUniforms`, `ForwardPass::record`, `portalChildFrame` (`GFX/LteForwardPass.hpp`), `CommandBuffer` | a second forward-pass or scene-graph recorder |
+ * | material flags and surface resolution | `Material::SurfaceFlag`, `Material::MaterialDescription` (`Material/LteMaterialModel.hpp`) | a second mirror-material classification |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -42,6 +53,48 @@ struct PortalConsumerBinding {
 	glm::mat4 viewProjection { 1.0f }; ///< Reflection view-projection for the target.
 	Kld::HandleId colourTarget = 0;   ///< Target colour image handle (0 when none).
 };
+
+/** @brief One child-view pass handed to @ref recordPortalChildViews' draw callback. */
+struct PortalChildPass {
+	const PortalChildView* view = nullptr; ///< Source child view (eye, clip plane, depth).
+	const RenderTarget* target = nullptr;  ///< Target already cleared for this view.
+	glm::mat4 viewProjection { 1.0f };     ///< Oblique-clipped child view-projection.
+	std::uint32_t depth = 0;               ///< Target level / recursion depth.
+	/** @brief True because a reflection/teleport reverses winding; flip the front face. */
+	bool windingFlipped = true;
+};
+
+/** @brief Records one culled draw into @p pass; @param itemIndex indexes the bounds list. */
+using PortalChildDrawCallback = std::function<void(CommandBuffer&, const PortalChildPass&,
+		std::size_t itemIndex)>;
+
+/**
+ * @brief Culls scene bounds against one portal child view.
+ * @param view Child view from @ref buildPortalViews / @ref buildPortalPairViews.
+ * @param bounds World-space boxes parallel to the caller's draw list.
+ * @return Indices of boxes inside the child frustum and in front of its clip plane.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<std::size_t> cullPortalScene(
+		const PortalChildView& view, std::span<const Elv::Util::Aabb> bounds);
+
+/**
+ * @brief Clears each child target and records its culled child scene passes.
+ * @param commands Command buffer to append to.
+ * @param views Child views from @ref buildPortalViews / @ref buildPortalPairViews.
+ * @param targets One target per view depth.
+ * @param bounds Scene draw bounds parallel to the callback's item indices.
+ * @param draw Callback that records one visible draw with @ref PortalChildPass.
+ * @param cull When false, every item in @p bounds is offered to the callback.
+ * @return Number of callback draws recorded.
+ *
+ * Each view's target is cleared with an explicit colour/depth pass before the callback runs;
+ * the callback records its draw with the target's own pass (`clearColor`/`clearDepth` false),
+ * so the forward pass, its material bindings and its winding state stay with the host.
+ */
+[[nodiscard]] MH_LOTTE_API std::uint32_t recordPortalChildViews(
+		CommandBuffer& commands, std::span<const PortalChildView> views,
+		PortalViewTargets& targets, std::span<const Elv::Util::Aabb> bounds,
+		const PortalChildDrawCallback& draw, bool cull = true);
 
 /**
  * @brief Resolves mirror/portal materials to child views and target colour handles.

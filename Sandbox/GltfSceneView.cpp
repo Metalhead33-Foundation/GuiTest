@@ -152,6 +152,63 @@ std::vector<glm::vec4> readFloatAccessor(const Lotte::Asset::GltfAsset& asset,
 	return values;
 }
 
+/**
+ * @brief Reads a node's `EXT_mesh_gpu_instancing` accessors into world-space instance records.
+ * @param asset Document whose buffers were attached.
+ * @param node The document node (its @ref Lotte::Asset::GltfNode::instancing accessor indices).
+ * @param nodeWorld The node's world transform, which is already baked into the vertex buffer.
+ * @return One `Gfx::InstanceRecord` per instance, or empty when the node is not instanced.
+ *
+ * The document stores one `TRANSLATION` (vec3), `ROTATION` (vec4 xyzw quaternion) and `SCALE`
+ * (vec3) per instance; an omitted attribute is its identity value, and the instance count is the
+ * shortest present accessor. The geometry this build renders is *world space* (the builder bakes
+ * `nodeWorld` into the vertices, and node animation rebuilds them), so the instance matrix is
+ * conjugated by the node transform: `nodeWorld * local * inverse(nodeWorld)`. That leaves every
+ * other part of the pipeline - bounds, culling, the shadow draw, animation - describing the same
+ * world geometry, and the instanced shader applies the record exactly where the copies belong.
+ */
+std::vector<Lotte::Gfx::InstanceRecord> instanceRecordsOf(const Lotte::Asset::GltfAsset& asset,
+		const Lotte::Asset::GltfNode& node, const glm::mat4& nodeWorld)
+{
+	std::vector<Lotte::Gfx::InstanceRecord> records;
+	if (!node.instanced || !node.instancing.any())
+		return records;
+	const auto read = [&asset](std::uint32_t accessor) {
+		return accessor == Lotte::Material::NoIndex ? std::vector<glm::vec4>{}
+									 : readFloatAccessor(asset, accessor);
+	};
+	const std::vector<glm::vec4> translation = read(node.instancing.translation);
+	const std::vector<glm::vec4> rotation = read(node.instancing.rotation);
+	const std::vector<glm::vec4> scale = read(node.instancing.scale);
+	std::size_t count = std::numeric_limits<std::size_t>::max();
+	for (const std::vector<glm::vec4>* values : { &translation, &rotation, &scale }) {
+		if (!values->empty())
+			count = std::min(count, values->size());
+	}
+	if (count == std::numeric_limits<std::size_t>::max() || count == 0)
+		return records;
+	const glm::mat4 inverseWorld = glm::inverse(nodeWorld);
+	records.resize(count);
+	for (std::size_t index = 0; index < count; ++index) {
+		const glm::vec3 offset = translation.empty() ? glm::vec3(0.0f)
+			: glm::vec3(translation[index]);
+		glm::quat orientation(1.0f, 0.0f, 0.0f, 0.0f);
+		if (!rotation.empty()) {
+			const glm::vec4 value = rotation[index];
+			const glm::quat stored(value.w, value.x, value.y, value.z);
+			if (glm::dot(stored, stored) > 1e-12f)
+				orientation = glm::normalize(stored);
+		}
+		const glm::vec3 extent = scale.empty() ? glm::vec3(1.0f) : glm::vec3(scale[index]);
+		const glm::mat4 local = glm::translate(glm::mat4(1.0f), offset)
+			* glm::mat4_cast(orientation) * glm::scale(glm::mat4(1.0f), extent);
+
+		records[index].model = nodeWorld * local * inverseWorld;
+		records[index].tint = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+	return records;
+}
+
 /** @brief Samples a keyframe track at @p time; rotations slerp, others lerp or hold. */
 glm::vec4 sampleAnimationTrack(const std::vector<float>& times,
 	const std::vector<glm::vec4>& values, float time,
@@ -309,6 +366,13 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		{ "/pkg_a_curtains/NewSponza_Curtains_glTF.bin" } });
 	scenes.push_back(std::move(sponza));
 
+	// The built-in Water Viewer: no glTF sources at all, just the FFT ocean and the water grid
+	// (`GltfSceneView::create` forces the water stage on for it and keeps its own camera).
+	SceneDescription waterViewer;
+	waterViewer.name = "Water Viewer";
+	waterViewer.waterViewer = true;
+	scenes.push_back(std::move(waterViewer));
+
 	std::string base = root;
 	while (base.size() > 1u && base.back() == '/')
 		base.pop_back();
@@ -374,15 +438,27 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa,
 	bool proceduralMaterial, std::uint32_t proceduralSize,
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
-	bool proceduralTerrain, bool wboit, bool dof)
+	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
+	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
+	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
+	std::uint32_t probeBounces, bool lensFlare)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
+	view->shadowQuality_ = shadowQuality;
+	view->shadowFilter_ = shadowFilter;
+	view->probeBounces_ = std::min(probeBounces, Lotte::Gfx::ProbeUpdateMaxBounces);
+	view->lensFlareEnabled_ = lensFlare;
 	view->context_ = &context;
 	view->io_ = &io;
 	view->textureLimit_ = std::max(64u, textureLimit);
 	view->antialias_ = antialias;
 	view->hashedAlpha_ = hashedAlpha;
 	view->taa_ = taa;
+	view->wboit_ = wboit;
+	view->wboitLayers_ = static_cast<std::uint8_t>(std::clamp<std::uint32_t>(
+		wboitLayers, 1u, Lotte::Material::kWboitMaxLayers));
+	view->instanced_ = instanced;
+	view->ssaoVariant_ = ssaoVariant;
 	view->proceduralMaterial_ = proceduralMaterial || proceduralTerrain;
 	view->proceduralTerrain_ = proceduralTerrain;
 	view->proceduralSize_ = std::max(16u, proceduralSize);
@@ -424,8 +500,13 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 				? "terrain compute pack enabled" : "compute pack enabled") : "pass creation failed",
 			view->proceduralSize_, view->proceduralReady_ ? "" : " (using scene textures)");
 	}
+	// The built-in Water Viewer is the water scene: the FFT ocean and the grid without a model.
+	if (scene.waterViewer) {
+		water = true;
+	}
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
+	view->waterViewer_ = scene.waterViewer;
 	if (view->textureLimit_ > 1024u) {
 		// 2K+ textures are 4x the decoded bytes. Raise the scene budgets so the quality setting
 		// actually loads instead of stopping at the 768 MiB default with a missing-texture frame.
@@ -436,7 +517,16 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::RenderTargetDescription description;
 	description.width = width;
 	description.height = height;
-	description.colorFormat = Kld::TextureFormat::RGBA8U;
+	// 10-bit output (opt-in `[Graphics] bTenBitOutput`, honoured by the backend as
+	// `HalCapabilities::presentationFormat`): the display target, the chain's LDR stage and the
+	// grade's dither step agree on the format, and only when the device both presents ten bits and
+	// can store to the format - every post pass writes its destination as a storage image.
+	const bool tenBit = context.device() != nullptr
+		&& context.device()->capabilities().presentationFormat == Kld::TextureFormat::RGB10A2U
+		&& context.device()->capabilities().supportsTenBitStorageImage;
+	const Kld::TextureFormat outputFormat =
+		tenBit ? Kld::TextureFormat::RGB10A2U : Kld::TextureFormat::RGBA8U;
+	description.colorFormat = outputFormat;
 	description.depth = false;
 	description.sampleable = true;
 	description.clearColor = glm::fvec4(0.02f, 0.025f, 0.035f, 1.0f);
@@ -448,6 +538,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::HdrChainDescription hdrDescription;
 	hdrDescription.width = width;
 	hdrDescription.height = height;
+	hdrDescription.outputFormat = outputFormat;
 	hdrDescription.antialias = view->antialias_;
 	hdrDescription.taa.enabled = view->taa_;
 	hdrDescription.aoEnabled = true;
@@ -457,8 +548,28 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.ao.bias = view->aoBias_;
 	hdrDescription.ao.worldRadius = view->aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
+	hdrDescription.ao.variant = view->ssaoVariant_;
 	hdrDescription.wboitEnabled = wboit;
+	hdrDescription.wboitLayers = view->wboitLayers_;
+	hdrDescription.outlineEnabled = true;
 	hdrDescription.dofEnabled = dof;
+	hdrDescription.motionBlurEnabled = motionBlur;
+	if (lensFlare) {
+		hdrDescription.lensFlareEnabled = true;
+		hdrDescription.lensFlare.intensity = 1.15f;
+		hdrDescription.lensFlare.ghostChromaticAberration = 0.08f;
+		hdrDescription.lensFlare.streakNoiseStrength = 0.65f;
+		hdrDescription.lensFlare.streakNoiseFrequency = 18.0f;
+	}
+	if (fog) {
+		hdrDescription.fog.enabled = true;
+		hdrDescription.fog.density = 0.015f;
+		hdrDescription.fog.anisotropy = 0.6f;
+		hdrDescription.fog.maxDistance = 64.0f;
+		hdrDescription.fog.scattering = glm::fvec3(0.7f, 0.8f, 0.9f);
+		hdrDescription.fog.lightDirection = glm::fvec3(0.35f, 0.8f, 0.45f);
+		hdrDescription.fog.lightColour = glm::fvec3(1.0f, 0.95f, 0.85f);
+	}
 	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
 	if (!view->hdr_ || !view->hdr_->isValid()) {
@@ -473,9 +584,11 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->grade_.outputSrgb = true;
 	view->grade_.lutEnabled = false;
 	view->grade_.grain = 0.02f;
+	view->grade_.ditherDepth = tenBit ? Lotte::Gfx::DitherDepth::TenBit
+									  : Lotte::Gfx::DitherDepth::EightBit;
 
 	const Lotte::Gfx::VertexLayout layout = sceneLayout();
-	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert_morph.vert");
 	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
 	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
 	const Lotte::Gfx::Pipeline pipeline(
@@ -483,10 +596,31 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
 		std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
 		layout.stride());
-	view->pass_ = Lotte::Gfx::ForwardPass::create(context.resources(), pipeline);
+	view->pass_ = Lotte::Gfx::ForwardPass::createMorphed(context.resources(), pipeline);
 	if (!view->pass_.isValid()) {
 		view->fail("the forward pass could not be created");
 		return view;
+	}
+	view->installWboitEmit();
+	view->installOutlineMask();
+	if (view->instanced_) {
+		// The instanced sibling (`bInstanced`): the same fragment module over
+		// `lambert_instanced.vert.hlsl`, which reads one `InstanceRecord` per `SV_InstanceID`
+		// from storage slot 1 of set 3.
+		const Lotte::Gfx::EmbeddedShader& instancedVertex =
+			Lotte::Gfx::embeddedShader("lambert_instanced.vert");
+		const Lotte::Gfx::Pipeline instancedPipeline(
+			{ Lotte::Gfx::ShaderBinary(instancedVertex.stage, instancedVertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+		view->instancedPass_ =
+			Lotte::Gfx::ForwardPass::createInstanced(context.resources(), instancedPipeline);
+		if (!view->instancedPass_.isValid()) {
+			view->instanced_ = false;
+			Sandbox::log("Instancing: the instanced forward pass could not be created; "
+						 "bInstanced is ignored");
+		}
 	}
 
 	Lotte::Gfx::RenderTargetDescription shadowDescription;
@@ -497,25 +631,28 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	shadowDescription.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	shadowDescription.sampleable = true;
 	shadowDescription.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
-	view->shadowTargets_ = {};
-	for (Lotte::Gfx::RenderTarget& target : view->shadowTargets_) {
-		target = Lotte::Gfx::RenderTarget::create(context.resources(), shadowDescription);
-		if (!target.isValid()) {
-			view->fail("a cascade shadow target could not be created");
-			return view;
-		}
+	view->cascadeShadowAtlas_ = Lotte::Gfx::CascadeShadowAtlas::create(context.resources(),
+		Lotte::Gfx::shadowTierSettings(view->shadowQuality_).resolution, 3);
+	if (!view->cascadeShadowAtlas_.isValid()) {
+		view->fail("the cascade shadow atlas could not be created");
+		return view;
 	}
+	Lotte::Gfx::RenderTargetDescription spotShadowDescription = shadowDescription;
+	spotShadowDescription.width = static_cast<std::uint16_t>(1024
+		* Lotte::Gfx::SpotShadowAtlasColumns);
+	spotShadowDescription.height = static_cast<std::uint16_t>(1024
+		* Lotte::Gfx::SpotShadowAtlasRows);
 	view->spotShadowTarget_ = Lotte::Gfx::RenderTarget::create(context.resources(),
-		shadowDescription);
+		spotShadowDescription);
 	if (!view->spotShadowTarget_.isValid()) {
-		view->fail("the spot shadow target could not be created");
+		view->fail("the spot shadow atlas could not be created");
 		return view;
 	}
 	Lotte::Gfx::RenderTargetDescription pointShadowDescription = shadowDescription;
 	pointShadowDescription.width = static_cast<std::uint16_t>(pointShadowFaceSize
-		* Lotte::Gfx::PointShadowAtlasColumns);
+		* Lotte::Gfx::PointShadowArrayColumns);
 	pointShadowDescription.height = static_cast<std::uint16_t>(pointShadowFaceSize
-		* Lotte::Gfx::PointShadowAtlasRows);
+		* Lotte::Gfx::PointShadowArrayRows);
 	view->pointShadowAtlas_ = Lotte::Gfx::RenderTarget::create(context.resources(),
 		pointShadowDescription);
 	if (!view->pointShadowAtlas_.isValid()) {
@@ -532,17 +669,171 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the cluster compute pipeline could not be created");
 		return view;
 	}
-	const Lotte::Gfx::EmbeddedShader& shadowVertex = Lotte::Gfx::embeddedShader("shadow.vert");
+	const Lotte::Gfx::EmbeddedShader& shadowVertex =
+		Lotte::Gfx::embeddedShader("shadow_morph.vert");
 	const Lotte::Gfx::EmbeddedShader& shadowFragment = Lotte::Gfx::embeddedShader("shadow.frag");
 	const Lotte::Gfx::Pipeline shadowPipeline(
 		{ Lotte::Gfx::ShaderBinary(shadowVertex.stage, shadowVertex.wordSpan()),
 		  Lotte::Gfx::ShaderBinary(shadowFragment.stage, shadowFragment.wordSpan()) },
 		std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
 		layout.stride());
-	view->shadowPass_ = Lotte::Gfx::ShadowPass::create(context.resources(), shadowPipeline);
+	view->shadowPass_ = Lotte::Gfx::ShadowPass::createMorphed(context.resources(),
+		shadowPipeline);
 	if (!view->shadowPass_.isValid()) {
 		view->fail("the shadow pass could not be created");
 		return view;
+	}
+	if (view->instanced_) {
+		// The instanced shadow sibling (`bInstanced`): the same fragment module over
+		// `shadow_instanced.vert.hlsl`, which reads one `InstanceRecord` per `SV_InstanceID`
+		// from storage slot 1 of set 3 (`instance_common.hlsl`, shared with the forward stage).
+		const Lotte::Gfx::EmbeddedShader& instancedShadowVertex =
+			Lotte::Gfx::embeddedShader("shadow_instanced.vert");
+		const Lotte::Gfx::Pipeline instancedShadowPipeline(
+			{ Lotte::Gfx::ShaderBinary(instancedShadowVertex.stage,
+				instancedShadowVertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(shadowFragment.stage, shadowFragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+		view->instancedShadowPass_ = Lotte::Gfx::ShadowPass::createInstanced(
+			context.resources(), instancedShadowPipeline);
+		if (!view->instancedShadowPass_.isValid()) {
+			Sandbox::log("Instancing: the instanced shadow pass could not be created; "
+					 "instanced casters draw one shadow");
+		}
+	}
+	if (grass) {
+		Lotte::Gfx::GrassFieldSettings grassSettings;
+		grassSettings.dimension = 64u;
+		grassSettings.cellSize = 0.25f;
+		grassSettings.chunkSize = 4.0f;
+		grassSettings.lodDistance = 20.0f;
+		grassSettings.cullDistance = 60.0f;
+		view->grassSettings_ = grassSettings;
+		const bool conformingTerrain = view->proceduralTerrain_
+			&& view->terrainElevation_.size()
+				== std::size_t(view->proceduralSize_) * view->proceduralSize_;
+		std::vector<Lotte::Gfx::GrassInstance> instances = conformingTerrain
+			? Lotte::Gfx::initialiseGrassField(grassSettings, view->terrainElevation_,
+				view->proceduralSize_, view->proceduralSize_)
+			: Lotte::Gfx::initialiseGrassField(grassSettings,
+				[](float, float) { return 0.0f; });
+		view->grassChunks_ = Lotte::Gfx::buildGrassChunks(instances, grassSettings);
+		view->grassScatter_ = Lotte::Gfx::GrassScatterPass::create(context.resources(), 4096u);
+		view->grassDraw_ = Lotte::Gfx::GrassDraw::create(context.resources(), 4096u, 64u);
+		view->grassBladeData_.emplace(Lotte::Gfx::grassBladeMesh(3u));
+		view->grassQuadData_.emplace(Lotte::Gfx::grassQuadMesh());
+		view->grassBladeMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
+			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->grassBladeData_));
+		view->grassQuadMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
+			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->grassQuadData_));
+		view->grassBladeRanges_ = Lotte::Gfx::drawRangesOf(*view->grassBladeData_);
+		view->grassQuadRanges_ = Lotte::Gfx::drawRangesOf(*view->grassQuadData_);
+		Kld::HandleId grassHeight = 0;
+		if (conformingTerrain) {
+			view->terrainHeightTexture_.emplace(context.resources().createTexture2D(
+				Kld::TextureFormat::R32F,
+				static_cast<std::uint16_t>(view->proceduralSize_),
+				static_cast<std::uint16_t>(view->proceduralSize_),
+				view->terrainElevation_.data()));
+			grassHeight = view->terrainHeightTexture_->id();
+		}
+		view->grassScatter_.record(grassSettings, grassHeight);
+		view->grassEnabled_ = view->grassScatter_.isValid() && view->grassDraw_.isValid()
+			&& view->grassBladeMesh_->isValid() && view->grassQuadMesh_->isValid()
+			&& !view->grassChunks_.empty() && !view->grassBladeRanges_.empty()
+			&& !view->grassQuadRanges_.empty();
+		if (!view->grassEnabled_)
+			Sandbox::log("Grass: the field could not be created; bGrass is ignored");
+	}
+	if (water) {
+		view->oceanPass_ = Lotte::Gfx::OceanFftPass::create(context.resources(), 64u, 4u);
+		view->waterPass_ = Lotte::Gfx::WaterPass::create(context.resources());
+		view->reflectionPass_ = Lotte::Gfx::ScreenSpaceReflectionPass::create(
+			context.resources(), context.resources().conventions());
+		Lotte::Gfx::RenderTargetDescription reflection;
+		reflection.width = width;
+		reflection.height = height;
+		reflection.colorFormat = Kld::TextureFormat::RGBA16F;
+		reflection.depth = false;
+		reflection.sampleable = true;
+		view->reflectionTarget_.emplace(
+			Lotte::Gfx::RenderTarget::create(context.resources(), reflection));
+		// The water surface prepass target: the encoded meso normal in the colour attachment and
+		// the surface depth in the depth attachment, so `ScreenSpaceReflectionPass` can march
+		// from the water pixels against the opaque scene (`WaterPass::recordSurface`).
+		Lotte::Gfx::RenderTargetDescription reflectionSurface;
+		reflectionSurface.width = width;
+		reflectionSurface.height = height;
+		reflectionSurface.colorFormat = Kld::TextureFormat::RGBA16F;
+		reflectionSurface.depth = true;
+		reflectionSurface.sampleable = true;
+		reflectionSurface.storage = false;
+		view->reflectionSurface_.emplace(
+			Lotte::Gfx::RenderTarget::create(context.resources(), reflectionSurface));
+		view->waterGridData_.emplace(Lotte::Gfx::waterGridMesh(64u, 100.0f));
+		view->waterGridMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
+			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->waterGridData_));
+		view->waterGridRanges_ = Lotte::Gfx::drawRangesOf(*view->waterGridData_);
+		view->oceanSettings_.size = 64u;
+		view->oceanSettings_.cascades = 4u;
+		view->oceanSettings_.patchSize = 100.0f;
+		// One wind sea partitioned across the four cascades: a steep short chop (`alpha` 0.0162
+		// in the JONSWAP sense, peaks 2.6x each cascade's lowest band frequency so the dominant
+		// wave of cascade 0 is ~10 units long instead of the 96-unit swell of the default
+		// spectrum, and a short-wave fade of 0.9 / k_nyquist so the band tapers toward the grid's
+		// finest wavenumber). The defaults are a 0.0081 gale swell with peak omega 0.8: shared by
+		// all four cascades it put a ~5-unit, 96-unit-long swell on every layer at once, which
+		// sampled on the 1.56-unit vertex lattice aliased into slowly rotating stretched triangles
+		// and collected foam where the Jacobian folded.
+		Lotte::Gfx::OceanWindSea sea;
+		sea.alpha = 0.0162f;
+		sea.peakFactor = 2.6f;
+		sea.shortWavesFade = 0.9f;
+		sea.windDirection = 0.6f;
+		view->oceanSettings_.spectrum = Lotte::Gfx::oceanCascadeSpectra(view->oceanSettings_, sea);
+		// Foam from the Jacobian. `foamBias` - `foamThreshold` is the Jacobian below which a texel
+		// foams (`ocean_assemble.comp`: `biased = max(0, foamBias - jacobian)` gated by
+		// `biased > foamThreshold`). The reference scene uses 0.85 / 0, but its sea is far
+		// gentler: on this alpha 0.0162 chop 35 % of texels dip below 0.85 in cascades 0 and 1,
+		// the per-cascade equilibrium `foamAdd * biased / (1 - exp(-foamDecay))` saturates, and
+		// the water turns solid foam colour within ~2 s. At 0.55 / 0.05 only Jacobians below 0.5
+		// foam (~5 % of texels), so the whitecrests stay crests. `foamAdd` and `foamDecay` are the
+		// reference's (`SampleScene.unity`: 0.1, 0.0175), per frame like the reference.
+		// Diffusion 0: the reference leaves `CS_AccumulateFoam` a stub, so its foam stays the
+		// crisp Jacobian field; a per-frame 4-neighbour blur turned it into soft blobs.
+		view->oceanSettings_.foamBias = 0.55f;
+		view->oceanSettings_.foamThreshold = 0.05f;
+		view->oceanSettings_.foamAdd = 0.1f;
+		view->oceanSettings_.foamDecay = 0.0175f;
+		view->oceanSettings_.foamDiffusion = 0.0f;
+		view->waterEnabled_ = view->oceanPass_.isValid() && view->waterPass_.isValid()
+			&& view->waterGridMesh_->isValid() && !view->waterGridRanges_.empty();
+		if (!view->waterEnabled_)
+			Sandbox::log("Water: the ocean pass could not be created; bWater is ignored");
+	}
+	if (probes) {
+		// A fixed world-space grid; each probe is filled from the scene's punctual lights plus
+		// `uProbeBounces` diffuse neighbour bounces, and `lambert.frag.hlsl` samples the buffer
+		// trilinearly through `FrameUniforms::probeBoundsMin/Max/Counts` at storage slot 5.
+		Lotte::Material::IrradianceProbeGrid grid(view->probeBoundsMin_, view->probeBoundsMax_,
+			view->probeCounts_);
+		Lotte::Gfx::ProbeBudget probeBudget;
+		probeBudget.maxProbes = std::max<std::uint32_t>(256u,
+			view->probeCounts_.x * view->probeCounts_.y * view->probeCounts_.z);
+		probeBudget.maxBounces = Lotte::Gfx::ProbeUpdateMaxBounces;
+		view->probePass_.emplace(Lotte::Gfx::ProbeUpdatePass::create(context.resources(), grid,
+			probeBudget));
+		view->probesEnabled_ = view->probePass_->isValid();
+		if (view->probesEnabled_) {
+			view->configureForwardPasses([&view](Lotte::Gfx::ForwardPass& pass) {
+				pass.setProbeBuffer(view->probePass_->probeBuffer(),
+					view->probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+			});
+		} else {
+			view->probePass_.reset();
+			Sandbox::log("Probes: the probe update pass could not be created; bProbes is ignored");
+		}
 	}
 	view->skybox_ = Lotte::Gfx::SkyboxPass::create(context.resources(),
 		context.resources().conventions());
@@ -554,6 +845,15 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->camera_->fovY = 1.021226f;
 		view->camera_->yaw = 1.7574f;
 		view->camera_->pitch = 0.1956f;
+	}
+	if (view->waterViewer_) {
+		// Float above the surface and look across the 100-unit grid, towards the sky's sun (the
+		// bright blob of the sky cube sits almost due +X, 14.6 degrees up); `frameScene` keeps
+		// this camera (there are no bounds to frame) and the branches below give the viewer its sun.
+		view->camera_->position = glm::fvec3(-12.0f, 3.0f, 8.0f);
+		view->camera_->yaw = 1.45f;
+		view->camera_->pitch = -0.14f;
+		view->camera_->fovY = 0.95f;
 	}
 	// Sky-to-floor fallback sun: the glTF SUN node has intensity zero, so it must not overwrite
 	// this fallback, and its stored rotation corresponds to roughly this high sky direction once
@@ -577,6 +877,17 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0f);
 		view->environmentIntensity_ = 0.65f;
 		view->grade_.exposure = 1.0f;
+	}
+	if (view->waterViewer_) {
+		// An open sea under the sunset sky: the sun is the cube's own bright blob (the white spot on
+		// the +X face, 14.6 degrees up), so the GGX lobe's glitter path and the sky reflection's sun
+		// line up into one path. A light in a different direction than the sky's sun made the blob's
+		// reflection show up as stray white discs on whatever wave face happened to mirror it. The
+		// sky cube is LDR, so the environment is taken at full strength here
+		// (`environmentIntensity_` 1) rather than the 0.65 the lit Sample Assets use.
+		view->frame_.lightDirection = glm::normalize(glm::fvec4(0.9679f, 0.2515f, 0.0246f, 0.0f));
+		view->frame_.lightColour = glm::fvec4(3.4f, 2.9f, 2.2f, 0.0f);
+		view->environmentIntensity_ = 1.0f;
 	}
 
 	view->residency_.setBudget(Euph::Asset::BudgetKind::CpuBytes, view->cpuBudget_);
@@ -678,6 +989,20 @@ struct GltfSceneView::DrawItem {
 	Lotte::Gfx::MeshDrawRange range;
 	Elv::Util::Aabb bounds;
 	std::uint32_t primitive = 0;
+	/// @brief First vertex of this primitive inside the material draw's combined mesh.
+	std::uint32_t vertexBase = 0;
+	/// @brief CPU morph targets for this primitive, or empty for a plain item.
+	std::shared_ptr<Lotte::Gfx::MorphTargetSet> morphTargets;
+	/// @brief GPU copy of @ref morphTargets, uploaded with the geometry.
+	std::unique_ptr<Lotte::Gfx::UploadedMorphTargets> uploadedMorph;
+	/// @brief Scene node targeted by `MorphWeights` animation tracks.
+	std::shared_ptr<Lotte::Scene::SceneMorphNode> morphNode;
+	/// @brief Initial weights restored before each animation clip is applied.
+	std::vector<float> baseMorphWeights;
+	/// @brief `EXT_mesh_gpu_instancing` records in world space, empty for a plain item.
+	std::vector<Lotte::Gfx::InstanceRecord> instanceRecords;
+	/// @brief The GPU copy of @ref instanceRecords, uploaded with the geometry.
+	Lotte::Gfx::InstanceBuffer instances;
 };
 
 struct GltfSceneView::MaterialTextures {
@@ -711,6 +1036,8 @@ struct GltfSceneView::MaterialDraw {
 	glm::fvec4 baseColour { 1.0f, 1.0f, 1.0f, 1.0f };
 	Lotte::Material::RenderState state;
 	MaterialTextures textures;
+	/// @brief Per-binding sampler descriptions resolved at material build time.
+	Lotte::Gfx::MaterialSamplerDescriptions samplers;
 	std::vector<DrawItem> items;
 	bool drawable = true;
 	/// @brief True when the forward draw belongs in the transmissive-surface G-buffer.
@@ -727,22 +1054,6 @@ struct GltfSceneView::BuildUnit {
 	std::uint32_t node = 0;
 	std::uint32_t vertexStart = 0;
 	std::uint32_t vertexCount = 0;
-};
-
-struct GltfSceneView::AnimationChannelRuntime {
-	std::uint32_t sceneNode = std::numeric_limits<std::uint32_t>::max();
-	Lotte::Asset::GltfAnimationPath path = Lotte::Asset::GltfAnimationPath::Translation;
-	Lotte::Asset::GltfAnimationInterpolation interpolation
-		= Lotte::Asset::GltfAnimationInterpolation::Linear;
-	std::vector<float> times;
-	std::vector<glm::vec4> values;
-};
-
-struct GltfSceneView::AnimationClipRuntime {
-	std::string name;
-	std::vector<AnimationChannelRuntime> channels;
-	float duration = 0.0f;
-	float time = 0.0f;
 };
 
 struct GltfSceneView::MaterialAnimationRuntime {
@@ -1034,6 +1345,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 {
 	buildUnits_.clear();
 	draws_.clear();
+	sceneGraph_.clearChildren();
 	sceneNodes_.clear();
 	sceneRoots_.clear();
 
@@ -1103,6 +1415,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 				draw->textures.multiscatterColour = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::MultiscatterColour);
 				draw->materialSurface = Lotte::Gfx::materialSurfaceUniforms(material);
+				draw->samplers = Lotte::Gfx::materialSamplerDescriptions(material);
 			}
 			slot = draws_.size();
 			draws_.push_back(std::move(draw));
@@ -1119,18 +1432,24 @@ void GltfSceneView::createDrawsAndBuildUnits()
 				const Lotte::Asset::GltfNode& node = source.asset.nodes[index];
 				const glm::mat4 world = parent * localTransform(node);
 				const std::uint32_t sceneNode = static_cast<std::uint32_t>(sceneNodes_.size());
-				sceneNodes_.push_back(SceneNode{});
-				sceneNodes_.back().name = node.name;
-				sceneNodes_.back().world = world;
-				sceneNodes_.back().baseTranslation = node.translation;
-				sceneNodes_.back().baseRotation = node.rotation;
-				sceneNodes_.back().baseScale = node.scale;
-				sceneNodes_.back().localTranslation = node.translation;
-				sceneNodes_.back().localRotation = node.rotation;
-				sceneNodes_.back().localScale = node.scale;
-				sceneNodes_.back().sourceIndex = sourceIndex;
-				sceneNodes_.back().documentNode = index;
-				sceneNodes_.back().parent = parentNode;
+				auto transform = std::make_shared<Lotte::Scene::SceneTransform>(node.name);
+				transform->setPosition(glm::dvec3(node.translation));
+				transform->setRotation(glm::dquat(node.rotation.w, node.rotation.x,
+					node.rotation.y, node.rotation.z));
+				transform->setScale(glm::dvec3(node.scale));
+				if (parentNode < sceneNodes_.size())
+					sceneNodes_[parentNode].transform->addChild(transform);
+				else
+					sceneGraph_.addChild(transform);
+				NodeRecord record;
+				record.transform = transform;
+				record.baseTranslation = node.translation;
+				record.baseRotation = node.rotation;
+				record.baseScale = node.scale;
+				record.sourceIndex = sourceIndex;
+				record.documentNode = index;
+				record.parent = parentNode;
+				sceneNodes_.push_back(std::move(record));
 				if (node.mesh != Lotte::Material::NoIndex
 					&& node.mesh < source.asset.meshes.size()) {
 					const Lotte::Asset::GltfMesh& mesh = source.asset.meshes[node.mesh];
@@ -1174,6 +1493,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 		if (node->parent < sceneNodes_.size())
 			sceneNodes_[node->parent].bounds.unionWith(node->bounds);
 	}
+	Lotte::Scene::updateScene(sceneGraph_, Lotte::Scene::SceneUpdateContext {});
 	Sandbox::log("glTF: %zu draw(s), %zu primitive unit(s), %zu scene node(s)",
 		draws_.size(), buildUnits_.size(), sceneNodes_.size());
 	buildCursor_ = 0;
@@ -1182,6 +1502,8 @@ void GltfSceneView::createDrawsAndBuildUnits()
 void GltfSceneView::collectLights()
 {
 	lights_ = Lotte::Gfx::PunctualLightBlock {};
+	spotShadowArray_ = Lotte::Gfx::SpotShadowArray {};
+	pointShadowArray_ = Lotte::Gfx::PointShadowArray {};
 	spotLightIndex_ = Lotte::Material::NoIndex;
 	pointLightIndex_ = Lotte::Material::NoIndex;
 	std::uint32_t punctual = 0;
@@ -1235,15 +1557,16 @@ void GltfSceneView::collectLights()
 					lights_.directionKind[punctual] = gpu.directionKind;
 					lights_.cone[punctual] = gpu.cone;
 					if (light.kind == Lotte::Asset::GltfLightKind::Spot
-						&& spotLightIndex_ == Lotte::Material::NoIndex) {
+						&& spotShadowArray_.count() < Lotte::Gfx::MaxSpotShadowLights) {
 						Lotte::Gfx::SpotShadowMapDescription spot;
 						spot.position = position;
 						spot.direction = direction;
 						spot.outerConeCosine = gpu.cone.y;
 						spot.farPlane = light.range > 0.0f ? light.range : 32.0f;
 						spot.resolution = 1024;
-						spotShadowMap_.configure(spot);
-						spotLightIndex_ = punctual;
+						spotShadowArray_.configure(spotShadowArray_.count(), punctual, spot);
+						if (spotLightIndex_ == Lotte::Material::NoIndex)
+							spotLightIndex_ = punctual;
 					}
 					++punctual;
 				}
@@ -1275,24 +1598,26 @@ void GltfSceneView::collectLights()
 				visit(root, glm::mat4(1.0f), visit);
 	}
 	lights_.count.x = punctual;
-	// Snapshot the first point light for the six-face cube shadow pass. The shader selects it by
-	// `pointShadowParameters.w` and picks the face from the direction to the receiver.
+	// Snapshot point lights into the multi-light atlas up to the fixed array capacity. The shader
+	// selects a slot by `pointShadowArrayParameters[slot].w` and picks the cube face from the
+	// direction to the receiver.
 	for (std::uint32_t index = 0; index < punctual; ++index) {
-		if (lights_.directionKind[index].w <= 0.5f) {
+		if (lights_.directionKind[index].w <= 0.5f
+			&& pointShadowArray_.count() < Lotte::Gfx::MaxPointShadowLights) {
 			Lotte::Gfx::PointShadowMapDescription point;
 			point.resolution = pointShadowFaceSize;
 			point.position = glm::vec3(lights_.positionRange[index]);
 			point.range = lights_.colourIntensity[index].w > 0.0f
 				? lights_.colourIntensity[index].w : 8.0f;
-			pointShadowMap_.configure(point);
-			pointLightIndex_ = index;
-			break;
+			pointShadowArray_.configure(pointShadowArray_.count(), index, point);
+			if (pointLightIndex_ == Lotte::Material::NoIndex)
+				pointLightIndex_ = index;
 		}
 	}
-	// One authored rectangular area light keeps the LTC/representative-point path live in the
-	// Sponza demo: a warm ceiling panel over the central bay. It is deliberately modest so the
-	// sun and the skybox remain the primary lighting. Other models must not inherit a fixture
-	// floating at Sponza's coordinates.
+	// One authored rectangular area light keeps the LTC polygon path live in the Sponza demo:
+	// a warm ceiling panel over the central bay. It is deliberately modest so the sun and the
+	// skybox remain the primary lighting. Other models must not inherit a fixture floating at
+	// Sponza's coordinates.
 	if (sponza_ && Lotte::Gfx::MaxAreaLights > 0u) {
 		lights_.areaPositionWidth[0] = glm::fvec4(0.0f, 5.5f, 0.0f, 3.0f);
 		lights_.areaRightHeight[0] = glm::fvec4(1.0f, 0.0f, 0.0f, 3.0f);
@@ -1307,7 +1632,8 @@ void GltfSceneView::collectLights()
 	// shadow target is already created. The map's centre covers Sponza's playable interior; the
 	// radius is deliberately larger than the corridor so a wall does not fall out of the light box.
 	Lotte::Gfx::DirectionalShadowMapDescription shadowDescription;
-	shadowDescription.resolution = 1024;
+	Lotte::Gfx::applyShadowTier(shadowDescription, shadowQuality_);
+	shadowDescription.filterMode = shadowFilter_;
 	shadowDescription.lightDirection = glm::vec3(frame_.lightDirection);
 	shadowDescription.centre = sponza_ ? glm::vec3(0.0f, 4.0f, 0.0f) : glm::vec3(0.0f);
 	shadowDescription.radius = sponza_ ? 24.0f : 10.0f;
@@ -1356,6 +1682,18 @@ void GltfSceneView::buildOneUnit()
 		Sandbox::log("glTF: primitive %u/%u skipped: %s", unit.mesh, unit.primitive,
 			problem.c_str());
 		return;
+	}
+	std::shared_ptr<Lotte::Gfx::MorphTargetSet> morphTargets;
+	if (!source.asset.meshes[unit.mesh].primitives[unit.primitive].targets.empty()) {
+		Lotte::Gfx::MorphTargetSet targets;
+		std::string morphProblem;
+		if (!Lotte::Asset::buildMorphTargetSet(source.asset, unit.mesh, unit.primitive,
+				targets, &morphProblem)) {
+			Sandbox::log("glTF: primitive %u/%u morph targets skipped: %s", unit.mesh,
+				unit.primitive, morphProblem.c_str());
+		} else if (targets.targetCount() > 0u) {
+			morphTargets = std::make_shared<Lotte::Gfx::MorphTargetSet>(std::move(targets));
+		}
 	}
 	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(unit.world)));
 	const std::uint32_t base = static_cast<std::uint32_t>(draw.mesh->vertexCount());
@@ -1419,11 +1757,47 @@ void GltfSceneView::buildOneUnit()
 		item.range.indexCount = submesh.indexCount;
 		item.bounds = bounds;
 		item.primitive = unit.primitive;
-		draw.items.push_back(item);
+		item.vertexBase = base;
+		item.morphTargets = morphTargets;
+		if (item.morphTargets) {
+			item.baseMorphWeights.assign(item.morphTargets->weights().begin(),
+				item.morphTargets->weights().end());
+		}
+		if (item.morphTargets && unit.node < sceneNodes_.size()) {
+			item.morphNode = std::make_shared<Lotte::Scene::SceneMorphNode>();
+			item.morphNode->setMorphTargets(item.morphTargets);
+			sceneNodes_[unit.node].transform->addChild(item.morphNode);
+		}
+		// `EXT_mesh_gpu_instancing`: the node becomes one instanced draw of these vertices, one
+		// `InstanceRecord` per instance of its document node. `bInstanced=0` leaves the records
+		// empty, which keeps the single node-transform draw the extension is an addition to.
+		if (instancedPass_.isValid() && unit.node < sceneNodes_.size()) {
+			const NodeRecord& sceneNode = sceneNodes_[unit.node];
+			if (sceneNode.documentNode < source.asset.nodes.size()) {
+				item.instanceRecords = instanceRecordsOf(source.asset,
+					source.asset.nodes[sceneNode.documentNode], unit.world);
+			}
+		}
+		if (!item.instanceRecords.empty()) {
+			// The copies move and scale the baked geometry, so the cull box is the union of every
+			// instance's transformed box; the base node's box alone would cull a scaled copy.
+			Elv::Util::Aabb instanceBounds;
+			for (const Lotte::Gfx::InstanceRecord& record : item.instanceRecords) {
+				for (const glm::vec3& corner : bounds.corners()) {
+					instanceBounds.expandToInclude(glm::vec3(record.model
+						* glm::vec4(corner.x, corner.y, corner.z, 1.0f)));
+				}
+			}
+			if (!instanceBounds.isEmpty())
+				item.bounds = instanceBounds;
+			item.range.instanceCount = static_cast<std::uint32_t>(item.instanceRecords.size());
+		}
+		const Elv::Util::Aabb itemBounds = item.bounds;
+		draw.items.push_back(std::move(item));
 		if (unit.node < sceneNodes_.size()) {
-			SceneNode& node = sceneNodes_[unit.node];
-			node.items.push_back(SceneNode::Item{ unit.draw, draw.items.size() - 1u });
-			node.bounds.unionWith(bounds);
+			NodeRecord& node = sceneNodes_[unit.node];
+			node.items.push_back(NodeRecord::Item{ unit.draw, draw.items.size() - 1u });
+			node.bounds.unionWith(itemBounds);
 		}
 	}
 }
@@ -1431,58 +1805,135 @@ void GltfSceneView::buildOneUnit()
 void GltfSceneView::initializeAnimations()
 {
 	animationsInitialized_ = true;
-	animationClips_.clear();
+	animationManager_.clear();
+	animationTime_ = 0.0;
 	materialAnimations_.clear();
 	for (std::size_t sourceIndex = 0; sourceIndex < sources_.size(); ++sourceIndex) {
 		const Source& source = sources_[sourceIndex];
 		for (const Lotte::Asset::GltfAnimationClip& clip : source.asset.animationClips) {
-			auto runtime = std::make_unique<AnimationClipRuntime>();
-			runtime->name = clip.name;
+			auto animation = std::make_shared<Lotte::Scene::SceneAnimation>();
+			animation->name = clip.name;
+			animation->loop = true;
 			for (const Lotte::Asset::GltfAnimationChannel& channel : clip.channels) {
-				if (channel.node == Lotte::Material::NoIndex
-					|| channel.path == Lotte::Asset::GltfAnimationPath::Weights)
+				if (channel.node == Lotte::Material::NoIndex)
 					continue;
 				std::uint32_t sceneNode = std::numeric_limits<std::uint32_t>::max();
 				for (std::size_t index = 0; index < sceneNodes_.size(); ++index) {
 					if (sceneNodes_[index].sourceIndex == sourceIndex
-						&& sceneNodes_[index].documentNode == channel.node) {
+					        && sceneNodes_[index].documentNode == channel.node) {
 						sceneNode = static_cast<std::uint32_t>(index);
 						break;
 					}
 				}
-				if (sceneNode == std::numeric_limits<std::uint32_t>::max())
+				if (sceneNode == std::numeric_limits<std::uint32_t>::max()
+				        || !sceneNodes_[sceneNode].transform)
 					continue;
 				const std::vector<glm::vec4> rawTimes =
-					readFloatAccessor(source.asset, channel.inputAccessor);
-				std::vector<glm::vec4> rawValues =
-					readFloatAccessor(source.asset, channel.outputAccessor);
+				    readFloatAccessor(source.asset, channel.inputAccessor);
+				const std::vector<glm::vec4> rawValues =
+				    readFloatAccessor(source.asset, channel.outputAccessor);
 				if (rawTimes.empty() || rawValues.empty())
 					continue;
-				AnimationChannelRuntime track;
-				track.sceneNode = sceneNode;
-				track.path = channel.path;
-				track.interpolation = channel.interpolation;
-				track.times.reserve(rawTimes.size());
-				for (const glm::vec4& value : rawTimes)
-					track.times.push_back(value.x);
-				if (channel.interpolation == Lotte::Asset::GltfAnimationInterpolation::CubicSpline) {
+				const bool cubic = channel.interpolation
+				                   == Lotte::Asset::GltfAnimationInterpolation::CubicSpline;
+				if (channel.path == Lotte::Asset::GltfAnimationPath::Weights) {
+					if (channel.outputAccessor >= source.asset.accessors.size()
+					        || source.asset.accessors[channel.outputAccessor].shape
+					        != Lotte::Asset::AccessorShape::Scalar)
+						continue;
+					const std::size_t keyCount = rawTimes.size();
+					const std::size_t factor = cubic ? 3u : 1u;
+					if (rawValues.size() % (keyCount * factor) != 0)
+						continue;
+					const std::size_t weightCount = rawValues.size() / (keyCount * factor);
+					if (weightCount == 0)
+						continue;
+					std::vector<Lotte::Scene::SceneAnimationKey> keys;
+					keys.reserve(keyCount);
+					for (std::size_t key = 0; key < keyCount; ++key) {
+						Lotte::Scene::SceneAnimationKey sample;
+						sample.time = rawTimes[key].x;
+						sample.weights.resize(weightCount, 0.0f);
+						const std::size_t base = cubic
+						                         ? key * 3u * weightCount + weightCount
+						                         : key * weightCount;
+						for (std::size_t target = 0; target < weightCount; ++target)
+							sample.weights[target] = rawValues[base + target].x;
+						keys.push_back(std::move(sample));
+					}
+					const Lotte::Scene::SceneAnimationInterpolation interpolation =
+					    channel.interpolation == Lotte::Asset::GltfAnimationInterpolation::Step
+					    ? Lotte::Scene::SceneAnimationInterpolation::Step
+					    : Lotte::Scene::SceneAnimationInterpolation::Linear;
+					for (const NodeRecord::Item& reference : sceneNodes_[sceneNode].items) {
+						if (reference.draw >= draws_.size() || !draws_[reference.draw]
+						        || reference.item >= draws_[reference.draw]->items.size())
+							continue;
+						const DrawItem& item = draws_[reference.draw]->items[reference.item];
+						if (!item.morphNode)
+							continue;
+						Lotte::Scene::SceneAnimationTrack track;
+						track.target = item.morphNode->id();
+						track.path = Lotte::Scene::SceneAnimationPath::MorphWeights;
+						track.interpolation = interpolation;
+						track.keys = keys;
+						animation->tracks.push_back(std::move(track));
+					}
+					animation->duration = std::max(animation->duration,
+					                               static_cast<double>(rawTimes.back().x));
+					continue;
+				}
+				if (channel.path != Lotte::Asset::GltfAnimationPath::Translation
+				        && channel.path != Lotte::Asset::GltfAnimationPath::Rotation
+				        && channel.path != Lotte::Asset::GltfAnimationPath::Scale)
+					continue;
+				std::vector<glm::vec4> values = rawValues;
+				if (cubic) {
 					if (rawValues.size() < rawTimes.size() * 3u)
 						continue;
-					track.values.reserve(rawTimes.size());
+					values.clear();
+					values.reserve(rawTimes.size());
 					for (std::size_t key = 0; key < rawTimes.size(); ++key)
-						track.values.push_back(rawValues[key * 3u + 1u]);
-					track.interpolation = Lotte::Asset::GltfAnimationInterpolation::Linear;
-				} else {
-					if (rawValues.size() < rawTimes.size())
-						continue;
-					track.values.assign(rawValues.begin(),
-						rawValues.begin() + static_cast<std::ptrdiff_t>(rawTimes.size()));
+						values.push_back(rawValues[key * 3u + 1u]);
+				} else if (values.size() < rawTimes.size()) {
+					continue;
 				}
-				runtime->duration = std::max(runtime->duration, track.times.back());
-				runtime->channels.push_back(std::move(track));
+				Lotte::Scene::SceneAnimationTrack track;
+				track.target = sceneNodes_[sceneNode].transform->id();
+				switch (channel.path) {
+				case Lotte::Asset::GltfAnimationPath::Translation:
+					track.path = Lotte::Scene::SceneAnimationPath::Translation;
+					break;
+				case Lotte::Asset::GltfAnimationPath::Rotation:
+					track.path = Lotte::Scene::SceneAnimationPath::Rotation;
+					break;
+				case Lotte::Asset::GltfAnimationPath::Scale:
+					track.path = Lotte::Scene::SceneAnimationPath::Scale;
+					break;
+				case Lotte::Asset::GltfAnimationPath::Weights:
+					break;
+				}
+				track.interpolation = channel.interpolation
+				                      == Lotte::Asset::GltfAnimationInterpolation::Step
+				                      ? Lotte::Scene::SceneAnimationInterpolation::Step
+				                      : Lotte::Scene::SceneAnimationInterpolation::Linear;
+				track.keys.reserve(rawTimes.size());
+				for (std::size_t key = 0; key < rawTimes.size(); ++key) {
+					Lotte::Scene::SceneAnimationKey sample;
+					sample.time = rawTimes[key].x;
+					sample.value = glm::dvec4(values[key]);
+					track.keys.push_back(sample);
+				}
+				if (channel.path == Lotte::Asset::GltfAnimationPath::Rotation) {
+					// `SceneAnimation` expects xyzw in `dvec4` and constructs the quaternion
+					// with w first; `glm::vec4` already stores xyzw in that order.
+				}
+				animation->duration = std::max(animation->duration,
+				                               static_cast<double>(rawTimes.back().x));
+				animation->tracks.push_back(std::move(track));
 			}
-			if (!runtime->channels.empty())
-				animationClips_.push_back(std::move(runtime));
+			if (!animation->tracks.empty())
+				animationManager_.add(std::move(animation));
 		}
 		for (const Source::PointerAnimation& pointer : source.pointerAnimations) {
 			if (pointer.material >= source.materialDraws.size())
@@ -1491,9 +1942,9 @@ void GltfSceneView::initializeAnimations()
 			if (draw >= draws_.size())
 				continue;
 			const std::vector<glm::vec4> rawTimes = readFloatAccessor(source.asset,
-				pointer.inputAccessor);
+			                                        pointer.inputAccessor);
 			std::vector<glm::vec4> rawValues = readFloatAccessor(source.asset,
-				pointer.outputAccessor);
+			                                   pointer.outputAccessor);
 			if (rawTimes.empty() || rawValues.empty())
 				continue;
 			auto runtime = std::make_unique<MaterialAnimationRuntime>();
@@ -1511,7 +1962,7 @@ void GltfSceneView::initializeAnimations()
 				if (rawValues.size() < rawTimes.size())
 					continue;
 				runtime->values.assign(rawValues.begin(),
-					rawValues.begin() + static_cast<std::ptrdiff_t>(rawTimes.size()));
+				                       rawValues.begin() + static_cast<std::ptrdiff_t>(rawTimes.size()));
 			}
 			runtime->duration = runtime->times.back();
 			materialAnimations_.push_back(std::move(runtime));
@@ -1523,8 +1974,9 @@ void GltfSceneView::updateAnimations(float deltaSeconds)
 {
 	if (!animationsInitialized_ || deltaSeconds <= 0.0f)
 		return;
-	if (materialAnimations_.empty() && animationClips_.empty())
+	if (materialAnimations_.empty() && animationManager_.size() == 0)
 		return;
+	animationTime_ += deltaSeconds;
 	for (const auto& holder : materialAnimations_) {
 		if (!holder)
 			continue;
@@ -1540,87 +1992,47 @@ void GltfSceneView::updateAnimations(float deltaSeconds)
 		if (!animation || animation->draw >= draws_.size() || !draws_[animation->draw])
 			continue;
 		draws_[animation->draw]->surface.baseColour = sampleAnimationTrack(animation->times,
-			animation->values, animation->time, Lotte::Asset::GltfAnimationInterpolation::Linear,
-			false);
+		    animation->values, animation->time, Lotte::Asset::GltfAnimationInterpolation::Linear,
+		    false);
 	}
-	if (animationClips_.empty())
+	if (animationManager_.size() == 0)
 		return;
-	for (const auto& holder : animationClips_) {
+	for (NodeRecord& node : sceneNodes_) {
+		if (!node.transform)
+			continue;
+		node.transform->setPosition(glm::dvec3(node.baseTranslation));
+		node.transform->setRotation(glm::dquat(node.baseRotation.w, node.baseRotation.x,
+		                                       node.baseRotation.y, node.baseRotation.z));
+		node.transform->setScale(glm::dvec3(node.baseScale));
+	}
+	for (const auto& holder : draws_) {
 		if (!holder)
 			continue;
-		holder->time += deltaSeconds;
-		if (holder->duration > 0.0f)
-			holder->time = std::fmod(holder->time, holder->duration);
-	}
-	for (SceneNode& node : sceneNodes_) {
-		node.localTranslation = node.baseTranslation;
-		node.localRotation = node.baseRotation;
-		node.localScale = node.baseScale;
-	}
-	for (const auto& clip : animationClips_) {
-		for (const AnimationChannelRuntime& channel : clip->channels) {
-			if (channel.sceneNode >= sceneNodes_.size())
+		for (DrawItem& item : holder->items) {
+			if (!item.morphTargets)
 				continue;
-			SceneNode& node = sceneNodes_[channel.sceneNode];
-			const bool rotation = channel.path == Lotte::Asset::GltfAnimationPath::Rotation;
-			const glm::vec4 sampled = sampleAnimationTrack(channel.times, channel.values,
-				clip->time, channel.interpolation, rotation);
-			switch (channel.path) {
-			case Lotte::Asset::GltfAnimationPath::Translation:
-				node.localTranslation = glm::vec3(sampled);
-				break;
-			case Lotte::Asset::GltfAnimationPath::Rotation:
-				node.localRotation = glm::normalize(glm::quat(sampled.w, sampled.x,
-					sampled.y, sampled.z));
-				break;
-			case Lotte::Asset::GltfAnimationPath::Scale:
-				node.localScale = glm::vec3(sampled);
-				break;
-			case Lotte::Asset::GltfAnimationPath::Weights:
-				break;
+			for (std::uint32_t target = 0; target < item.morphTargets->targetCount(); ++target) {
+				const float weight = target < item.baseMorphWeights.size()
+				                     ? item.baseMorphWeights[target] : 0.0f;
+				item.morphTargets->setWeight(target, weight);
 			}
 		}
 	}
-	std::vector<glm::mat4> newWorld(sceneNodes_.size(), glm::mat4(1.0f));
-	const auto computeWorld = [&](const auto& self, std::uint32_t index,
-		const glm::mat4& parent) -> void {
-		if (index >= sceneNodes_.size())
-			return;
-		SceneNode& node = sceneNodes_[index];
-		const glm::mat4 local = glm::translate(glm::mat4(1.0f), node.localTranslation)
-			* glm::mat4_cast(node.localRotation)
-			* glm::scale(glm::mat4(1.0f), node.localScale);
-		newWorld[index] = parent * local;
-		for (std::uint32_t child : node.children)
-			self(self, child, newWorld[index]);
-	};
-	if (sceneRoots_.empty()) {
-		for (std::uint32_t index = 0; index < sceneNodes_.size(); ++index) {
-			if (sceneNodes_[index].parent == std::numeric_limits<std::uint32_t>::max())
-				computeWorld(computeWorld, index, glm::mat4(1.0f));
-		}
-	} else {
-		for (std::uint32_t root : sceneRoots_)
-			computeWorld(computeWorld, root, glm::mat4(1.0f));
-	}
-	bool changed = false;
-	for (std::size_t index = 0; index < sceneNodes_.size(); ++index) {
-		if (newWorld[index] != sceneNodes_[index].world) {
-			sceneNodes_[index].world = newWorld[index];
-			changed = true;
-		}
-	}
-	if (!changed)
-		return;
+	Lotte::Scene::SceneUpdateContext context;
+	context.simulationTime = animationTime_;
+	context.deltaSeconds = deltaSeconds;
+	animationManager_.update(sceneGraph_, context);
+	Lotte::Scene::updateScene(sceneGraph_, context);
 	std::vector<bool> dirtyDraws(draws_.size(), false);
 	for (BuildUnit& unit : buildUnits_) {
 		if (unit.source >= sources_.size() || unit.draw >= draws_.size()
-			|| unit.node >= sceneNodes_.size() || !draws_[unit.draw]
-			|| !draws_[unit.draw]->drawable)
+		        || unit.node >= sceneNodes_.size() || !draws_[unit.draw]
+		        || !draws_[unit.draw]->drawable || !sceneNodes_[unit.node].transform)
 			continue;
-		if (unit.world == sceneNodes_[unit.node].world)
+		const glm::mat4 world = glm::mat4(sceneNodes_[unit.node].transform->worldMatrix());
+		if (unit.world == world)
 			continue;
-		unit.world = sceneNodes_[unit.node].world;
+		unit.world = world;
 		rebuildUnitVertices(sources_[unit.source], *draws_[unit.draw], unit);
 		dirtyDraws[unit.draw] = true;
 	}
@@ -1691,7 +2103,7 @@ void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, Buil
 
 void GltfSceneView::frameScene()
 {
-	if (sponza_ || !camera_)
+	if (sponza_ || waterViewer_ || !camera_)
 		return;
 	Elv::Util::Aabb bounds;
 	for (const auto& holder : draws_) {
@@ -1734,6 +2146,7 @@ void GltfSceneView::frameScene()
 		Lotte::Gfx::SsaoSettings ao = hdr_->description().ao;
 		ao.worldRadius = aoWorldRadius_;
 		ao.bias = aoBias_;
+		ao.variant = ssaoVariant_;
 		hdr_->setSsaoSettings(ao);
 	}
 	Sandbox::log("Scene '%s': bounds radius %.3f, camera %.3f units away, near %.3f far %.1f",
@@ -1765,6 +2178,31 @@ void GltfSceneView::uploadGeometry()
 		draw.geometryBytes = bytes;
 		geometryGpuBytes_ += bytes;
 		triangles_ += draw.mesh->indexCount() / 3u;
+		for (DrawItem& item : draw.items) {
+			if (item.morphTargets && !item.uploadedMorph) {
+				item.uploadedMorph = std::make_unique<Lotte::Gfx::UploadedMorphTargets>(
+					Lotte::Gfx::UploadedMorphTargets::create(context_->resources(),
+						*item.morphTargets));
+				if (!item.uploadedMorph->isValid()) {
+					Sandbox::log("Morph: the morph target buffer could not be created; "
+								 "the primitive uses its base vertices");
+					item.uploadedMorph.reset();
+				} else {
+					geometryGpuBytes_ += item.uploadedMorph->byteSize();
+				}
+			}
+			if (item.instanceRecords.empty())
+				continue;
+			item.instances = Lotte::Gfx::InstanceBuffer::create(context_->resources(),
+				item.instanceRecords);
+			if (!item.instances.isValid()) {
+				Sandbox::log("Instancing: the instance buffer could not be created; "
+							 "the item is drawn once");
+				item.range.instanceCount = 1;
+			}
+			item.instanceRecords.clear();
+			item.instanceRecords.shrink_to_fit();
+		}
 	}
 	const Kld::HalStatus status = context_->submit();
 	if (!status.ok()) {
@@ -2102,6 +2540,34 @@ void GltfSceneView::loadSkybox()
 	skyCube_.generateMipmaps();
 	Sandbox::log("Skybox: loaded %s (%ux%u faces, %u mip level(s))", path.c_str(),
 		faceSize, faceSize, mipLevels);
+	recordEnvironmentIbl();
+}
+
+void GltfSceneView::recordEnvironmentIbl()
+{
+	// The sky faces are uploaded as a `TextureCube`; the GPU prefilter writes the irradiance and
+	// GGX-prefiltered radiance as six-layer `Texture2DArray`s and the split-sum BRDF LUT as a
+	// 2D target. The forward shader samples those arrays with the shared cubemap face mapping.
+	if (skyCube_.id() == 0 || context_ == nullptr) {
+		return;
+	}
+	Lotte::Gfx::IblPrefilterSettings settings;
+	settings.irradianceSamples = 32u;
+	settings.prefilterSamples = 32u;
+	settings.brdfSamples = 64u;
+	Lotte::Gfx::IblPrefilterPass pass =
+		Lotte::Gfx::IblPrefilterPass::create(context_->resources(), settings);
+	if (!pass.isValid()) {
+		environmentIbl_ = false;
+		return;
+	}
+	pass.record(skyCube_.id());
+	environmentMips_ = pass.prefilteredMipCount();
+	environmentIbl_ = true;
+	iblPrefilter_.emplace(std::move(pass));
+	Sandbox::log("IBL (GPU): irradiance %u, prefiltered %ux%u with %u mip(s), BRDF LUT %u",
+		settings.irradianceSize, settings.prefilterBaseSize, settings.prefilterBaseSize,
+		settings.prefilterLevelCount, settings.brdfSize);
 }
 
 void GltfSceneView::buildClusterMap()
@@ -2112,8 +2578,10 @@ void GltfSceneView::buildClusterMap()
 	lights_.clusterGrid = glm::uvec4(0u);
 	lights_.clusterViewport = glm::fvec4(0.0f);
 	if (lights_.count.x == 0) {
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 	const float flipY = context_->resources().conventions().yDown() ? 1.0f : 0.0f;
@@ -2155,13 +2623,17 @@ void GltfSceneView::buildClusterMap()
 		lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 2u);
 		lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
 			float(clusterPass_.capacity()), flipY);
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(clusterPass_.countsBuffer(), clusterPass_.indicesBuffer());
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(clusterPass_.countsBuffer(), clusterPass_.indicesBuffer());
+		});
 		return;
 	}
 	if (!clusterMap_.isValid()) {
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 
@@ -2171,16 +2643,20 @@ void GltfSceneView::buildClusterMap()
 		// The CPU RGBA8 map only stores three indices. If any cell overflowed, drawing with
 		// that truncated list would silently cull a light; fall back to the bounded array,
 		// which evaluates every light and is conservative.
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 	const std::uint16_t mapWidth = clusterMap_.width();
 	const std::uint16_t mapHeight = clusterMap_.height();
 	std::uint8_t* pixels = clusterMap_.pixels();
 	if (pixels == nullptr || mapWidth < grid.x || mapHeight < grid.y * grid.z) {
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 	std::fill(pixels, pixels + std::size_t(mapWidth) * mapHeight * 4u, std::uint8_t(0));
@@ -2202,8 +2678,10 @@ void GltfSceneView::buildClusterMap()
 	lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 1u);
 	lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
 		3.0f, flipY);
-	pass_.setClusterTexture(clusterMap_.handle());
-	pass_.setClusterBuffers(0, 0);
+	configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+		pass.setClusterTexture(clusterMap_.handle());
+		pass.setClusterBuffers(0, 0);
+	});
 }
 
 void GltfSceneView::buildFrameGraph()
@@ -2213,16 +2691,16 @@ void GltfSceneView::buildFrameGraph()
 	const std::uint32_t height = target_.height();
 	const std::uint32_t sceneBytes = width * height * 8u;
 	const std::uint32_t outputBytes = width * height * 4u;
-	const std::uint32_t shadowBytes = 1024u * 1024u * 8u;
+	const std::uint32_t shadowTile = cascadeShadowAtlas_.isValid()
+		? std::uint32_t(cascadeShadowAtlas_.tileSize()) : 1024u;
+	const std::uint32_t shadowBytes = shadowTile * shadowTile * 8u
+		* Lotte::Gfx::CascadeShadowAtlasColumns * Lotte::Gfx::CascadeShadowAtlasRows;
 
-	std::array<std::uint32_t, 3> shadowIds {};
-	for (std::size_t cascade = 0; cascade < shadowIds.size(); ++cascade) {
-		Lotte::Gfx::FrameGraphResourceDesc shadow;
-		shadow.name = "shadow-map-" + std::to_string(cascade);
-		shadow.kind = Lotte::Gfx::FrameGraphResourceKind::RenderTarget;
-		shadow.bytes = shadowBytes;
-		shadowIds[cascade] = frameGraph_.declareResource(shadow);
-	}
+	Lotte::Gfx::FrameGraphResourceDesc shadow;
+	shadow.name = "shadow-atlas";
+	shadow.kind = Lotte::Gfx::FrameGraphResourceKind::RenderTarget;
+	shadow.bytes = shadowBytes;
+	const auto shadowId = frameGraph_.declareResource(shadow);
 
 	Lotte::Gfx::FrameGraphResourceDesc scene;
 	scene.name = "scene-hdr";
@@ -2239,12 +2717,12 @@ void GltfSceneView::buildFrameGraph()
 
 	Lotte::Gfx::FrameGraphPassDesc shadowPass;
 	shadowPass.name = "shadow";
-	shadowPass.writes = { shadowIds[0], shadowIds[1], shadowIds[2] };
+	shadowPass.writes = { shadowId };
 	frameGraph_.addPass(shadowPass);
 
 	Lotte::Gfx::FrameGraphPassDesc scenePass;
 	scenePass.name = "scene";
-	scenePass.reads = { shadowIds[0], shadowIds[1], shadowIds[2] };
+	scenePass.reads = { shadowId };
 	scenePass.writes = { sceneId };
 	frameGraph_.addPass(scenePass);
 
@@ -2261,6 +2739,51 @@ void GltfSceneView::buildFrameGraph()
 			message += "; " + reason;
 		fail(std::move(message));
 	}
+}
+
+void GltfSceneView::installWboitEmit()
+{
+	if (!wboit_ || !hdr_ || !hdr_->wboit().isValid())
+		return;
+	// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the two
+	// fragment variants (`wboit_accumulate.frag`, `wboit_revealage.frag`) over the same vertex
+	// layout as the forward pipeline.
+	const Lotte::Gfx::VertexLayout layout = sceneLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+	const auto wboitPipeline = [&](const Lotte::Gfx::EmbeddedShader& fragmentStage) {
+		return Lotte::Gfx::Pipeline(
+			{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragmentStage.stage, fragmentStage.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+	};
+	hdr_->wboit().setEmitPipelines(
+		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_accumulate.frag")),
+		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_revealage.frag")));
+}
+
+void GltfSceneView::installOutlineMask()
+{
+	if (!hdr_ || !hdr_->outline().isValid())
+		return;
+	// The mask stage reuses the scene vertex stages (world-space `lambert.vert` and the instanced
+	// sibling) over the same layout as the forward pipeline, with `outline.frag` writing a
+	// constant coverage value.
+	const Lotte::Gfx::VertexLayout layout = sceneLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const Lotte::Gfx::EmbeddedShader& instancedVertex =
+		Lotte::Gfx::embeddedShader("lambert_instanced.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("outline.frag");
+	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+	const auto outlinePipeline = [&](const Lotte::Gfx::EmbeddedShader& vertexStage) {
+		return Lotte::Gfx::Pipeline(
+			{ Lotte::Gfx::ShaderBinary(vertexStage.stage, vertexStage.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+	};
+	hdr_->outline().setMaskPipelines(outlinePipeline(vertex), outlinePipeline(instancedVertex));
 }
 
 void GltfSceneView::resize(glm::uvec2 targetSize)
@@ -2285,14 +2808,27 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.ao.bias = aoBias_;
 	hdrDescription.ao.worldRadius = aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
+	hdrDescription.ao.variant = ssaoVariant_;
 	if (hdr_) {
 		hdrDescription.wboitEnabled = hdr_->description().wboitEnabled;
+		hdrDescription.wboitLayers = hdr_->description().wboitLayers;
+		hdrDescription.outlineEnabled = hdr_->description().outlineEnabled;
+		hdrDescription.outline = hdr_->description().outline;
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
+		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
+		hdrDescription.motionBlur = hdr_->description().motionBlur;
+		hdrDescription.lensFlareEnabled = hdr_->description().lensFlareEnabled;
+		hdrDescription.lensFlare = hdr_->description().lensFlare;
+	} else {
+		hdrDescription.wboitLayers = wboitLayers_;
 	}
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
 	if (!hdr_ || !hdr_->isValid())
 		fail("the resized HDR chain could not be created");
+	// The new chain owns fresh passes; their pipelines have to be installed again.
+	installWboitEmit();
+	installOutlineMask();
 	buildFrameGraph();
 	++revision_;
 }
@@ -2309,8 +2845,8 @@ GltfSceneView::PickResult GltfSceneView::pick(glm::fvec2 pixel, glm::fvec2 viewp
 	const Lotte::Gfx::Ray cameraRay = camera.rayThroughPixel(pixel, viewport);
 	const Elv::Util::Ray ray { cameraRay.origin, cameraRay.direction };
 	float nearest = std::numeric_limits<float>::infinity();
-	for (const SceneNode& node : sceneNodes_) {
-		for (const SceneNode::Item& reference : node.items) {
+	for (const NodeRecord& node : sceneNodes_) {
+		for (const NodeRecord::Item& reference : node.items) {
 			if (reference.draw >= draws_.size())
 				continue;
 			const MaterialDraw& draw = *draws_[reference.draw];
@@ -2322,14 +2858,34 @@ GltfSceneView::PickResult GltfSceneView::pick(glm::fvec2 pixel, glm::fvec2 viewp
 				continue;
 			nearest = hit.distance;
 			result.hit = true;
-			result.node = node.name;
+			result.node = node.transform ? node.transform->name() : std::string {};
 			result.material = draw.name;
 			result.primitive = item.primitive;
 			result.point = hit.point;
 			result.distance = hit.distance;
+			result.draw = reference.draw;
+			result.item = reference.item;
 		}
 	}
 	return result;
+}
+
+GltfSceneView::PickResult GltfSceneView::select(glm::fvec2 pixel, glm::fvec2 viewport)
+{
+	const PickResult result = pick(pixel, viewport);
+	if (result.hit) {
+		selectedDraw_ = result.draw;
+		selectedItem_ = result.item;
+	} else {
+		clearSelection();
+	}
+	return result;
+}
+
+void GltfSceneView::clearSelection() noexcept
+{
+	selectedDraw_ = kNoSelection;
+	selectedItem_ = kNoSelection;
 }
 
 void GltfSceneView::render()
@@ -2368,18 +2924,40 @@ void GltfSceneView::render()
 		: glm::fvec4(0.0f);
 	grade_.grainFrame = animFrame_++;
 	if (skyCube_.id() != 0) {
-		pass_.setEnvironmentTexture(skyCube_.id());
-		// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
-		// specular samples the same chain at roughness * 9. The intensity (0.3) keeps the sky
-		// ambient well below the direct sun so the shadowed side aisles read as shade.
-		frame_.environmentParameters = glm::fvec4(1.0f, environmentIntensity_, 6.0f, 9.0f);
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setEnvironmentTexture(skyCube_.id());
+		});
+		if (environmentIbl_ && iblPrefilter_) {
+			// The GPU-preprocessed set: the six-layer irradiance array, the prefiltered radiance
+			// array with one mip per roughness and the BRDF LUT; `x = 2` selects it and `w` is the
+			// last roughness mip (`environmentSample` maps roughness to the mip chain).
+			configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+				pass.setEnvironmentIbl(iblPrefilter_->irradianceTexture(),
+					iblPrefilter_->prefilteredTexture(), iblPrefilter_->brdfLutTexture());
+			});
+			frame_.environmentParameters = glm::fvec4(2.0f, environmentIntensity_, 0.0f,
+				float(environmentMips_ - 1u));
+		} else {
+			// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
+			// specular samples the same chain at roughness * 9. The intensity (0.3) keeps the
+			// sky ambient well below the direct sun so the shadowed side aisles read as shade.
+			frame_.environmentParameters = glm::fvec4(1.0f, environmentIntensity_, 6.0f, 9.0f);
+		}
 	} else {
-		pass_.setEnvironmentTexture(0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setEnvironmentTexture(0);
+			pass.setEnvironmentIbl(0, 0, 0);
+		});
 		frame_.environmentParameters = glm::fvec4(0.0f, 1.0f, 6.0f, 9.0f);
 	}
+	if (probesEnabled_ && probePass_) {
+		frame_.probeBoundsMin = glm::fvec4(probeBoundsMin_, 1.0f);
+		frame_.probeBoundsMax = glm::fvec4(probeBoundsMax_, 0.0f);
+		frame_.probeCounts = glm::fvec4(probeCounts_, 0.0f);
+	}
 
-	// Three camera-following, texel-snapped cascades share separate 1024 depth targets. The shader
-	// selects by view distance; the split distances travel in `shadowCascadeSplits`.
+	// Three camera-following, texel-snapped cascades share one depth atlas tile per cascade. The
+	// shader selects by view distance; the split distances travel in `shadowCascadeSplits`.
 	Lotte::Gfx::CascadeView cascadeView;
 	cascadeView.view = camera.viewMatrix();
 	cascadeView.fovYRadians = camera_->fovY;
@@ -2390,7 +2968,11 @@ void GltfSceneView::render()
 	// Sponza needs three camera-following cascades for its long corridor; an isolated Sample
 	// Asset fits comfortably in one box covering the whole auto-framed view.
 	cascadeSettings.count = sponza_ ? 3 : 1;
-	cascadeSettings.resolution = 1024;
+	cascadeSettings.resolution = cascadeShadowAtlas_.isValid()
+		? cascadeShadowAtlas_.tileSize() : shadowTierSettings(shadowQuality_).resolution;
+	// The default 0.25-world quantum is several texels at the Low/Medium atlas sizes and makes the
+	// light box scale jump as the view rotates; a finer quantum keeps the box stable while moving.
+	cascadeSettings.radiusQuantum = 0.05f;
 	const std::vector<Lotte::Gfx::Cascade> cascades =
 		Lotte::Gfx::computeCascades(cascadeView, glm::vec3(frame_.lightDirection),
 			cascadeSettings);
@@ -2398,6 +2980,8 @@ void GltfSceneView::render()
 	for (std::size_t index = 0; index < shadowMaps_.size() && index < cascades.size(); ++index) {
 		const Lotte::Gfx::Cascade& cascade = cascades[index];
 		Lotte::Gfx::DirectionalShadowMapDescription shadow;
+		Lotte::Gfx::applyShadowTier(shadow, shadowQuality_);
+		shadow.filterMode = shadowFilter_;
 		shadow.resolution = cascadeSettings.resolution;
 		shadow.lightDirection = glm::vec3(frame_.lightDirection);
 		shadow.centre = cascade.lightSpaceOrigin;
@@ -2412,21 +2996,29 @@ void GltfSceneView::render()
 	}
 	frame_.shadowCascadeSplits.z = float(cascades.size());
 	frame_.shadowCascadeSplits.w = cascades.size() > 1 ? 0.1f : 0.0f;
-	if (spotShadowMap_.isValid() && spotLightIndex_ != Lotte::Material::NoIndex) {
-		spotShadowMap_.applyTo(frame_, spotLightIndex_);
-		pass_.setSpotShadowTexture(spotShadowTarget_.isValid()
-			? spotShadowTarget_.depthImage().id() : Kld::HandleId{ 0 });
+	if (cascadeShadowAtlas_.isValid())
+		cascadeShadowAtlas_.applyTo(frame_);
+	frame_.spotShadowArrayParameters.fill(glm::fvec4(0.0f));
+	frame_.pointShadowArrayParameters.fill(glm::fvec4(0.0f));
+	if (spotShadowArray_.isValid()) {
+		spotShadowArray_.applyTo(frame_);
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setSpotShadowTexture(spotShadowTarget_.isValid()
+				? spotShadowTarget_.depthImage().id() : Kld::HandleId{ 0 });
+		});
 	} else {
 		frame_.spotShadowParameters = glm::fvec4(0.0f);
-		pass_.setSpotShadowTexture(0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) { pass.setSpotShadowTexture(0); });
 	}
-	if (pointShadowMap_.isValid() && pointLightIndex_ != Lotte::Material::NoIndex) {
-		pointShadowMap_.applyTo(frame_, pointLightIndex_);
-		pass_.setPointShadowAtlas(pointShadowAtlas_.isValid()
-			? pointShadowAtlas_.depthImage().id() : Kld::HandleId{ 0 });
+	if (pointShadowArray_.isValid()) {
+		pointShadowArray_.applyTo(frame_);
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setPointShadowAtlas(pointShadowAtlas_.isValid()
+				? pointShadowAtlas_.depthImage().id() : Kld::HandleId{ 0 });
+		});
 	} else {
 		frame_.pointShadowParameters = glm::fvec4(0.0f);
-		pass_.setPointShadowAtlas(0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) { pass.setPointShadowAtlas(0); });
 	}
 
 	// A render pass is a state change, not a stack. The host restores depth/blend for the GUI after
@@ -2469,7 +3061,18 @@ void GltfSceneView::render()
 	const Elv::Util::Frustum frustum = camera.frustum();
 	// Animated nodes move their baked vertices, so the bounds captured at build time no longer
 	// describe them; skip culling for those scenes rather than risk dropping an animated object.
-	const bool animationsActive = !animationClips_.empty() || !materialAnimations_.empty();
+	const bool animationsActive = animationManager_.size() != 0u
+		|| !materialAnimations_.empty();
+	const auto bindMorph = [&](auto& pass, const DrawItem& item) {
+		if (!pass.morphing())
+			return;
+		if (item.uploadedMorph && item.uploadedMorph->isValid() && item.morphTargets) {
+			item.uploadedMorph->recordUpdateWeights(commands, *item.morphTargets);
+			pass.setMorphTargets(item.uploadedMorph.get(), item.vertexBase);
+		} else {
+			pass.clearMorphTargets();
+		}
+	};
 
 	// The shadow pass clears each cascade target on its first caster, or explicitly when there is
 	// none. One scene traversal per cascade keeps the culling code in one place.
@@ -2504,25 +3107,47 @@ void GltfSceneView::render()
 	shadowBlend.alphaOp = Kld::BlendOp::Add;
 	shadowBlend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = shadowBlend } });
-	for (std::size_t cascade = 0; cascade < shadowTargets_.size(); ++cascade) {
-		const Lotte::Gfx::RenderTarget& target = shadowTargets_[cascade];
-		if (!target.isValid())
+	std::vector<Elv::Util::Aabb> shadowCasterBounds;
+	shadowCasterBounds.reserve(sceneNodes_.size());
+	for (const NodeRecord& node : sceneNodes_) {
+		if (!node.bounds.isEmpty())
+			shadowCasterBounds.push_back(node.bounds);
+	}
+	// With no conservative caster bounds (or while animations may move them) every light tile
+	// stays eligible; an empty list must not silently hide every point/spot shadow.
+	const bool cullLightVolumes = !animationsActive && !shadowCasterBounds.empty();
+	const Lotte::Gfx::RenderTarget* cascadeAtlas = cascadeShadowAtlas_.target();
+	if (cascadeAtlas == nullptr) {
+		// The atlas is created with the view; an invalid one means the frame has no cascades.
+	} else {
+		// One clear covers every cascade tile; each tile record below loads the attachment.
+		Lotte::Gfx::RenderPassOptions clearShadow;
+		clearShadow.clearColor = true;
+		clearShadow.clearDepth = true;
+		Lotte::Gfx::RenderPassScope clearPass = cascadeAtlas->beginPass(commands, clearShadow);
+		(void)clearPass;
+	}
+	for (std::size_t cascade = 0; cascade < shadowMaps_.size()
+			&& cascade < cascadeShadowAtlas_.cascadeCount(); ++cascade) {
+		if (cascadeAtlas == nullptr)
 			continue;
+		const Lotte::Gfx::RenderTarget& target = *cascadeAtlas;
+		const Lotte::Gfx::PixelRect targetTile = cascadeShadowAtlas_.tile(
+			static_cast<std::uint32_t>(cascade));
 		// Cull casters against the cascade's **light** frustum, not the camera frustum: a roof or
 		// upper arch that is outside what the camera sees can still be between the sun and a
 		// visible wall. `DirectionalShadowMap` and `computeCascades` use the canonical `[0, 1]`
 		// (`RH_ZO`) depth form.
 		const Elv::Util::Frustum lightFrustum = Elv::Util::Frustum::fromViewProjection(
 			shadowMaps_[cascade].lightViewProjection(), Elv::Util::ClipDepthRange::ZeroToOne);
-		bool firstShadow = true;
 		const auto visit = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
 			if (nodeIndex >= sceneNodes_.size())
 				return;
-			const SceneNode& node = sceneNodes_[nodeIndex];
+			const NodeRecord& node = sceneNodes_[nodeIndex];
 			if (!animationsActive && !node.bounds.isEmpty()
 				&& Elv::Util::classify(lightFrustum, node.bounds) == Elv::Util::Visibility::Outside)
 				return;
-			for (const SceneNode::Item& reference : node.items) {
+			for (const NodeRecord::Item& reference : node.items) {
 				if (reference.draw >= draws_.size())
 					continue;
 				const MaterialDraw& draw = *draws_[reference.draw];
@@ -2536,87 +3161,190 @@ void GltfSceneView::render()
 					continue;
 				const MeshView mesh = draw.uploaded->view(*draw.mesh);
 				Lotte::Gfx::RenderPassOptions shadowOptions;
-				shadowOptions.clearColor = firstShadow;
-				shadowOptions.clearDepth = firstShadow;
-				shadowPass_.record(target, shadowMaps_[cascade].lightViewProjection(), mesh,
-					item.range, shadowOptions);
-				firstShadow = false;
+				shadowOptions.clearColor = false;
+				shadowOptions.clearDepth = false;
+				const glm::mat4& shadowViewProjection =
+					shadowMaps_[cascade].lightViewProjection();
+				if (instancedShadowPass_.isValid() && item.instances.isValid())
+					instancedShadowPass_.record(target, targetTile, shadowViewProjection, mesh,
+						item.range, item.instances, shadowOptions);
+				else {
+					bindMorph(shadowPass_, item);
+					shadowPass_.record(target, targetTile, shadowViewProjection, mesh, item.range,
+						shadowOptions);
+				}
 			}
 			for (std::uint32_t child : node.children)
 				recurse(child, recurse);
 		};
 		for (std::uint32_t root : sceneRoots_)
 			visit(root, visit);
-		if (firstShadow) {
-			Lotte::Gfx::RenderPassOptions clearShadow;
-			clearShadow.clearColor = true;
-			clearShadow.clearDepth = true;
-			Lotte::Gfx::RenderPassScope clearPass = target.beginPass(commands, clearShadow);
-			(void)clearPass;
+		if (grassEnabled_ && grassDraw_.isValid() && grassScatter_.isValid()
+				&& !grassChunks_.empty() && grassBladeMesh_ && grassBladeMesh_->isValid()
+				&& !grassBladeRanges_.empty()) {
+			Lotte::Material::SurfaceConstants grassSurface;
+			grassSurface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, 1.0f);
+			Lotte::Gfx::GrassDrawOptions grassOptions;
+			grassOptions.time = float(animFrame_) / 60.0f;
+			grassOptions.pass.clearColor = false;
+			grassOptions.pass.clearDepth = false;
+			grassDraw_.recordShadow(target, shadowMaps_[cascade].lightViewProjection(), eye, frame_,
+				grassSurface, grassScatter_, grassChunks_,
+				grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(), grassOptions,
+				&targetTile);
 		}
 	}
-	if (spotShadowMap_.isValid() && spotShadowTarget_.isValid()) {
-		bool firstSpot = true;
-		for (const auto& holder : draws_) {
-			const MaterialDraw& draw = *holder;
-			if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
-				continue;
-			const MeshView mesh = draw.uploaded->view(*draw.mesh);
-			for (const DrawItem& item : draw.items) {
-				Lotte::Gfx::RenderPassOptions shadowOptions;
-				shadowOptions.clearColor = firstSpot;
-				shadowOptions.clearDepth = firstSpot;
-				shadowPass_.record(spotShadowTarget_, spotShadowMap_.lightViewProjection(), mesh,
-					item.range, shadowOptions);
-				firstSpot = false;
-			}
-		}
-		if (firstSpot) {
+	if (spotShadowArray_.isValid() && spotShadowTarget_.isValid()) {
+		// One clear covers the whole 2x2 spot atlas; each slot record below loads it.
+		{
 			Lotte::Gfx::RenderPassOptions clearShadow;
 			clearShadow.clearColor = true;
 			clearShadow.clearDepth = true;
 			Lotte::Gfx::RenderPassScope clearPass = spotShadowTarget_.beginPass(commands,
 				clearShadow);
-			(void)clearPass;
 		}
-	}
-	if (pointShadowMap_.isValid() && pointShadowAtlas_.isValid()) {
-		// The six face cameras draw into the tiles of one atlas target, in the order
-		// `pointShadowAtlasTile` lays them out (row-major from the top-left). The first tile's
-		// pass clears the whole attachment, so every later tile loads - Kaldi's attachment clear
-		// is not restricted to the viewport.
-		bool firstTile = true;
-		for (std::size_t face = 0; face < Lotte::Gfx::PointShadowFaceCount; ++face) {
-			const Lotte::Gfx::PixelRect tile =
-				Lotte::Gfx::pointShadowAtlasTile(face, pointShadowFaceSize);
+		for (std::uint32_t slot = 0; slot < Lotte::Gfx::MaxSpotShadowLights; ++slot) {
+			const Lotte::Gfx::SpotShadowMap* map = spotShadowArray_.map(slot);
+			if (map == nullptr || !map->isValid())
+				continue;
+			if (cullLightVolumes
+				&& !Lotte::Gfx::spotShadowIntersectsBounds(*map, shadowCasterBounds))
+				continue;
+			const Elv::Util::Frustum spotFrustum = Elv::Util::Frustum::fromViewProjection(
+				map->lightViewProjection(), Elv::Util::ClipDepthRange::ZeroToOne);
+			const Lotte::Gfx::PixelRect tile = Lotte::Gfx::spotShadowAtlasTile(slot, 1024);
 			for (const auto& holder : draws_) {
 				const MaterialDraw& draw = *holder;
 				if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
 					continue;
 				const MeshView mesh = draw.uploaded->view(*draw.mesh);
 				for (const DrawItem& item : draw.items) {
+					if (!animationsActive && !item.bounds.isEmpty()
+						&& Elv::Util::classify(spotFrustum, item.bounds)
+							== Elv::Util::Visibility::Outside)
+						continue;
 					Lotte::Gfx::RenderPassOptions shadowOptions;
-					shadowOptions.clearColor = firstTile;
-					shadowOptions.clearDepth = firstTile;
-					shadowPass_.record(pointShadowAtlas_, tile,
-						pointShadowMap_.viewProjection(face), mesh, item.range,
-						shadowOptions);
-					firstTile = false;
+					shadowOptions.clearColor = false;
+					shadowOptions.clearDepth = false;
+					if (instancedShadowPass_.isValid() && item.instances.isValid())
+						instancedShadowPass_.record(spotShadowTarget_, tile,
+							map->lightViewProjection(), mesh, item.range,
+							item.instances, shadowOptions);
+					else {
+						bindMorph(shadowPass_, item);
+						shadowPass_.record(spotShadowTarget_, tile,
+							map->lightViewProjection(), mesh, item.range,
+							shadowOptions);
+					}
 				}
 			}
 		}
-		if (firstTile) {
+	}
+	if (pointShadowArray_.isValid() && pointShadowAtlas_.isValid()) {
+		// Each point slot owns a 3x2 block in the 6x4 multi-light atlas; one clear covers every
+		// block and every face tile record below loads it.
+		{
 			Lotte::Gfx::RenderPassOptions clearShadow;
 			clearShadow.clearColor = true;
 			clearShadow.clearDepth = true;
 			Lotte::Gfx::RenderPassScope clearPass = pointShadowAtlas_.beginPass(commands,
 				clearShadow);
-			(void)clearPass;
+		}
+		for (std::uint32_t slot = 0; slot < Lotte::Gfx::MaxPointShadowLights; ++slot) {
+			const Lotte::Gfx::PointShadowMap* map = pointShadowArray_.map(slot);
+			if (map == nullptr || !map->isValid())
+				continue;
+			const std::uint32_t faceMask = cullLightVolumes
+				? Lotte::Gfx::cullPointShadowFaces(*map, shadowCasterBounds) : 0x3Fu;
+			if (faceMask == 0u)
+				continue;
+			for (std::size_t face = 0; face < Lotte::Gfx::PointShadowFaceCount; ++face) {
+				if ((faceMask & (1u << face)) == 0u)
+					continue;
+				const Elv::Util::Frustum faceFrustum = Elv::Util::Frustum::fromViewProjection(
+					map->viewProjection(face), Elv::Util::ClipDepthRange::ZeroToOne);
+				const Lotte::Gfx::PixelRect tile = Lotte::Gfx::pointShadowArrayAtlasTile(
+					slot, face, pointShadowFaceSize);
+				for (const auto& holder : draws_) {
+					const MaterialDraw& draw = *holder;
+					if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
+						continue;
+					const MeshView mesh = draw.uploaded->view(*draw.mesh);
+					for (const DrawItem& item : draw.items) {
+						if (!animationsActive && !item.bounds.isEmpty()
+							&& Elv::Util::classify(faceFrustum, item.bounds)
+								== Elv::Util::Visibility::Outside)
+							continue;
+						Lotte::Gfx::RenderPassOptions shadowOptions;
+						shadowOptions.clearColor = false;
+						shadowOptions.clearDepth = false;
+						if (instancedShadowPass_.isValid() && item.instances.isValid())
+							instancedShadowPass_.record(pointShadowAtlas_, tile,
+								map->viewProjection(face), mesh, item.range,
+								item.instances, shadowOptions);
+						else {
+							bindMorph(shadowPass_, item);
+							shadowPass_.record(pointShadowAtlas_, tile,
+								map->viewProjection(face), mesh, item.range,
+								shadowOptions);
+						}
+					}
+				}
+			}
 		}
 	}
 	};
 
 	const auto recordScene = [&] {
+	// `bWboit` with the emit pipelines installed: the transparent queue is summed into the WBOIT
+	// accumulation/revealage targets (`WboitPass::recordEmit`) instead of being blended into the
+	// scene target; `HdrChain::resolve` composites the resolved result.
+	const bool wboitActive =
+		wboit_ && hdr_->wboit().isValid() && hdr_->wboit().hasEmit();
+	// The FFT ocean dispatches (`bWater`): spectrum, evolution, the two FFT passes, assemble and
+	// the foam diffusion, recorded outside any render pass so the arrays are ready when the water
+	// draw samples them.
+	if (waterEnabled_ && oceanPass_.isValid()) {
+		oceanSettings_.frameTime = float(animFrame_) / 60.0f;
+		oceanPass_.record(commands, oceanSettings_);
+	}
+	// The probe grid (`bProbes`): one direct dispatch plus `probeBounces_` diffuse ping-pong
+	// dispatches fills the `float4` probes from the frame's ambient term and the scene's
+	// punctual lights; the forward shader reads the final buffer at storage slot 5.
+	if (probesEnabled_ && probePass_) {
+		Lotte::Gfx::ProbeUpdateSettings probeSettings;
+		probeSettings.ambient = glm::vec3(frame_.ambient);
+		probeSettings.bounces = probeBounces_;
+		probeSettings.bounceAlbedo = glm::vec3(0.35f);
+		const std::uint32_t lightCount = std::min<std::uint32_t>(lights_.count.x,
+			Lotte::Gfx::ProbeUpdateMaxLights);
+		if (lightCount > 0u) {
+			probeSettings.lights.reserve(lightCount);
+			for (std::uint32_t index = 0u; index < lightCount; ++index) {
+				Lotte::Material::PunctualLight light;
+				light.position = glm::vec3(lights_.positionRange[index]);
+				light.intensity = lights_.positionRange[index].w;
+				light.colour = glm::vec3(lights_.colourIntensity[index]);
+				light.range = lights_.colourIntensity[index].w;
+				light.kind = lights_.directionKind[index].w > 0.5f
+					? Lotte::Material::LightKind::Spot : Lotte::Material::LightKind::Point;
+				light.direction = glm::vec3(lights_.directionKind[index]);
+				light.innerConeRadians = std::acos(std::clamp(lights_.cone[index].x, -1.0f, 1.0f));
+				light.outerConeRadians = std::acos(std::clamp(lights_.cone[index].y, -1.0f, 1.0f));
+				probeSettings.lights.push_back(light);
+			}
+		} else {
+			probeSettings.lightPosition = glm::vec3(frame_.cameraPosition)
+				+ glm::normalize(glm::vec3(frame_.lightDirection)) * 20.0f;
+			probeSettings.lightColour = glm::vec3(frame_.lightColour);
+			probeSettings.lightRange = 60.0f;
+		}
+		probePass_->record(commands, probeSettings);
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setProbeBuffer(probePass_->probeBuffer(),
+				probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+		});
+	}
 	// Build the CPU cluster map and record its upload before the render pass opens. The shader
 	// consumes the packed map from sampled-texture slot 6.
 	buildClusterMap();
@@ -2648,18 +3376,15 @@ void GltfSceneView::render()
 	// The sky sits between the clear and the opaque geometry. It has no depth test or write, so
 	// the scene's interiors cover it and only openings and the exterior reveal the cube-map.
 	if (skybox_.isValid() && skyCube_.id() != 0) {
-		// The uniform buffer is created/updated before the pass opens: Kaldi, like Vulkan,
-		// forbids resource creation inside a render pass.
+		// The skybox is a compute dispatch into the scene colour image, recorded between the
+		// clear pass and the forward draws - not inside a render pass, because compute work
+		// cannot run inside one.
 		skybox_.prepare(glm::inverse(canonicalViewProjection));
-		Lotte::Gfx::RenderPassOptions skyOptions;
-		skyOptions.clearColor = false;
-		skyOptions.clearDepth = false;
-		Lotte::Gfx::RenderPassScope skyPass = hdr_->sceneTarget().beginPass(commands, skyOptions);
 		skybox_.record(hdr_->sceneTarget(), skyCube_.id());
 	}
 
 	// Upload the punctual-light block once per frame; the pass binds it for every draw.
-	pass_.setLights(lights_);
+	configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) { pass.setLights(lights_); });
 
 	std::uint32_t drawnItems = 0;
 	const auto drawReference = [&](std::size_t drawIndex, std::size_t itemIndex) {
@@ -2712,7 +3437,14 @@ void GltfSceneView::render()
 			surface.surfaceParameters.y = 1.0f;
 			surface.surfaceParameters.z = 1.0f;
 		}
-		pass_.setMaterialSurface(draw.materialSurface);
+		// An item with `EXT_mesh_gpu_instancing` records is drawn through `instancedPass_`, one
+		// instance per record; every other item goes through the world-space pass. Both carry
+		// the same material surface.
+		const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
+		if (instancedItem)
+			instancedPass_.setMaterialSurface(draw.materialSurface);
+		else
+			pass_.setMaterialSurface(draw.materialSurface);
 		renderStateCache_.record(commands, draw.state,
 			context_->resources().conventions().frontFace(
 				Kld::FrontFace::CounterClockwise));
@@ -2720,15 +3452,22 @@ void GltfSceneView::render()
 		options.clearColor = false;
 		options.clearDepth = false;
 		std::array<Kld::HandleId, 3> shadowMaps {};
-		for (std::size_t cascade = 0; cascade < shadowTargets_.size(); ++cascade) {
-			shadowMaps[cascade] = shadowTargets_[cascade].isValid()
-				? shadowTargets_[cascade].depthImage().id() : Kld::HandleId{ 0 };
+		if (cascadeShadowAtlas_.isValid()) {
+			const Kld::HandleId atlasDepth = cascadeShadowAtlas_.depthImage();
+			shadowMaps.fill(atlasDepth);
 		}
 		const Lotte::Gfx::RenderTarget& drawTarget = draw.transmissive
 			&& hdr_->transmissionSurfaceTarget().isValid()
 			? hdr_->transmissionSurfaceTarget() : hdr_->sceneTarget();
-		pass_.record(drawTarget, frame_, surface, mesh, item.range,
-			shadowMaps, textures, options);
+		if (instancedItem) {
+			instancedPass_.setInstanceBuffer(item.instances.handle(), item.instances.count());
+			instancedPass_.record(drawTarget, frame_, surface, mesh, item.range,
+				shadowMaps, textures, draw.samplers, options);
+		} else {
+			bindMorph(pass_, item);
+			pass_.record(drawTarget, frame_, surface, mesh, item.range,
+				shadowMaps, textures, draw.samplers, options);
+		}
 		++drawnItems;
 	};
 	struct VisibleRef {
@@ -2755,11 +3494,11 @@ void GltfSceneView::render()
 	const auto visitScene = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
 		if (nodeIndex >= sceneNodes_.size())
 			return;
-		const SceneNode& node = sceneNodes_[nodeIndex];
+		const NodeRecord& node = sceneNodes_[nodeIndex];
 		if (!animationsActive && !node.bounds.isEmpty()
 			&& Elv::Util::classify(frustum, node.bounds) == Elv::Util::Visibility::Outside)
 			return;
-		for (const SceneNode::Item& reference : node.items)
+		for (const NodeRecord::Item& reference : node.items)
 			collectReference(reference.draw, reference.item);
 		for (std::uint32_t child : node.children)
 			recurse(child, recurse);
@@ -2785,8 +3524,145 @@ void GltfSceneView::render()
 		});
 	for (const VisibleRef& reference : opaqueRefs)
 		drawReference(reference.draw, reference.item);
-	for (const VisibleRef& reference : transparentRefs)
-		drawReference(reference.draw, reference.item);
+	if (wboitActive) {
+		// Advance the stochastic layer seed per frame; with more than one layer the noise pattern
+		// changes every frame and a temporal resolve averages the layers to full coverage.
+		hdr_->wboit().setLayerSeed(animFrame_);
+		// The caller's queue run: the transparent list goes through the emit stage (which clears
+		// both targets and records the additive accumulate and multiplicative revealage passes),
+		// and nothing is blended into the scene target here. The emit stage has no depth test, so
+		// the list is still the frustum-culled, depth-sorted one collected above.
+		std::vector<Lotte::Gfx::WboitEmitDraw> emits;
+		emits.reserve(transparentRefs.size());
+		const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
+			if (asset == 0)
+				return 0;
+			const std::optional<Kld::HandleId> handle = gpuStreamer_.handle(asset);
+			return handle ? *handle : 0;
+		};
+		for (const VisibleRef& reference : transparentRefs) {
+			if (reference.draw >= draws_.size())
+				continue;
+			const MaterialDraw& draw = *draws_[reference.draw];
+			if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid()
+				|| reference.item >= draw.items.size())
+				continue;
+			const DrawItem& item = draw.items[reference.item];
+			if (!animationsActive
+				&& Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
+				continue;
+			Lotte::Gfx::WboitEmitDraw emit;
+			emit.mesh = draw.uploaded->view(*draw.mesh);
+			emit.range = item.range;
+			// One draw per item: an instanced item emits its base geometry once, because the
+			// emit stage's vertex module is `lambert.vert` (the instanced shadow/emit module is
+			// a separate item).
+			emit.range.instanceCount = 1u;
+			emit.surface = draw.surface;
+			emit.baseColourTexture = handleFor(draw.textures.baseColour);
+			emit.metallicRoughnessTexture = handleFor(draw.textures.metallicRoughness);
+			emit.cull = draw.state.cull;
+			if (proceduralReady_) {
+				const Lotte::Gfx::MaterialTextureHandles procedural =
+					proceduralTextures_.handles();
+				emit.baseColourTexture = procedural.baseColour;
+				emit.metallicRoughnessTexture = procedural.metallicRoughness;
+				emit.surface.baseColour =
+					glm::fvec4(1.0f, 1.0f, 1.0f, emit.surface.baseColour.a);
+				emit.surface.surfaceParameters.x = 1.0f;
+				emit.surface.surfaceParameters.y = 1.0f;
+				emit.surface.surfaceParameters.z = 1.0f;
+			}
+			emits.push_back(emit);
+		}
+		// Empty still records the two clears, so a frame with no transparent geometry cannot keep
+		// last frame's accumulation or revealage.
+		hdr_->wboit().recordEmit(frame_, emits);
+	} else {
+		for (const VisibleRef& reference : transparentRefs)
+			drawReference(reference.draw, reference.item);
+	}
+	// The grass field's main draws: the compaction was recorded per view already (the shadow
+	// cascades above and here), so this records the cull, the vote, the scan and the two
+	// indexed-indirect draws over the scene colour.
+	if (grassEnabled_ && grassDraw_.isValid() && grassScatter_.isValid() && !grassChunks_.empty()
+			&& grassBladeMesh_ && grassQuadMesh_ && grassBladeMesh_->isValid()
+			&& grassQuadMesh_->isValid() && !grassBladeRanges_.empty() && !grassQuadRanges_.empty()) {
+		Lotte::Material::SurfaceConstants grassSurface;
+		grassSurface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, 1.0f);
+		grassSurface.surfaceParameters = glm::fvec4(0.0f, 0.85f, 1.0f, 0.0f);
+		Lotte::Gfx::GrassDrawOptions grassOptions;
+		grassOptions.time = float(animFrame_) / 60.0f;
+		grassDraw_.record(hdr_->sceneTarget(), frame_, grassSurface, camera, grassScatter_,
+			grassChunks_, grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(),
+			grassQuadMesh_->view(*grassQuadData_), grassQuadRanges_.front(), grassOptions);
+	}
+	// The water surface (`bWater`): the `OceanFftPass` cascade arrays, the sky cube as the
+	// environment, the diffused foam array and the screen-space reflection target (slot 17).
+	// The order matters: (1) the water surface prepass writes the meso normal + depth into
+	// `reflectionSurface_`; (2) the reflection resolve reads the opaque scene colour/depth/encoded
+	// normal written above plus that surface pair, so its rays start at the water and hit the
+	// scene; (3) the shading pass draws the water over the opaque scene with the resolve bound.
+	// The resolve is a compute dispatch outside any render pass (the forward, grass and water
+	// recorders open and close their own passes).
+	if (waterEnabled_ && waterPass_.isValid() && oceanPass_.isValid() && waterGridMesh_
+			&& waterGridMesh_->isValid() && !waterGridRanges_.empty()) {
+		Lotte::Gfx::WaterDrawOptions waterOptions;
+		waterOptions.cascades = oceanSettings_.cascades;
+		waterOptions.patchSize = oceanSettings_.patchSize;
+		waterOptions.environmentCube = skyCube_.id();
+		waterOptions.foamTexture = oceanPass_.foamTexture();
+		// `WaterSettings` carries the reference scene's scatter/bubble tints against its sun
+		// irradiance (1, 0.694, 0.32). This frame's sun (`frame_.lightColour`) is brighter, and
+		// the scatter term is `sunIrradiance * tint`: dividing the tints by the sun keeps the
+		// scatter radiance at the reference's balance against the Fresnel-weighted sky reflection
+		// (without it the scatter drowned the reflection and the surface read as flat cyan).
+		{
+			const glm::fvec3 sun(std::max(frame_.lightColour.x, 1.0e-3f),
+				std::max(frame_.lightColour.y, 1.0e-3f), std::max(frame_.lightColour.z, 1.0e-3f));
+			const Lotte::Material::WaterSettings reference {};
+			waterOptions.settings.scatterColour = reference.scatterColour / sun;
+			waterOptions.settings.bubbleColour = reference.bubbleColour / sun;
+		}
+		// The vertex lattice (100 units / 64 cells = 1.5625) equals cascade 0's texel
+		// (100 / 64): the vertex stage reads cascade c at mip c. Expressed as the bias the
+		// shader adds: log2(spacing / texel_0).
+		const float texel0 = oceanSettings_.patchSize / float(oceanSettings_.size);
+		const float vertexSpacing = 100.0f / 64.0f;
+		waterOptions.vertexLodBias = std::log2(std::max(vertexSpacing / texel0, 1.0e-3f));
+		const bool traceReflection = reflectionPass_.isValid() && reflectionTarget_.has_value()
+			&& reflectionSurface_.has_value();
+		if (traceReflection) {
+			Lotte::Gfx::WaterDrawOptions surfaceOptions = waterOptions;
+			surfaceOptions.pass = Lotte::Gfx::RenderPassOptions { true, true };
+			waterPass_.recordSurface(*reflectionSurface_, frame_, oceanPass_.displacementTexture(),
+				oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
+				waterGridRanges_.front(), surfaceOptions);
+			Lotte::Gfx::ReflectionSettings reflectionSettings;
+			reflectionSettings.maxSteps = 32u;
+			reflectionSettings.stepLength = 0.35f;
+			reflectionSettings.hitTolerance = 0.02f;
+			reflectionSettings.thickness = 0.1f;
+			reflectionSettings.maxDistance = 60.0f;
+			// The scene's Hi-Z chain first (one dispatch per level over the scene depth), through
+			// the chain the resolve also skips the transmission march with: recording it here
+			// reuses the one build for both passes. `resolve` re-checks the flag, so it is not
+			// built twice in the same frame.
+			hdr_->recordDepthHierarchy(hdr_->sceneTarget().depthImage().id());
+			reflectionPass_.record(hdr_->sceneTarget().colorImage().id(),
+				hdr_->sceneTarget().depthImage().id(), hdr_->sceneTarget().colorImage(1).id(),
+				glm::inverse(canonicalViewProjection), glm::vec3(frame_.cameraPosition),
+				reflectionSettings, reflectionTarget_->width(), reflectionTarget_->height(),
+				reflectionTarget_->colorImage().id(), reflectionSurface_->colorImage().id(),
+				reflectionSurface_->depthImage().id(),
+				hdr_->depthHierarchyNearestImage(), hdr_->depthHierarchyLevels());
+			waterOptions.reflectionTexture = reflectionTarget_->colorImage().id();
+			waterOptions.reflectionStrength = 0.7f;
+		}
+		waterPass_.record(hdr_->sceneTarget(), frame_, oceanPass_.displacementTexture(),
+			oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
+			waterGridRanges_.front(), waterOptions);
+	}
 	// A low visible count is the signature of either a near-plane fill or a culling error.
 	// Report it once per episode with the camera position so the log can distinguish them.
 	if (drawnItems <= 2) {
@@ -2805,6 +3681,25 @@ void GltfSceneView::render()
 	// The frame graph's compiled order drives the three renderer-owned passes. The HDR chain's
 	// internal bloom/tonemap/AA order is its own compiled plan; this graph is the outer frame.
 	const auto recordPost = [&] {
+	// Selection outline: draw the selected item's visible fragments into the mask target
+	// (depth-tested against the scene depth). An empty list still clears the mask, so a miss
+	// cannot leave the previous selection outlined.
+	if (hdr_ && hdr_->outline().isValid()) {
+		std::vector<Lotte::Gfx::OutlineDraw> outlineDraws;
+		if (selectedDraw_ < draws_.size()) {
+			const MaterialDraw& selected = *draws_[selectedDraw_];
+			if (selected.drawable && selected.uploaded && selected.uploaded->isValid()
+				&& selectedItem_ < selected.items.size()) {
+				const DrawItem& item = selected.items[selectedItem_];
+				Lotte::Gfx::OutlineDraw outlineDraw;
+				outlineDraw.mesh = selected.uploaded->view(*selected.mesh);
+				outlineDraw.range = item.range;
+				outlineDraw.instances = item.instances.isValid() ? &item.instances : nullptr;
+				outlineDraws.push_back(outlineDraw);
+			}
+		}
+		hdr_->outline().recordMask(frame_, outlineDraws);
+	}
 	// The scene pass may have left a material cull mode behind. The post chain's fullscreen
 	// triangle/quad must not be culled, and its targets have no depth attachment: reset both
 	// fixed-function states before the resolve.
@@ -2838,9 +3733,22 @@ void GltfSceneView::render()
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = opaquePost } });
 
 	// Bloom -> ACES/tonemap -> AA, from the linear scene target into the display target that the GUI
-	// root presents. This is the single place the linear pipeline becomes display-referred.
+	// root presents. `bLensFlare` adds one screen light sprite (projected from a world point just
+	// off the view axis) through the resolved ScreenFlare list.
+	std::vector<Lotte::Gfx::ScreenFlare> screenFlares;
+	if (lensFlareEnabled_ && camera_ != nullptr) {
+		Lotte::Gfx::LensFlare flare;
+		flare.worldPosition = camera_->position + camera_->forward() * 10.0f
+			+ camera_->right() * 2.5f + camera_->up() * 1.25f;
+		flare.worldSize = 1.2f;
+		flare.colour = glm::fvec3(1.0f, 0.78f, 0.45f);
+		const std::array<Lotte::Gfx::LensFlare, 1> sprites { flare };
+		screenFlares = Lotte::Gfx::resolveScreenFlares(sprites, canonicalViewProjection,
+			glm::fvec2(float(target_.width()), float(target_.height())), nullptr);
+	}
 	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
-		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_);
+		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
+		screenFlares);
 	previousCanonicalViewProjection_ = unjitteredCanonicalViewProjection;
 	};
 

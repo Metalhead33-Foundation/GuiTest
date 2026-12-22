@@ -22,6 +22,7 @@
 #include <KaldiGLCommon/GlSpirvShader.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/Material/LteShading.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cctype>
@@ -330,6 +331,87 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert.vert").descriptor());
 	CHECK(vertex.find("viewProjection") != std::string::npos);
 	CHECK(vertex.find("gl_Position") != std::string::npos);
+}
+
+TEST_CASE("The forward shader evaluates LTC area lights from the storage table",
+	  "[lighting][area][ltc][shader]")
+{
+	const std::string glsl =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert.frag").descriptor());
+	REQUIRE(glsl.find("void main") != std::string::npos);
+	INFO(glsl);
+	// The table is the storage buffer at slot 3 of set 3 (`ltc_quad.hlsl`), not two more
+	// sampled textures, and the edge polynomial is the reference LTC one.
+	CHECK(glsl.find("ltcTable") != std::string::npos);
+	CHECK(glsl.find("0.854398") != std::string::npos);
+	CHECK(glsl.find("areaPositionWidth") != std::string::npos);
+}
+
+TEST_CASE("The outline shader carries the silhouette-edge rule", "[outline][shader]")
+{
+	const std::string composite =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("outline.comp").descriptor());
+	REQUIRE(composite.find("void main") != std::string::npos);
+	INFO(composite);
+	CHECK(composite.find("outlineMask") != std::string::npos);
+	CHECK(composite.find("outlineColour") != std::string::npos);
+	const std::string mask =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("outline.frag").descriptor());
+	REQUIRE(mask.find("void main") != std::string::npos);
+	CHECK(mask.find("1.0") != std::string::npos);
+}
+
+TEST_CASE("The instanced shadow caster reads the shared instance record",
+		  "[shadow][instanced][shader]")
+{
+	// `shadow_instanced.vert.hlsl` and `lambert_instanced.vert.hlsl` both decode the same
+	// `Gfx::InstanceRecord` texel form through `instance_common.hlsl` at slot 1 of set 3.
+	const std::string shadowVertex =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("shadow_instanced.vert").descriptor());
+	REQUIRE(shadowVertex.find("void main") != std::string::npos);
+	INFO(shadowVertex);
+	CHECK(shadowVertex.find("instanceTexels") != std::string::npos);
+	CHECK(shadowVertex.find("lightViewProjection") != std::string::npos);
+	CHECK(shadowVertex.find("worldOrigin") != std::string::npos);
+
+	const std::string forwardVertex =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert_instanced.vert").descriptor());
+	REQUIRE(forwardVertex.find("void main") != std::string::npos);
+	CHECK(forwardVertex.find("instanceTexels") != std::string::npos);
+}
+
+TEST_CASE("The embedded WBOIT emit shaders carry the weight's constants",
+		  "[transparency][wboit][shader]")
+{
+	// The accumulation fragment transcribes `Material::weightedBlendedWeight` and the one-sun
+	// PBR core; the revealage fragment is the coverage half. Both are validated as Vulkan SPIR-V
+	// 1.0 by `[shader][embedded]`; here the constants that make the answer what it is are checked
+	// against the CPU header.
+	const std::string accumulate =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_accumulate.frag").descriptor());
+	REQUIRE(accumulate.find("void main") != std::string::npos);
+	INFO(accumulate);
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightScale));
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightEpsilon));
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightFloor));
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightCeiling));
+	CHECK(containsConstant(accumulate, Lotte::Material::kDielectricF0));
+	CHECK(containsConstant(accumulate, Lotte::Material::kMinRoughness));
+
+	const std::string revealage =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_revealage.frag").descriptor());
+	REQUIRE(revealage.find("void main") != std::string::npos);
+	CHECK(revealage.find("baseColourTexture") != std::string::npos);
+	// Both emit fragments read the layer info block for the stochastic layer discard.
+	CHECK(accumulate.find("wboitLayerInfo") != std::string::npos);
+	CHECK(revealage.find("wboitLayerInfo") != std::string::npos);
+
+	// The layered resolve carries the same empty-layer epsilon as the single-bucket resolve and
+	// the CPU reference.
+	const std::string layered = GL::spirvToGlsl(
+		Lotte::Gfx::embeddedShader("wboit_resolve_layered.comp").descriptor());
+	REQUIRE(layered.find("void main") != std::string::npos);
+	CHECK(containsConstant(layered, 1e-5));
 }
 
 TEST_CASE("GGX's alpha is the squared, clamped roughness", "[shading][ggx]")

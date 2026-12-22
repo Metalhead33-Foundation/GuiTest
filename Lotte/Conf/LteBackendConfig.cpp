@@ -92,6 +92,7 @@ std::string_view writeBackendDefaults(Euph::Conf::Configuration& config,
 	target.setString("sPresentMode", presentModeName(common.presentMode));
 	target.setBool("bVSync", common.vsync ? 1u : 0u);
 	target.setBool("bSrgbFramebuffer", common.srgbFramebuffer ? 1u : 0u);
+	target.setBool("bTenBitOutput", common.tenBitOutput ? 1u : 0u);
 	target.setFloat("fMaxAnisotropy", static_cast<Euph::Conf::ConfFloat>(common.maxAnisotropy));
 	target.setBool("bGenerateMipmaps", common.generateMipmaps ? 1u : 0u);
 
@@ -100,7 +101,7 @@ std::string_view writeBackendDefaults(Euph::Conf::Configuration& config,
 	for (const Kld::ConfigField& field : provider.fields(purpose)) {
 		const std::string key(field.key);
 		if (key == "iWidth" || key == "iHeight" || key == "iFramesInFlight" || key == "sPresentMode" ||
-			key == "bVSync" || key == "bSrgbFramebuffer" || key == "fMaxAnisotropy" || key == "bGenerateMipmaps") {
+			key == "bVSync" || key == "bSrgbFramebuffer" || key == "bTenBitOutput" || key == "fMaxAnisotropy" || key == "bGenerateMipmaps") {
 			continue;
 		}
 		const std::string_view value = field.defaultValue != nullptr ? std::string_view(field.defaultValue)

@@ -40,6 +40,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace KALDIGL_NS {
 
@@ -90,6 +91,35 @@ struct GlslCacheCallbacks {
  * Checks the magic number and that at least the five-word module header is present.
  */
 bool isSpirvBinary(std::span<const uint32_t> spirv) noexcept;
+
+/**
+ * @brief One merged sampler-to-texture-unit pair a GL program uses.
+ *
+ * OpenGL has no separate sampler descriptors: the combined `sampler2D` variable's binding is
+ * its texture unit (the image's binding), and the sampler object is attached to that unit with
+ * `glBindSampler(unit, sampler)`. Vulkan and D3D bind the sampler by its set-1 binding instead.
+ * This record translates the two so `OpBindSampler(slot)` reaches every unit that samples
+ * through `samplerBinding`.
+ */
+struct GlSamplerUnit {
+	/// @brief Set-1 sampler binding from SPIR-V.
+	std::uint32_t samplerBinding = 0;
+	/// @brief Set-0 image binding, which is the GL texture unit of the merged sampler.
+	std::uint32_t textureUnit = 0;
+};
+
+/**
+ * @brief Maps sampler bindings to the GL texture units that use them.
+ * @param spirv Validated Vulkan SPIR-V words.
+ * @return One entry per real (image, sampler) pair, sorted by sampler binding then unit.
+ *
+ * Dummy samplers created for image-only queries/fetches are omitted: those GLSL variables carry
+ * no user sampler state.
+ */
+[[nodiscard]] std::vector<GlSamplerUnit> spirvSamplerUnits(std::span<const std::uint32_t> spirv);
+
+/** @brief Same as above for a Kaldi shader binary descriptor. */
+[[nodiscard]] std::vector<GlSamplerUnit> spirvSamplerUnits(const Kld::ShaderBinaryDescriptor& binary);
 
 /** @brief Cross-compiles SPIR-V words to GLSL source text. */
 std::string spirvToGlsl(std::span<const uint32_t> spirv, const GlslOptions& options = defaultGlslOptions());

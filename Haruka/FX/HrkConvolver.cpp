@@ -1,4 +1,5 @@
 #include "HrkConvolver.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <stdexcept>
@@ -8,9 +9,9 @@ namespace FX {
 
 const SampleCount Convolver::DEFAULT_BLOCK_SIZE = SampleCount(1024);
 
-Convolver::Convolver(ChannelCount channels, SampleCount blockSize, std::pmr::memory_resource* memRes)
+Convolver::Convolver(ChannelCount channels, SampleCount blockSize, AudioMemoryBudget* budget)
 	: channelCount(channels), blockSize(blockSize),
-	  convolvers(memRes), impulseResponses(memRes)
+	  convolvers(audioMemoryResource(budget)), impulseResponses(audioMemoryResource(budget))
 {
 	convolvers.reserve(uintptr_t(channels.var));
 	for (uintptr_t i = 0; i < uintptr_t(channels.var); ++i) {

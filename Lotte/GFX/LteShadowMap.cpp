@@ -1,15 +1,58 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace Lotte {
 namespace Gfx {
+
+ShadowTierSettings shadowTierSettings(ShadowQualityTier tier) noexcept
+{
+	switch (tier) {
+	case ShadowQualityTier::Low:
+		return ShadowTierSettings { 512, 0.0015f, 0.003f, 2 };
+	case ShadowQualityTier::Medium:
+		return ShadowTierSettings { 1024, 0.0010f, 0.002f, 3 };
+	case ShadowQualityTier::High:
+		return ShadowTierSettings { 2048, 0.0007f, 0.0015f, 5 };
+	}
+	return {};
+}
+
+void applyShadowTier(DirectionalShadowMapDescription& description, ShadowQualityTier tier) noexcept
+{
+	const ShadowTierSettings preset = shadowTierSettings(tier);
+	description.resolution = preset.resolution;
+	description.normalBias = preset.normalBias;
+	description.slopeBias = preset.slopeBias;
+	description.qualityTier = tier;
+	description.filterMode = preset.filterMode;
+}
+
+void applyShadowTier(SpotShadowMapDescription& description, ShadowQualityTier tier) noexcept
+{
+	const ShadowTierSettings preset = shadowTierSettings(tier);
+	description.resolution = preset.resolution;
+	description.normalBias = preset.normalBias;
+	description.slopeBias = preset.slopeBias;
+	description.qualityTier = tier;
+}
+
+void applyShadowTier(PointShadowMapDescription& description, ShadowQualityTier tier) noexcept
+{
+	const ShadowTierSettings preset = shadowTierSettings(tier);
+	description.resolution = preset.resolution;
+	description.normalBias = preset.normalBias;
+	description.slopeBias = preset.slopeBias;
+	description.qualityTier = tier;
+}
 
 DirectionalShadowMap::DirectionalShadowMap(const DirectionalShadowMapDescription& description)
 {
@@ -19,6 +62,8 @@ DirectionalShadowMap::DirectionalShadowMap(const DirectionalShadowMapDescription
 void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& description)
 {
 	desc = description;
+	tier_ = description.qualityTier;
+	filterMode_ = description.filterMode;
 	desc.resolution = std::max<std::uint16_t>(desc.resolution, 1);
 	desc.radius = std::max(desc.radius, 0.001f);
 	desc.distance = std::max(desc.distance, desc.nearPlane);
@@ -83,6 +128,12 @@ glm::fvec4 DirectionalShadowMap::shadowCoordinate(const glm::fvec3& world) const
 
 float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) const noexcept
 {
+	return visibility(world, nDotL, tier_);
+}
+
+float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL,
+		ShadowQualityTier tier) const noexcept
+{
 	if (depth.empty()) {
 		return 1.0f;
 	}
@@ -98,6 +149,22 @@ float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) con
 					   std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
 	const float receiver = coordinate.z - bias;
 	const float texel = 1.0f / float(desc.resolution);
+	const int grid = std::max<int>(1, int(shadowTierSettings(tier).pcfGridSize));
+	if (grid > 2) {
+		// Higher tiers trade a wider, uniform PCF footprint for the weighted 2x2 filter; the
+		// shader's `cascadeVisibility` loop is the same rectangle of taps around the receiver.
+		float lit = 0.0f;
+		const int half = (grid - 1) / 2;
+		for (int y = -half; y <= half; ++y) {
+			for (int x = -half; x <= half; ++x) {
+				const float u = std::clamp(coordinate.x + float(x) * texel, 0.0f, 1.0f);
+				const float v = std::clamp(coordinate.y + float(y) * texel, 0.0f, 1.0f);
+				if (receiver <= depthAt(u, v))
+					lit += 1.0f;
+			}
+		}
+		return lit / float(grid * grid);
+	}
 	// Bilinear-weighted 2x2 PCF: weight the four nearest texels by the receiver's sub-texel
 	// position, matching the fragment shader so visibility varies continuously across texel
 	// boundaries instead of stepping through the 3x3 nearest grid's discrete taps.
@@ -224,12 +291,78 @@ void SpotShadowMap::configure(const SpotShadowMapDescription& description)
 	valid_ = true;
 }
 
-void SpotShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept
+void SpotShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex,
+		std::uint32_t slot) const noexcept
 {
-	frame.spotViewProjection = viewProjection;
-	frame.spotShadowParameters = glm::fvec4(valid_ ? 1.0f : 0.0f,
+	const glm::fvec4 parameters(valid_ ? 1.0f : 0.0f,
 		valid_ ? 1.0f / float(desc.resolution) : 1.0f,
 		std::max(desc.normalBias, 0.0f), float(lightIndex));
+	if (slot < MaxSpotShadowLights) {
+		frame.spotShadowViewProjections[slot] = viewProjection;
+		frame.spotShadowArrayParameters[slot] = parameters;
+		frame.shadowAtlas.z = float(SpotShadowAtlasColumns);
+		frame.shadowQuality.y = float(SpotShadowAtlasRows);
+	}
+	if (slot == 0u) {
+		frame.spotViewProjection = viewProjection;
+		frame.spotShadowParameters = parameters;
+	}
+}
+
+PixelRect spotShadowAtlasTile(std::uint32_t slot, std::uint16_t tileSize) noexcept
+{
+	if (slot >= MaxSpotShadowLights || tileSize == 0)
+		return PixelRect {};
+	const std::uint32_t column = slot % SpotShadowAtlasColumns;
+	const std::uint32_t row = slot / SpotShadowAtlasColumns;
+	const float edge = static_cast<float>(tileSize);
+	return PixelRect { static_cast<float>(column) * edge, static_cast<float>(row) * edge,
+			   edge, edge };
+}
+
+bool SpotShadowArray::configure(std::uint32_t slot, std::uint32_t lightIndex,
+		const SpotShadowMapDescription& description)
+{
+	if (slot >= MaxSpotShadowLights)
+		return false;
+	maps_[slot].configure(description);
+	lightIndices_[slot] = lightIndex;
+	valid_[slot] = maps_[slot].isValid();
+	return true;
+}
+
+const SpotShadowMap* SpotShadowArray::map(std::uint32_t slot) const noexcept
+{
+	return slot < MaxSpotShadowLights ? &maps_[slot] : nullptr;
+}
+
+std::uint32_t SpotShadowArray::lightIndex(std::uint32_t slot) const noexcept
+{
+	return slot < MaxSpotShadowLights ? lightIndices_[slot] : 0u;
+}
+
+bool SpotShadowArray::isValid() const noexcept
+{
+	for (const bool valid : valid_)
+		if (valid)
+			return true;
+	return false;
+}
+
+std::uint32_t SpotShadowArray::count() const noexcept
+{
+	std::uint32_t total = 0;
+	for (const bool valid : valid_)
+		total += valid ? 1u : 0u;
+	return total;
+}
+
+void SpotShadowArray::applyTo(FrameUniforms& frame) const noexcept
+{
+	for (std::uint32_t slot = 0; slot < MaxSpotShadowLights; ++slot) {
+		if (valid_[slot])
+			maps_[slot].applyTo(frame, lightIndices_[slot], slot);
+	}
 }
 
 void PointShadowMap::configure(const PointShadowMapDescription& description)
@@ -271,12 +404,119 @@ PixelRect pointShadowAtlasTile(std::size_t face, std::uint16_t tileSize) noexcep
 			   edge, edge };
 }
 
-void PointShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept
+PixelRect pointShadowArrayAtlasTile(std::uint32_t lightSlot, std::size_t face,
+		std::uint16_t tileSize) noexcept
 {
-	frame.pointViewProjection = viewProjections;
-	frame.pointShadowParameters = glm::fvec4(valid_ ? 1.0f : 0.0f,
+	if (lightSlot >= MaxPointShadowLights || face >= PointShadowFaceCount || tileSize == 0)
+		return PixelRect {};
+	const std::uint32_t blockColumn = lightSlot % PointShadowArrayLightColumns;
+	const std::uint32_t blockRow = lightSlot / PointShadowArrayLightColumns;
+	const std::uint32_t faceColumn = static_cast<std::uint32_t>(face) % PointShadowAtlasColumns;
+	const std::uint32_t faceRow = static_cast<std::uint32_t>(face) / PointShadowAtlasColumns;
+	const std::uint32_t column = blockColumn * PointShadowAtlasColumns + faceColumn;
+	const std::uint32_t row = blockRow * PointShadowAtlasRows + faceRow;
+	const float edge = static_cast<float>(tileSize);
+	return PixelRect { static_cast<float>(column) * edge, static_cast<float>(row) * edge,
+			   edge, edge };
+}
+
+void PointShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex,
+		std::uint32_t slot) const noexcept
+{
+	const glm::fvec4 parameters(valid_ ? 1.0f : 0.0f,
 		valid_ ? 1.0f / float(desc.resolution) : 1.0f,
 		std::max(desc.normalBias, 0.0f), float(lightIndex));
+	if (slot < MaxPointShadowLights) {
+		frame.pointShadowViewProjections[slot] = viewProjections;
+		frame.pointShadowArrayParameters[slot] = parameters;
+		frame.shadowAtlas.w = float(PointShadowArrayColumns);
+		frame.shadowQuality.z = float(PointShadowArrayRows);
+	}
+	if (slot == 0u) {
+		frame.pointViewProjection = viewProjections;
+		frame.pointShadowParameters = parameters;
+	}
+}
+
+bool PointShadowArray::configure(std::uint32_t slot, std::uint32_t lightIndex,
+		const PointShadowMapDescription& description)
+{
+	if (slot >= MaxPointShadowLights)
+		return false;
+	maps_[slot].configure(description);
+	lightIndices_[slot] = lightIndex;
+	valid_[slot] = maps_[slot].isValid();
+	return true;
+}
+
+const PointShadowMap* PointShadowArray::map(std::uint32_t slot) const noexcept
+{
+	return slot < MaxPointShadowLights ? &maps_[slot] : nullptr;
+}
+
+std::uint32_t PointShadowArray::lightIndex(std::uint32_t slot) const noexcept
+{
+	return slot < MaxPointShadowLights ? lightIndices_[slot] : 0u;
+}
+
+bool PointShadowArray::isValid() const noexcept
+{
+	for (const bool valid : valid_)
+		if (valid)
+			return true;
+	return false;
+}
+
+std::uint32_t PointShadowArray::count() const noexcept
+{
+	std::uint32_t total = 0;
+	for (const bool valid : valid_)
+		total += valid ? 1u : 0u;
+	return total;
+}
+
+void PointShadowArray::applyTo(FrameUniforms& frame) const noexcept
+{
+	for (std::uint32_t slot = 0; slot < MaxPointShadowLights; ++slot) {
+		if (valid_[slot])
+			maps_[slot].applyTo(frame, lightIndices_[slot], slot);
+	}
+}
+
+bool shadowFrustumIntersectsBounds(const glm::mat4& lightViewProjection,
+		std::span<const Elv::Util::Aabb> bounds, Elv::Util::ClipDepthRange depthRange) noexcept
+{
+	if (bounds.empty())
+		return false;
+	const Elv::Util::Frustum frustum =
+		Elv::Util::Frustum::fromViewProjection(lightViewProjection, depthRange);
+	for (const Elv::Util::Aabb& bound : bounds) {
+		if (!bound.isEmpty()
+			&& frustum.classify(bound) != Elv::Util::Visibility::Outside)
+			return true;
+	}
+	return false;
+}
+
+bool spotShadowIntersectsBounds(const SpotShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept
+{
+	if (!map.isValid())
+		return false;
+	return shadowFrustumIntersectsBounds(map.lightViewProjection(), bounds);
+}
+
+std::uint32_t cullPointShadowFaces(const PointShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept
+{
+	if (!map.isValid())
+		return 0u;
+	std::uint32_t mask = 0u;
+	for (std::size_t face = 0; face < PointShadowFaceCount; ++face) {
+		if (shadowFrustumIntersectsBounds(map.viewProjection(face), bounds))
+			mask |= (1u << face);
+	}
+	return mask;
 }
 
 void DirectionalShadowMap::applyTo(FrameUniforms& frame) const noexcept
@@ -299,19 +539,50 @@ void DirectionalShadowMap::applyTo(FrameUniforms& frame, std::uint32_t cascade) 
 	frame.shadowParameters = glm::fvec4(
 		enabled ? 1.0f : 0.0f, enabled ? 1.0f / float(desc.resolution) : 1.0f,
 		std::max(desc.normalBias, 0.0f), std::max(desc.slopeBias, 0.0f));
+	frame.shadowQuality.x = float(shadowTierSettings(tier_).pcfGridSize);
+	frame.shadowQuality.w = float(filterMode_);
+	switch (filterMode_) {
+	case ShadowFilterMode::Pcss:
+		frame.shadowFilterParameters = glm::fvec4(pcss_.lightSize, pcss_.blockerSearchRadius,
+			float(pcss_.samples), pcss_.maxPenumbra);
+		break;
+	case ShadowFilterMode::Vsm:
+		frame.shadowFilterParameters = glm::fvec4(vsm_.minVariance,
+			vsm_.lightBleedReduction, 0.0f, 0.0f);
+		break;
+	case ShadowFilterMode::Pcf:
+		frame.shadowFilterParameters = glm::fvec4(0.0f);
+		break;
+	}
 }
 
 struct ShadowPass::Layout {
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
-	Kld::UniformBufferBindingLayout uniformBuffers[1] {
+	Kld::UniformBufferBindingLayout uniformBuffers[3] {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(ShadowPass::ShadowUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 5, static_cast<std::uint32_t>(sizeof(MorphUniforms)),
 										  Kld::ShaderStage::Vertex }
 	};
 	Kld::StorageBufferBindingLayout palette {
 		0, static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::StorageAccess::ReadOnly,
 		Kld::ShaderStage::Vertex
 	};
+	/// @brief The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per
+	///        record, read by the vertex stage at `SV_InstanceID` (`instance_common.hlsl`). The
+	///        declared range is one record; the bind uses the uploaded buffer's full byte size.
+	Kld::StorageBufferBindingLayout instances {
+		1, static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
+		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
+	};
+	Kld::StorageBufferBindingLayout morph {
+		6, static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
+	};
+	Kld::StorageBufferBindingLayout storageBuffers[2] {};
 	Kld::PipelineBindingLayout binding {};
 };
 
@@ -323,6 +594,24 @@ ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
 ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 			      GraphicsPipelineCache* cache)
 {
+	return build(factory, pipeline, skinned, false, false, cache);
+}
+
+ShadowPass ShadowPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+			      GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, false, true, false, cache);
+}
+
+ShadowPass ShadowPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+		bool skinned, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, skinned, false, true, cache);
+}
+
+ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			bool instanced, bool morphing, GraphicsPipelineCache* cache)
+{
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ShadowPass: the pipeline has no shader binary");
 	}
@@ -330,15 +619,24 @@ ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
+	pass.instanced_ = instanced;
+	pass.morphing_ = morphing;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
 	layout->vertexInput = pass.pipeline_.vertexInput();
 	layout->binding.uniformBuffers = layout->uniformBuffers;
-	layout->binding.uniformBufferCount = 1;
-	if (skinned) {
-		layout->binding.storageBuffers = &layout->palette;
-		layout->binding.storageBufferCount = 1;
+	layout->binding.uniformBufferCount = morphing ? 3u : 2u;
+	std::uint32_t storageCount = 0;
+	if (skinned)
+		layout->storageBuffers[storageCount++] = layout->palette;
+	else if (instanced)
+		layout->storageBuffers[storageCount++] = layout->instances;
+	if (morphing)
+		layout->storageBuffers[storageCount++] = layout->morph;
+	if (storageCount > 0) {
+		layout->binding.storageBuffers = layout->storageBuffers;
+		layout->binding.storageBufferCount = storageCount;
 	}
 	factory.retain(layout);
 	if (cache != nullptr) {
@@ -353,7 +651,58 @@ ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline
 		pass.paletteFallback_ = factory.createBuffer(
 			static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
 	}
+	pass.uploadObject(ObjectUniforms {});
+	if (morphing) {
+		pass.morphFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)), Kld::BUFFER_USAGE_STORAGE);
+		pass.uploadMorphUniforms(MorphUniforms {});
+	}
 	return pass;
+}
+
+void ShadowPass::setObjectUniforms(const ObjectUniforms& object)
+{
+	uploadObject(object);
+}
+
+void ShadowPass::setMorphTargets(const UploadedMorphTargets* targets, std::uint32_t vertexBase)
+{
+	if (!morphing_)
+		return;
+	if (targets == nullptr || !targets->isValid()) {
+		morphBuffer_ = 0;
+		morphBytes_ = 0;
+		uploadMorphUniforms(MorphUniforms {});
+		return;
+	}
+	morphBuffer_ = targets->handle();
+	morphBytes_ = targets->byteSize();
+	uploadMorphUniforms(targets->uniforms(vertexBase));
+}
+
+void ShadowPass::uploadMorphUniforms(const MorphUniforms& morph)
+{
+	if (hasMorph_ && std::memcmp(&morph, &lastMorph_, sizeof(MorphUniforms)) == 0)
+		return;
+	morphUniformData_ = std::make_shared<MorphUniforms>(morph);
+	morphUniformBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, morphUniformData_.get(), morphUniformData_);
+	lastMorph_ = morph;
+	hasMorph_ = true;
+}
+
+void ShadowPass::uploadObject(const ObjectUniforms& object)
+{
+	if (hasObject_
+	    && std::memcmp(&object, &lastObject_, sizeof(ObjectUniforms)) == 0)
+		return;
+	objectData_ = std::make_shared<ObjectUniforms>(object);
+	objectBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, objectData_.get(), objectData_);
+	lastObject_ = object;
+	hasObject_ = true;
 }
 
 void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
@@ -370,6 +719,14 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 	recordInternal(target, lightViewProjection, mesh, range, &palette, options);
 }
 
+void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						const InstanceBuffer& instances, const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, nullptr,
+				   &instances);
+}
+
 void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
 						const glm::mat4& lightViewProjection, const MeshView& mesh,
 						const MeshDrawRange& range, const RenderPassOptions& options)
@@ -377,10 +734,19 @@ void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
 	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, &tile);
 }
 
+void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
+						const glm::mat4& lightViewProjection, const MeshView& mesh,
+						const MeshDrawRange& range, const InstanceBuffer& instances,
+						const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, &tile,
+				   &instances);
+}
+
 void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 						const MeshView& mesh, const MeshDrawRange& range,
 						UploadedSkinPalette* palette, const RenderPassOptions& options,
-						const PixelRect* tile)
+						const PixelRect* tile, const InstanceBuffer* instances)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ShadowPass: the pass is invalid");
@@ -391,7 +757,20 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 	if (palette != nullptr && !palette->isValid()) {
 		throw std::logic_error("ShadowPass: the skin palette has no storage buffer");
 	}
-	if (!mesh.isValid() || range.indexCount == 0) {
+	if (instances != nullptr && !instanced_) {
+		throw std::logic_error("ShadowPass: the pipeline was not created for instancing");
+	}
+	if (instanced_ && instances == nullptr) {
+		throw std::logic_error("ShadowPass: the instanced pipeline has no instance buffer");
+	}
+	if (instances != nullptr && !instances->isValid()) {
+		throw std::logic_error("ShadowPass: the instance buffer has no storage buffer");
+	}
+	if (instances != nullptr && range.instanceCount > instances->count()) {
+		throw std::logic_error("ShadowPass: the draw asks for more instances than were uploaded");
+	}
+	if (!mesh.isValid() || range.indexCount == 0
+		|| (instances != nullptr && range.instanceCount == 0)) {
 		return;
 	}
 	if (target.depthImage().id() == 0) {
@@ -434,6 +813,15 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 					{ .opBindUniformBuffer = { 0, uniformBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(
 												   sizeof(ShadowUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 4, objectBuffer_.id(), 0,
+											static_cast<std::uint32_t>(
+												sizeof(ObjectUniforms)) } } });
+	if (morphing_) {
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 5, morphUniformBuffer_.id(), 0,
+				static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+	}
 	if (skinning_) {
 		const Kld::HandleId paletteBuffer = palette != nullptr
 			? palette->bufferHandle() : paletteFallback_.id();
@@ -443,7 +831,24 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 						{ .opBindStorageBuffer = { 0, paletteBuffer, 0, paletteBytes,
 												   Kld::StorageAccess::ReadOnly } } });
 	}
-	Lotte::Gfx::recordDraw(commands, mesh, range);
+	if (instanced_) {
+		// Slot 1 of set 3, the same binding the instanced forward pipeline declares; the bind
+		// carries the uploaded buffer's full byte size.
+		instances->recordBind(commands, 1);
+	}
+	if (morphing_) {
+		const Kld::HandleId buffer = morphBuffer_ != 0 ? morphBuffer_ : morphFallback_.id();
+		const std::uint32_t bytes = morphBuffer_ != 0 ? morphBytes_
+			: static_cast<std::uint32_t>(sizeof(glm::fvec4));
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 6, buffer, 0, bytes, Kld::StorageAccess::ReadOnly } } });
+	}
+	if (instanced_) {
+		// `recordDrawInstanced` takes the count from `range.instanceCount`, validated above.
+		Lotte::Gfx::recordDrawInstanced(commands, mesh, range, 0);
+	} else {
+		Lotte::Gfx::recordDraw(commands, mesh, range);
+	}
 }
 
 } // namespace Gfx
