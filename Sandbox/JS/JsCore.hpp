@@ -17,6 +17,18 @@ enum class CreatedObjectType {
 	SET
 };
 
+/**
+ * @brief The script module system `Core::run()` evaluates the entry point with.
+ *
+ * Native ES modules are the default. CommonJS is an opt-in compatibility
+ * path for callers that still ship `require()`/`module.exports` scripts; it
+ * installs `require` only when selected and never changes the default.
+ */
+enum class ModuleFormat {
+	ESModules,
+	CommonJS
+};
+
 typedef std::function<bool(JSContext*)> JsTask;
 typedef std::function<bool(JSContext*, unsigned, JS::Value*)> JsFun;
 typedef std::function<std::string(const std::string&)> FileReadFunction;
@@ -30,22 +42,34 @@ public:
 private:
 	JSRuntime* runtime = nullptr;
 	JSContext* cx = nullptr;
-	/// @brief Modules registered from C++ (`GUI`, `Audio`, ...): name -> exports object.
+	/**
+	 * @brief Native ES modules registered from C++ (`GUI`, `Audio`, ...).
+	 *
+	 * The value is the exports object (or the function for helper modules such
+	 * as `print`); it is also the private value of the QuickJS C module, which
+	 * keeps the exports alive until the module init callback populates them.
+	 */
 	std::map<std::string, JS::PersistentRootedObject> moduleRegistry;
-	/// @brief Modules loaded from a file: name -> `module` object (`module.exports` is the value).
+	/// @brief CommonJS compatibility modules: name -> `module` object (`module.exports` is the value).
 	std::map<std::string, JS::PersistentRootedObject> commonJsModules;
-	/// @brief Compiled ES module values, kept alive for `runToplevelModule`.
-	std::map<std::string, JS::Value> esModules;
-	/// @brief The module currently executing, for relative `require()` resolution.
+	/// @brief The CommonJS module currently executing, for relative `require()` resolution.
 	std::vector<std::string> moduleStack;
 	/// @brief Normalizes a module name (`.`/`..`, slashes) without changing the root.
 	std::string normalizeModuleName(const std::string& name) const;
-	/// @brief Resolves a specifier against the module that issued it.
+	/// @brief Resolves a specifier against the module that issued it (ES module loader).
+	std::string resolveModuleSpecifier(const std::string& baseName, const std::string& specifier) const;
+	/// @brief Resolves a `require()` specifier against the executing CommonJS module.
 	std::string resolveModuleName(const std::string& caller, const std::string& specifier) const;
-	/// @brief The innermost executing module, or an empty string outside a module.
+	/// @brief The innermost executing CommonJS module, or an empty string outside one.
 	std::string currentModuleName() const;
-	/// @brief The virtual filename a module name is reported under.
+	/// @brief The virtual filename a CommonJS module is reported under.
 	static std::string moduleFileName(const std::string& name);
+	/// @brief Builds a native ES module from an already-populated exports object.
+	void createNativeModule(const std::string& moduleName, JS::HandleObject exportsObject);
+	/// @brief Compiles a module and installs its `import.meta.url`.
+	JSValue compileModuleValue(const std::string& code, const std::string& moduleName);
+	/// @brief Installs `import.meta.url` on a compiled module.
+	bool setModuleMetaUrl(JSContext* context, JSModuleDef* module, const std::string& moduleName);
 	Elv::Io::System& iosys;
 	std::unique_ptr<JS::RootedObject> global;
 	static std::map<JSContext*, Core*> CONTEXT_MAP;
@@ -62,16 +86,15 @@ public:
 	std::string getCodeFromJsFile(const std::string& path, bool isRaw = false) const;
 	// JS stuff
 	JSObject* createGlobal();
-	void registerGlobals(const JS::HandleObject& global);
+	/// @brief Installs the globals for the selected module system; `require` is CommonJS-only.
+	void registerGlobals(const JS::HandleObject& global, bool includeCommonJs = false);
 	bool compileAndExecuteScript(const std::string code, JS::RootedValue* retval = nullptr, const std::string& scriptName = "noname");
 	bool compileAndExecuteScript(const FileReadFunction& codereader, JS::RootedValue* retval = nullptr, const std::string& scriptName = "noname");
 	bool compileAndExecuteScript(JS::RootedValue* retval = nullptr, const std::string& scriptName = "noname");
+	/// @brief CommonJS compatibility loader; only used when `ModuleFormat::CommonJS` is selected.
 	bool compileAndExecuteCommonJSModule(const std::string code, JS::RootedValue& retval, const std::string& moduleName);
 	bool compileAndExecuteCommonJSModule(const FileReadFunction& codereader, JS::RootedValue& retval, const std::string& moduleName);
 	bool compileAndExecuteCommonJSModule(JS::RootedValue& retval, const std::string& moduleName);
-	JSObject* compileModuleFromSource(const std::string code, const std::string& moduleName);
-	JSObject* compileModuleFromSource(const FileReadFunction& codereader, const std::string& moduleName);
-	JSObject* compileModuleFromSource(const std::string& moduleName);
 	bool runToplevelModule(const std::string code, const std::string& moduleName);
 	bool runToplevelModule(const FileReadFunction& codereader, const std::string& moduleName);
 	bool runToplevelModule(const std::string& moduleName);
@@ -83,9 +106,14 @@ public:
 	void insertModule(const std::string& moduleName, JSNative call, unsigned nargs, unsigned flags);
 	void executeWithinContext(const ContextAccessor& accessor);
 	// JSClass
-	void run(bool module = false);
+	/// @brief Runs `main.js`; native ES modules are the default, CommonJS is opt-in.
+	void run(ModuleFormat format = ModuleFormat::ESModules);
+	/// @brief Runs `main.js` through the CommonJS compatibility loader.
+	void runCommonJs();
 	// Static JS stuff
-	static JSObject* JsResolveModuleHook(JSContext* cx, JS::HandleValue modulePrivate, JS::HandleObject moduleRequest);
+	static int JsNativeModuleInit(JSContext* cx, JSModuleDef* module);
+	static char* JsModuleNormalize(JSContext* cx, const char* baseName, const char* moduleName, void* opaque);
+	static JSModuleDef* JsModuleLoader(JSContext* cx, const char* moduleName, void* opaque);
 	/**
 	 * @brief Releases every script wrapper's native object while the context is alive.
 	 *

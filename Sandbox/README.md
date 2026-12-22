@@ -88,13 +88,13 @@ frames that came from it and not from the real screen.
 
 ## JavaScript
 
-The Sandbox embeds [QuickJS](https://bellard.org/quickjs/quickjs.html) as its JavaScript runtime. The old MozJS / SpiderMonkey embedding has been removed; `Sandbox/JS/JsCompat.{hpp,cpp}` is a small compatibility bridge that preserves the legacy `JS::` wrapper vocabulary while the actual engine is QuickJS. The CommonJS loader and native module surface live in `Sandbox/JS/JsCore.cpp`.
+The Sandbox embeds [QuickJS](https://bellard.org/quickjs/quickjs.html) as its JavaScript runtime. The old MozJS / SpiderMonkey embedding has been removed; `Sandbox/JS/JsCompat.{hpp,cpp}` is a small compatibility bridge that preserves the legacy `JS::` wrapper vocabulary while the actual engine is QuickJS. The ES module loader and native C-module surface live in `Sandbox/JS/JsCore.cpp`. Native ES modules are the default; the legacy CommonJS loader is available as an opt-in compatibility mode through `Core::run(JS::ModuleFormat::CommonJS)` or `Core::runCommonJs()`.
 
 `Sandbox.pro` expects the QuickJS headers under `/usr/local/include/quickjs` and the library under `/usr/local/lib/quickjs` (`-lquickjs`). Vendoring [bellard/quickjs](https://github.com/bellard/quickjs) is an option; [mquickjs](https://github.com/bellard/mquickjs) is the small-subset alternative, and [quickjs-ng](https://github.com/quickjs-ng/quickjs) is the community fork. Those alternatives are documented directions, not the currently linked library.
 
 [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) is imported as the top-level [`WasmJIT/`](../WasmJIT/README.md) module; a Wasm/WasmJIT host replacing the QuickJS layer remains future work. The related asset-tooling and GUI-editor direction, explicitly marked speculative, is in [`docs/ASSET_PIPELINE.md`](../docs/ASSET_PIPELINE.md).
 
-The script sources are **TypeScript**, compiled offline into the CommonJS modules
+The script sources are **TypeScript**, compiled offline into the native ES modules
 `JS::Core` loads. `scripts/main.ts` is the composition root: it imports the modules under
 `scripts/` and calls their builders in the order the scene expects. `lib/` holds the
 localization and canvas helpers, `audio/` owns the click sound, the music and the three
@@ -128,8 +128,8 @@ from the paused menu replaces the parked scene with the newly selected one.
 copy-the-JavaScript rule left. A local `npm install` in this directory installs the pinned
 `typescript`, a `tsc` on `PATH` is the fallback, and `qmake Sandbox.pro TSC=/path/to/tsc`
 overrides both. `npm run typecheck` runs the same project with `--noEmit`. Module imports
-use the CommonJS relative forms (`./screens`, `../lib/layout`); the loader resolves them
-against the importing module and also supplies `__filename`/`__dirname`.
+use native ES relative specifiers (`./screens`, `../lib/layout`); the QuickJS loader resolves
+them against the importing module and installs each module's `import.meta.url`.
 
 The **Graphics** page stores `[Graphics] sRenderer` (`forward` or `deferred`; deferred currently
 logs that it falls back to forward until the G-buffer path lands), `[Graphics] uTextureSize`
@@ -188,7 +188,7 @@ the tooltip title support.
 Two rules keep the script honest:
 
 * **No visible string is written in C++ or inline in the script.** Every caption is a
-  localization key (`menu_new_game`, `settings_volume_music`) read from `require('Localization')`,
+  localization key (`menu_new_game`, `settings_volume_music`) read from `Localization`,
   and an unknown key renders as the key itself rather than as an empty widget.
 * **No layout constant pretends to be a theme.** A caption asks the theme for its styling
   (`element: 'button'`, `role: 'heading'`, or a `style` object from `System.textStyle()`), so a

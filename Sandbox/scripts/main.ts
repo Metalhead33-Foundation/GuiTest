@@ -15,12 +15,13 @@
 //   colour from the theme through `element: 'button'` / `role: 'heading'`, so a new
 //   theme restyles the menu without touching a script.
 //
-// This file is a CommonJS module like every other one: `JS::Core` wraps it in
-// `(function (exports, require, module) { ... })`, and tsc's `require()` calls resolve
-// against the resource root (`audio/sound` is `scripts/audio/sound.js`).
+// This file is an ES module like every other one: tsc emits native `import`/`export`
+// statements, and QuickJS resolves the bare names (`GUI`, `System`, ...) to the C
+// modules that `JS::Core` registers and relative specifiers to the files under
+// `build/<config>/Sandbox/scripts`.
 
-import Localization = require('Localization');
-import System = require('System');
+import * as Localization from 'Localization';
+import * as System from 'System';
 import * as Sound from './audio/sound';
 import * as Screens from './ui/screens';
 import * as Menu from './ui/menu';

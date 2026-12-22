@@ -2,7 +2,9 @@
 #include "JsUtil.hpp"
 #include "JsException.hpp"
 #include <JS/Wrappers/Util/JsRandom.hpp>
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 
@@ -62,6 +64,7 @@ Core::Core(Elv::Io::System& iosys, bool initSelfHosting)
 	InitializeContext(cx);
 	setCurrentContext(cx);
 	CONTEXT_MAP.emplace(cx, this);
+	JS_SetModuleLoaderFunc(runtime, &Core::JsModuleNormalize, &Core::JsModuleLoader, this);
 	initialize();
 }
 
@@ -73,7 +76,6 @@ Core::~Core()
 		JS::ReleaseNativeObjects(cx);
 	}
 	clearAllClassPrototypes();
-	esModules.clear();
 	commonJsModules.clear();
 	moduleRegistry.clear();
 	global.reset();
@@ -124,13 +126,15 @@ JSObject* Core::createGlobal()
 	return object;
 }
 
-void Core::registerGlobals(const JS::HandleObject& globalObject)
+void Core::registerGlobals(const JS::HandleObject& globalObject, bool includeCommonJs)
 {
 	setCurrentContext(cx);
-	JS_DefineFunction(cx, globalObject, "require", JsRequire, 1, 0);
 	JS_DefineProperty(cx, globalObject, "print", moduleRegistry["print"], 0);
 	JS_DefineProperty(cx, globalObject, "dofile", moduleRegistry["dofile"], 0);
 	JS_DefineProperty(cx, globalObject, "console", moduleRegistry["console"], 0);
+	if (includeCommonJs) {
+		JS_DefineFunction(cx, globalObject, "require", JsRequire, 1, 0);
+	}
 	JS::ClearTemporaryValues(cx);
 }
 
@@ -265,9 +269,116 @@ bool Core::compileAndExecuteScript(JS::RootedValue* retval, const std::string& s
 	return compileAndExecuteScript([this](const std::string& filename) { return getCodeFromJsFile(filename); }, retval, scriptName);
 }
 
+namespace {
+
+std::vector<std::string> moduleExportNames(JSContext* ctx, JSValueConst exports, const std::string& moduleName)
+{
+	std::vector<std::string> names;
+	auto add = [&names](std::string name) {
+		if (name.empty()) {
+			return;
+		}
+		if (std::find(names.begin(), names.end(), name) == names.end()) {
+			names.push_back(std::move(name));
+		}
+	};
+	add("default");
+	if (JS_IsFunction(ctx, exports)) {
+		add(moduleName);
+		return names;
+	}
+	JSPropertyEnum* table = nullptr;
+	uint32_t length = 0;
+	if (JS_GetOwnPropertyNames(ctx, &table, &length, exports, JS_GPN_STRING_MASK) < 0) {
+		throw JS::Exception(ctx);
+	}
+	for (uint32_t index = 0; index < length; ++index) {
+		const char* name = JS_AtomToCString(ctx, table[index].atom);
+		if (name == nullptr) {
+			JS_FreePropertyEnum(ctx, table, length);
+			throw JS::Exception(ctx);
+		}
+		if (std::strcmp(name, "__esModule") != 0 && std::strcmp(name, "default") != 0) {
+			add(name);
+		}
+		JS_FreeCString(ctx, name);
+	}
+	JS_FreePropertyEnum(ctx, table, length);
+	return names;
+}
+
+bool setNativeModuleExports(JSContext* ctx, JSModuleDef* module, JSValueConst exportsValue,
+							const std::string& moduleName)
+{
+	const bool functionModule = JS_IsFunction(ctx, exportsValue);
+	const std::vector<std::string> names = moduleExportNames(ctx, exportsValue, moduleName);
+	for (const std::string& name : names) {
+		JSValue value = (functionModule || name == "default")
+			? JS_DupValue(ctx, exportsValue)
+			: JS_GetPropertyStr(ctx, exportsValue, name.c_str());
+		if (JS_IsException(value)) {
+			return false;
+		}
+		if (JS_SetModuleExport(ctx, module, name.c_str(), value) < 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+} // namespace
+
+bool Core::setModuleMetaUrl(JSContext* context, JSModuleDef* module, const std::string& moduleName)
+{
+	if (module == nullptr) {
+		return false;
+	}
+	JSValue meta = JS_GetImportMeta(context, module);
+	if (JS_IsException(meta)) {
+		return false;
+	}
+	const std::string url = moduleName.starts_with("/scripts/")
+		? moduleName : "/scripts/" + moduleName;
+	JSValue urlValue = JS_NewString(context, url.c_str());
+	if (JS_IsException(urlValue)) {
+		JS_FreeValue(context, meta);
+		return false;
+	}
+	if (JS_DefinePropertyValueStr(context, meta, "url", urlValue,
+			JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) < 0) {
+		JS_FreeValue(context, meta);
+		return false;
+	}
+	JS_FreeValue(context, meta);
+	return true;
+}
+
+JSValue Core::compileModuleValue(const std::string& code, const std::string& moduleName)
+{
+	JSValue module = JS_Eval(cx, code.c_str(), code.size(), moduleName.c_str(),
+			JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+	if (JS_IsException(module)) {
+		throw Exception(cx);
+	}
+	JSModuleDef* definition = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(module));
+	if (!setModuleMetaUrl(cx, definition, moduleName)) {
+		JS_FreeValue(cx, module);
+		throw Exception(cx);
+	}
+	return module;
+}
+
 bool Core::compileAndExecuteCommonJSModule(const std::string code, JS::RootedValue& retval, const std::string& moduleName)
 {
 	setCurrentContext(cx);
+	if (global && *global) {
+		bool hasRequire = false;
+		if (!JS_HasProperty(cx, global->get(), "require", &hasRequire) || !hasRequire) {
+			if (!JS_DefineFunction(cx, global->get(), "require", JsRequire, 1, 0)) {
+				throw Exception(cx);
+			}
+		}
+	}
 	const std::string name = normalizeModuleName(moduleName);
 	JS::RootedObject moduleObject(cx, JS_NewPlainObject(cx));
 	JS::RootedObject exportsObject(cx, JS_NewPlainObject(cx));
@@ -352,49 +463,16 @@ bool Core::compileAndExecuteCommonJSModule(JS::RootedValue& retval, const std::s
 	return compileAndExecuteCommonJSModule([this](const std::string& filename) { return getCodeFromJsFile(filename); }, retval, moduleName);
 }
 
-JSObject* Core::compileModuleFromSource(const std::string code, const std::string& moduleName)
-{
-	setCurrentContext(cx);
-	auto found = esModules.find(moduleName);
-	if (found != esModules.end()) {
-		return static_cast<JSObject*>(JS_VALUE_GET_PTR(found->second.raw()));
-	}
-	JSValue module = JS_Eval(cx, code.c_str(), code.size(), moduleName.c_str(),
-			JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-	if (JS_IsException(module)) {
-		throw Exception(cx);
-	}
-	esModules.emplace(moduleName, JS::Value(cx, module, true));
-	return static_cast<JSObject*>(JS_VALUE_GET_PTR(module));
-}
-
-JSObject* Core::compileModuleFromSource(const FileReadFunction& codereader, const std::string& moduleName)
-{
-	setCurrentContext(cx);
-	auto found = esModules.find(moduleName);
-	if (found != esModules.end()) {
-		return static_cast<JSObject*>(JS_VALUE_GET_PTR(found->second.raw()));
-	}
-	return compileModuleFromSource(codereader(moduleName), moduleName);
-}
-
-JSObject* Core::compileModuleFromSource(const std::string& moduleName)
-{
-	return compileModuleFromSource([this](const std::string& filename) { return getCodeFromJsFile(filename); }, moduleName);
-}
-
 bool Core::runToplevelModule(const std::string code, const std::string& moduleName)
 {
 	setCurrentContext(cx);
-	JSObject* moduleObject = compileModuleFromSource(code, moduleName);
-	if (moduleObject == nullptr) return false;
-	auto found = esModules.find(moduleName);
-	if (found == esModules.end()) return false;
-	JSValue module = found->second.raw();
+	const std::string name = normalizeModuleName(moduleName);
+	JSValue module = compileModuleValue(code, name);
 	if (JS_ResolveModule(cx, module) < 0) {
+		JS_FreeValue(cx, module);
 		throw Exception(cx);
 	}
-	JSValue result = JS_EvalFunction(cx, JS_DupValue(cx, module));
+	JSValue result = JS_EvalFunction(cx, module);
 	if (JS_IsException(result)) {
 		throw Exception(cx);
 	}
@@ -405,29 +483,12 @@ bool Core::runToplevelModule(const std::string code, const std::string& moduleNa
 
 bool Core::runToplevelModule(const FileReadFunction& codereader, const std::string& moduleName)
 {
-	setCurrentContext(cx);
-	compileModuleFromSource(codereader, moduleName);
-	return runToplevelModule(moduleName);
+	return runToplevelModule(codereader(moduleName), moduleName);
 }
 
 bool Core::runToplevelModule(const std::string& moduleName)
 {
-	setCurrentContext(cx);
-	auto found = esModules.find(moduleName);
-	if (found == esModules.end()) {
-		return runToplevelModule([this](const std::string& filename) { return getCodeFromJsFile(filename); }, moduleName);
-	}
-	JSValue module = found->second.raw();
-	if (JS_ResolveModule(cx, module) < 0) {
-		throw Exception(cx);
-	}
-	JSValue result = JS_EvalFunction(cx, JS_DupValue(cx, module));
-	if (JS_IsException(result)) {
-		throw Exception(cx);
-	}
-	JS_FreeValue(cx, result);
-	JS::ClearTemporaryValues(cx);
-	return true;
+	return runToplevelModule([this](const std::string& filename) { return getCodeFromJsFile(filename); }, moduleName);
 }
 
 std::string Core::GetJsFileAsString(JS::CallArgs& args) const
@@ -446,7 +507,6 @@ void Core::insertModule(const std::string& moduleName, const ModuleCreator& crea
 	switch (objectType) {
 		case CreatedObjectType::PLAIN_OBJECT:
 			moduleObject = JS_NewPlainObject(cx);
-			JS_DefineProperty(cx, moduleObject, "__esModule", JS::TrueHandleValue, JSPROP_READONLY);
 			break;
 		case CreatedObjectType::ARRAY:
 			moduleObject = JS::NewArrayObject(cx, arrSize);
@@ -459,6 +519,7 @@ void Core::insertModule(const std::string& moduleName, const ModuleCreator& crea
 			break;
 	}
 	creator(*cx, moduleObject);
+	createNativeModule(moduleName, moduleObject.get());
 	moduleRegistry.emplace(moduleName, JS::PersistentRootedObject(cx, moduleObject));
 	JS::ClearTemporaryValues(cx);
 }
@@ -467,8 +528,8 @@ void Core::insertModule(const std::string& moduleName, const JSClass& protoClass
 {
 	setCurrentContext(cx);
 	JS::RootedObject moduleObject(cx, JS_NewObject(cx, &protoClass));
-	JS_DefineProperty(cx, moduleObject, "__esModule", JS::TrueHandleValue, JSPROP_READONLY);
 	creator(*cx, moduleObject);
+	createNativeModule(moduleName, moduleObject.get());
 	moduleRegistry.emplace(moduleName, JS::PersistentRootedObject(cx, moduleObject));
 	JS::ClearTemporaryValues(cx);
 }
@@ -477,8 +538,8 @@ void Core::insertModule(const std::string& moduleName, const JSClass& protoClass
 {
 	setCurrentContext(cx);
 	JS::RootedObject moduleObject(cx, JS_NewObjectWithGivenProto(cx, &protoClass, proto));
-	JS_DefineProperty(cx, moduleObject, "__esModule", JS::TrueHandleValue, JSPROP_READONLY);
 	creator(*cx, moduleObject);
+	createNativeModule(moduleName, moduleObject.get());
 	moduleRegistry.emplace(moduleName, JS::PersistentRootedObject(cx, moduleObject));
 	JS::ClearTemporaryValues(cx);
 }
@@ -490,8 +551,115 @@ void Core::insertModule(const std::string& moduleName, JSNative call, unsigned n
 	if (function == nullptr) {
 		throw Exception(cx);
 	}
+	createNativeModule(moduleName, function);
 	moduleRegistry.emplace(moduleName, JS::PersistentRootedObject(cx, function));
 	JS::ClearTemporaryValues(cx);
+}
+
+void Core::createNativeModule(const std::string& moduleName, JS::HandleObject exportsObject)
+{
+	if (exportsObject == nullptr) {
+		throw std::runtime_error("Cannot create native module '" + moduleName + "': missing exports object");
+	}
+	const JSValue exportsValue = JS_MKPTR(JS_TAG_OBJECT, exportsObject);
+	JSModuleDef* module = JS_NewCModule(cx, moduleName.c_str(), &Core::JsNativeModuleInit);
+	if (module == nullptr) {
+		throw Exception(cx);
+	}
+	if (JS_SetModulePrivateValue(cx, module, JS_DupValue(cx, exportsValue)) < 0) {
+		throw Exception(cx);
+	}
+	const std::vector<std::string> names = moduleExportNames(cx, exportsValue, moduleName);
+	for (const std::string& name : names) {
+		if (JS_AddModuleExport(cx, module, name.c_str()) < 0) {
+			throw Exception(cx);
+		}
+	}
+}
+
+int Core::JsNativeModuleInit(JSContext* cx, JSModuleDef* module)
+{
+	Core* core = nullptr;
+	auto found = CONTEXT_MAP.find(cx);
+	if (found != CONTEXT_MAP.end()) {
+		core = found->second;
+	}
+	if (core == nullptr) {
+		JS_ThrowInternalError(cx, "Native module: missing sandbox core");
+		return -1;
+	}
+	JSValue exports = JS_GetModulePrivateValue(cx, module);
+	if (JS_IsException(exports)) {
+		return -1;
+	}
+	const JSAtom nameAtom = JS_GetModuleName(cx, module);
+	const char* nameText = nameAtom == JS_ATOM_NULL ? nullptr : JS_AtomToCString(cx, nameAtom);
+	if (nameAtom != JS_ATOM_NULL) {
+		JS_FreeAtom(cx, nameAtom);
+	}
+	if (nameText == nullptr) {
+		JS_FreeValue(cx, exports);
+		return -1;
+	}
+	const std::string moduleName(nameText);
+	JS_FreeCString(cx, nameText);
+	try {
+		if (!setNativeModuleExports(cx, module, exports, moduleName)) {
+			JS_FreeValue(cx, exports);
+			return -1;
+		}
+	} catch (const std::exception& error) {
+		JS_FreeValue(cx, exports);
+		JS_ThrowInternalError(cx, "Native module '%s': %s", moduleName.c_str(), error.what());
+		return -1;
+	}
+	JS_FreeValue(cx, exports);
+	return 0;
+}
+
+char* Core::JsModuleNormalize(JSContext* cx, const char* baseName, const char* moduleName, void* opaque)
+{
+	Core* core = static_cast<Core*>(opaque);
+	if (core == nullptr || moduleName == nullptr) {
+		JS_ThrowInternalError(cx, "Module normalizer: missing sandbox core");
+		return nullptr;
+	}
+	try {
+		const std::string normalized = core->resolveModuleSpecifier(baseName ? baseName : "", moduleName);
+		return js_strdup(cx, normalized.c_str());
+	} catch (const std::exception& error) {
+		JS_ThrowReferenceError(cx, "Invalid module specifier '%s': %s", moduleName, error.what());
+		return nullptr;
+	}
+}
+
+JSModuleDef* Core::JsModuleLoader(JSContext* cx, const char* moduleName, void* opaque)
+{
+	Core* core = static_cast<Core*>(opaque);
+	if (core == nullptr || moduleName == nullptr) {
+		JS_ThrowInternalError(cx, "Module loader: missing sandbox core");
+		return nullptr;
+	}
+	try {
+		const std::string name = core->normalizeModuleName(moduleName);
+		const std::string code = core->getCodeFromJsFile(name);
+		JSValue module = JS_Eval(cx, code.c_str(), code.size(), name.c_str(),
+				JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+		if (JS_IsException(module)) {
+			return nullptr;
+		}
+		JSModuleDef* definition = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(module));
+		if (!core->setModuleMetaUrl(cx, definition, name)) {
+			JS_FreeValue(cx, module);
+			return nullptr;
+		}
+		// The context's loaded-module list owns the module after the returned value is released.
+		JS_FreeValue(cx, module);
+		return definition;
+	} catch (const std::exception& error) {
+		JS_ThrowReferenceError(cx, "Could not load module '%s': %s", moduleName, error.what());
+		return nullptr;
+	}
 }
 
 void Core::releaseNativeObjects()
@@ -512,20 +680,26 @@ void Core::executeWithinContext(const ContextAccessor& accessor)
 
 
 
-void Core::run(bool module)
+void Core::run(ModuleFormat format)
 {
 	if (!global || !*global) {
 		return;
 	}
 	setCurrentContext(cx);
-	registerGlobals(*global);
-	if (module) {
-		runToplevelModule("main.js");
-	} else {
+	const bool commonJs = format == ModuleFormat::CommonJS;
+	registerGlobals(*global, commonJs);
+	if (commonJs) {
 		JS::RootedValue entryExports(cx);
 		compileAndExecuteCommonJSModule(entryExports, "main.js");
+	} else {
+		runToplevelModule("main.js");
 	}
 	JS::ClearTemporaryValues(cx);
+}
+
+void Core::runCommonJs()
+{
+	run(ModuleFormat::CommonJS);
 }
 
 std::string Core::normalizeModuleName(const std::string& name) const
@@ -565,6 +739,25 @@ std::string Core::normalizeModuleName(const std::string& name) const
 	}
 	if (result.empty()) result = "main.js";
 	return result;
+}
+
+std::string Core::resolveModuleSpecifier(const std::string& baseName, const std::string& specifier) const
+{
+	const bool relative = specifier == "." || specifier == ".."
+		|| specifier.starts_with("./") || specifier.starts_with("../");
+	const bool fileSpecifier = relative || specifier.starts_with("/");
+	std::string combined = specifier;
+	if (relative) {
+		const std::string normalizedBase = baseName.empty() ? std::string() : normalizeModuleName(baseName);
+		const std::size_t slash = normalizedBase.find_last_of('/');
+		const std::string directory = slash == std::string::npos ? std::string() : normalizedBase.substr(0, slash);
+		combined = directory.empty() ? specifier : directory + "/" + specifier;
+	}
+	std::string canonical = normalizeModuleName(combined);
+	if (fileSpecifier && !canonical.ends_with(".js") && !canonical.ends_with(".mjs")) {
+		canonical += ".js";
+	}
+	return canonical;
 }
 
 std::string Core::resolveModuleName(const std::string& caller, const std::string& specifier) const
@@ -617,14 +810,6 @@ std::string Core::getCodeFromJsFile(const std::string& path, bool isRaw) const
 		throw std::runtime_error("Error opening script file for reading: " + path);
 	}
 	return device->readAllAsString<char>();
-}
-
-JSObject* Core::JsResolveModuleHook(JSContext* cx, JS::HandleValue modulePrivate, JS::HandleObject moduleRequest)
-{
-	(void)cx;
-	(void)modulePrivate;
-	(void)moduleRequest;
-	return nullptr;
 }
 
 } // namespace JS

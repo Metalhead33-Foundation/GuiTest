@@ -1,50 +1,53 @@
 # Scripting the sandbox {#doc_scripting}
 
-*The TypeScript sources, the CommonJS modules they compile to, and the loader in between*
+*The TypeScript sources, the native ES modules they import, and the QuickJS loader in between*
 
-Status: guide (revision 3 — 2026-12-22). Audience: anyone adding a screen, a control or a
+Status: guide (revision 4 — 2026-12-22). Audience: anyone adding a screen, a control or a
 handler to the sandbox. It describes the TypeScript project under `Sandbox/scripts/`, the
-QuickJS-backed CommonJS contract `Sandbox/JS/JsCore.cpp` implements, the handwritten `.d.ts`
-surface, a worked example, and how to run the result headlessly. The API the modules call is
-in the headers and in [`docs/gui/TUTORIAL.md`](gui/TUTORIAL.md); this note is about how the
-files fit together.
+QuickJS-backed native ES module contract `Sandbox/JS/JsCore.cpp` implements, the handwritten
+`.d.ts` surface, a worked example, and how to run the result headlessly. The API the modules
+call is in the headers and in [`docs/gui/TUTORIAL.md`](gui/TUTORIAL.md); this note is about
+how the files fit together.
 
 ## 1. What runs, and in which realm
 
 `GameSystem::startScript()` builds a `JS::Core`, registers the native modules (`CONFIG`,
 `System`, `GUI`, `Audio`, `IO`, `Localization`) and calls `Core::run()`. That loads
-`scripts/main.js` through the same CommonJS path as every other module: tsc compiled
-`Sandbox/scripts/main.ts` into it, and `run()` no longer treats the entry point specially.
-The runtime is QuickJS; `JS::Core` creates one QuickJS runtime and context, and the
-wrappers in `Sandbox/JS/Wrappers/` use the compatibility bridge in `Sandbox/JS/JsCompat`
-rather than linking SpiderMonkey.
+`scripts/main.js` as an ES module: tsc compiled `Sandbox/scripts/main.ts` into it, and the
+entry point uses the same `import`/`export` path as every other module. The runtime is
+QuickJS; `JS::Core` creates one QuickJS runtime and context, and the wrappers in
+`Sandbox/JS/Wrappers/` use the compatibility bridge in `Sandbox/JS/JsCompat` rather than
+linking SpiderMonkey.
 
-A module is compiled into the wrapper Node uses:
+There are two kinds of module in the graph:
 
-```js
-(function (exports, require, module, __filename, __dirname) { /* the file */ })
-```
+- **Native modules** are QuickJS C modules assembled from the export objects the C++
+  wrappers populate. `JS::Core::insertModule()` creates one with `JS_NewCModule()`, stores
+  the export object as the module private value, registers each exported name with
+  `JS_AddModuleExport()`, and fills the bindings with `JS_SetModuleExport()` from the C
+  module init callback. A module therefore exposes its own properties as named ES exports
+  (`GUI.Button`, `System.scenes`, `CONFIG.Game`, ...) plus a `default` export naming the
+  whole object.
+- **Script modules** are ordinary ES modules emitted by `tsc`. QuickJS resolves imports
+  through `Core::JsModuleNormalize()` and loads each file through `Core::JsModuleLoader()`;
+  `JS::Core` installs the loader on the runtime with `JS_SetModuleLoaderFunc()`.
 
-and the wrapper is called in the **caller's realm**. Two consequences matter:
+All modules share the one QuickJS realm. A widget created by one module is an ordinary
+object in every other module: the native wrappers keep their C++ half in a reserved slot,
+and a fresh context per module would make every property access unsafe. QuickJS caches a
+module by its canonical name, so `./audio/sound` and `audio/sound` resolve to one instance;
+cyclic imports follow the standard ES module live-binding rules.
 
-- a module gets `exports`, `require`, `module`, `__filename` and `__dirname` as ordinary
-  parameters, so `exports.build = build;` and `module.exports = function ...` both work;
-- a widget created by one module is an ordinary object in the others. The native wrappers
-  keep their C++ half in a reserved slot, and a cross-compartment wrapper has none, so a
-  fresh global per module would make every property access unsafe. The loader deliberately
-  does not create one.
-
-The loader caches a module by its normalized name (`./audio/sound` and `audio/sound` are
-the same entry) and registers it **before** running the body. A cyclic `require` therefore
-receives the partial `module.exports` instead of recompiling; the script's own graph is a
-DAG, which makes that a safety net rather than a technique.
+`import.meta` is supported too: the loader installs `import.meta.url` as the virtual
+`/scripts/...` path of the module (for example `/scripts/ui/menu.js`). The compiled script
+graph is a DAG in practice, so the cycle support is a safety net rather than a technique.
 
 ## 2. Where a module goes
 
 | Directory | Owns |
 |---|---|
 | `Sandbox/scripts/main.ts` | The composition root: imports the modules and calls their builders in the order the scene expects |
-| `Sandbox/scripts/lib/` | Helpers with no state of their own: `localization.ts` (`t`, `mnemonic`), `layout.ts` (the `GUI.Layout` canvas and its arithmetic) and `module-path.ts` (the `__dirname`/`__filename` smoke test) |
+| `Sandbox/scripts/lib/` | Helpers with no state of their own: `localization.ts` (`t`, `mnemonic`), `layout.ts` (the `GUI.Layout` canvas and its arithmetic) and `module-path.ts` (the `import.meta.url` smoke test) |
 | `Sandbox/scripts/audio/` | The sound state: the click player, the music stream and the three volumes (`sound.ts`) |
 | `Sandbox/scripts/ui/` | The screens and the chrome: `screens.ts` (the shared arrays), `menu.ts`, `settings.ts`, `models.ts` (the delegation demo) and `menu-bar.ts` |
 | `Sandbox/scripts/types/` | The handwritten `.d.ts` declarations for the native modules |
@@ -99,7 +102,7 @@ The examples assume a "Controls" screen with three faders.
    `menu_controls:0 "Controls"` and `controls_title:0 "Controls"` to
    `Sandbox/localization/english/menu_l_english.yml`. A missing key renders as the key
    itself, which is visible but ugly - that is the failure mode to look for.
-5. **Call the builder.** In `main.ts`, `import * as Controls from 'ui/controls'` and call `Controls.build()`
+5. **Call the builder.** In `main.ts`, `import * as Controls from './ui/controls'` and call `Controls.build()`
    after `Settings.build()` and before `MenuBar.build()` if the bar should paint over the
    screen. Creation order is paint order for same-z widgets.
 
@@ -120,32 +123,46 @@ window appears there. With it, the program starts its own Xvfb and the run is re
 
 ## 4. Module names, relative specifiers and module metadata
 
-`getCodeFromJsFile()` tries the name as written, then `/scripts/<name>`,
-`/scripts/<name>.js` and `/scripts/<name>.mjs`. A *bare* name is root-relative and stays
-that way (`audio/sound` is `/scripts/audio/sound.js`); `tsconfig.json` maps those names to
-the source files for type checking, and tsc emits the same `require()` call.
+A *bare* specifier names a native C module (`GUI`, `System`, `Audio`, `CONFIG`,
+`Localization`, `IO`, `random`, plus `print`, `dofile` and `console`) or a root-relative
+script path. `tsconfig.json` maps the bare names to the handwritten `.d.ts` files for type
+checking, and `tsc` emits the same bare specifier in the module's `import` statement.
 
-A specifier that starts with `./` or `../` is resolved against the directory of the module
-that issued it. Each executing module is on `Core::moduleStack`, so a nested require cannot
-borrow its caller's directory; the resolved name is normalized (`.`/`..`, both slash kinds,
-an optional `/scripts/` prefix) and used as the cache key. Escaping the script root with
-`..` is an error, not a silent lookup above `/scripts`.
+A specifier that starts with `./` or `../` is resolved against the canonical name of the
+module that issued it by `Core::JsModuleNormalize()`. The resolved name is normalized
+(`.`/`..`, both slash kinds, an optional `/scripts/` prefix) and gets a `.js` extension when
+it is a file specifier without one; the result is the cache key QuickJS uses. Escaping the
+script root with `..` is an error, not a silent lookup above `/scripts`.
 
-The wrapper also supplies `__filename` (`/scripts/ui/menu.js`) and `__dirname`
-(`/scripts/ui`); `module.filename` carries the same virtual path. `lib/module-path.ts` is
-the smoke test the sandbox prints on start-up.
+`Core::JsModuleLoader()` reads the canonical path with `getCodeFromJsFile()` (which tries
+the name as written, then `/scripts/<name>`, `/scripts/<name>.js` and `/scripts/<name>.mjs`),
+compiles it as a QuickJS module, and installs `import.meta.url` as the virtual
+`/scripts/...` path (`/scripts/ui/menu.js`). `lib/module-path.ts` prints that URL and its
+directory on start-up as the loader smoke test. `dofile()` still evaluates a classic global
+script for ad-hoc file execution; it is not part of the module graph.
 
 ## 5. The road to QuickJS, then AssemblyScript and WasmJIT
 
-The TypeScript stage is the current one. `tsc --module node16` emits CommonJS because
-`Sandbox/package.json` has no `"type": "module"`; the loader wraps each file in the same
-function Node uses, so `import`/`export` in `.ts` becomes `require`/`exports` in `.js`.
+The TypeScript stage is the current one. `tsc --module ESNext --moduleResolution bundler`
+emits native ES modules; `import`/`export` in `.ts` stays `import`/`export` in `.js`, and
+QuickJS loads the output through its module loader. The old CommonJS wrapper, `require()`
+global, `module` object and `__filename`/`__dirname` injection are gone from the default
+path.
 
-1. **CommonJS.** One file per concern, one `build()` per screen, no globals besides the
-   documented ones. Done.
+The CommonJS loader is retained as an **opt-in compatibility mode** for callers that still
+ship `require()`/`module.exports` scripts: `Core::run(ModuleFormat::CommonJS)` (or the
+`Core::runCommonJs()` convenience wrapper) installs `require` and wraps the entry point in
+the same `(function (exports, require, module, __filename, __dirname) { ... })` factory as
+before. It resolves bare specifiers against the native module registry and relative
+specifiers against the executing CommonJS module, just as the old loader did. Native ES
+modules remain the default; `Core::run()` does not install `require`, and the two loaders do
+not replace one another.
+
+1. **Native ES modules.** One file per concern, one `build()` per screen, no globals
+   besides the documented ones. Native surfaces are QuickJS C modules. Done.
 2. **TypeScript.** The sources are `.ts`, the native surface is the handwritten
    `scripts/types/*.d.ts` files, and `Sandbox.pro` compiles them with `tsc` into the shadow
-   build. Relative specifiers, `__filename` and `__dirname` are in the loader. Done.
+   build. Relative specifiers and `import.meta.url` are handled by the loader. Done.
 3. **QuickJS now, WasmJIT later.** The SpiderMonkey embedding has been removed and the
    Sandbox now links QuickJS. The long-term path still includes the project's own WasmJIT,
    with AssemblyScript as the source language; that is deliberately out of scope for the

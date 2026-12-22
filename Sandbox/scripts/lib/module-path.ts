@@ -1,7 +1,10 @@
-// Module-local CommonJS metadata. `__dirname` and `__filename` are injected by the loader's
-// wrapper, so this is also the smallest possible smoke test for the relative-specifier change:
-// `main.ts` imports this file relatively and prints what the loader injected.
+// Module-local ES metadata. The loader installs the virtual `/scripts/...` URL on
+// `import.meta`, so this is also the smallest possible smoke test for the relative-specifier
+// loader: `main.ts` imports this file relatively and prints what the loader installed.
 
 export function describeModulePath(): string {
-    return `${__dirname} <- ${__filename}`;
+    const url = import.meta.url;
+    const slash = url.lastIndexOf('/');
+    const directory = slash >= 0 ? url.slice(0, slash) : '';
+    return `${directory} <- ${url}`;
 }

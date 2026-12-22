@@ -131,7 +131,7 @@ COPIES += cursorImages
 # ─────────────────────────────────────────────────────────────────────────────
 # TypeScript -> JavaScript
 #
-# `scripts/*.ts` is the source of truth. `tsc` transpiles it into the CommonJS modules
+# `scripts/*.ts` is the source of truth. `tsc` transpiles it into native ES modules
 # `JS::Core` loads, in the shadow build's `scripts/` directory; the source tree never
 # gains a `.js` file. This is the same offline-tool model as the shader pipeline:
 # `tsc` comes from PATH (or from a local `npm install` in this directory) and is never

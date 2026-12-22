@@ -1,6 +1,6 @@
 // Handwritten declarations for the `GUI` module. They document the native surface the
 // C++ wrappers register in `Sandbox/JS/Wrappers/GUI/`; the compiler checks the TypeScript
-// sources against them, and tsc emits plain `require("GUI")` calls for them.
+// sources against them, and QuickJS exposes the same names as ES module exports.
 
 export interface Texture {
     readonly width: number;

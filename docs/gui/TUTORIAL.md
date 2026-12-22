@@ -6,7 +6,7 @@ Status: guide (revision 1 — 2026-12-13). Audience: someone writing their first
 against Lotte's GUI through the sandbox. It walks through one settings row and the chrome
 around it. The widget contracts are in
 [`CONTROL_MODEL.md`](CONTROL_MODEL.md) and the headers under `Lotte/Gui/`; the module
-plumbing (where a file goes, how `require()` resolves it) is in
+plumbing (where a file goes, how the ES module loader resolves it) is in
 [`../SCRIPTING.md`](../SCRIPTING.md).
 
 ## 1. What you need
@@ -131,7 +131,7 @@ dump names the widget that changed, which is what a failing diff needs.
 
 - [`CONTROL_MODEL.md`](CONTROL_MODEL.md) — the control tree, the z-order, the pop-up
   surface, the list model, input routing and the theming contract.
-- [`../SCRIPTING.md`](../SCRIPTING.md) — the CommonJS module layer and the worked
+- [`../SCRIPTING.md`](../SCRIPTING.md) — the native ES module layer and the worked
   "Controls" screen.
 - [`../../Sandbox/README.md`](../../Sandbox/README.md) — build, headless options and the
   feature walkthrough.

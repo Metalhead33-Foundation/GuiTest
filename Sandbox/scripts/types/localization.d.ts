@@ -1,11 +1,6 @@
-// The `Localization` module: one property per key plus the accessors every caption path
-// uses. `[key]` is `unknown` because a key may collide with a method name.
+// The `Localization` module: one named export per key plus the accessors every caption
+// path uses. The source keys are dynamic, so scripts cast the namespace when they index it
+// directly; `get` is the typed accessor and answers with the key when the table lacks it.
 
-interface LocalizationTable {
-    readonly count: number;
-    get(key: string): string;
-    [key: string]: unknown;
-}
-
-declare const Localization: LocalizationTable;
-export = Localization;
+export const count: number;
+export function get(key: string): string;

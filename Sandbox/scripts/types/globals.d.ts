@@ -3,10 +3,10 @@
 
 declare function print(...values: unknown[]): void;
 
-/** The virtual `/scripts/...` path of the current CommonJS module. */
-declare const __filename: string;
-/** The `/scripts/...` directory of the current CommonJS module. */
-declare const __dirname: string;
+/** The virtual `/scripts/...` URL the QuickJS module loader installs on each module. */
+interface ImportMeta {
+    readonly url: string;
+}
 
 declare const console: {
     log(...values: unknown[]): void;

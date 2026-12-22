@@ -9,7 +9,7 @@
 // stable whatever the localized title length happens to be.
 
 import * as GUI from 'GUI';
-import System = require('System');
+import * as System from 'System';
 import * as Layout from '../lib/layout';
 import * as Localization from '../lib/localization';
 import * as Sound from '../audio/sound';

@@ -2,7 +2,7 @@
   "name": "sandbox-scripts",
   "version": "1.0.0",
   "private": true,
-  "description": "TypeScript sources for the sandbox's CommonJS modules. JS::Core loads the compiled output from build/<config>/Sandbox/scripts.",
+  "description": "TypeScript sources for the sandbox's native ES modules (CommonJS stays opt-in in JS::Core). JS::Core loads the compiled output from build/<config>/Sandbox/scripts.",
   "scripts": {
     "build": "tsc -p scripts/tsconfig.json --outDir scripts/build",
     "typecheck": "tsc -p scripts/tsconfig.json --noEmit"

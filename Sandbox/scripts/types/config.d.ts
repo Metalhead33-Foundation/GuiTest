@@ -32,5 +32,7 @@ export interface Configuration {
     readonly Graphics?: GraphicsSection;
 }
 
-declare const CONFIG: Configuration;
-export = CONFIG;
+export const Audio: AudioSection | undefined;
+export const Video: VideoSection | undefined;
+export const Game: GameSection | undefined;
+export const Graphics: GraphicsSection | undefined;
