@@ -155,10 +155,12 @@ handwritten `.d.ts` surface becomes the WIT description. Neither the model nor t
 composite API has to change for that.
 
 The broader tooling, canonical-format and Qt form-editor ideas are recorded in
-[`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); they are directional and speculative. This
-section only names the delegation seam's part in that direction: extend the bridge toward
-JavaScript and WebAssembly, and decide what non-programmatic control-data file a form editor
-would emit before designing the editor itself.
+[`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); they are directional and speculative. The
+`WasmJIT/` module is now imported, so the Wasm side has a runtime to target; wiring it into
+the Sandbox still belongs to that future work. This section only names the delegation seam's
+part in that direction: extend the bridge toward JavaScript and WebAssembly, and decide what
+non-programmatic control-data file a form editor would emit before designing the editor
+itself.
 
 ## 7. References
 

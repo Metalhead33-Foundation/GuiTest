@@ -22,3 +22,12 @@
 [submodule "extern/dxvk"]
 	path = extern/dxvk
 	url = https://github.com/doitsujin/dxvk.git
+[submodule "extern/sljit"]
+	path = extern/sljit
+	url = https://github.com/zherczeg/sljit.git
+[submodule "extern/WasmTestsuite"]
+	path = extern/WasmTestsuite
+	url = https://github.com/WebAssembly/testsuite.git
+[submodule "extern/component-model"]
+	path = extern/component-model
+	url = https://github.com/WebAssembly/component-model.git

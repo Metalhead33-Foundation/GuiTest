@@ -149,9 +149,11 @@ function Node uses, so `import`/`export` in `.ts` becomes `require`/`exports` in
 
 The native side is already isolated for it: `Sandbox/JS/Wrappers/` talks to the narrow
 `ScriptHost` facade, not to `GameSystem`, so the engine swap touches the wrappers and the
-loader, not the menu modules. The broader asset-tooling, canonical-format and Qt form-editor
-direction is recorded in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; those plans are
-directional and explicitly speculative.
+loader, not the menu modules. WasmJIT is now imported as the top-level
+[`WasmJIT/`](../WasmJIT/README.md) module; replacing SpiderMonkey and wiring that module
+into the Sandbox remains future work. The broader asset-tooling, canonical-format and Qt
+form-editor direction is recorded in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; those
+plans are directional and explicitly speculative.
 
 ## 6. Verifying a change
 
