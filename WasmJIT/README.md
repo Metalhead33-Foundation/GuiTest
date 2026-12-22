@@ -7,7 +7,8 @@
 > **In this repository:** WasmJIT is the top-level `WasmJIT/` module of MhLib. The
 > root [`Project.pro`](../Project.pro) builds it as a nested subdirs project after
 > `Elvavena` and `Euphemy`; its shared externs live in `../extern/`. The WasmJIT
-> note tree starts at \subpage docs_wasmjit_index.
+> note tree is the sibling `docs_wasmjit_index` node under the root documentation
+> tree; it starts at \ref docs_wasmjit_index.
 
 The library split is in place: `WasmBase/` is the backend-agnostic core
 (`libWasmBase`), every code generator is its own library (`LibJit/` is the

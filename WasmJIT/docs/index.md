@@ -1,5 +1,9 @@
 # WasmJIT docs {#docs_wasmjit_index}
 
+This is the imported WasmJIT module's own note tree, listed under the MhLib
+documentation root. The module status, repository layout, build notes and test
+commands are on the \ref mod_wasmjit page.
+
 The long-form notes. **Read one, not six.** Every row below is a single document
 that owns a question end to end; if you find yourself opening two of them for the
 same answer, that is a documentation bug — say so ([`FRESHNESS.md`](FRESHNESS.md)

@@ -156,10 +156,10 @@ const std::vector<std::string> kNoteFolders{"", "graphics", "gui", "text", "netw
 
 /// @brief Pages that live next to the code they document instead of under `docs/`.
 ///
-/// They are listed by a `docs/` index (the MML specification is listed by the text node),
-/// so their ids have to be visible to the index-row check even though they are outside the
-/// folders that hold notes.
-const std::vector<std::string> kExternalPages{"Lotte/Text/MML.md"};
+/// They are listed by a `docs/` index (the MML specification is listed by the text node,
+/// and the imported WasmJIT note tree by the root node), so their ids have to be visible
+/// to the index-row check even though they are outside the folders that hold notes.
+const std::vector<std::string> kExternalPages{"Lotte/Text/MML.md", "WasmJIT/docs/index.md"};
 
 /// @brief `docs/index.md`, the four note-folder indexes, and the index-only `modules/` page.
 /// @return The index pages, in tree order.

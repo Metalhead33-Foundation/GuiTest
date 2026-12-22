@@ -2,7 +2,7 @@
 
 *The long-form notes, the module pages, and the rules they are written under*
 
-Status: index (revision 7 — 2026-12-22). The root of the documentation tree. The headers
+Status: index (revision 8 — 2026-12-22). The root of the documentation tree. The headers
 are the API reference, `<Module>/README.md` is the status report for that module (**what
 exists, what is a TODO**), and the notes listed here are the *design reasoning* — the
 things that do not fit above a declaration. The policy they are all written under is
@@ -21,6 +21,10 @@ from its index, or an index that is missing from this page, fails `UnitTests '[d
 | \subpage docs_modules_index | One page per module: status, implemented surface, TODOs |
 | \subpage docs_networking_index | Netcode, the HTTP layer and the platform I/O wrappers |
 | \subpage docs_text_index | The MML specification and its CSS integration study |
+| \subpage docs_wasmjit_index | The imported WasmJIT module's own note tree: core, backends, proposals, language studies and test guides |
+
+The WasmJIT note-tree node is the module-owned `WasmJIT/docs` tree; the module page itself
+is \ref mod_wasmjit, listed under [Modules](modules/index.md).
 
 The notes that live directly in `docs/`:
 
