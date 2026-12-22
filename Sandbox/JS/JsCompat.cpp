@@ -6,6 +6,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace {
@@ -19,6 +20,8 @@ struct ContextState
 	std::unordered_map<JSObject*, std::vector<void*>> reservedSlots;
 	std::unordered_map<JSClassID, JSClass*> classes;
 	std::vector<JS::JSNative> natives;
+	/// @brief Wrappers whose native finalizer is currently running on shutdown.
+	std::unordered_set<JSObject*> releasingNatives;
 };
 
 std::unordered_map<JSContext*, ContextState*> g_statesByContext;
@@ -238,6 +241,9 @@ void classFinalizer(JSRuntime* runtime, JSValue value)
 		return;
 	}
 	JSObject* object = objectFromValue(value);
+	if (state->releasingNatives.contains(object)) {
+		return;
+	}
 	const JSClassID classId = JS_GetClassID(value);
 	auto found = state->classes.find(classId);
 	if (found != state->classes.end() && found->second != nullptr && found->second->cOps != nullptr
@@ -348,6 +354,40 @@ void ClearTemporaryValues(JSContext* cx)
 		}
 	}
 	state->stringHandles.clear();
+}
+
+void ReleaseNativeObjects(JSContext* cx)
+{
+	ContextState* state = stateFor(cx);
+	if (state == nullptr) {
+		return;
+	}
+	std::vector<JSObject*> objects;
+	objects.reserve(state->reservedSlots.size());
+	for (const auto& entry : state->reservedSlots) {
+		objects.push_back(entry.first);
+	}
+	for (JSObject* object : objects) {
+		if (state->reservedSlots.find(object) == state->reservedSlots.end()
+				|| state->releasingNatives.contains(object)) {
+			continue;
+		}
+		state->releasingNatives.insert(object);
+		const JSValue objectValue = JS_MKPTR(JS_TAG_OBJECT, object);
+		const JSClassID classId = JS_GetClassID(objectValue);
+		auto found = state->classes.find(classId);
+		if (found != state->classes.end() && found->second != nullptr
+				&& found->second->cOps != nullptr && found->second->cOps->finalize != nullptr) {
+			try {
+				JS::GCContext context;
+				found->second->cOps->finalize(&context, object);
+			} catch (...) {
+				// A finalizer must not prevent the rest of the shutdown cleanup.
+			}
+		}
+		state->reservedSlots.erase(object);
+		state->releasingNatives.erase(object);
+	}
 }
 
 void ShutdownContext(JSContext* cx)

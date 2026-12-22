@@ -51,6 +51,18 @@ void ShutdownContext(JSContext* cx);
 /// @brief Releases temporary values created while evaluating one native callback.
 void ClearTemporaryValues(JSContext* cx);
 
+/// @brief Runs every native wrapper finalizer and drops its reserved slots.
+///
+/// Wrappers hold native handles (a `shared_ptr` to a widget, a model, an I/O
+/// device, ...) in their reserved slots. Some of those native objects also root
+/// the wrapper through a callback stored in a signal, which is an invisible
+/// reference cycle to QuickJS: the wrapper keeps the widget alive, the widget's
+/// signal keeps the wrapper rooted, and neither can be reclaimed. This function
+/// breaks those cycles while the context is still alive, before the context and
+/// its extern roots are released. It is idempotent; a later QuickJS finalizer
+/// sees no native pointer and does nothing.
+void ReleaseNativeObjects(JSContext* cx);
+
 /// @brief A UTF-8 string slice matching the legacy `JS::UTF8Chars` shape.
 class UTF8Chars
 {

@@ -86,6 +86,16 @@ public:
 	void run(bool module = false);
 	// Static JS stuff
 	static JSObject* JsResolveModuleHook(JSContext* cx, JS::HandleValue modulePrivate, JS::HandleObject moduleRequest);
+	/**
+	 * @brief Releases every script wrapper's native object while the context is alive.
+	 *
+	 * A wrapper's native handle can own a widget whose signal callback roots the
+	 * wrapper. That cycle is invisible to QuickJS, so the teardown calls this
+	 * before dropping the context's roots: the widgets, models and other native
+	 * handles die first, their signal roots are released, and the context can then
+	 * be freed without leaving objects in the runtime.
+	 */
+	void releaseNativeObjects();
 	static bool JsDofile(JSContext* cx, unsigned argc, JS::Value* vp);
 	static bool JsRequire(JSContext* cx, unsigned argc, JS::Value* vp);
 };

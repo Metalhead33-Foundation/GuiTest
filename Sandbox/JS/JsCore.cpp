@@ -69,6 +69,9 @@ Core::~Core()
 {
 	JSContext* oldContext = cx;
 	setCurrentContext(cx);
+	if (cx != nullptr) {
+		JS::ReleaseNativeObjects(cx);
+	}
 	clearAllClassPrototypes();
 	esModules.clear();
 	commonJsModules.clear();
@@ -489,6 +492,15 @@ void Core::insertModule(const std::string& moduleName, JSNative call, unsigned n
 	}
 	moduleRegistry.emplace(moduleName, JS::PersistentRootedObject(cx, function));
 	JS::ClearTemporaryValues(cx);
+}
+
+void Core::releaseNativeObjects()
+{
+	if (cx == nullptr) {
+		return;
+	}
+	setCurrentContext(cx);
+	JS::ReleaseNativeObjects(cx);
 }
 
 void Core::executeWithinContext(const ContextAccessor& accessor)

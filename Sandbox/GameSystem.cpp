@@ -497,6 +497,13 @@ void GameSystem::stopScript()
 		soundPlayer->stopAll();
 	}
 	guiScene.reset();
+	// Dropping the scene's shared_ptr list is not enough: the script wrappers still own
+	// native handles to the widgets, and the widgets' signal callbacks root those same
+	// wrappers - a cycle QuickJS cannot see. Releasing the native handles here lets the
+	// widgets and their callback roots die while the context and the theme are valid.
+	if (jsCore) {
+		jsCore->releaseNativeObjects();
+	}
 	theme.reset();
 	jsCore.reset();
 	scriptHost.reset();
