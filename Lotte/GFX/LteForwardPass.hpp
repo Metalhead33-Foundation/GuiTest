@@ -584,10 +584,11 @@ public:
 	/**
 	 * @brief Selects the morph buffer bound by subsequent draws.
 	 * @param targets Uploaded morph targets, or null to bind the zero-target fallback.
+	 * @param vertexBase First vertex of the target range in the mesh's vertex buffer.
 	 *
 	 * Only a pass created through @ref createMorphed has the slot-5/slot-6 bindings.
 	 */
-	void setMorphTargets(const UploadedMorphTargets* targets);
+	void setMorphTargets(const UploadedMorphTargets* targets, std::uint32_t vertexBase = 0u);
 	/** @brief Clears the morph target selection (zero-target fallback). */
 	void clearMorphTargets() noexcept { setMorphTargets(nullptr); }
 	[[nodiscard]] Kld::HandleId morphBuffer() const noexcept { return morphBuffer_; }

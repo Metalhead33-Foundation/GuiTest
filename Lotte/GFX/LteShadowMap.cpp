@@ -665,7 +665,7 @@ void ShadowPass::setObjectUniforms(const ObjectUniforms& object)
 	uploadObject(object);
 }
 
-void ShadowPass::setMorphTargets(const UploadedMorphTargets* targets)
+void ShadowPass::setMorphTargets(const UploadedMorphTargets* targets, std::uint32_t vertexBase)
 {
 	if (!morphing_)
 		return;
@@ -677,7 +677,7 @@ void ShadowPass::setMorphTargets(const UploadedMorphTargets* targets)
 	}
 	morphBuffer_ = targets->handle();
 	morphBytes_ = targets->byteSize();
-	uploadMorphUniforms(targets->uniforms());
+	uploadMorphUniforms(targets->uniforms(vertexBase));
 }
 
 void ShadowPass::uploadMorphUniforms(const MorphUniforms& morph)

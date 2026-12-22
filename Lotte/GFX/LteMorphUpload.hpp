@@ -36,8 +36,10 @@ inline constexpr std::uint32_t MorphTexelsPerVertex = 3;
 /**
  * @brief The per-draw morph block (`b5`, vertex stage).
  *
- * `info = (targetCount, vertexCount, weightTexelCount, deltaTexelOffset)`. A zero target count
- * makes the shader skip all morph reads, so an unmapped draw is identical to the base vertex path.
+ * `info = (targetCount, vertexCount, vertexBase, deltaTexelOffset)`. The shader derives the
+ * weight texel count from `targetCount` and subtracts `vertexBase` from `SV_VertexID`, allowing a
+ * morph set to describe a contiguous range inside a larger combined vertex buffer. A zero target
+ * count makes the shader skip all morph reads, so an unmapped draw is identical to the base path.
  */
 struct MorphUniforms {
 	glm::uvec4 info { 0u, 0u, 0u, 0u };
@@ -80,11 +82,10 @@ public:
 		return texels_ == nullptr ? 0u
 			: static_cast<std::uint32_t>(texels_->size() * sizeof(glm::fvec4));
 	}
-	[[nodiscard]] MorphUniforms uniforms() const noexcept
+	[[nodiscard]] MorphUniforms uniforms(std::uint32_t vertexBase = 0u) const noexcept
 	{
 		MorphUniforms block;
-		block.info = glm::uvec4(targetCount_, vertexCount_, weightTexelCount_,
-			deltaTexelOffset());
+		block.info = glm::uvec4(targetCount_, vertexCount_, vertexBase, deltaTexelOffset());
 		return block;
 	}
 

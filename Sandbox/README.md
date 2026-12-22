@@ -389,10 +389,15 @@ opaque bed behind them. Shadow visibility uses the selected PCF grid (rotated pe
 screen-space interleaved-gradient dither), PCSS blocker/variable penumbra or VSM moment filter
 over the cascade atlas and the four-slot spot/point shadow atlases, so shadow edges vary
 continuously across texel boundaries rather
-than stepping through a nearest grid. glTF node rotation/translation/scale channels are imported
-as accessor-backed clips and played by refreshing the affected baked vertex ranges each frame;
-`KHR_animation_pointer` `baseColorFactor` channels drive the material colour as well (morph
-weights and skinning remain unimplemented). On teardown the scene destroys every
+than stepping through a nearest grid. The glTF hierarchy is a `Lotte::Scene::SceneGraph` of
+`SceneTransform` nodes; node rotation/translation/scale channels and morph-weight clips are
+imported into `SceneAnimation` tracks and driven by `SceneAnimationManager`, with affected baked
+vertex ranges refreshed when a transform changes. Morph targets are built from the glTF accessor
+deltas (`Asset::buildMorphTargetSet`), carried by `SceneMorphNode`/`Gfx::MorphTargetSet`, uploaded
+as `UploadedMorphTargets`, and rendered through the morph-capable forward/shadow shaders; arbitrary
+target counts are supported, so the Morph Stress Test's eight targets and its `weights` clips
+animate (skinning remains unimplemented). `KHR_animation_pointer` `baseColorFactor` channels drive
+the material colour as well. On teardown the scene destroys every
 `GpuAssetStreamer` handle it owns, and uploaded CPU texture payloads become `Evictable`; the CPU
 scheduler evicts under budget pressure, while a GPU upload that runs out of budget automatically
 destroys unpinned `Evictable` resources first and reports `BudgetExceeded` only when no candidate
@@ -414,6 +419,13 @@ selection and the mask.
 
 The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
 a demo that pretended to have them would be mistaken for one.
+
+The eight-target **Morph Stress Test** capture is scripted in
+[`headless/morph_stress.json`](headless/morph_stress.json) (`[Game] sScene=MorphStressTest`). Run
+it with `DISPLAY` unset so `--headless` starts its own Xvfb, and compare the three frames: the
+`weights` clips raise the blocks over time through `lambert_morph.vert` and the morph shadow
+variant. The frames are `/tmp/morph-out/morph-01.png`, `morph-02.png`, `morph-03.png` for
+`--out /tmp/morph-out`.
 
 ### How it is built
 

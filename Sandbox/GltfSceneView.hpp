@@ -18,9 +18,13 @@
  * 3. Base-colour images referenced by the materials are requested as image assets and decoded
  *    asynchronously. They are downsampled before they become resident, which keeps 4K Sponza maps
  *    from consuming the whole machine.
- * 4. Node transforms are baked into world-space vertices as each primitive is built. The forward
- *    pass has no model matrix yet, so baking is the honest first step and keeps the shader path
- *    unchanged.
+ * 4. The glTF hierarchy is instantiated as `Lotte::Scene::SceneTransform` nodes in a
+ *    `SceneGraph`; `SceneAnimationManager` drives node TRS and morph-weight clips (all target
+ *    counts, including the eight-target Morph Stress Test). Geometry is still baked into
+ *    world-space vertex ranges for the view's existing material/shadow/outline path, and the
+ *    affected ranges are refreshed when an animated transform changes. Morph targets are read
+ *    from the primitive accessors into `Gfx::MorphTargetSet`, uploaded through
+ *    `UploadedMorphTargets`, and drawn by the morph-capable forward/shadow shader variants.
  * 5. Completed textures go through `GpuAssetStreamer`; geometry goes through `uploadMesh` because
  *    a mesh is a vertex/index pair plus a layout, not one opaque buffer.
  */
@@ -38,7 +42,11 @@
 #include <Lotte/GFX/LteOcean.hpp>
 #include <Lotte/GFX/LteWaterPass.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/Scene/LteSceneAnimation.hpp>
+#include <Lotte/Scene/LteSceneNode.hpp>
+#include <Lotte/Scene/LteSceneTraversal.hpp>
 #include <Lotte/GFX/LteProbeUpdate.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/GFX/LteDepthHierarchy.hpp>
@@ -277,8 +285,6 @@ private:
 	struct MaterialTextures;
 	struct MaterialDraw;
 	struct BuildUnit;
-	struct AnimationChannelRuntime;
-	struct AnimationClipRuntime;
 	struct MaterialAnimationRuntime;
 	/**
 	 * @brief Applies one forward-pass setting to the world-space pass and, when instancing is on,
@@ -290,16 +296,12 @@ private:
 		if (instancedPass_.isValid())
 			apply(instancedPass_);
 	}
-	/** @brief One runtime scene node: the glTF hierarchy plus the primitives it owns. */
-	struct SceneNode {
-		std::string name;
-		glm::mat4 world { 1.0f };
+	/** @brief Adapter metadata for one glTF node; the hierarchy itself is a `SceneTransform`. */
+	struct NodeRecord {
+		std::shared_ptr<Lotte::Scene::SceneTransform> transform;
 		glm::vec3 baseTranslation { 0.0f };
 		glm::quat baseRotation { 1.0f, 0.0f, 0.0f, 0.0f };
 		glm::vec3 baseScale { 1.0f };
-		glm::vec3 localTranslation { 0.0f };
-		glm::quat localRotation { 1.0f, 0.0f, 0.0f, 0.0f };
-		glm::vec3 localScale { 1.0f };
 		std::size_t sourceIndex = 0;
 		std::uint32_t documentNode = std::numeric_limits<std::uint32_t>::max();
 		std::uint32_t parent = std::numeric_limits<std::uint32_t>::max();
@@ -450,11 +452,13 @@ private:
 	std::unordered_map<std::string, Euph::Asset::AssetId> textureByPath_;
 	std::unordered_map<Euph::Asset::AssetId, std::size_t> textureIndex_;
 	std::vector<std::unique_ptr<MaterialDraw>> draws_;
-	std::vector<SceneNode> sceneNodes_;
+	Lotte::Scene::SceneGraph sceneGraph_;
+	std::vector<NodeRecord> sceneNodes_;
 	std::vector<std::uint32_t> sceneRoots_;
 	std::vector<BuildUnit> buildUnits_;
-	/// @brief Imported node/material keyframe tracks, built once the scene nodes exist.
-	std::vector<std::unique_ptr<AnimationClipRuntime>> animationClips_;
+	/// @brief Imported node/morph keyframe clips; the scene animation manager drives them.
+	Lotte::Scene::SceneAnimationManager animationManager_;
+	double animationTime_ = 0.0;
 	std::vector<std::unique_ptr<MaterialAnimationRuntime>> materialAnimations_;
 	bool animationsInitialized_ = false;
 	/// @brief Coalesces repeated material fixed-function state within a frame.

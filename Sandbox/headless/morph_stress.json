@@ -1,0 +1,16 @@
+{
+    "//": "Morph Stress Test capture: set [Game] sScene=MorphStressTest. Click New Game, wait for the scene, capture three frames 30 ticks apart and quit. The eight-target weights clips are driven by SceneAnimationManager and rendered through the morph forward/shadow shaders; the rising blocks are the visible proof. Run with DISPLAY unset so --headless starts its own Xvfb: env -u DISPLAY LD_LIBRARY_PATH=... ./Sandbox --headless --fixed-dt 0.0166667 --steps ../../../Sandbox/headless/morph_stress.json --out /tmp/morph-out",
+    "steps": [
+        { "wait": 10 },
+        { "move": [320, 150] },
+        { "click": [320, 150] },
+        { "waitScene": true },
+        { "wait": 5 },
+        { "frame": "morph-01" },
+        { "wait": 30 },
+        { "frame": "morph-02" },
+        { "wait": 30 },
+        { "frame": "morph-03" },
+        { "quit": true }
+    ]
+}

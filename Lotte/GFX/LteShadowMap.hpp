@@ -600,8 +600,12 @@ public:
 	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
 	/** @brief True when the pass was created through @ref createMorphed. */
 	[[nodiscard]] bool morphing() const noexcept { return morphing_; }
-	/** @brief Selects the morph buffer for subsequent shadow draws, or null to clear. */
-	void setMorphTargets(const UploadedMorphTargets* targets);
+	/**
+	 * @brief Selects the morph buffer for subsequent shadow draws, or null to clear.
+	 * @param targets Uploaded morph targets, or null to bind the zero-target fallback.
+	 * @param vertexBase First vertex of the target range in the mesh's vertex buffer.
+	 */
+	void setMorphTargets(const UploadedMorphTargets* targets, std::uint32_t vertexBase = 0u);
 	/** @brief Clears the morph selection. */
 	void clearMorphTargets() noexcept { setMorphTargets(nullptr); }
 	[[nodiscard]] Kld::HandleId morphBuffer() const noexcept { return morphBuffer_; }

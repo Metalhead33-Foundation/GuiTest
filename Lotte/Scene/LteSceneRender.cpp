@@ -221,7 +221,7 @@ void SceneRenderAdapter::recordForward(Gfx::ForwardPass& pass, const Gfx::Render
 				pass.clearMorphTargets();
 			} else {
 				morph->recordUpdateWeights(factory_->commands(), *draw.morphTargets);
-				pass.setMorphTargets(morph);
+				pass.setMorphTargets(morph, draw.morphVertexBase);
 			}
 		} else if (pass.morphing()) {
 			pass.clearMorphTargets();
@@ -279,7 +279,7 @@ void SceneRenderAdapter::recordShadow(Gfx::ShadowPass& pass, const Gfx::RenderTa
 					pass.clearMorphTargets();
 				} else {
 					morph->recordUpdateWeights(factory_->commands(), *draw.morphTargets);
-					pass.setMorphTargets(morph);
+					pass.setMorphTargets(morph, draw.morphVertexBase);
 				}
 			} else if (pass.morphing()) {
 				pass.clearMorphTargets();

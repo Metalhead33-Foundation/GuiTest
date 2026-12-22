@@ -130,6 +130,8 @@ struct SceneDraw {
 	bool receivesShadow = true;
 	/// @brief Morph targets for a morphed mesh draw, or null for the base vertex path.
 	const Gfx::MorphTargetSet* morphTargets = nullptr;
+	/// @brief First vertex of the morph target range in the mesh's vertex buffer.
+	std::uint32_t morphVertexBase = 0u;
 };
 
 using SceneDrawList = std::vector<SceneDraw>;

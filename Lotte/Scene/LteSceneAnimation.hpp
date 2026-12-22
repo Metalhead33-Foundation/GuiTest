@@ -41,10 +41,12 @@ enum class SceneAnimationInterpolation : std::uint8_t {
 	Linear
 };
 
-/** @brief One keyframe: time in seconds and a four-component value. */
+/** @brief One keyframe: time in seconds, a four-component value and optional morph weights. */
 struct SceneAnimationKey {
 	double time = 0.0;
 	glm::dvec4 value { 0.0 };
+	/// @brief Target weights for a @ref SceneAnimationPath::MorphWeights key; empty uses `value`.
+	std::vector<float> weights;
 };
 
 /** @brief Samples one property of one scene node. */
@@ -57,6 +59,15 @@ public:
 
 	/** @brief Samples the track at @p time; returns false when there are no keys. */
 	[[nodiscard]] bool sample(double time, glm::dvec4& value) const noexcept;
+	/**
+	 * @brief Samples a morph-weight track at @p time into @p weights.
+	 * @return False when there are no keys.
+	 *
+	 * Keys that carry @ref SceneAnimationKey::weights provide their full target list, so more
+	 * than four targets interpolate independently; legacy keys fall back to the four components
+	 * of @ref SceneAnimationKey::value.
+	 */
+	[[nodiscard]] bool sampleWeights(double time, std::vector<float>& weights) const;
 };
 
 /** @brief Named clip with tracks; applies sampled values to scene nodes. */
