@@ -5,7 +5,7 @@
 #include <Euphemy/Media/Audio/EuphSoundClip.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Haruka/IO/HrkSoundBuffer.hpp>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
 #include <cstring>
 #include <exception>
 #include <stdexcept>

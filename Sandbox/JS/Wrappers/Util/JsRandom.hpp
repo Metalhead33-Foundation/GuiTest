@@ -1,13 +1,13 @@
 #ifndef JSRANDOM_H
 #define JSRANDOM_H
-#include <jsapi.h>
+#include <JS/JsCompat.hpp>
 #include <random>
-#include <js/CompilationAndEvaluation.h>
-#include <js/SourceText.h>
-#include <js/Initialization.h>
-#include <js/Exception.h>
-#include <js/Class.h>
-#include <js/Proxy.h>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
 
 namespace JS {
 bool CreateRandomIzerClass(JSContext* cx, const JS::HandleObject &global);

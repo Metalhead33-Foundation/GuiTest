@@ -6,7 +6,7 @@
  *
  * The JavaScript wrappers in `Sandbox/JS/Wrappers/` are deliberately kept away
  * from `GameSystem`: they receive this narrow facade instead. That is what makes
- * the scripting layer replaceable - swapping SpiderMonkey for another engine only
+ * the scripting layer replaceable - swapping QuickJS for another engine only
  * touches the wrappers, and what a script can do is answered by this struct
  * rather than by whichever members `GameSystem` happens to have.
  *

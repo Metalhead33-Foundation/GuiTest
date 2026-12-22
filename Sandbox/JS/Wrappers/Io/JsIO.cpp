@@ -1,6 +1,6 @@
 #include "JsIO.hpp"
 #include <ScriptHost.hpp>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
 #include <cstring>
 #include <stdexcept>
 #include <string>

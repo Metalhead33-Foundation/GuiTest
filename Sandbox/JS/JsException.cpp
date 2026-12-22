@@ -3,56 +3,63 @@
 #include <sstream>
 
 namespace JS {
-Exception::Exception(JSContext* cx)
+
+namespace {
+
+std::string describeValue(JSContext* cx, JSValue value)
 {
-	JS::BorrowedErrorReport borrowed(cx);
-	bool isExecptionPending = JS_IsExceptionPending(cx);
-	std::stringstream errorstream;
-	errorstream << "Uh-oh, stinky!" << std::endl;
-	if(isExecptionPending) {
-		JS::RootedValue exception(cx);
-		if(JS_GetPendingException(cx,&exception) && exception.isObject()) {
-		   JS::Rooted<JSObject*> exceptionObject(cx,&exception.toObject());
-		   bool expExtracted = JS_ErrorFromException(cx,exceptionObject,borrowed);
-		   if(expExtracted) {
-			   auto what = borrowed->message();
-			   errorstream << "Error on file \"" << borrowed->filename.c_str() << "\", line " << borrowed->lineno << ", column " << borrowed->column.oneOriginValue() << std::endl;
-			   errorstream << "Error message: " << what.c_str() << std::endl;
-		   }
+	std::stringstream stream;
+	if (JS_IsError(cx, value)) {
+		JSValue stack = JS_GetPropertyStr(cx, value, "stack");
+		if (!JS_IsException(stack) && !JS_IsUndefined(stack)) {
+			const char* text = JS_ToCString(cx, stack);
+			if (text != nullptr) {
+				stream << text;
+				JS_FreeCString(cx, text);
+			}
+		}
+		JS_FreeValue(cx, stack);
+	}
+	if (stream.str().empty()) {
+		JSValue string = JS_ToString(cx, value);
+		if (!JS_IsException(string)) {
+			const char* text = JS_ToCString(cx, string);
+			if (text != nullptr) {
+				stream << text;
+				JS_FreeCString(cx, text);
+			}
+			JS_FreeValue(cx, string);
+		} else {
+			JS_ClearPendingException(cx);
 		}
 	}
-	JS_ClearPendingException(cx);
-	err_str = errorstream.str();
-}
-
-Exception::Exception(JSContext *cx, JS::HandleValue error)
-{
-	JS::BorrowedErrorReport borrowed(cx);
-	std::stringstream errorstream;
-	errorstream << "Uh-oh, stinky!" << std::endl;
-	JS::Rooted<JSObject*> exceptionObject(cx,&error.toObject());
-	bool expExtracted = JS_ErrorFromException(cx,exceptionObject,borrowed);
-	if(expExtracted) {
-		auto what = borrowed->message();
-		errorstream << "Error on file \"" << borrowed->filename.c_str() << "\", line " << borrowed->lineno << ", column " << borrowed->column.oneOriginValue() << std::endl;
-		errorstream << "Error message: " << what.c_str() << std::endl;
+	if (stream.str().empty()) {
+		stream << "JavaScript exception";
 	}
-	err_str = errorstream.str();
+	return stream.str();
 }
 
-Exception::Exception(JSContext *cx, const char *message, JSErrorReport *report)
+} // namespace
+
+Exception::Exception(JSContext* cx)
 {
-	std::stringstream errorstream;
-	errorstream << "Uh-oh, stinky!" << std::endl;
-	if(report) {
-		errorstream << "Error on file \"" << report->filename.c_str() << "\", line " << report->lineno << ", column " << report->column.oneOriginValue() << std::endl;
-		errorstream << "Error message: " << report->message().c_str() << std::endl;
+	if (cx != nullptr && JS_HasException(cx)) {
+		JSValue exception = JS_GetException(cx);
+		err_str = "JavaScript error: " + describeValue(cx, exception);
+		JS_FreeValue(cx, exception);
+	} else {
+		err_str = "JavaScript error";
 	}
-	err_str = errorstream.str();
 }
 
-const char *Exception::what() const noexcept
+Exception::Exception(JSContext* cx, JS::HandleValue error)
+{
+	err_str = "JavaScript error: " + describeValue(cx, error.raw());
+}
+
+const char* Exception::what() const noexcept
 {
 	return err_str.c_str();
 }
-}
+
+} // namespace JS

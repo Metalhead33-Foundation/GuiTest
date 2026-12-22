@@ -2,7 +2,7 @@
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Lotte/Gui/Core/LteGuiViewport.hpp>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
 #include <cstring>
 #include <optional>
 #include <stdexcept>

@@ -6,8 +6,8 @@
 #include <JS/JsUtil.hpp>
 #include <Lotte/Gui/Models/LteItemModel.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
-#include <js/Array.h>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <memory>

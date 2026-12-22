@@ -9,8 +9,8 @@
  * object the constructor received. `ListBox` is the first consumer: it takes a model,
  * so a script can drive a native list without mirroring it into a `StringItemModel`.
  */
-#include <jsapi.h>
-#include <js/RootingAPI.h>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
 
 namespace Sandbox { struct ScriptHost; }
 

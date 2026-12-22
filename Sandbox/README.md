@@ -88,9 +88,11 @@ frames that came from it and not from the real screen.
 
 ## JavaScript
 
-The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*. WasmJIT is now imported as the top-level [`WasmJIT/`](../WasmJIT/README.md) module; the Sandbox still uses SpiderMonkey until that swap is implemented. The related asset-tooling and GUI-editor direction, explicitly marked speculative, is in [`docs/ASSET_PIPELINE.md`](../docs/ASSET_PIPELINE.md).
+The Sandbox embeds [QuickJS](https://bellard.org/quickjs/quickjs.html) as its JavaScript runtime. The old MozJS / SpiderMonkey embedding has been removed; `Sandbox/JS/JsCompat.{hpp,cpp}` is a small compatibility bridge that preserves the legacy `JS::` wrapper vocabulary while the actual engine is QuickJS. The CommonJS loader and native module surface live in `Sandbox/JS/JsCore.cpp`.
 
-The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
+`Sandbox.pro` expects the QuickJS headers under `/usr/local/include/quickjs` and the library under `/usr/local/lib/quickjs` (`-lquickjs`). Vendoring [bellard/quickjs](https://github.com/bellard/quickjs) is an option; [mquickjs](https://github.com/bellard/mquickjs) is the small-subset alternative, and [quickjs-ng](https://github.com/quickjs-ng/quickjs) is the community fork. Those alternatives are documented directions, not the currently linked library.
+
+[WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) is imported as the top-level [`WasmJIT/`](../WasmJIT/README.md) module; a Wasm/WasmJIT host replacing the QuickJS layer remains future work. The related asset-tooling and GUI-editor direction, explicitly marked speculative, is in [`docs/ASSET_PIPELINE.md`](../docs/ASSET_PIPELINE.md).
 
 The script sources are **TypeScript**, compiled offline into the CommonJS modules
 `JS::Core` loads. `scripts/main.ts` is the composition root: it imports the modules under

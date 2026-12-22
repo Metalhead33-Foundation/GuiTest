@@ -2,7 +2,7 @@
 #include <ScriptHost.hpp>
 #include <AudioLock.hpp>
 #include <Haruka/IO/HrkModuleStreamer.hpp>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
 #include <cstring>
 #include <stdexcept>
 #include <utility>

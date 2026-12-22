@@ -277,8 +277,8 @@ which reintroduces state the model currently does not have?
 ### 7.5 Consumers
 
 - **C++ only** for now (`UnitTests` links `libSpirvAsm.a`; nothing ships).
-- **JavaScript** next: `Haruka` binds C++ to mozjs, and the graph is plain data
-  precisely so it can be built from a script - but the binding is not written.
+- **JavaScript** next: the Sandbox binds C++ to QuickJS, and the graph is plain data
+  precisely so it can be built from a script - but the SPIR-V binding is not written.
 - **GUI third**: a Lotte editor needs node visuals, port hit-testing and undo; none of
   that belongs in this library, which is why `labelKey` exists instead of captions.
 

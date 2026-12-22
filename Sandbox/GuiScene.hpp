@@ -7,8 +7,8 @@
  * The script never touches a `Lotte::Gui` object directly. It asks this scene to
  * make one (`loadTexture()`, `addButton()`), keeps the returned `shared_ptr` in
  * its wrapper object, and reads its state back through accessors. That split is
- * what keeps the JavaScript half disposable: when the temporary SpiderMonkey
- * layer is replaced, the widgets, the input routing and the render path stay.
+ * what keeps the JavaScript half disposable: when the scripting runtime
+ * is replaced, the widgets, the input routing and the render path stay.
  *
  * Ownership rules:
  *

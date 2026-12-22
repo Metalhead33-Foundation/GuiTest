@@ -127,7 +127,7 @@ are ready.
 | Item | Intended direction | Current status |
 |---|---|---|
 | WasmJIT | Integrate WasmJIT into the project; Lotte and Euphemy are already dependencies of WasmJIT, so the relationship is convergence rather than a new runtime stack | Imported as the top-level `WasmJIT/` module (backend-neutral core, GNU LibJIT/SLJIT/AsmJit backends, managed tools and test harness); it is not yet wired into the Sandbox runtime |
-| Sandbox scripting | Replace the temporary SpiderMonkey embedding with WasmJIT plus QuickJS or mQuickJS | The current TypeScript/CommonJS sandbox is documented in [`SCRIPTING.md`](SCRIPTING.md) and `Sandbox/README.md`; SpiderMonkey is explicitly temporary. WasmJIT is now present as a module, and the Sandbox swap is still future work |
+| Sandbox scripting | Use QuickJS as the Sandbox JavaScript runtime, with WasmJIT as the longer-term WebAssembly host | The former SpiderMonkey embedding has been replaced by QuickJS; the current TypeScript/CommonJS sandbox is documented in [`SCRIPTING.md`](SCRIPTING.md) and `Sandbox/README.md`. WasmJIT is present as a module, and a Wasm/WasmJIT host swap is still future work |
 | Asset tooling | Build the conversion tooling described in §3; it is the preferred home for glTF/Assimp and similar source formats | Direction only; no new tooling binary in this tree |
 | GUI editor | A Qt-based layout editor in the spirit of Visual Basic 6's form designer: arrange controls, place elements and compose new controls without writing every layout by hand | Speculative; the existing theme/layout/control model is the foundation |
 | GUI scene/control data | A non-programmatic representation (JSON, XML or another suitable format) for where controls are placed and how they are composed, coupled to program code | Not designed; `docs/gui/DELEGATION.md` and the theme/CSS machinery are the current seams |
@@ -183,8 +183,9 @@ should add a payload definition, not a second runtime.
 
 - No new file extensions or serialized schemas for animations, morphs, skeletons or scenes.
 - No replacement of Euphemy's image codecs; PNG/JPEG/TGA/DDS/WebP/GIF/KTX2 compatibility stays.
-- No Sandbox runtime WasmJIT/QuickJS integration, no SpiderMonkey removal, and no Qt editor
-  implementation in this note; the `WasmJIT/` module itself is imported separately.
+- No Sandbox Wasm/WasmJIT host integration, no Qt editor implementation in this note, and no
+  change to the now-current QuickJS embedding; the `WasmJIT/` module itself is imported
+  separately.
 - No world format, cell partition, gameplay entity or save-game format; those remain game-owned
   per [`ASSET_STREAMING.md`](ASSET_STREAMING.md).
 - No new streaming runtime, GPU upload queue or universal asset container beside the existing
@@ -205,7 +206,7 @@ should add a payload definition, not a second runtime.
   [`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.md) — the offline-compilation
   precedent for tooling-first transformation.
 - [`SCRIPTING.md`](SCRIPTING.md) — the current Sandbox TypeScript/CommonJS runtime and its
-  temporary SpiderMonkey embedding.
+  QuickJS embedding.
 - [`gui/DELEGATION.md`](gui/DELEGATION.md) — the control/model delegation seam and its
   Wasm/QuickJS direction.
 - `Lotte/GFX/LteMeshFormat.hpp`, `Lotte/Material/LteSurfaceScript.hpp` — the existing canonical

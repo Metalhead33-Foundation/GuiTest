@@ -831,15 +831,15 @@ void GameSystem::startScript()
 					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedBool, JSPROP_READONLY | JSPROP_ENUMERATE);
 					break; }
 				case Euph::Conf::ConfigurationElementType::CONF_FLOAT: {
-					JS::RootedValue rootedFloat(&ctx, JS_NumberValue(zt->second.storage.f) );
+					JS::RootedValue rootedFloat(&ctx, JS::NumberValue(zt->second.storage.f) );
 					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedFloat, JSPROP_READONLY | JSPROP_ENUMERATE );
 					break;  }
 				case Euph::Conf::ConfigurationElementType::CONF_INT: {
-					JS::RootedValue rootedInt(&ctx, JS_NumberValue(zt->second.storage.i) );
+					JS::RootedValue rootedInt(&ctx, JS::NumberValue(zt->second.storage.i) );
 					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedInt, JSPROP_READONLY | JSPROP_ENUMERATE );
 					break; }
 				case Euph::Conf::ConfigurationElementType::CONF_UINT: {
-					JS::RootedValue rootedUint(&ctx, JS_NumberValue(zt->second.storage.u) );
+					JS::RootedValue rootedUint(&ctx, JS::NumberValue(zt->second.storage.u) );
 					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedUint, JSPROP_READONLY  | JSPROP_ENUMERATE);
 					break; }
 				case Euph::Conf::ConfigurationElementType::CONF_STRING: {

@@ -2,11 +2,12 @@
 
 *The TypeScript sources, the CommonJS modules they compile to, and the loader in between*
 
-Status: guide (revision 2 — 2026-12-13). Audience: anyone adding a screen, a control or a
+Status: guide (revision 3 — 2026-12-22). Audience: anyone adding a screen, a control or a
 handler to the sandbox. It describes the TypeScript project under `Sandbox/scripts/`, the
-CommonJS contract `Sandbox/JS/JsCore.cpp` implements, the handwritten `.d.ts` surface, a
-worked example, and how to run the result headlessly. The API the modules call is in the headers and in
-[`docs/gui/TUTORIAL.md`](gui/TUTORIAL.md); this note is about how the files fit together.
+QuickJS-backed CommonJS contract `Sandbox/JS/JsCore.cpp` implements, the handwritten `.d.ts`
+surface, a worked example, and how to run the result headlessly. The API the modules call is
+in the headers and in [`docs/gui/TUTORIAL.md`](gui/TUTORIAL.md); this note is about how the
+files fit together.
 
 ## 1. What runs, and in which realm
 
@@ -14,6 +15,9 @@ worked example, and how to run the result headlessly. The API the modules call i
 `System`, `GUI`, `Audio`, `IO`, `Localization`) and calls `Core::run()`. That loads
 `scripts/main.js` through the same CommonJS path as every other module: tsc compiled
 `Sandbox/scripts/main.ts` into it, and `run()` no longer treats the entry point specially.
+The runtime is QuickJS; `JS::Core` creates one QuickJS runtime and context, and the
+wrappers in `Sandbox/JS/Wrappers/` use the compatibility bridge in `Sandbox/JS/JsCompat`
+rather than linking SpiderMonkey.
 
 A module is compiled into the wrapper Node uses:
 
@@ -131,7 +135,7 @@ The wrapper also supplies `__filename` (`/scripts/ui/menu.js`) and `__dirname`
 (`/scripts/ui`); `module.filename` carries the same virtual path. `lib/module-path.ts` is
 the smoke test the sandbox prints on start-up.
 
-## 5. The road to AssemblyScript, then WasmJIT
+## 5. The road to QuickJS, then AssemblyScript and WasmJIT
 
 The TypeScript stage is the current one. `tsc --module node16` emits CommonJS because
 `Sandbox/package.json` has no `"type": "module"`; the loader wraps each file in the same
@@ -142,18 +146,24 @@ function Node uses, so `import`/`export` in `.ts` becomes `require`/`exports` in
 2. **TypeScript.** The sources are `.ts`, the native surface is the handwritten
    `scripts/types/*.d.ts` files, and `Sandbox.pro` compiles them with `tsc` into the shadow
    build. Relative specifiers, `__filename` and `__dirname` are in the loader. Done.
-3. **AssemblyScript/WasmJIT later.** SpiderMonkey is a temporary dependency. The long-term
-   runtime is QuickJS plus the project's own WasmJIT, with AssemblyScript as the source
-   language. That is deliberately out of scope for the current stage; the `.d.ts` files are
-   the seam a future WIT description would replace.
+3. **QuickJS now, WasmJIT later.** The SpiderMonkey embedding has been removed and the
+   Sandbox now links QuickJS. The long-term path still includes the project's own WasmJIT,
+   with AssemblyScript as the source language; that is deliberately out of scope for the
+   current stage. The `.d.ts` files are the seam a future WIT description would replace.
+
+`Sandbox.pro` expects QuickJS at `/usr/local/include/quickjs` and `/usr/local/lib/quickjs`
+(`-lquickjs`). Vendoring [bellard/quickjs](https://github.com/bellard/quickjs) is an option;
+[mquickjs](https://github.com/bellard/mquickjs) is the small-subset alternative, and
+[quickjs-ng](https://github.com/quickjs-ng/quickjs) is the community fork. Those alternatives
+are documented options, not the linked library today.
 
 The native side is already isolated for it: `Sandbox/JS/Wrappers/` talks to the narrow
-`ScriptHost` facade, not to `GameSystem`, so the engine swap touches the wrappers and the
-loader, not the menu modules. WasmJIT is now imported as the top-level
-[`WasmJIT/`](../WasmJIT/README.md) module; replacing SpiderMonkey and wiring that module
-into the Sandbox remains future work. The broader asset-tooling, canonical-format and Qt
-form-editor direction is recorded in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; those
-plans are directional and explicitly speculative.
+`ScriptHost` facade, not to `GameSystem`, so an engine swap touches the wrappers and the
+loader, not the menu modules. WasmJIT is imported as the top-level
+[`WasmJIT/`](../WasmJIT/README.md) module; wiring it into the Sandbox in place of the QuickJS
+host remains future work. The broader asset-tooling, canonical-format and Qt form-editor
+direction is recorded in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; those plans are
+directional and explicitly speculative.
 
 ## 6. Verifying a change
 
@@ -171,6 +181,7 @@ plans are directional and explicitly speculative.
 - [`../Sandbox/README.md`](../Sandbox/README.md) — the sandbox's own manual: build,
   headless options and the feature walkthrough.
 - [`../Sandbox/JS/JsCore.cpp`](../Sandbox/JS/JsCore.cpp) — the loader this note describes.
+- [`../Sandbox/JS/JsCompat.hpp`](../Sandbox/JS/JsCompat.hpp) — the QuickJS compatibility bridge used by the wrappers.
 - [`gui/TUTORIAL.md`](gui/TUTORIAL.md) — the control-side walkthrough the examples call.
 - [`gui/CONTROL_MODEL.md`](gui/CONTROL_MODEL.md) — the widget tree, the pop-up surface and
   the theming contract.

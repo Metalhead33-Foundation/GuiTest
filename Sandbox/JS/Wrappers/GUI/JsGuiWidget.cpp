@@ -5,7 +5,7 @@
 #include <JS/JsDelegate.hpp>
 #include <JS/JsUtil.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
