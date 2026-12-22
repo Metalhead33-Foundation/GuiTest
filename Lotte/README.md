@@ -405,7 +405,7 @@ the contract. The CBOR map variants described by the specification are not imple
 
 The project currently links [the Asset-Importer Library, also known as Assimp](https://www.assimp.org/) for loading 3D models.
 
-However, this decision is to be revisited in the future - just like [the potential for going offline-only for HLSL-to-SPIRV compilation](../docs/graphics/SHADERS.md) and [the FontPacker precedent](https://github.com/Metalhead33-Foundation/FontPacker/), we **might** opt to use Assimp in tooling only *(converting the various mesh formats Assimp supports to our own bespoke binary format)*
+However, this decision is to be revisited in the future - just like [the potential for going offline-only for HLSL-to-SPIRV compilation](../docs/graphics/SHADERS.md) and [the FontPacker precedent](https://github.com/Metalhead33-Foundation/FontPacker/), we **might** opt to use Assimp in tooling only *(converting the various mesh formats Assimp supports to our own bespoke binary format)*. The intended transformation pipeline, canonical `.lmesh`/`.lss` outputs, and the optional runtime-plugin alternative are recorded in [`docs/ASSET_PIPELINE.md`](../docs/ASSET_PIPELINE.md).
 
 ### Typical asset flow
 

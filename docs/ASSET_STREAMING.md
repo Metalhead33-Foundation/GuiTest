@@ -2,10 +2,10 @@
 
 *Where the engine's responsibility for assets ends and a game's world begins*
 
-Status: boundary study (revision 1 — 2026-12-18). This note answers one design question:
+Status: boundary study (revision 2 — 2026-12-22). This note answers one design question:
 should a generic engine own a *world-data format*? It records the boundary the tree follows,
-the runtime pieces that already cross it, and what a game owns instead. It opens no
-implementation by itself.
+the runtime pieces that already cross it, what a game owns instead, and why the question of
+serialising a scene graph is deliberately deferred. It opens no implementation by itself.
 
 ## 1. Start from the question
 
@@ -15,6 +15,7 @@ implementation by itself.
 | decide whether a feature belongs in Lotte, Euphemy or the game | §2 |
 | add a streaming asset store or a GPU upload path | §3 (what already exists) |
 | design how a game's cells, chunks or maps are loaded | §4, §5 |
+| decide whether a scene graph should be serialisable | §2, §5, §6 |
 | wonder what remains undecided | §6 |
 | know what is deliberately excluded | §7 |
 
@@ -36,6 +37,32 @@ A runtime scene graph is an engine **rendering** concept: the renderer needs a l
 instances and features for the frame it is drawing. That is different from a persistent world
 format. The renderer consumes a scene; the game owns where that scene came from and how it
 is partitioned on disk.
+
+### Scene graph serialization: deliberately deferred
+
+`Lotte/Scene` is a **middleware** layer, not a world model. It sits between the low-level
+renderer vocabulary (meshes, materials, textures, shaders, `SceneTransform`/`SceneStaticMesh`/
+`SceneMorphNode`, camera and light nodes, `SceneDrawList`) and the high-level policies a game
+brings (ECS/entity systems, Doom/Quake-style BSP or Build-style sectors, Elder Scrolls-style
+cells and grids, streaming policy, gameplay state). It is glue: it answers “what does the
+renderer need this frame”, not “what exists in the game world”.
+
+That makes “should a scene be serialisable?” a real question without an obvious yes. A
+serialized scene graph would either:
+
+- duplicate game-world semantics under an engine-owned schema, making every genre pay for
+  rules it does not use; or
+- encode a **renderer runtime snapshot** (nodes, transforms, material/mesh references, morph
+  weights, lights, bounds, derived state) that is closer to a cooked cache than to an
+  authoring format, with no single owner for handles, versions and streaming policy.
+
+**Decision in this revision: defer the answer.** Do not add a scene serialization API, scene
+file format or `SceneDescription` save/load path to core Lotte, Euphemy or Elvavena now. A
+future need must be argued per layer: game worlds and cells stay game-owned; individual
+renderer payloads stay separately versioned helpers (rule 3 below); and if a reusable cooked
+scene snapshot is ever justified, it belongs to an optional tooling/game framework with no
+world schema and no serialized GPU handles. The full asset-format and tooling direction lives
+in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md).
 
 ### Why the four genres settle it
 
@@ -109,6 +136,11 @@ They are **application or tooling policy**, not engine schema:
 5. **Reuse check.** Before adding any streaming, residency or upload type, update the table in
    [`REUSE.md`](REUSE.md) with the finding against `EuphAssetRuntime`, `GpuAssetStreamer`,
    `VersionedArchive` and the package manifest/linker.
+6. **No scene serialization in core while the question is deferred.** Do not add a scene file
+   format, `SceneDescription` save/load API or serialized GPU-handle snapshot to `Lotte/Scene`
+   without a concrete consumer and an explicit ownership decision. Game worlds stay game-owned;
+   renderer payloads stay separately versioned helpers; cooked scene snapshots, if they are
+   ever justified, belong to optional tooling/game framework code.
 
 ## 6. Open questions
 
@@ -118,11 +150,14 @@ They are **application or tooling policy**, not engine schema:
 | Which renderer payloads deserve first-class engine codecs? | start with `IrradianceProbeGrid`; add fog/sky/portal/occluder codecs only when a game needs to ship them |
 | Where does the reference world model live? | Sandbox or a game module; JSON schema and cell policy are game-owned |
 | How are frames scheduled between `StreamingScheduler` and `GpuAssetStreamer`? | application owns the frame loop and thread pool; render-thread batches only |
+| Should a scene graph be serialisable/deserialisable? | deliberately deferred; no core scene format or save/load API until a concrete consumer establishes layer ownership |
 
 ## 7. Deliberately excluded
 
 - No engine world file, world JSON schema, cell/partition semantics, gameplay entity or
   marker serialisation, quest/trigger/nav data, or save-game format.
+- No core scene-graph serialization/deserialization format or save/load API in this revision;
+  the question is deliberately deferred (see §2).
 - No second CPU streaming runtime or second GPU upload queue beside the existing ones.
 - No new mesh/texture container; glTF, `LteMeshFormat` and the existing image/KTX2 paths stay
   the interchange and payload containers.
@@ -132,6 +167,8 @@ They are **application or tooling policy**, not engine schema:
 ## 8. References
 
 - [`index.md`](index.md) — the documentation root this note belongs to.
+- [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) — the asset transformation pipeline, canonical
+  formats and the tooling-first direction.
 - [`REUSE.md`](REUSE.md) — the reuse-before-invention rule and the header inventory.
 - [`networking/PLATFORM.md`](networking/PLATFORM.md) — device, async I/O and streaming-buffer
   contracts.

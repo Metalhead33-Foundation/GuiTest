@@ -88,7 +88,7 @@ frames that came from it and not from the real screen.
 
 ## JavaScript
 
-The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*.
+The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*. The related asset-tooling and GUI-editor direction, explicitly marked speculative, is in [`docs/ASSET_PIPELINE.md`](../docs/ASSET_PIPELINE.md).
 
 The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
 
