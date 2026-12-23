@@ -2,13 +2,16 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 3 — 2026-12-23). This note records how raw asset inputs are
+Status: direction study (revision 4 — 2026-12-23). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
-transitional, and which longer-term tooling ideas are being kept in view. Revision 3 adds the
+transitional, and which longer-term tooling ideas are being kept in view. Revision 3 added the
 lip-sync/speech track study (§2.4: the analysis result as an asset) and the tooling licence
-policy (§3.2: the Apache-2.0 engine, any-licence tools). It opens no implementation by itself.
-The speculative items in §4 are **to be interpreted in spirit, rather than latter**; the
-current contracts stay in the headers and the module pages.
+policy (§3.2: the Apache-2.0 engine, any-licence tools). Revision 4 locks the font/vector pair:
+**`.wodf`** is the canonical font-face container (written from font files), **`.wodi`** is the
+canonical vector-graphic container (written from SVG), and **FontPacker** is the canonical
+asset-pipeline tool that writes both (§2, §3.1.2). It opens no implementation by itself. The
+speculative items in §4 are **to be interpreted in spirit, rather than latter**; the current
+contracts stay in the headers and the module pages.
 
 ## 1. The pipeline in one page
 
@@ -17,14 +20,16 @@ conversion step, not the shape of the runtime.
 
 ```text
 authoring / third-party inputs
-  glTF, Assimp formats, PNG/JPG/TGA/DDS/... sources
+  glTF, Assimp formats, TrueType/OpenType fonts, SVG, PNG/JPG/TGA/DDS/... sources
                   │
                   ▼
         offline asset tooling
-        (convert, validate, pack, report)
+        (convert, validate, pack, report; FontPacker for fonts/SVG)
                   │
                   ├──► .lmesh      mesh payload (Lotte/GFX/LteMeshFormat)
                   ├──► .lss        surface/material script (Lotte/Material/LteSurfaceScript)
+                  ├──► .wodf       font-face payload (Lotte/Text/LteFontFace)
+                  ├──► .wodi       vector-graphic payload (Lotte/VectorGraphic/LteStoredVectorImage)
                   ├──► future engine formats for animations, morphs, skeletons, ...
                   └──► canonical texture payloads (DDS / PNG / ...)
                   │
@@ -43,10 +48,10 @@ plugin can still accept an external format when that is the useful workflow.
 
 | Stage | Job | What belongs here |
 |---|---|---|
-| Import | Read a source format into a neutral, typed model | glTF/Assimp conversion, image decoding, animation/morph/skeleton extraction, diagnostics |
+| Import | Read a source format into a neutral, typed model | glTF/Assimp conversion, font parsing and SVG parsing, image decoding, animation/morph/skeleton extraction, diagnostics |
 | Normalise | Make the result independent of the source dialect | channel/layout choice, material fields, units/conventions, stable ordering, canonical spelling |
 | Validate | Reject a broken source before it reaches runtime | missing accessors, invalid topology, unsupported extensions, unresolved texture paths, limits |
-| Emit | Write the engine-facing files | `.lmesh`, `.lss`, canonical textures, future engine payloads; compression and encryption stay device layers |
+| Emit | Write the engine-facing files | `.lmesh`, `.lss`, `.wodf`, `.wodi`, canonical textures, future engine payloads; compression and encryption stay device layers |
 | Package | Group files and dependencies for runtime streaming | existing `VersionedArchive`/package manifest substrate, not a new world format |
 
 The runtime side then only has to read formats it owns, resolve package dependencies through
@@ -60,18 +65,25 @@ boundary and the generic CPU/GPU streaming inventory.
 |---|---|---|
 | Mesh | **`.lmesh`** is the canonical mesh payload (`Lotte/GFX/LteMeshFormat`) | Its channel list travels with the bytes, so one `Gfx::MeshData` model serves every producer and consumer; compression and encryption are device wrappers rather than format flags |
 | Surface/material | **`.lss`** is the canonical surface script (`Lotte/Material/LteSurfaceScript`) | It is the engine's normalised Quake-style surface dialect; `writeSurfaceScripts()` provides the canonical writer and `toMaterial()` feeds the unified material model. The grammar and examples are in [`graphics/MATERIALS.md`](graphics/MATERIALS.md) |
+| Font face | **`.wodf`** is the canonical font-face container (`Lotte/Text/LteFontFace`, written by `extern/FontPacker`) | The canonical input is a font file (TrueType/OpenType and other FreeType-readable formats, bitmap fonts through the raster path). FontPacker writes version 5 with SDF/MSDF/MSDFA tiles, layout metrics, kerning, the raw OpenType shaping tables and the glyph-index mappings; Lotte reads the same container back for layout, shaping and atlases, so no runtime path parses a font file directly |
+| Vector graphic | **`.wodi`** is the canonical standalone vector-graphic container (`Lotte/VectorGraphic/LteStoredVectorImage`, written by `extern/FontPacker`) | The canonical input is SVG. FontPacker writes version 1: one encoded distance-field graphic plus its optional mip chain and the source/logical rectangle; the icon pipeline and `Procedural::iconSdfFromStoredVectorImage` read it back, so no runtime path parses SVG directly |
 | Animations, morphs, skeletons | **Not frozen yet; what the records must contain is settled in §2.3** | The engine seams exist (`SceneAnimation`, `MorphTargetSet`/`UploadedMorphTargets`, `SkinPalette`), but a file format should follow a concrete tooling path and asset need rather than invent an extension in advance |
 | Lip-sync / speech tracks | **Not frozen yet; the records are studied in §2.4** | The result of analysing a voice clip is a timed viseme track plus a viseme map per face rig; the analyser is a tool and the runtime form is the existing `MorphWeights` track, so no engine type or sampler is added |
 | Textures | **DDS + PNG is the current preference; KTX2 remains a candidate** | DDS carries GPU-ready block-compressed surfaces (the DXT1/DXT2/DXT3/DXT4/DXT5/BCn family), while PNG keeps CPU-visible alpha for clickable items, masks and similar data. KTX2 has a broader container and supercompression story, but its Basis Universal path is not complete in Euphemy; see [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) and §3.1 for the encoder findings |
 
-### 2.1 Why `.lmesh` and `.lss` are the anchor
+### 2.1 Why `.lmesh`, `.lss`, `.wodf` and `.wodi` are the anchor
 
 They already demonstrate the intended split:
 
-- **Binary payloads** hold geometry and other bulk runtime data.
+- **Binary payloads** hold geometry, fonts, vector graphics and other bulk runtime data.
 - **Textual surface scripts** stay editable, diffable and readable for materials.
 - Both travel through the existing asset substrate; neither defines a world, a cell or a
   gameplay schema.
+
+Fonts and vector graphics follow the same discipline: `.wodf` (font faces) and `.wodi`
+(standalone vector graphics) are the **only** canonical containers for those concepts. They
+are written by FontPacker and read by Lotte; a font file or an SVG is an authoring input to
+the tool, not a runtime format.
 
 Future animation, morph and skeleton files should follow the same rule: one engine-owned
 payload per concept, a versioned header, no implicit world semantics, and a byte/device
@@ -437,8 +449,8 @@ are temporary in the intended architecture:
 1. **Tooling conversion is the preferred path.** Like the offline shader pipeline described in
    [`graphics/SHADERS.md`](graphics/SHADERS.md) and
    [`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.md), conversion should happen before
-   the engine binary runs. The runtime then reads `.lmesh`, `.lss` and the future canonical
-   payloads rather than parsing third-party formats.
+   the engine binary runs. The runtime then reads `.lmesh`, `.lss`, `.wodf`, `.wodi` and the
+   future canonical payloads rather than parsing third-party formats.
 2. **The runtime importers may remain as optional plugins.** This is not mutually exclusive
    with tooling conversion: a plugin can serve quick iteration, editor previews, mod workflows
    or games that need to load a third-party file at runtime. A plugin is still a loader on the
@@ -472,7 +484,8 @@ byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS
 | Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
 | Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Direction; blocked on a first voice clip and a face rig's viseme map |
 | Material attribute requirements | a material plus a mesh to a diagnostic | `.lss` slot texCoord/feature use against `MeshData::VertexLayout` | `MaterialFeature`/`TextureSlot` map and `LteVertexFormat` already describe what both sides carry | Direction; small - turns a missing `uv1` or tangent stream from a silent wrong sample into a converter diagnostic |
-| Font / vector container | TrueType/OpenType or SVG to `.wodf`/`.wodi` | the vendored `extern/FontPacker` tool (built separately, never linked by `Project.pro`) | `Lotte/Text/LteFontFace` (WODF v1-5) and `Lotte/VectorGraphic/LteStoredVectorImage` read the output | Available now; the producer is a submodule under `extern/`, tooling only |
+| Font face | various font formats (TrueType/OpenType and other FreeType-readable inputs; bitmap fonts through the raster path) to `.wodf` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lotte/Text/LteFontFace` (WODF v1-5), `LteShaping`, `LteTextLayout` read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
+| Vector graphic | SVG to `.wodi` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lotte/VectorGraphic/LteStoredVectorImage` and the icon pipeline read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
 | Detail-normal bake | a detail normal map (or height field) to a reoriented (RNM) pair | the converter's tangent-space normal encoder | reoriented normal mapping is an offline operation; the runtime only blends (UDN) | Direction - only once a detail-normal slot exists (roadmap §10.1) |
 
 #### 3.1.1 DDS: Euphemy reads, tools write
@@ -523,6 +536,37 @@ shipping need that DDS + PNG cannot express (richer mip/array/cubemap metadata t
 supercompression beyond a whole-file Zstd wrap, or a platform that consumes only KTX2); none is
 present, and the choice is not a migration of the existing texture pair.
 
+#### 3.1.2 FontPacker: the canonical font and vector tool
+
+FontPacker is the **canonical** tool for the font/vector half of the asset pipeline and the first
+concrete instance of the tooling shape in §3.1. It is a host executable, not a library the engine
+links: `Project.pro` neither builds nor links it, and the build keeps its output under `build/`
+(`build/fontpacker/`). The submodule under `extern/FontPacker` is therefore **tooling only**
+(MIT-licensed; see §3.2).
+
+| Canonical pair | Input | Output | Writer | Runtime reader |
+|---|---|---|---|---|
+| Font face | **various font formats** — TrueType/OpenType and other FreeType-readable font files, with bitmap fonts routed through the raster path | **`.wodf`** (version 5) | FontPacker (`--infont ... --outbin ...`) | `Lotte/Text/LteFontFace` + `LteShaping`/`LteTextLayout`/`LteFontAtlas` |
+| Vector graphic | **SVG** | **`.wodi`** (version 1) | FontPacker (`--insvg ... --outvectorbin ...`) | `Lotte/VectorGraphic/LteStoredVectorImage` + the icon payload pipeline |
+
+What "canonical" locks in:
+
+- **`.wodf` is the font-face format and `.wodi` is the standalone vector-graphic format.** The
+  runtime consumes those containers; a raw font file or an SVG is an authoring input to
+  FontPacker, not a runtime asset format. (FontPacker can also wrap SVG as an SVG-backed face
+  through `--outbin` when a single-glyph face is needed, but the canonical vector artwork is
+  `.wodi`.)
+- **FontPacker is the only writer of both containers.** Its `BINARY_FORMAT.md` is the
+  specification; Lotte's `LteFontFace.hpp` and `LteStoredVectorImage.hpp` mirror it for reading
+  (and for deterministic round-trip export). A second producer would have to follow the same
+  specification and version rules.
+- **The output is deterministic.** Glyph payloads and table tags are emitted in ascending order
+  (code point / 4-byte tag), so re-running FontPacker on the same inputs is reproducible and a
+  diff of the containers is meaningful.
+- **The tool is not a runtime dependency.** It may be built at any time with qmake out-of-tree;
+  the engine builds and ships without it and never parses the source font or SVG formats at
+  runtime.
+
 ### 3.2 Tooling licences: Apache-2.0 engine, any-licence tools
 
 The root `LICENSE` is the Apache License 2.0 and covers the engine libraries the project ships:
@@ -541,6 +585,7 @@ chooses — including GPL-2.0-or-later, GPL-3.0 or LGPL — and may therefore li
 |---|---|---|---|
 | Engine libraries and runtime (`Elvavena`, `Euphemy`, `Haruka`, `Kaldi` and its backends, `Lotte`, `Sepha`) | Apache-2.0 (root `LICENSE`) | **No** | Shipped in the runtime; a GPL/AGPL/LGPL dependency is refused |
 | `UnitTests`, `Sandbox`, `ShaderGen` today | Apache-2.0 (root `LICENSE`) | **No** while they link the engine libraries | Same build and same licence as the libraries |
+| Vendored `extern/FontPacker` (canonical `.wodf`/`.wodi` tool) | MIT (`extern/FontPacker/LICENSE`) | Not needed; tooling only | Built out-of-tree under `build/`, never linked into an engine library; its outputs are data files |
 | A future converter, analyser or editor tool | Anything: its own `LICENSE` in its own directory or package | **Yes** — for example FFTW linked into a GPL speech analyser | Process boundary: the engine invokes it, or never talks to it at all; it produces and consumes engine file formats and is not linked with the runtime |
 | External binaries the pipeline calls (`dxc`, `naga`, `magick`, `nvcompress`, `s2tc_compress`, a GPL FFT tool) | Their own | Not applicable — never linked, only run | The engine and the converter run them as subprocesses |
 
@@ -589,7 +634,7 @@ directory or project with its own `LICENSE`; the root `LICENSE` does not cover i
 |---|---|---|
 | WasmJIT | Integrate WasmJIT into the project; Lotte and Euphemy are already dependencies of WasmJIT, so the relationship is convergence rather than a new runtime stack | Imported as the top-level `WasmJIT/` module (backend-neutral core, GNU LibJIT/SLJIT/AsmJit backends, managed tools and test harness); it is not yet wired into the Sandbox runtime |
 | Sandbox scripting | Use QuickJS as the Sandbox JavaScript runtime, with WasmJIT as the longer-term WebAssembly host | The former SpiderMonkey embedding has been replaced by QuickJS; the current TypeScript/native-ES-module sandbox is documented in [`SCRIPTING.md`](SCRIPTING.md) and `Sandbox/README.md`. WasmJIT is present as a module, and a Wasm/WasmJIT host swap is still future work |
-| Asset tooling | Build the conversion tooling described in §3; it is the preferred home for glTF/Assimp and similar source formats | Direction only; the stage-by-stage roadmap is §3.1, no new tooling binary in this tree |
+| Asset tooling | Build the conversion tooling described in §3; it is the preferred home for glTF/Assimp and similar source formats | FontPacker is the first canonical tool (`.wodf`/`.wodi`, §3.1.2); the generic mesh/material converter remains a direction, with the stage-by-stage roadmap in §3.1 |
 | GUI editor | A Qt-based layout editor in the spirit of Visual Basic 6's form designer: arrange controls, place elements and compose new controls without writing every layout by hand | Speculative; the existing theme/layout/control model is the foundation |
 | GUI scene/control data | A non-programmatic representation (JSON, XML or another suitable format) for where controls are placed and how they are composed, coupled to program code | Not designed; `docs/gui/DELEGATION.md` and the theme/CSS machinery are the current seams |
 | WebAssembly/JavaScript as the managed layer | Extend `docs/gui/DELEGATION.md` toward JavaScript and WebAssembly; WebAssembly and/or JavaScript could become the canonical "managed assembly" equivalent for Lotte, possibly via a Binaryen-backed WebAssembly target inspired by classical Visual Basic | Very speculative; the bounded version is first to document the delegation bridge for JS and Wasm and to find an editable control-data format |
@@ -617,6 +662,9 @@ the offline build artefacts:
 |---|---|---|
 | Engine mesh payload | `.lmesh` | Lotte `Gfx/LteMeshFormat`; binary, versioned, channel-described |
 | Engine surface/material | `.lss` | Lotte `Material/LteSurfaceScript`; textual, canonical writer |
+| Engine font face | `.wodf` | FontPacker version 5 container; Lotte `Text/LteFontFace` reads/exports it; canonical input is a font file (various font formats) |
+| Engine vector graphic | `.wodi` | FontPacker version 1 container; Lotte `VectorGraphic/LteStoredVectorImage` reads it; canonical input is SVG |
+| Font/vector tooling | `extern/FontPacker` (submodule) | Canonical writer of `.wodf`/`.wodi`; tooling only, built out-of-tree under `build/`, never linked by `Project.pro` |
 | Shaders | HLSL/WGSL sources → SPIR-V modules | `ShaderGen` offline toolchain; embedded in `libLotte.so`; no runtime compiler |
 | Textures | PNG, JPEG, TGA, DDS, WebP, GIF decode, KTX2 container | Euphemy codecs and runtime compatibility; canonical cooked preference DDS + PNG, KTX2 candidate |
 | Binary format rules | the shape every new payload follows | [`BINARY_FORMATS.md`](BINARY_FORMATS.md); a record on a `Device`, a big-endian `DataStream`, no compression flag |
@@ -635,6 +683,7 @@ one.
 
 | Question | Current state |
 |---|---|
+| What are the canonical font and vector formats, and who produces them? | Locked: **`.wodf`** for font faces (canonical input: various font formats) and **`.wodi`** for standalone vector graphics (canonical input: SVG), both written by the canonical **FontPacker** tool under `extern/FontPacker` and read by Lotte (§2, §3.1.2) |
 | What are the canonical file formats for animations, morphs and skeletons? | The field list is settled in §2.3.2; no extension, magic or byte layout is frozen. The remaining prerequisites are the joint-to-palette playback bridge and the open decisions of §2.3.5; the bytes follow [`BINARY_FORMATS.md`](BINARY_FORMATS.md) |
 | Who owns a skin: the master skeleton, the mesh, or a separate record? | The master skeleton owns the names and hierarchy; a skin is its own record owning the ordered local joint list (an array of master joint names) and the per-joint inverse bind matrices; the mesh keeps only `JOINTS_0`/`WEIGHTS_0`; the draw pairs mesh and skin. The standards agree — glTF `skins` + `node.skin`, USD `SkelBindingAPI`, Unreal's shared `Skeleton` with per-mesh `SkeletalMesh` weights — and the rejected shapes are listed in §2.3.2 |
 | DDS + PNG or KTX2 as the canonical texture pair? | DDS + PNG confirmed for the first cut: PNG through Euphemy, DDS through an external encoder (`nvcompress` for BC1-BC7/DX10, `magick` for a quick BC1, `s2tc_compress` for BC1-3) validated by `DDS::inspect`. KTX2 stays a candidate: no KTX2 or Basis encoder is present, and the reader is container-only (§3.1.1) |
@@ -652,6 +701,9 @@ one.
 - No new file extensions, magic numbers or byte layouts for animations, morphs, skeletons,
   lip-sync tracks or scenes; §2.3's and §2.4's record fields are a study, not a schema, and
   freeze nothing.
+- No new font or standalone-vector container beyond the locked `.wodf`/`.wodi` pair and no
+  runtime parser for raw font files or SVG; those formats are inputs to FontPacker, not runtime
+  assets (§2, §3.1.2).
 - No lip-sync analyser, viseme vocabulary or speech-track engine type in this note; §2.4 is a
   field study and the analyser is a tool.
 - No licence change: the engine libraries stay Apache-2.0 and link no GPL/AGPL/LGPL; §3.2 is a
@@ -678,6 +730,8 @@ one.
   `.lmesh`, `.lss` grammar and examples.
 - [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) — DDS/KTX2 containers,
   BCn/DXT formats and the per-backend coverage table.
+- FontPacker (`extern/FontPacker`, <https://github.com/Metalhead33-Foundation/FontPacker>) — the
+  canonical `.wodf`/`.wodi` tool; its `BINARY_FORMAT.md` owns the container specification.
 - [`BINARY_FORMATS.md`](BINARY_FORMATS.md) — the byte-level rules a new engine-owned payload
   follows: device, stream, endianness, versioning, compression and tests.
 - [`graphics/SHADERS.md`](graphics/SHADERS.md),
