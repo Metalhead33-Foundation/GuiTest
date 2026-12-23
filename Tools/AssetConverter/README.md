@@ -91,7 +91,9 @@ runtime link stays until the plugin seam is ready (§3).
 
 - **Skeletons, skins, animations and morph targets**, once the records of
   [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §2.3 are frozen: the tool then
-  converts them in both directions.
+  converts them in both directions. The drafts of §2.3.6 (`.lskel`, `.lskin`, `.lmorph`,
+  `.lanim`) are the shapes to test against; the joint-to-palette playback bridge of §2.3.5
+  is what blocks them.
 - **Texture payloads:** a texture binding is a path today. Converting the image itself
   (PNG to canonical PNG, GPU surfaces to DDS) is the next row of the §3.1 roadmap table.
 - **Material attribute requirements:** a material plus a mesh to a diagnostic (`.lss` slot

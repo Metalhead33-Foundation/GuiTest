@@ -2,14 +2,16 @@
 
 *The rules a new engine-owned binary payload follows*
 
-Status: policy note (revision 1 — 2026-12-23). It is the companion to [`REUSE.md`](REUSE.md)
+Status: policy note (revision 2 — 2026-12-24). It is the companion to [`REUSE.md`](REUSE.md)
 (which type), [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) (which file) and
 [`ASSET_STREAMING.md`](ASSET_STREAMING.md) (where a game's world begins): those decide *what*
 exists; this note decides how a new binary payload is shaped. It is written against the two
 shipped precedents — `.lmesh` ([`LteMeshFormat.hpp`](../Lib/Lotte/GFX/LteMeshFormat.hpp)) and the
 versioned archive ([`ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp)) — and
 the device layer both build on ([`ElvIoDevice.hpp`](../Lib/Elvavena/Io/ElvIoDevice.hpp),
-[`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp)). It opens no implementation by itself.
+[`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp)). Revision 2 fixes the §3.1 read
+example — a `constexpr` magic cannot be streamed into — and spells out the fourth §6 shape: a
+positional record that grows by `major` + `minor`. It opens no implementation by itself.
 
 | If you are about to… | Read |
 |---|---|
@@ -109,11 +111,21 @@ the default and never left to the host:
 
 ```cpp
 using MeshStream = Elv::Io::DataStream<Elv::Util::Endian::Big>;
-MeshStream stream(device);
-stream << MeshFileMagic << MeshFileVersion << flags << mesh.name;
-MeshStream stream(device);
-stream >> MeshFileMagic >> MeshFileVersion >> flags >> mesh.name;
+// writing: the constants go out as they stand
+MeshStream out(device);
+out << MeshFileMagic << MeshFileVersion << flags << mesh.name;
+// reading: the magic and the version are compared, so they are read into locals first
+MeshStream in(device);
+std::uint32_t magic = 0;
+std::uint16_t version = 0, readFlags = 0;
+in >> magic >> version >> readFlags;
+if (magic != MeshFileMagic) return {MeshFileStatus::BadMagic, "...", std::nullopt};
+if (version != MeshFileVersion) return {MeshFileStatus::BadVersion, "...", std::nullopt};
 ```
+
+A `constexpr` cannot be streamed into: `operator>>` takes a non-const reference, and a reader has
+to compare the value against the constant anyway — that comparison is where `BadMagic` and
+`BadVersion` come from.
 
 Both `.lmesh` (`MeshStream` in `LteMeshFormat.cpp`) and the archive (`ArchiveStream` in
 `ElvVersionedArchive.cpp`) spell out `Endian::Big`. `DataStream`'s default is already `Big`, but
@@ -238,18 +250,22 @@ codec table it does not need. A cook step that wants a smaller geometry file emi
 | Additive changes need a stated shape | Pick one of the three below and write it in the header; do not mix shapes |
 | Deterministic output | No timestamps, host names, paths or tool versions in the payload. The same input produces byte-identical output, and a test pins it |
 
-Three shapes are in use or available, and a new format picks one explicitly:
+Four shapes are in use or available, and a new format picks one explicitly:
 
 | Shape | How a new field arrives | Cost | In the tree |
 |---|---|---|---|
 | Fixed record, strict | A single `u16` version, bumped for every change; the reader knows only its own version | Simplest; an old reader refuses a newer file outright | `.lmesh` today (`u16 version`, `u16 flags`); `MeshFileVersion = 1` |
 | Tagged fields | A field has a four-byte tag and a type; the reader skips a type it does not know | A name table and a tag per field; no random access through the body | [`ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp) (major + per-package minor; `ArchiveStatus`) |
 | Section table | A directory of `(fourCC, byteLength)`; unknown sections are skipped by length, known ones read in any order | A small directory; per-section lengths make skipping possible | Not implemented for any engine payload; if a container needs it, add it to the generic archive layer, not to a bespoke file (`ASSET_STREAMING.md` §5 rule 2) |
+| Fixed record, major + minor | A new field is appended at the **end** of the record's positional field list and `minor` increments; a field is never inserted, reordered or removed. A reader accepts its own major and a minor up to its own, reads the fields it knows and ignores the trailing ones | Two more bytes and an append-only discipline; a reader reaches a newer minor only when the bytes it does not know can be skipped — the record is the payload and the reader stops at its own last field, or a length says where the record ends | Proposed for the drafts of [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §2.3.6 (`.lskel`, `.lskin`, `.lmorph`, `.lanim`); no shipped payload uses it |
 
 If a new format expects additive fields, choose the shape **now** rather than retrofitting it
 later: a single-version record whose body is positional cannot grow a field without a major
 bump, and bolting a minor onto it after the fact is a second format wearing the first one's
-magic. A `u16 major` + `u16 minor` header from day one costs two bytes and leaves the door open.
+magic. A `u16 major` + `u16 minor` header from day one costs two bytes and leaves the door open
+— provided the header says what a minor permits: the append-only rule of the fourth shape, and
+where a reader with an older minor stops. A `minor` that neither side can act on is decoration,
+not a version.
 
 A `flags` word is not the escape hatch for a new feature. `.lmesh`'s comment says it: *must be
 0 (reserved)*; the writer writes 0 and the reader rejects a non-zero word until a bit is defined
@@ -298,8 +314,9 @@ every header for, and the format's note (if any) links it rather than restating 
 - **No mandated compression or encryption.** The device layer owns both.
 - **No JSON schema for a payload's descriptor.** That is tooling's, not the payload's.
 - **No format for animations, morphs or skeletons here.** [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md)
-  §2.3 says what such records must contain and why their bytes are not frozen yet; when they are,
-  they follow this note.
+  §2.3 says what such records must contain and §2.3.6 records the drafts three reviews proposed,
+  with the reasons their bytes are not frozen yet; a draft is not a format, and when one is
+  frozen it follows this note.
 - **No change to `.lmesh`, the archive or the image codecs.** This note is forward-looking; it
   records what the next format must do, not a revision of the ones that already pass.
 
