@@ -2,7 +2,7 @@
 
 *Projecting light volumes into a cluster grid, on the CPU and on the GPU*
 
-Status: revision 3 — the CPU reference lives in `Lotte/GFX/LteLightClusters.hpp` and `.cpp`, and
+Status: revision 3 — the CPU reference lives in `Lib/Lotte/GFX/LteLightClusters.hpp` and `.cpp`, and
 the GPU assignment is now dispatched by `Gfx::ClusterPass` (`GFX/LteClusterPass.hpp`) from the
 embedded `light_cluster.comp` WGSL module. `Sandbox/GltfSceneView` runs the compute pass every
 frame, binds its count/index storage buffers at set 3 slots 2 and 4, and the forward shader reads
@@ -128,7 +128,7 @@ checked for *compilability* and for the mapping onto GLSL, not for pixels.
 ## References
 
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
-- `Lotte/GFX/LteLightClusters.hpp` — the CPU contract, documented declaration by declaration.
+- `Lib/Lotte/GFX/LteLightClusters.hpp` — the CPU contract, documented declaration by declaration.
 - `UnitTests/shaders/light_cluster.comp.wgsl` — the GPU half, compiled offline by the same rule
   as the other test shaders.
 - `UnitTests/tests/graphics/LightClusterTests.cpp` — the executable specification of the rules.

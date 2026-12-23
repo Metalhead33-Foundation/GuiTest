@@ -28,7 +28,7 @@ cannot be missing, so there is nothing to hit or miss.
 ## 2. The pipeline
 
 ```text
-Lotte/Shaders/shaders.manifest
+Lib/Lotte/Shaders/shaders.manifest
         │  name  language  stage  entry  file
         ▼
    ShaderGen (build time, C++)
@@ -53,7 +53,7 @@ Lotte::Gfx::Pipeline pipeline({ Gfx::ShaderBinary(vs.stage, vs.wordSpan()),
 ```
 
 `KaldiGuiRenderer` and `TextRenderer` do exactly that; the six modules they need are
-listed in `Lotte/Shaders/shaders.manifest` and their HLSL lives next to it.
+listed in `Lib/Lotte/Shaders/shaders.manifest` and their HLSL lives next to it.
 
 ## 3. Why embed, and why not Qt
 
@@ -67,7 +67,7 @@ whose build system is scheduled to move to CMake. The embedder is therefore plai
 generated C++ - a `const std::uint32_t` array per module plus one table of
 `Lotte::Gfx::EmbeddedShader` records - which every toolchain and every build system
 can consume. Nothing in the generated file knows about qmake; only the rule that runs
-`ShaderGen` does, and that rule is one stanza in `Lotte/Lotte.pro`.
+`ShaderGen` does, and that rule is one stanza in `Lib/Lotte/Lotte.pro`.
 
 The generated files are written to the **build tree** (`$$OUT_PWD`), like every other
 build product of this tree, so a checkout never contains generated code and `git status`
@@ -78,7 +78,7 @@ stays honest after a build.
 The first real run on this tree, six modules from five HLSL files:
 
 ```text
-ShaderGen: 6 module(s) from Lotte/Shaders/shaders.manifest
+ShaderGen: 6 module(s) from Lib/Lotte/Shaders/shaders.manifest
   hlsl: libdxcompiler.so: 1.8(dev;4597-fd7e54bc); libdxil.so: 1.8
   spirv: spirv-opt v2026.4 -O
   gui.colour.vert  vertex      608 ->   608 bytes
@@ -155,7 +155,7 @@ module to GLSL, and pin that the six names the renderers ask for exist).
   untouched tree does not recompile any of them.
 - **`dxc` is a build dependency now** - and, like `naga` and `glslang`, deliberately not
   a *vendored* one: it is looked up on `PATH` and overridable
-  (`qmake ShaderGen.pro DXC=/path/to/dxc`). Windows is unverified on this branch: the
+  (`qmake Tools/ShaderGen/ShaderGen.pro DXC=/path/to/dxc`). Windows is unverified on this branch: the
   generator shells out with `system()`/`popen()`, which is POSIX-flavoured.
 - **No per-backend shader variants** and no hot reload. Both become possible again by
   adding manifest columns and a second table; neither is needed for the GUI and text
@@ -175,8 +175,8 @@ module to GLSL, and pin that the six names the renderers ask for exist).
   compiler and no source at all.
 - [`SHADER_CACHE.md`](SHADER_CACHE.md) — the cache this experiment removed, kept as a
   record of what it measured and why the backend half survives.
-- [`../../ShaderGen/ShaderGen.cpp`](../../ShaderGen/ShaderGen.cpp) — the tool.
-- [`../../Lotte/Shaders/shaders.manifest`](../../Lotte/Shaders/shaders.manifest) — the
+- [`../../Tools/ShaderGen/ShaderGen.cpp`](../../Tools/ShaderGen/ShaderGen.cpp) — the tool.
+- [`../../Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the
   list of modules a build contains.
-- [`../../Lotte/GFX/LteEmbeddedShader.hpp`](../../Lotte/GFX/LteEmbeddedShader.hpp) —
+- [`../../Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) —
   the lookup API.

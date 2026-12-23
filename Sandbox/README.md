@@ -19,7 +19,7 @@ starting points for manual experiments (graphics work especially).
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK:KaldiGL:KaldiGLES ./Sandbox/Sandbox
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/KaldiVK:Lib/KaldiGL:Lib/KaldiGLES ./Sandbox/Sandbox
 ```
 
 The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_PATH` prefix is
@@ -251,7 +251,7 @@ script speaks the same colour language as the text it renders.
 
 A Lotte control draws its own frame but cannot draw text: glyphs come from
 `Lotte::Text::TextRenderer`, whose atlases have to be created and uploaded *before* a render pass
-opens. The seam is `Lotte::Gui::TextPainter` (`Lotte/Gui/Controls/LteLabel.hpp`): a control hands the
+opens. The seam is `Lotte::Gui::TextPainter` (`Lib/Lotte/Gui/Controls/LteLabel.hpp`): a control hands the
 application a `TextBlock` (text, attributes, rectangle, alignment, optional caret, optional
 selection range and its plate colour) instead of pretending to be a text renderer.
 
@@ -278,7 +278,7 @@ static caption does not care, a caret does. The alternative - creating glyph atl
 render pass - is invalid on Vulkan, so the delay is the correct trade.
 
 `GameSystem` routes the keyboard through the same seam the control documents
-(`Lotte/Gui/Core/LteKeyEvent.hpp`): a `Sph::KeyEvent` becomes a `KeyEvent` (the editing subset -
+(`Lib/Lotte/Gui/Core/LteKeyEvent.hpp`): a `Sph::KeyEvent` becomes a `KeyEvent` (the editing subset -
 arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and a `Sph::TextEvent` becomes
 `TextInput::insertText`, so a composed character or a dead key arrives as text rather than as a
 key code. The GUI sees an event first and the playground only if no field consumed it; `Tab`
@@ -287,7 +287,7 @@ at start-up for the same reason. `GuiScene::focusedTextInput()` walks the render
 text field *inside* a composite (a spin box's editor) is found without the composite knowing
 about the keyboard.
 
-The window layer is **Sepha** (`Sepha/SphWindow.hpp`), which models keys, committed text, IME
+The window layer is **Sepha** (`Lib/Sepha/SphWindow.hpp`), which models keys, committed text, IME
 pre-edit, pointer motion, buttons, the wheel and the window's own state changes; that is the whole
 of what an interactive application here receives. Composition is the one thing that depends on the
 session rather than on the build: the X11 backends compose through `XIM` when an input method
@@ -661,7 +661,7 @@ itself (never as an empty widget, so the gap is visible), and a new caption is a
 
 **JSON is only linked here.** `nlohmann_json` is a dependency of the Sandbox and the
 tests, never of a library: `Sandbox/ThemeJson.cpp` is the one loader, it parses into
-the plain structs of `Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vocabulary
+the plain structs of `Lib/Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vocabulary
 (element, text role, atlas source, recipe, atlas part) is resolved through Lotte's own
 name tables instead of a string map. The rules are recorded in
 [`../docs/PROCEDURAL.md`](../docs/PROCEDURAL.md).
@@ -763,7 +763,7 @@ with a reference one; the plain set keeps its `_crimson`, `_cobalt`, ... names.
 A palette makes an icon wear the interface's colours; it does not make it wear the interface's
 *surface*. The same theme run therefore renders a third set into `<dir>/textured`, where every
 non-`Cut` layer's fill is `IconFillMode::Material` - the interface's own `stoneMaterial`,
-`goldMaterial`, `gemMaterial` and `parchmentMaterial` from `Lotte/Procedural/LteGuiMaterials`,
+`goldMaterial`, `gemMaterial` and `parchmentMaterial` from `Lib/Lotte/Procedural/LteGuiMaterials`,
 built in the theme's palette by `iconSurfaceMaterial()` and dressed with the role's outline,
 rim, glow and chamfer by `iconTexturedLayerStyle()`. The plates become the panel's stone with
 its chisel grain and fissures, the glyphs become the theme's gold, and grok's symbols become the

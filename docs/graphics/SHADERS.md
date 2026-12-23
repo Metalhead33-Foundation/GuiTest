@@ -11,21 +11,21 @@ nothing in a running process parses a shader. §3–§5 keep the history of the 
 earlier revisions (glslang at run time, then Naga at run time) because it explains
 why the boundary sits where it does; the experiment itself is recorded in
 [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md).
-Audience: anyone authoring a shader, editing `Lotte/Shaders/shaders.manifest`, or
+Audience: anyone authoring a shader, editing `Lib/Lotte/Shaders/shaders.manifest`, or
 touching `ShaderGen`.
 
 ## 1. The pipeline
 
 | Stage | Where | What happens |
 |---|---|---|
-| Authoring | game / engine code | **HLSL** (primary) or WGSL; one file per stage under `Lotte/Shaders/` (or the game's own shader folder), listed in a manifest |
+| Authoring | game / engine code | **HLSL** (primary) or WGSL; one file per stage under `Lib/Lotte/Shaders/` (or the game's own shader folder), listed in a manifest |
 | Compilation (build time) | `ShaderGen` → `dxc` / `naga` | `dxc -spirv -T <profile> -E main -fspv-target-env=vulkan1.0` for HLSL, `naga --keep-coordinate-space` for WGSL → **Vulkan SPIR-V 1.0** |
 | Validation and optimization | `ShaderGen` → SPIRV-Tools | `spirv-val` against `SPV_ENV_VULKAN_1_0`, then `spirv-opt -O`; a module that fails either step fails the build |
 | Embedding | `ShaderGen` → `LotteShaders.cpp` | one `const std::uint32_t` array per module plus an `EmbeddedShader` table, generated into the build tree and linked into `libLotte.so` |
 | Lookup | `Lotte::Gfx::embeddedShader("name")` | a linear scan of that table; the name is the manifest name |
 | Vulkan | `KaldiVK` | consumes the SPIR-V words as-is (`Kld::ShaderBinaryDescriptor`), no cross-compiler |
-| OpenGL / OpenGL ES | `KaldiGLCommon/GlSpirvShader` | SPIR-V → GLSL through SPIRV-Cross. Desktop GL could load the module directly through `GL_ARB_gl_spirv`; that was tried and rendered black, so the translation is still the only path (§5.1) |
-| Direct3D 11 / 12 | `KaldiD3DCommon/D3DSpirvShader` | SPIR-V → HLSL through SPIRV-Cross (Shader Model 5.0 / 5.1) |
+| OpenGL / OpenGL ES | `Lib/KaldiGLCommon/GlSpirvShader` | SPIR-V → GLSL through SPIRV-Cross. Desktop GL could load the module directly through `GL_ARB_gl_spirv`; that was tried and rendered black, so the translation is still the only path (§5.1) |
+| Direct3D 11 / 12 | `Lib/KaldiD3DCommon/D3DSpirvShader` | SPIR-V → HLSL through SPIRV-Cross (Shader Model 5.0 / 5.1) |
 
 The consequences that matter when authoring a shader:
 
@@ -162,10 +162,10 @@ These are the invariants a reviewer checks, in the order they are usually broken
 
 ### 2.1 `ShaderGen`: the only program that runs a shader compiler
 
-`ShaderGen` (a console qmake subproject, `ShaderGen/ShaderGen.cpp`) reads a
+`ShaderGen` (a console qmake subproject, `Tools/ShaderGen/ShaderGen.cpp`) reads a
 five-column manifest - `name language stage entry file` - and for each line:
 
-1. runs `dxc` or `naga` (paths overridable with `qmake ShaderGen.pro DXC=… NAGA=…`),
+1. runs `dxc` or `naga` (paths overridable with `qmake Tools/ShaderGen/ShaderGen.pro DXC=… NAGA=…`),
 2. validates the module with the SPIRV-Tools **library** (`spvSoftwareVersionString()`
    is what the build reports; the host's `spirv-opt` binary may well be older),
 3. optimizes it with `RegisterPerformancePasses()` (`-O`),
@@ -177,7 +177,7 @@ optimization, so a broken shader never reaches a binary.
 
 Neither `dxc` nor `naga` is **vendored**: both are host tools looked up on `PATH`, and the
 tree carries no copy, no submodule and no Rust subproject of them. That is a rule, not an
-accident - it is rule 4 of §1, and `ShaderGen/README.md` documents the overrides.
+accident - it is rule 4 of §1, and `Tools/ShaderGen/README.md` documents the overrides.
 
 ### 2.2 The generated table
 
@@ -356,7 +356,7 @@ are in [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md).
 
 The branch is the unit: `git switch naga-experiment` restores the run-time compiler,
 its cache and the WGSL sources; `git switch master` restores the glslang pipeline. A
-partial keep is also possible - `ShaderGen` and `Lotte/Shaders/` need only `dxc`, so a
+partial keep is also possible - `ShaderGen` and `Lib/Lotte/Shaders/` need only `dxc`, so a
 host without `naga` still produces an HLSL-only build (that is what Lotte itself uses).
 
 Forward, the parts that are deliberately missing are known and small: per-backend
@@ -369,11 +369,11 @@ exists in the HAL. The debug-info knob has landed: `ShaderGen --debug-info` appe
 
 - \ref doc_offline_shaders — the experiment that removed the run-time compiler: what
   it measured, what it deleted, what it kept.
-- [`../../ShaderGen/ShaderGen.cpp`](../../ShaderGen/ShaderGen.cpp) — the only program
+- [`../../Tools/ShaderGen/ShaderGen.cpp`](../../Tools/ShaderGen/ShaderGen.cpp) — the only program
   in the tree that runs a shader compiler.
-- [`../../Lotte/Shaders/shaders.manifest`](../../Lotte/Shaders/shaders.manifest) — the
+- [`../../Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the
   modules a build contains, and their language.
-- [`../../Lotte/GFX/LteEmbeddedShader.hpp`](../../Lotte/GFX/LteEmbeddedShader.hpp) —
+- [`../../Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) —
   the lookup the renderers use.
 - \ref mod_shadergen — the offline compiler and the tooling contract (`dxc` and
   `naga` are host tools; the tree vendors neither).

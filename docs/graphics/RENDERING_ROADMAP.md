@@ -141,7 +141,7 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 
 | Existing piece | What a rendering feature gets from it |
 |---|---|
-| `Lotte/Material/LteMaterialModel.hpp` | One `MaterialDescription` with glTF's metallic-roughness inputs (`baseColourFactor`, `metallicFactor`, `roughnessFactor`, `emissiveFactor`, `emissiveStrength`, `normalScale`, `occlusionStrength`), the alpha mode and cutoff, double-sidedness, `unlit`, a render queue, and a fully resolved `RenderState` (blend, depth, stencil, cull, polygon offset). A PBR shader's inputs are **already parsed**; nothing has to be re-derived from an asset. |
+| `Lib/Lotte/Material/LteMaterialModel.hpp` | One `MaterialDescription` with glTF's metallic-roughness inputs (`baseColourFactor`, `metallicFactor`, `roughnessFactor`, `emissiveFactor`, `emissiveStrength`, `normalScale`, `occlusionStrength`), the alpha mode and cutoff, double-sidedness, `unlit`, a render queue, and a fully resolved `RenderState` (blend, depth, stencil, cull, polygon offset). A PBR shader's inputs are **already parsed**; nothing has to be re-derived from an asset. |
 | `Material/LteSurfaceScript.hpp` | A text dialect producing the same description, including a render queue and a bias, so a forward or deferred pipeline reads one queue model, not two. |
 | `GFX/LteMeshData.hpp`, `GFX/LteMeshUpload.hpp` | Vertices, indices, submeshes and `Kld::VertexDescriptor`s; upload records buffer creations and yields `MeshDrawRange`s. |
 | `GFX/LteSkinPalette.hpp` | A joint palette as an SSBO (and the `RGBA32F` texel form): the skinned vertex and shadow shaders read it (`lambert_skinned.vert`, `shadow_skinned.vert`). |
@@ -158,13 +158,13 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `Material/LteLtc.hpp` / `.cpp` | The area-light LTC table and polygon integral: `LtcTable` (offline 64 x 64 Heitz GGX data), `LtcMatrix`, `ltcTableTexels`, `LtcDetail::evaluateQuad`, `areaLightLtcSpecular`, `shadeAreaLtc`, twin of `ltc_quad.hlsl`. |
 | `Material/LteTransparency.hpp` | The transparency seams (§5.6): the back-to-front queue, hashed alpha with coverage equal to alpha, and the weight-blended OIT accumulate/resolve pair. |
 | `GFX/LteClipSpaceConventions.hpp` | Projection builders for y-up `[0,1]` depth, adapted per backend, the front-face declaration and the top-left pixel rectangle. A camera is a small class on top, not new portability work. |
-| `Kaldi/KaldiOperation.hpp` | `OpBeginRenderPass`/`OpEndRenderPass` with colour and depth-stencil attachments, load/store ops, `FramebufferAttachmentRole`, blend/compare/stencil ops, cull and polygon modes, and `OpBufferBarrier`/`OpImageBarrier` with stage/access masks. The pass and barrier vocabulary a renderer needs **exists at the HAL**. |
+| `Lib/Kaldi/KaldiOperation.hpp` | `OpBeginRenderPass`/`OpEndRenderPass` with colour and depth-stencil attachments, load/store ops, `FramebufferAttachmentRole`, blend/compare/stencil ops, cull and polygon modes, and `OpBufferBarrier`/`OpImageBarrier` with stage/access masks. The pass and barrier vocabulary a renderer needs **exists at the HAL**. |
 | `Kld::TextureFormat` (= `Euph::Media::Image::Format`) | `RGBA16F`/`RGBA32F` (HDR targets), `DEPTH_COMPONENT24/32F`, `DEPTH24_STENCIL8`, `STENCIL_INDEX8`. HDR and stencil techniques are expressible today, not blocked on a format. |
-| `KaldiGLCommon/GlContext.hpp`, `GlSpirvShader.hpp` | The ES target is a **3.2** context: `defaultContextConfig()` and the config defaults both say 3/2, `EglContext` passes the `MAJOR`/`MINOR` pair (only the pre-`KHR_create_context` fallback can say just "3.x"), and `defaultGlslOptions()` hands the ES dialect `#version 320 es`. So ESSL 3.20 is the floor for the ES backend, not 3.10: image atomics, the sample variables and the tessellation stages are core there rather than `#extension`-gated, which is what several families in §5 rely on. |
+| `Lib/KaldiGLCommon/GlContext.hpp`, `GlSpirvShader.hpp` | The ES target is a **3.2** context: `defaultContextConfig()` and the config defaults both say 3/2, `EglContext` passes the `MAJOR`/`MINOR` pair (only the pre-`KHR_create_context` fallback can say just "3.x"), and `defaultGlslOptions()` hands the ES dialect `#version 320 es`. So ESSL 3.20 is the floor for the ES backend, not 3.10: image atomics, the sample variables and the tessellation stages are core there rather than `#extension`-gated, which is what several families in §5 rely on. |
 | `ShaderGen` + `docs/graphics/SHADER_PROVENANCE.md` | An offline compiler step and a measured matrix of what each producer emits for Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0 and D3D12. Every "is this shader feature available?" question has a recorded answer. |
-| `Euphemy/Util/EuphNoise.hpp` | Structured noise patterns and fBm on the CPU - the reference an FFT ocean or a cloud texture is compared against. |
-| `Elvavena/Util/Math/ElvBounds.hpp`, `ElvFrustum.hpp` | AABB/sphere volumes, the Gribb-Hartmann frustum and an ADL `classify` extension point the culler uses without knowing the world representation. |
-| `Elvavena/Util/Math/ElvRay.hpp` | `Ray`, `RayHit`, `intersects`/`intersect` against the bounds primitives - the seam 3D picking (§5.8) and the Sandbox picker sit on. |
+| `Lib/Euphemy/Util/EuphNoise.hpp` | Structured noise patterns and fBm on the CPU - the reference an FFT ocean or a cloud texture is compared against. |
+| `Lib/Elvavena/Util/Math/ElvBounds.hpp`, `ElvFrustum.hpp` | AABB/sphere volumes, the Gribb-Hartmann frustum and an ADL `classify` extension point the culler uses without knowing the world representation. |
+| `Lib/Elvavena/Util/Math/ElvRay.hpp` | `Ray`, `RayHit`, `intersects`/`intersect` against the bounds primitives - the seam 3D picking (§5.8) and the Sandbox picker sit on. |
 
 ## 3. The three missing seams
 
@@ -810,7 +810,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   `ColorGradingPass` mirrors the choice in its shader and `GradeSettings::shade` mirrors it on the
   CPU. `[grading][dither]` pins both modes, switching and the depth rule. 10-bit output landed as
   an opt-in and stays unvalidated on this 8-bit device: `Format::RGB10A2U` (packed R10G10B10A2,
-  `Euphemy/Media/Image/EuphImageType.hpp`) is the enumerator, `DeviceConfig::tenBitOutput`
+  `Lib/Euphemy/Media/Image/EuphImageType.hpp`) is the enumerator, `DeviceConfig::tenBitOutput`
   (`[Graphics] bTenBitOutput`, forwarded as `MhRenderingDeviceCreationInfo::tenBitOutput`) asks
   for it, and HAL 1.4 reports `HalCapabilities::presentationFormat` (what the default framebuffer
   presents with, `INVALID` = 8-bit) and `supportsTenBitStorageImage` - the post chain writes its
@@ -1014,7 +1014,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   terrain, particles, volume rendering, editor manipulation, instanced morph and animation
   priority blending are interfaces with TODO bodies, not producers - §10.1 item 14.
 - **3D picking** - *Seam placed, Sandbox hookup and selection outline landed.* `Elv::Util::Ray` and `intersect` (against `Aabb`
-  and `Sphere`) live in `Elvavena/Util/Math/ElvRay.hpp`, `Camera::rayThroughPixel` already builds the
+  and `Sphere`) live in `Lib/Elvavena/Util/Math/ElvRay.hpp`, `Camera::rayThroughPixel` already builds the
   world-space ray from a screen point, and `[ray][picking]` pins the slab test and the
   inside-the-volume cases. `GltfSceneView::pick` maps a pixel ray to the nearest primitive bound
   and reports its node/material plus the draw/item indices; `GltfSceneView::select` stores a hit
@@ -1064,7 +1064,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   `directionalSpread`, `shortWavesFade`), the box-Muller initial spectrum `h0(k)` from
   `EuphNoise::cellRandom2D` (`initialSpectrumCoefficient`), the conjugate-pair evolution with a
   dispersion quantised to `2π / repeatTime` (`evolveSpectrum`, periodic at `repeatTime`), the
-  radix-2 inverse FFT (`Elv::Util::fft2D` from `Elvavena/Util/Math/ElvFft.hpp`) and the
+  radix-2 inverse FFT (`Elv::Util::fft2D` from `Lib/Elvavena/Util/Math/ElvFft.hpp`) and the
   Jacobian/slope/foam/buoyancy assemble step (`assembleOceanMaps`). The inverse is
   **unnormalised** - the parity oracle `inverseDftHeights` is too - while `forwardDft` keeps its
   `1/N²`. `OceanFftPass` records six dispatches (`ocean_spectrum.comp`, `ocean_evolve.comp`,
@@ -1222,7 +1222,7 @@ replaced it, and where it lives in this note.
 | Alpha-tested foliage and fences | Hashed alpha testing with a temporal resolve | **Partial**: hashed forward opt-in + TAA history/jitter landed; sorted transparent pass/open caller tiers remain (§5.6) |
 | Per-model LOD chains (two or three levels per mesh) | Screen-space-error LOD chains | §5.8 (abstract `LodChain`/`LodSelector` with hysteresis/debounce landed; `.lmesh` producer open) |
 | Per-vertex keyframe animation and boneless hacks | A joint palette in an SSBO | **Done** (`Gfx::SkinPalette`, `lambert_skinned.vert`, skinned forward draw, `shadow_skinned.vert` skinned shadow caster) |
-| Glide and software-raster clip-space quirks | One clip-space convention, adapted per backend | **Done** ([`LteClipSpaceConventions`](../../Lotte/GFX/LteClipSpaceConventions.hpp)) |
+| Glide and software-raster clip-space quirks | One clip-space convention, adapted per backend | **Done** ([`LteClipSpaceConventions`](../../Lib/Lotte/GFX/LteClipSpaceConventions.hpp)) |
 | Per-frame `glBegin/glEnd` calls | Batched opcode streams with persistent buffers | **Done** (`GfxOp`, `GuiGeometryBatch`) |
 
 The interesting column is the last one: everything in the "Then" list either already exists in
@@ -1310,7 +1310,7 @@ inside a render pass - which is why a frame that changes its lights prepends two
 
 **Four decisions the plan above left open, now made:**
 
-1. **One shader source, HLSL, in `Lotte/Shaders/`.** The first draft put a WGSL twin under
+1. **One shader source, HLSL, in `Lib/Lotte/Shaders/`.** The first draft put a WGSL twin under
    `UnitTests/shaders/`, because the test tree was the place a shader could be compiled without
    `dxc`. But Lotte already compiles its own manifest at build time, and a WGSL twin would be a
    second transcription of the one function [`REUSE.md`](../REUSE.md) §1 refuses. So the shader
@@ -1447,7 +1447,7 @@ exactly one entry below.
 | 2 | Hashed alpha without a temporal resolve (§5.6) | `Material/LteTransparency.hpp` (`hashedAlpha`), the hashed-alpha path in `HdrChain`; `[transparency]`, `[taa]` | The hash is keyed on screen position and frame, so it is stable only under TAA. An object-space, two-scale hash needs no history and is stable on its own; `OpSetBlendState::alphaToCoverage` is the MSAA alternative and is unused. |
 | 3 | Stochastic transparency coverage probe (§5.6) | the multisampled `RenderTarget` seam (revisions 29-30), `lambert.frag.hlsl`; `[rendertarget][msaa][gfx]`, `[shader][embedded]` | The multisampled colour/depth targets and their resolves are in; nothing has yet written `SV_Coverage`/`gl_SampleMask` from a forward surface shader and read it back on the five targets. No stochastic layer exists. |
 | 4 | Moment-based OIT tier (§5.6) | above the WBOIT seams: `wboit_common.hlsl`, `GFX/LteWboitPass`, `HdrChain` | A log-transmittance moment resolve - two additive passes, no atomics, roughly 112-224 bits per pixel - is the accurate tier above weighted blending; its precision is set by the moment count and it needs its own CPU twin. |
-| 5 | Render-pass load/store and subpass metadata (§5.7) | `Kaldi/KaldiOperation.hpp` (`RenderPassDescriptor`, `AttachmentLoadOp`, `AttachmentStoreOp`), `KaldiVK/VkExecutorFrames`/`VkExecutorResources`, `LteRenderTarget::beginPass`; `[rendertarget]` | The vocabulary carries load/store intent, but the intent is inert: the Vulkan render passes are created with fixed LOAD/STORE per framebuffer, `beginPass` always stores, and there is no subpass or input-attachment dependency. A tile-based GPU cannot be told to skip a store, and the layered WBOIT emit stores the shared scene depth once per layer. |
+| 5 | Render-pass load/store and subpass metadata (§5.7) | `Lib/Kaldi/KaldiOperation.hpp` (`RenderPassDescriptor`, `AttachmentLoadOp`, `AttachmentStoreOp`), `Lib/KaldiVK/VkExecutorFrames`/`VkExecutorResources`, `LteRenderTarget::beginPass`; `[rendertarget]` | The vocabulary carries load/store intent, but the intent is inert: the Vulkan render passes are created with fixed LOAD/STORE per framebuffer, `beginPass` always stores, and there is no subpass or input-attachment dependency. A tile-based GPU cannot be told to skip a store, and the layered WBOIT emit stores the shared scene depth once per layer. |
 | 6 | Specular multiscatter energy compensation (§5.2) | `Material/LteLighting.hpp` (`integrateBrdf`), `GFX/LteEnvironment` (`BrdfLut`), `lambert.frag.hlsl`; `[shading]`, `[ibl][prefilter]` | Rough metals darken because the single-scatter lobe loses energy; the multi-bounce term scales the lobe by `1 + f0·(1/r − 1)` and needs `r` in the BRDF LUT, plus the `F0 = 1, roughness = 1` furnace assertion the existing suite pins as a known error. |
 | 7 | Specular occlusion and horizon fade (§5.4) | `GFX/LteSsao.*`/forward AO path, `lambert.frag.hlsl`; `[screenspace][ssao]` | Indirect specular is not attenuated by AO at all. A specular occlusion factor from diffuse AO, `N·V` and roughness, and a one-term horizon fade for normal-mapped reflections, remove reflection light leaks; pure math, no format change. |
 | 8 | Logarithmic cluster depth slices (§5.2) | `GFX/LteLightClusters.hpp` (`ClusterGrid`), `GFX/LteFroxelFog`, `light_cluster.comp.wgsl`; `[lighting]`, `[fog]` | Cluster slices are linear in view depth, so light ranges and fog get thin slices near the camera and fat ones far away; exponential slices derived from the projection planes concentrate cells where the ranges are, keeping each slice's depth bounds for the fog march. |
@@ -1498,7 +1498,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **IBL GPU prefilter and multi-scattering atmosphere (§5.2, §5.9)** - `GFX/LteIblPrefilter.hpp`/`.cpp` (`IblPrefilterPass`, `IblPrefilterSettings`), `Shaders/ibl_common.hlsl`, `Shaders/ibl_irradiance.comp.hlsl`, `Shaders/ibl_prefilter.comp.hlsl`, `Shaders/ibl_brdf.comp.hlsl`, `GFX/LteForwardPass.*` (`setEnvironmentIbl` array bindings), `Material/LteAtmosphere.*` - `[ibl][prefilter]`, `[forwardpass]`, `[atmosphere]`, `[shader][embedded]`.
 - **instancing, large worlds (§5.8)** - `GFX/LteInstancing.hpp` (`InstanceRecord`, `InstanceBuffer`, `FloatingOrigin`), `GFX/LteForwardPass.*` + `lambert_instanced.vert.hlsl`, `GFX/LteShadowMap.*` (`ShadowPass::createInstanced`) + `shadow_instanced.vert.hlsl` + shared `instance_common.hlsl`, `Asset/LteGltfIO.hpp` (`GltfNode::instancing`) - `[instancing]`, `[vertexformat]`, `[format][vulkan]`, `[forwardpass][instancing]`, `[shadow][instanced]`, `[gltf][instancing]`, `[instancing][largeworld]`, `[world][large]`.
 - **GPU-driven draws, chunked grass (§5.8)** - `GFX/LteGpuCulling.*`, `GFX/LteGrass.*` - `[culling][gpu]`, `[elvavena][frustum]`, `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]`, `[grass][compact]`, `[grass][shadow]`.
-- **3D picking and selection outline (§5.8)** - `Elvavena/Util/Math/ElvRay.hpp`, `GFX/LteOutlinePass.hpp` (`OutlinePass`, `outlineMaskEdge`/`outlinePixel`, `outline.frag`/`outline.comp`), `HdrChainDescription::outlineEnabled`/`HdrChain::outline()`, Sandbox `GltfSceneView::pick`/`select` - `[ray][picking]`, `[ray][picking][outline]`, `[outline][pass]`, `[outline][shader]`, `[postchain][outline]`.
+- **3D picking and selection outline (§5.8)** - `Lib/Elvavena/Util/Math/ElvRay.hpp`, `GFX/LteOutlinePass.hpp` (`OutlinePass`, `outlineMaskEdge`/`outlinePixel`, `outline.frag`/`outline.comp`), `HdrChainDescription::outlineEnabled`/`HdrChain::outline()`, Sandbox `GltfSceneView::pick`/`select` - `[ray][picking]`, `[ray][picking][outline]`, `[outline][pass]`, `[outline][shader]`, `[postchain][outline]`.
 - **sky and environment (§5.9)** - `Material/LteAtmosphere.hpp`, `GFX/LteSkybox.hpp` - `[atmosphere]`, `[ibl]`.
 - **water (§5.9)** - `GFX/LteOcean.*`, `GFX/LteWaterPass.*`, `Material/LteWater.hpp` - `[ocean]`, `[ocean][fft]`, `[ocean][spectrum]`, `[ocean][assemble]`, `[ocean][pass]`, `[ocean][foam]`, `[ocean][material]`, `[ocean][water]`, `[elvavena][fft]`, `[reflection][ssr]`.
 - **decals, detail (§5.10)** - `GFX/LteDecals.hpp`, `GFX/LteDecalMeshPass.hpp`, `GFX/LteDetail.hpp`, `lambert.frag.hlsl` - `[decals][clip]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`.
@@ -1543,16 +1543,16 @@ Notes in this tree that this one depends on, and the code it names:
   features (barriers, aliasing) that wait for the `RenderTarget` seam (§3.2).
 - [`SHADERS.md`](SHADERS.md), [`SHADER_PROVENANCE.md`](SHADER_PROVENANCE.md) — how a shader
   module in §5 is authored, compiled offline and proved portable across the five targets.
-- `Lotte/GFX/LteClipSpaceConventions.hpp`, `Lotte/GFX/LteLightClusters.hpp`,
-  `Lotte/GFX/LteMeshData.hpp`, `Lotte/GFX/LteMeshUpload.hpp`,
-  `Lotte/GFX/LteSkinPalette.hpp`, `Lotte/Material/LteMaterialModel.hpp` — the inventory of §2.
-- `Lotte/GFX/LtePostChain.hpp` — the tier-2 chain (§5.7, §7.5): bloom, the tonemap composite it
+- `Lib/Lotte/GFX/LteClipSpaceConventions.hpp`, `Lib/Lotte/GFX/LteLightClusters.hpp`,
+  `Lib/Lotte/GFX/LteMeshData.hpp`, `Lib/Lotte/GFX/LteMeshUpload.hpp`,
+  `Lib/Lotte/GFX/LteSkinPalette.hpp`, `Lib/Lotte/Material/LteMaterialModel.hpp` — the inventory of §2.
+- `Lib/Lotte/GFX/LtePostChain.hpp` — the tier-2 chain (§5.7, §7.5): bloom, the tonemap composite it
   reuses from `LteColorGrading`, the AA resolve and the four-pass plan.
-- `Lotte/GFX/LteShadowMap.hpp` — the directional shadow map (§5.3): the light camera, the bilinear-weighted PCF
+- `Lib/Lotte/GFX/LteShadowMap.hpp` — the directional shadow map (§5.3): the light camera, the bilinear-weighted PCF
   reference, the depth-only pass and the frame-block half the forward shader samples.
 - `UnitTests/tests/graphics/PostChainTests.cpp`, `UnitTests/tests/graphics/ShadowMapTests.cpp` — the executable
   specifications of the two above.
-- `Kaldi/KaldiOperation.hpp` — the render-pass, barrier, draw and texture vocabulary the HAL
+- `Lib/Kaldi/KaldiOperation.hpp` — the render-pass, barrier, draw and texture vocabulary the HAL
   already has.
 
 Techniques, papers and talks. Several of these were read from privately held copies; only the

@@ -25,8 +25,8 @@ QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../WasmStub\'
 QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../LibJit\'
 QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../Asmjit\'
 QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../Sljit\'
-QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../Elvavena\'
-QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../Euphemy\'
+QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../Lib/Elvavena\'
+QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../Lib/Euphemy\'
 
 # Link to our local libraries
 LIBS += -L$$OUT_PWD/../WasmBase -lWasmBase

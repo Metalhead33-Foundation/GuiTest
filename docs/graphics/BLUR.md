@@ -3,10 +3,10 @@
 *Ping-pong buffers, box and Gaussian convolution, Kawase downsampling, and the bokeh exception*
 
 Status: note (revision 3 — 2026-12-20). It records the reasoning behind the blur family and the
-pieces that are implemented: the **ping-pong buffer** (`Lotte/GFX/LtePingPong.hpp`), the
-separable **box and Gaussian blur** (`Lotte/GFX/LteBlur.hpp`), the **bloom chain**
-(`Lotte/GFX/LtePostChain.hpp`, §7) and the **dual Kawase** blur as a compute pass over
-`Gfx::StorageTarget` (`Lotte/GFX/LteDualKawase.hpp`, §5). Each ships with its CPU reference; the
+pieces that are implemented: the **ping-pong buffer** (`Lib/Lotte/GFX/LtePingPong.hpp`), the
+separable **box and Gaussian blur** (`Lib/Lotte/GFX/LteBlur.hpp`), the **bloom chain**
+(`Lib/Lotte/GFX/LtePostChain.hpp`, §7) and the **dual Kawase** blur as a compute pass over
+`Gfx::StorageTarget` (`Lib/Lotte/GFX/LteDualKawase.hpp`, §5). Each ships with its CPU reference; the
 bokeh gather stays a deferred tier (§6).
 Audience: whoever writes the next blur-family pass, and whoever wonders why the tree owns a
 two-buffer helper before it owns a blur.
@@ -160,7 +160,7 @@ therefore Kawase-style downsampling with a Gaussian-ish upsample - and it is tra
 only because of the ping-pong pair plus a render target that can be sampled (§3.2 of
 `RENDERING_ROADMAP.md`, implemented in `GFX/LteRenderTarget.hpp`).
 
-The standalone construction is `Gfx::DualKawasePass` (`Lotte/GFX/LteDualKawase.hpp`,
+The standalone construction is `Gfx::DualKawasePass` (`Lib/Lotte/GFX/LteDualKawase.hpp`,
 `Shaders/dual_kawase.comp.hlsl`): a down kernel of centre 4 plus four diagonal half-texel taps
 over 8, an up kernel of four axis taps over 1 and four diagonal taps over 2 divided by 12, and a
 chain of halving levels (`levels` 1..6) that writes and reads back. It is a **compute** pass over
@@ -230,14 +230,14 @@ buffer could be written, tested and reviewed before any blur existed.
 - [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) - §3.2 (a pass that owns a target), §5.7 (HDR,
   tonemapping, bloom, depth of field) and §5.10 (the grade the blur feeds).
 - [`MATERIALS.md`](MATERIALS.md) - the material model the grade and the post chain read from.
-- `Lotte/GFX/LtePingPong.hpp` - the implemented two-buffer pattern, documented in place.
-- `Lotte/GFX/LteBlur.hpp` - the implemented separable box/Gaussian CPU reference and `BlurPass`.
-- `Lotte/GFX/LteDualKawase.hpp` - the implemented dual-Kawase CPU reference and compute pass (§5):
+- `Lib/Lotte/GFX/LtePingPong.hpp` - the implemented two-buffer pattern, documented in place.
+- `Lib/Lotte/GFX/LteBlur.hpp` - the implemented separable box/Gaussian CPU reference and `BlurPass`.
+- `Lib/Lotte/GFX/LteDualKawase.hpp` - the implemented dual-Kawase CPU reference and compute pass (§5):
   level extents, down/up kernels, the full chain, and `DualKawasePass` over `Gfx::StorageTarget`.
-- `Lotte/Shaders/dual_kawase.comp.hlsl` - the compute shader the pass records.
-- `Lotte/GFX/LtePostChain.hpp` - the implemented bloom chain (§7): bright pass, area downsample,
+- `Lib/Lotte/Shaders/dual_kawase.comp.hlsl` - the compute shader the pass records.
+- `Lib/Lotte/GFX/LtePostChain.hpp` - the implemented bloom chain (§7): bright pass, area downsample,
   tent upsample, and the `BloomPyramid` CPU reference that pins its energy.
-- `Lotte/GFX/LteRenderTarget.hpp` - the sampled render target a ping-pong pair is made of, plus
+- `Lib/Lotte/GFX/LteRenderTarget.hpp` - the sampled render target a ping-pong pair is made of, plus
   the `StorageTarget` and `recordImageBarrier` seam a compute pass writes through.
 - `UnitTests/tests/graphics/PingPongTests.cpp` - the executable specification of the swap semantics.
 - `UnitTests/tests/graphics/BlurTests.cpp` - the separable blur and dual-Kawase CPU references and

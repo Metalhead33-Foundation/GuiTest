@@ -35,17 +35,17 @@ NAGA_CLI = naga
 
 
 # Link to our local libraries
-LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
-LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
-LIBS += -L$$OUT_PWD/../Lotte -lLotte
+LIBS += -L$$OUT_PWD/../Lib/Elvavena -lElvavena
+LIBS += -L$$OUT_PWD/../Lib/Euphemy -lEuphemy
+LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
-LIBS += -L$$OUT_PWD/../Haruka -lHaruka
+LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: the suite pins the abstract contract, the null window, the
 # factory's native-else-null fallback, and - when a server is reachable - a real window's
 # resize/close round trip. The probes below must stay in step with `Sepha/Sepha.pro`; the
 # defines are what the native test case is gated on.
-LIBS += -L$$OUT_PWD/../Sepha -lSepha
+LIBS += -L$$OUT_PWD/../Lib/Sepha -lSepha
 system(pkg-config --exists x11) {
     PKGCONFIG += x11
     DEFINES += MH_SEPHA_HAS_X11
@@ -56,14 +56,14 @@ system(pkg-config --exists xcb xcb-keysyms x11) {
 }
 # VkUtil is a pure translation layer shipped inside the (otherwise stubbed)
 # Vulkan backend, so the test binary can link it without creating a device.
-LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK
+LIBS += -L$$OUT_PWD/../Lib/KaldiVK -lKaldiVK
 # The programmatic SPIR-V assembler (`docs/graphics/SPIRV_ASM.md`): a static library,
 # linked by this suite only - nothing shipped depends on it yet.
-LIBS += -L$$OUT_PWD/../SpirvAsm -lSpirvAsm
-INCLUDEPATH += $$PWD/../glad/include
+LIBS += -L$$OUT_PWD/../Lib/SpirvAsm -lSpirvAsm
+INCLUDEPATH += $$PWD/../Lib/glad/include
 # GlContext.hpp only needs the backend-neutral window descriptor, so the context tests
 # can include it without linking a GL library or a windowing library.
-INCLUDEPATH += $$PWD/../KaldiGLCommon
+INCLUDEPATH += $$PWD/../Lib/KaldiGLCommon
 
 # The DXGI table only needs <dxgiformat.h>, which `extern/directx-headers` ships, plus
 # the scalar typedefs its <windows.h> include asks for. Compiling it straight into the test
@@ -99,14 +99,23 @@ SOURCES += ../Sandbox/ThemeDemo.cpp
 # the round-trip test compiles the real codec instead of a copy of it.
 SOURCES += ../Sandbox/SpirvGraphJson.cpp
 
-SOURCES += ../KaldiGLCommon/GlContextConfig.cpp
+# The asset converter's translation units - everything but `main.cpp` - so the converter tests
+# run exactly the code `Tools/AssetConverter` ships. The tool is a console program, not a
+# library, so compiling its sources into the test binary is how the suite reaches it (the
+# same arrangement as the Sandbox loaders above).
+INCLUDEPATH += $$PWD/../Tools/AssetConverter
+SOURCES += ../Tools/AssetConverter/AssetConvert.cpp
+SOURCES += ../Tools/AssetConverter/GltfWrite.cpp
+SOURCES += ../Tools/AssetConverter/AssimpExport.cpp
+
+SOURCES += ../Lib/KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
-SOURCES += ../KaldiGLCommon/GlDeviceConfig.cpp
+SOURCES += ../Lib/KaldiGLCommon/GlDeviceConfig.cpp
 
 # SPIR-V -> GLSL is exactly what the GL backends do with Lotte's output. Compiling it
 # into the test binary proves the "one Vulkan blob for every backend" pipeline end to
 # end without creating a GL context.
-SOURCES += ../KaldiGLCommon/GlSpirvShader.cpp
+SOURCES += ../Lib/KaldiGLCommon/GlSpirvShader.cpp
 # `spirv-cross-hlsl` is the D3D column: the provenance tests emit HLSL SM 5.0 in
 # process instead of shelling out to the CLI. The dxc *parse* of that text stays the
 # documented manual step the note labels as the weakest check.
@@ -120,7 +129,7 @@ LIBS += -lspirv-cross-core -lspirv-cross-glsl -lspirv-cross-hlsl
     INCLUDEPATH += $$PWD/../extern/directx-headers
     INCLUDEPATH += $$PWD/../extern/dxvk/include/native/windows
     INCLUDEPATH += $$PWD/../extern/dxvk/include/native/directx
-    SOURCES += ../KaldiD3DCommon/D3DUtil.cpp
+    SOURCES += ../Lib/KaldiD3DCommon/D3DUtil.cpp
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -443,6 +452,7 @@ message("PROVENANCE_RUST was requested but cargo-gpu is not on PATH; the Rust pr
 }
 
 
+INCLUDEPATH += $$PWD/../Lib
 INCLUDEPATH += $$PWD/..
 INCLUDEPATH += $$PWD
 
@@ -452,6 +462,7 @@ INCLUDEPATH += $$PWD
 DEFINES += UNITTESTS_SOURCE_ROOT=\\\"$$PWD/..\\\"
 
 SOURCES += \
+    tests/asset/AssetConverterTests.cpp \
     tests/asset/AssetRuntimeTests.cpp \
     tests/asset/AssimpMaterialTests.cpp \
     tests/asset/AssimpMeshTests.cpp \
@@ -655,10 +666,10 @@ DISTFILES += \
 # running the previous ABI. Here that would be worse than a stale menu - the suite would be
 # asserting yesterday's widget against today's library.
 unix: PRE_TARGETDEPS += \
-    $$OUT_PWD/../Elvavena/libElvavena.so \
-    $$OUT_PWD/../Euphemy/libEuphemy.so \
-    $$OUT_PWD/../Lotte/libLotte.so \
-    $$OUT_PWD/../Haruka/libHaruka.so \
-    $$OUT_PWD/../Sepha/libSepha.so
+    $$OUT_PWD/../Lib/Elvavena/libElvavena.so \
+    $$OUT_PWD/../Lib/Euphemy/libEuphemy.so \
+    $$OUT_PWD/../Lib/Lotte/libLotte.so \
+    $$OUT_PWD/../Lib/Haruka/libHaruka.so \
+    $$OUT_PWD/../Lib/Sepha/libSepha.so
 
     shaders/provenance/rust/src/lib.rs

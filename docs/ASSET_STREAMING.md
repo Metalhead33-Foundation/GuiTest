@@ -31,7 +31,7 @@ A world file is not one thing. It mixes three layers with different owners:
 |---|---|---|
 | Game world model and policy | application or game module | cells and their neighbours, RTS map tiles, racing track segments, turn-based scenario regions, gameplay entities, spawn markers, quests, AI/nav data, save state, authoring JSON and its compiler |
 | Renderer runtime payloads | engine renderer (Lotte) | drawable instances and transforms, mesh/material/texture handles, cameras, lights, `IrradianceProbeGrid`/`LightgridField`, `FogVolumeScene`, `SkyShell`, portals and mirrors, occluders, culling bounds, LOD inputs |
-| Asset substrate | engine runtime (Elvavena, Euphemy, Lotte/Asset) | package manifests and dependency resolution, versioned archive fields, CPU residency and reference counts, dependency-ordered async read/decode, Zstd and optional encryption device wrappers, GPU buffer/texture upload, budgets and eviction |
+| Asset substrate | engine runtime (Elvavena, Euphemy, Lib/Lotte/Asset) | package manifests and dependency resolution, versioned archive fields, CPU residency and reference counts, dependency-ordered async read/decode, Zstd and optional encryption device wrappers, GPU buffer/texture upload, budgets and eviction |
 
 A runtime scene graph is an engine **rendering** concept: the renderer needs a list of
 instances and features for the frame it is drawing. That is different from a persistent world
@@ -40,7 +40,7 @@ is partitioned on disk.
 
 ### Scene graph serialization: deliberately deferred
 
-`Lotte/Scene` is a **middleware** layer, not a world model. It sits between the low-level
+`Lib/Lotte/Scene` is a **middleware** layer, not a world model. It sits between the low-level
 renderer vocabulary (meshes, materials, textures, shaders, `SceneTransform`/`SceneStaticMesh`/
 `SceneMorphNode`, camera and light nodes, `SceneDrawList`) and the high-level policies a game
 brings (ECS/entity systems, Doom/Quake-style BSP or Build-style sectors, Elder Scrolls-style
@@ -86,13 +86,13 @@ must first say why these do not answer it.
 
 | Existing piece | What it already owns | What it deliberately does not own |
 |---|---|---|
-| [`Euphemy/Asset/EuphAssetRuntime.hpp`](../Euphemy/Asset/EuphAssetRuntime.hpp) | `AssetCatalog` (ids, paths, dependency edges), `DependencyGraph` (cycle/missing checks, load order), `ResourceRegistry` (generation-checked handles, flags, costs, CPU payloads), `ResidencyManager` (budgets, pinning, eviction), `StreamingScheduler` (dependency-ordered read, decode and commit on a caller-owned thread pool) | no concrete I/O or codecs (callbacks supply them), no GPU knowledge, no serialization, no world or cell semantics |
-| [`Lotte/Asset/LteGpuAssetStreamer.hpp`](../Lotte/Asset/LteGpuAssetStreamer.hpp) | `GpuAssetStreamer` over a Euphemy `ResourceRegistry`: upload/destroy queues, buffer and texture recording into move-only `GpuCommandBatch` objects, GPU byte budgets, pins/strong refs, mip clamping, commit/fail/eviction transitions | no CPU catalog or dependency policy, no world schema, no renderer feature-specific upload format beyond its payload hooks |
-| [`Haruka/IO/HrAudioBudget.hpp`](../Haruka/IO/HrAudioBudget.hpp) | `AudioMemoryBudget` (`AudioAssetStreamer` alias) over the same Euphemy `ResourceRegistry`/`ResidencyManager`: it derives from `std::pmr::memory_resource` so every Haruka buffer/container allocated through its optional `AudioMemoryBudget* budget` parameter is charged to both `CpuBytes` and `AudioBytes`, giving audio and non-audio one CPU RAM ceiling; `AudioMemoryReservation` remains the explicit lease API, and `makeSoundBuffer`/streamers use the PMR path | no codec or file decoding, no GPU budget, no world semantics; decoder-internal raw allocations remain the codec's responsibility |
-| [`Elvavena/Io/ElvVersionedArchive.hpp`](../Elvavena/Io/ElvVersionedArchive.hpp), [`ElvPackageManifest.hpp`](../Elvavena/Io/ElvPackageManifest.hpp), [`ElvPackageLinker.hpp`](../Elvavena/Io/ElvPackageLinker.hpp) | self-describing versioned archive with tagged scalar/string fields; package name, semantic version and dependency ranges; `PackageResolver` load order and `PackageLinker` field lookup | large binary chunk streaming and alignment tables; world semantics |
-| [`Euphemy/Io/EuphFile.hpp`](../Euphemy/Io/EuphFile.hpp), [`EuphMemoryMapped.hpp`](../Euphemy/Io/EuphMemoryMapped.hpp), [`EuphZstd.hpp`](../Euphemy/Io/EuphZstd.hpp), [`EuphCryptoProxyDevice.hpp`](../Euphemy/Io/EuphCryptoProxyDevice.hpp), and `Elvavena/Io/ElvIoAsync.hpp` | file and memory-mapped devices, Zstd streams, transparent encrypt/decrypt device proxies, async device reads/writes with cancellation | game-specific chunk manifests, world formats, key management policy |
-| [`Lotte/GFX/LteWorldData.hpp`](../Lotte/GFX/LteWorldData.hpp), [`LteProbeGrid.hpp`](../Lotte/Material/LteProbeGrid.hpp), `LtePortalConsumer.hpp`, `LteReflection.hpp`, `LteOcclusion.hpp` | renderer runtime data and math: `LightgridField`, `FogVolumeScene`, `SkyShell`, `IrradianceProbeGrid` and trilinear sampling, portal/mirror consumers, occlusion depth structures | any persistent world file, partition policy or gameplay entity model |
-| [`Lotte/Asset/LteGltfIO.hpp`](../Lotte/Asset/LteGltfIO.hpp), `LteMeshFormat.hpp` | scene/mesh interchange and mesh chunk precedent, with runtime node transforms and bounds | a level or world format |
+| [`Lib/Euphemy/Asset/EuphAssetRuntime.hpp`](../Lib/Euphemy/Asset/EuphAssetRuntime.hpp) | `AssetCatalog` (ids, paths, dependency edges), `DependencyGraph` (cycle/missing checks, load order), `ResourceRegistry` (generation-checked handles, flags, costs, CPU payloads), `ResidencyManager` (budgets, pinning, eviction), `StreamingScheduler` (dependency-ordered read, decode and commit on a caller-owned thread pool) | no concrete I/O or codecs (callbacks supply them), no GPU knowledge, no serialization, no world or cell semantics |
+| [`Lib/Lotte/Asset/LteGpuAssetStreamer.hpp`](../Lib/Lotte/Asset/LteGpuAssetStreamer.hpp) | `GpuAssetStreamer` over a Euphemy `ResourceRegistry`: upload/destroy queues, buffer and texture recording into move-only `GpuCommandBatch` objects, GPU byte budgets, pins/strong refs, mip clamping, commit/fail/eviction transitions | no CPU catalog or dependency policy, no world schema, no renderer feature-specific upload format beyond its payload hooks |
+| [`Lib/Haruka/IO/HrAudioBudget.hpp`](../Lib/Haruka/IO/HrAudioBudget.hpp) | `AudioMemoryBudget` (`AudioAssetStreamer` alias) over the same Euphemy `ResourceRegistry`/`ResidencyManager`: it derives from `std::pmr::memory_resource` so every Haruka buffer/container allocated through its optional `AudioMemoryBudget* budget` parameter is charged to both `CpuBytes` and `AudioBytes`, giving audio and non-audio one CPU RAM ceiling; `AudioMemoryReservation` remains the explicit lease API, and `makeSoundBuffer`/streamers use the PMR path | no codec or file decoding, no GPU budget, no world semantics; decoder-internal raw allocations remain the codec's responsibility |
+| [`Lib/Elvavena/Io/ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp), [`ElvPackageManifest.hpp`](../Lib/Elvavena/Io/ElvPackageManifest.hpp), [`ElvPackageLinker.hpp`](../Lib/Elvavena/Io/ElvPackageLinker.hpp) | self-describing versioned archive with tagged scalar/string fields; package name, semantic version and dependency ranges; `PackageResolver` load order and `PackageLinker` field lookup | large binary chunk streaming and alignment tables; world semantics |
+| [`Lib/Euphemy/Io/EuphFile.hpp`](../Lib/Euphemy/Io/EuphFile.hpp), [`EuphMemoryMapped.hpp`](../Lib/Euphemy/Io/EuphMemoryMapped.hpp), [`EuphZstd.hpp`](../Lib/Euphemy/Io/EuphZstd.hpp), [`EuphCryptoProxyDevice.hpp`](../Lib/Euphemy/Io/EuphCryptoProxyDevice.hpp), and `Lib/Elvavena/Io/ElvIoAsync.hpp` | file and memory-mapped devices, Zstd streams, transparent encrypt/decrypt device proxies, async device reads/writes with cancellation | game-specific chunk manifests, world formats, key management policy |
+| [`Lib/Lotte/GFX/LteWorldData.hpp`](../Lib/Lotte/GFX/LteWorldData.hpp), [`LteProbeGrid.hpp`](../Lib/Lotte/Material/LteProbeGrid.hpp), `LtePortalConsumer.hpp`, `LteReflection.hpp`, `LteOcclusion.hpp` | renderer runtime data and math: `LightgridField`, `FogVolumeScene`, `SkyShell`, `IrradianceProbeGrid` and trilinear sampling, portal/mirror consumers, occlusion depth structures | any persistent world file, partition policy or gameplay entity model |
+| [`Lib/Lotte/Asset/LteGltfIO.hpp`](../Lib/Lotte/Asset/LteGltfIO.hpp), `LteMeshFormat.hpp` | scene/mesh interchange and mesh chunk precedent, with runtime node transforms and bounds | a level or world format |
 
 Two consequences follow directly:
 
@@ -132,12 +132,12 @@ They are **application or tooling policy**, not engine schema:
 4. **Let the game own the first world model.** Put the first cells/chunks/actors/save model in
    Sandbox or a game module, built only from the primitives above. If two or more games later
    need the identical schema, promote it to an optional module or game framework — still not
-   into core Elvavena/Euphemy/Lotte.
+   into core Lib/Elvavena/Euphemy/Lotte.
 5. **Reuse check.** Before adding any streaming, residency or upload type, update the table in
    [`REUSE.md`](REUSE.md) with the finding against `EuphAssetRuntime`, `GpuAssetStreamer`,
    `VersionedArchive` and the package manifest/linker.
 6. **No scene serialization in core while the question is deferred.** Do not add a scene file
-   format, `SceneDescription` save/load API or serialized GPU-handle snapshot to `Lotte/Scene`
+   format, `SceneDescription` save/load API or serialized GPU-handle snapshot to `Lib/Lotte/Scene`
    without a concrete consumer and an explicit ownership decision. Game worlds stay game-owned;
    renderer payloads stay separately versioned helpers; cooked scene snapshots, if they are
    ever justified, belong to optional tooling/game framework code.
@@ -173,11 +173,11 @@ They are **application or tooling policy**, not engine schema:
 - [`REUSE.md`](REUSE.md) — the reuse-before-invention rule and the header inventory.
 - [`networking/PLATFORM.md`](networking/PLATFORM.md) — device, async I/O and streaming-buffer
   contracts.
-- `Euphemy/Asset/EuphAssetRuntime.hpp` — CPU asset catalog, dependency, residency and
+- `Lib/Euphemy/Asset/EuphAssetRuntime.hpp` — CPU asset catalog, dependency, residency and
   streaming runtime.
-- `Lotte/Asset/LteGpuAssetStreamer.hpp` — GPU upload, residency budget and command batch
+- `Lib/Lotte/Asset/LteGpuAssetStreamer.hpp` — GPU upload, residency budget and command batch
   bridge.
-- `Elvavena/Io/ElvVersionedArchive.hpp`, `ElvPackageManifest.hpp`, `ElvPackageLinker.hpp` —
+- `Lib/Elvavena/Io/ElvVersionedArchive.hpp`, `ElvPackageManifest.hpp`, `ElvPackageLinker.hpp` —
   versioned archive and package manifest/dependency primitives.
-- `Lotte/GFX/LteWorldData.hpp`, `Lotte/Material/LteProbeGrid.hpp` — renderer runtime payloads
+- `Lib/Lotte/GFX/LteWorldData.hpp`, `Lib/Lotte/Material/LteProbeGrid.hpp` — renderer runtime payloads
   and probe sampling.

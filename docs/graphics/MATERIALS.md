@@ -9,9 +9,9 @@ glTF 2.0 import and the dependency decision that currently keeps it switched off
 glTF 1.0 up-conversion plan, the full glTF PBR core/extension coverage matrix, and the
 animation/skin plan. The API
 reference is the headers
-([`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp),
-[`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
-[`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp)); the module page
+([`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp),
+[`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
+[`LteGltfIO.hpp`](../../Lib/Lotte/Asset/LteGltfIO.hpp)); the module page
 ([`mod_lotte`](../modules/index.md)) lists what exists and what is a TODO.
 
 ## 1. One model, three dialects
@@ -573,7 +573,7 @@ stops at the first diagnostic, for a converter that would rather fail fast (§3.
 
 ### 3.4 Pass-level materials: shell, grass, water
 
-Three material models under `Lotte/Material/` are **not** `.lss` surfaces and are not converted from
+Three material models under `Lib/Lotte/Material/` are **not** `.lss` surfaces and are not converted from
 one: they are pass-level models a renderer owns, each with a CPU reference its shaders transcribe.
 `Material::LteShell` (shell texturing: thickness, strand mask, AO, LOD), the grass field settings
 (`GFX/LteGrass.hpp`) and `Material::LteWater` (FFT ocean surface: meso normal, Fresnel, subsurface
@@ -615,7 +615,7 @@ special-case it; and `polygonOffset` is a material property because decals are m
 ## 5. glTF 2.0: what the importer does
 
 The mapping is the definition, and it lives next to the conversion
-([`LteGltfIO.cpp`](../../Lotte/Asset/LteGltfIO.cpp)) as well as here:
+([`LteGltfIO.cpp`](../../Lib/Lotte/Asset/LteGltfIO.cpp)) as well as here:
 
 | glTF | Lotte |
 |---|---|
@@ -759,7 +759,7 @@ march, not a spectral path tracer.
 ### 5.2 Assimp `AI_MATKEY`: temporary bridge, complete property accounting
 
 Assimp's material table predates metallic-roughness: it describes legacy Phong/Blinn colours,
-shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp)
+shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Lib/Lotte/Asset/LteAssimpMaterial.hpp)
 turns an `aiMaterial` into the same @ref Lotte::Material::MaterialDescription (plus a texture-path
 table), and every missing property is first-class in the model and expressible in `.lss`:
 
@@ -826,7 +826,7 @@ has been **deferred indefinitely**, so the importer is an opt-in switch rather t
 the build:
 
 ```bash
-qmake Lotte.pro GLTF=1          # then build as usual
+qmake Lib/Lotte/Lotte.pro GLTF=1          # then build as usual
 qmake UnitTests.pro GLTF=1      # the [gltf] cases follow the same switch
 ```
 
@@ -955,7 +955,7 @@ Assimp's `aiMesh` mirrors that (`mTextureCoords[8]`, `mColors[8]`, `mTangents`,
 `mBitangents`). Enumerating the combinations as structs - and writing a `Kld::VertexDescriptor`
 for each - is a permutation explosion with no upside.
 
-[`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) therefore does what Direct3D's
+[`LteVertexFormat.hpp`](../../Lib/Lotte/GFX/LteVertexFormat.hpp) therefore does what Direct3D's
 Flexible Vertex Format did in 1996: **channels as an enum, storage as a `Kld::PrimitiveType`
 per channel, offsets and stride computed**. `VertexLayoutBuilder` names the channels and the
 packing; `VertexLayout` owns the attribute array that Kaldi's `std::span`-holding descriptor
@@ -1066,8 +1066,8 @@ is uploaded once and drawn while it lives - the same contract `MeshBuilder` docu
 The 2D and 3D sides of the tree already share one material contract:
 
 ```text
-Lotte/Procedural/LteMaterialLibrary  (world recipes: wood, stone, metal, masonry, ground, water, clouds, galaxy)
-Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons)
+Lib/Lotte/Procedural/LteMaterialLibrary  (world recipes: wood, stone, metal, masonry, ground, water, clouds, galaxy)
+Lib/Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons)
                  \                    /
                   -> SurfaceMaterial = (position, signedDistance) -> MaterialSample
                  /                    \
@@ -1075,8 +1075,8 @@ SurfaceCanvas::shade -> GuiAtlas -> Theme   LteMaterialGpu / LteProceduralMateri
 ```
 
 `MaterialSample` carries linear albedo, grain height (`micro`), metalness, broad specular
-(`shine`) and a Blinn-Phong gloss. `Lotte/Procedural` evaluates it on the CPU for the GUI
-atlas, icons and generated textures; `Lotte/Material/LteProceduralMaterial.hpp` is the bridge
+(`shine`) and a Blinn-Phong gloss. `Lib/Lotte/Procedural` evaluates it on the CPU for the GUI
+atlas, icons and generated textures; `Lib/Lotte/Material/LteProceduralMaterial.hpp` is the bridge
 that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
 
 | Procedural channel | 3D material field | Rule |
@@ -1087,10 +1087,10 @@ that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
 | `micro` | height/normal input | retained in the packed sample for normal/parallax work; not a raw `MaterialDescription` factor |
 | `shine` | GUI shading / future specular scale | not a direct glTF factor |
 
-**Compute translation.** `Lotte/Procedural/LteMaterialGpu.hpp/.cpp` packs each recipe into
+**Compute translation.** `Lib/Lotte/Procedural/LteMaterialGpu.hpp/.cpp` packs each recipe into
 `ProceduralMaterialParams` (144 bytes: recipe id, extent, seed, four colours, four parameter
-vectors) and `Lotte/Shaders/procedural_material.comp.hlsl` evaluates the per-pixel recipes on
-the device. It includes `Lotte/Shaders/procedural_noise.hlsl`, the shared HLSL transcription of
+vectors) and `Lib/Lotte/Shaders/procedural_material.comp.hlsl` evaluates the per-pixel recipes on
+the device. It includes `Lib/Lotte/Shaders/procedural_noise.hlsl`, the shared HLSL transcription of
 the `EuphNoise` primitives, via DXC's preprocessor include path. The CPU functions
 `proceduralParams(...)`, `makeProceduralMaterial(...)` and `evaluateProceduralMaterial(...)`
 are the reference image the compute translation is checked against; `ProceduralMaterialPass`
@@ -1144,16 +1144,16 @@ translation unit; the surface-script cases always run, because the dialect has n
   256-bone estimate the palette section disproves for UBOs.
 - [Assimp `aiMesh` reference](https://documentation.help/assimp/structai_mesh.html) - the
   per-vertex vocabulary (§8.1) that `LteVertexFormat` generalises into channels.
-- [`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
+- [`LteVertexFormat.hpp`](../../Lib/Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
   the layout builder.
-- [`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp) - the model these notes
-- [`LteProceduralMaterial.hpp`](../../Lotte/Material/LteProceduralMaterial.hpp) and
-  [`LteMaterialGpu.hpp`](../../Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
+- [`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp) - the model these notes
+- [`LteProceduralMaterial.hpp`](../../Lib/Lotte/Material/LteProceduralMaterial.hpp) and
+  [`LteMaterialGpu.hpp`](../../Lib/Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
   `MaterialDescription` bridge and the compute-shader material generator (§9).
   describe.
-- [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
-  [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) and
-  [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp) - the three dialects' APIs.
+- [`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
+  [`LteGltfIO.hpp`](../../Lib/Lotte/Asset/LteGltfIO.hpp) and
+  [`LteAssimpMaterial.hpp`](../../Lib/Lotte/Asset/LteAssimpMaterial.hpp) - the three dialects' APIs.
 - [`PROCEDURAL.md`](../PROCEDURAL.md) §1 - the "structs and enums, not JSON" rule the
   importers obey.
 - [Khronos glTF PBR properties](https://www.khronos.org/gltf/pbr/) - the core and extension

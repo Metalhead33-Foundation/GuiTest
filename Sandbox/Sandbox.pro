@@ -7,13 +7,13 @@ CONFIG -= qt
 TARGET = Sandbox
 
 # Link to our local libraries
-LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
-LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
-LIBS += -L$$OUT_PWD/../Lotte -lLotte
-LIBS += -L$$OUT_PWD/../Haruka -lHaruka
+LIBS += -L$$OUT_PWD/../Lib/Elvavena -lElvavena
+LIBS += -L$$OUT_PWD/../Lib/Euphemy -lEuphemy
+LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
+LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: one abstract class, one backend per windowing system, and a factory that
 # picks between them at build time. `.pri` adds the include path and `-lSepha`.
-include($$PWD/../Sepha/Sepha.pri)
+include($$PWD/../Lib/Sepha/Sepha.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -39,6 +39,7 @@ LIBS += -L$$QUICKJS_PREFIX/lib/quickjs -lquickjs -lm -ldl -lpthread
 CONFIG += link_pkgconfig
 PKGCONFIG += nlohmann_json yaml-0.1
 
+INCLUDEPATH += $$PWD/../Lib
 INCLUDEPATH += $$PWD/..
 
 SOURCES += main.cpp sandbox.cpp \
@@ -222,8 +223,8 @@ DISTFILES += \
 # layouts had changed, and the volume sliders stopped responding because their calls landed on
 # members that had moved. These prerequisites are the missing edge.
 unix: PRE_TARGETDEPS += \
-    $$OUT_PWD/../Elvavena/libElvavena.so \
-    $$OUT_PWD/../Euphemy/libEuphemy.so \
-    $$OUT_PWD/../Lotte/libLotte.so \
-    $$OUT_PWD/../Haruka/libHaruka.so \
-    $$OUT_PWD/../Sepha/libSepha.so
+    $$OUT_PWD/../Lib/Elvavena/libElvavena.so \
+    $$OUT_PWD/../Lib/Euphemy/libEuphemy.so \
+    $$OUT_PWD/../Lib/Lotte/libLotte.so \
+    $$OUT_PWD/../Lib/Haruka/libHaruka.so \
+    $$OUT_PWD/../Lib/Sepha/libSepha.so

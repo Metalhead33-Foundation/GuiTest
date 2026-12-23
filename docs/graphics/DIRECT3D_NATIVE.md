@@ -15,7 +15,7 @@ results are reproducible with the commands in §4, and the harness lives in `/tm
 the same translation units into the Linux qmake build: when the meson-built DXVK Native /
 vkd3d-proton installs exist under `build/`, the `linux` blocks of `KaldiD3D11.pro` and
 `KaldiD3D12.pro` compile and link the executors against them, with the Win32 shim now living in the
-tree as `KaldiD3DCommon/NativeWin32Shim.hpp` (§8).
+tree as `Lib/KaldiD3DCommon/NativeWin32Shim.hpp` (§8).
 
 ## 1. Why this exists
 
@@ -89,7 +89,7 @@ deliberately do not carry `user32`. Measured against our code, the whole surface
 | `CreateEvent`, `CloseHandle`, `WaitForSingleObjectEx` | `D3D12::Context`'s fence | a non-null sentinel handle and an always-satisfied wait: the context only requires the handle to exist, and the fence is awaited by polling `GetCompletedValue()` |
 
 That is it — every other call in both backends is COM or DXGI. The shim is the single header
-`KaldiD3DCommon/NativeWin32Shim.hpp`, force-included with `-include` by the `linux` blocks of the
+`Lib/KaldiD3DCommon/NativeWin32Shim.hpp`, force-included with `-include` by the `linux` blocks of the
 two `.pro` files, so no Kaldi source is aware of it.
 
 ## 4. Results
@@ -99,13 +99,13 @@ already compiles (and links) the same translation units on this host, so these c
 to *run* a probe; they are kept as the record of what was measured:
 
 ```bash
-env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include KaldiD3DCommon/NativeWin32Shim.hpp \
+env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
   -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
-  /tmp/d3d11_fake_probe.cpp KaldiD3D11/*.cpp KaldiD3DCommon/D3DUtil.cpp \
-  -Lbuild/Desktop-Debug/Sepha -lSepha -Lbuild/Desktop-Debug/Euphemy -lEuphemy \
-  -Lbuild/Desktop-Debug/Elvavena -lElvavena \
+  /tmp/d3d11_fake_probe.cpp Lib/KaldiD3D11/*.cpp Lib/KaldiD3DCommon/D3DUtil.cpp \
+  -Lbuild/Desktop-Debug/Lib/Sepha -lSepha -Lbuild/Desktop-Debug/Lib/Euphemy -lEuphemy \
+  -Lbuild/Desktop-Debug/Lib/Elvavena -lElvavena \
   -Lbuild/dxvk-native/install/lib64 -ldxvk_d3d11 -ldxvk_dxgi -lxcb -o /tmp/d3d11_fake_probe
-DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/Desktop-Debug/{Sepha,Euphemy,Elvavena}:\
+DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/Desktop-Debug/Lib/{Sepha,Euphemy,Elvavena}:\
 build/dxvk-native/install/lib64 /tmp/d3d11_fake_probe
 ```
 
@@ -180,14 +180,14 @@ The harness above proved the *context*. It now also proves the **command executo
 uses - with real `Kld::GfxOp` spans, and reads its output back.
 
 ```bash
-env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include KaldiD3DCommon/NativeWin32Shim.hpp \
+env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
   -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
-  /tmp/d3d11_executor_probe.cpp KaldiD3D11/D3D11{Context,Capabilities,Util,CommandExecutor}.cpp \
-  KaldiD3D11/D3D11Executor{Resources,Pipelines}.cpp KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
-  -Lbuild/Desktop-Debug/{Sepha,Euphemy,Elvavena} -lSepha -lEuphemy -lElvavena \
+  /tmp/d3d11_executor_probe.cpp Lib/KaldiD3D11/D3D11{Context,Capabilities,Util,CommandExecutor}.cpp \
+  Lib/KaldiD3D11/D3D11Executor{Resources,Pipelines}.cpp Lib/KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
+  -Lbuild/Desktop-Debug/Lib/{Sepha,Euphemy,Elvavena} -lSepha -lEuphemy -lElvavena \
   -Lbuild/dxvk-native/install/lib64 -ldxvk_d3d11 -ldxvk_dxgi -lxcb \
   -lspirv-cross-{core,glsl,hlsl} -ldl -o /tmp/d3d11_executor_probe
-DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/Desktop-Debug/{Sepha,Euphemy,Elvavena}:\
+DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/Desktop-Debug/Lib/{Sepha,Euphemy,Elvavena}:\
 build/dxvk-native/install/lib64 /tmp/d3d11_executor_probe
 ```
 
@@ -230,12 +230,12 @@ flag, because the crash in §4 is inside the DXGI/D3D12 swap-chain handoff and a
 never asks for a swap chain. With it, the same kind of probe runs the **whole D3D12 executor**:
 
 ```bash
-env /usr/bin/g++ -std=gnu++2a -DKALDI_D3D12_WINE_ABI -include KaldiD3DCommon/NativeWin32Shim.hpp \
+env /usr/bin/g++ -std=gnu++2a -DKALDI_D3D12_WINE_ABI -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
   -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk \
   -I. -IKaldiD3D12 -IKaldiD3DCommon /tmp/d3d12_executor_probe.cpp \
-  KaldiD3D12/D3D12{Context,Capabilities,Util,CommandExecutor}.cpp \
-  KaldiD3D12/D3D12Executor{Resources,Pipelines}.cpp \
-  KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
+  Lib/KaldiD3D12/D3D12{Context,Capabilities,Util,CommandExecutor}.cpp \
+  Lib/KaldiD3D12/D3D12Executor{Resources,Pipelines}.cpp \
+  Lib/KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
   -Lbuild/vkd3d-native/install/lib64 -lvkd3d-proton-d3d12 -lvkd3d-proton-d3d12core \
   -lspirv-cross-{core,glsl,hlsl} -ldl -o /tmp/d3d12_executor_probe
 DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/vkd3d-native/install/lib64:\
@@ -260,7 +260,7 @@ extended headless probe additionally runs a mesh-shader pipeline that samples a 
 `OpGenerateTextureMipmaps`, applies a `Rate2x2` VRS state, and exercises a reserved tiled texture
 through `OpBindTile`/`UpdateTileMappings`/`CopyTiles`.
 
-`KaldiD3D12/D3D12Modern.hpp` carries the post-vendored-header API surface - pipeline-state streams,
+`Lib/KaldiD3D12/D3D12Modern.hpp` carries the post-vendored-header API surface - pipeline-state streams,
 `OPTIONS6`/`OPTIONS7`, shading rates and the modern `UpdateTileMappings` argument list - through
 stable struct layouts and public vtable slots, so the same sources compile against both the
 vendored headers and a Windows SDK.
@@ -283,7 +283,7 @@ backend's "state does not survive Reset" rule requires.
 Since revision 5 the Linux build shares the work: when the meson-built installs exist under
 `build/` (`build/dxvk-native/install`, `build/vkd3d-native/install`), the `linux` blocks of
 `KaldiD3D11.pro` and `KaldiD3D12.pro` compile the same executor translation units against them,
-with `KaldiD3DCommon/NativeWin32Shim.hpp` force-included, `DXVK_WSI_XCB` / `KALDI_D3D12_WINE_ABI`
+with `Lib/KaldiD3DCommon/NativeWin32Shim.hpp` force-included, `DXVK_WSI_XCB` / `KALDI_D3D12_WINE_ABI`
 defined and `libdxvk_d3d11`, `libdxvk_dxgi`, `libvkd3d-proton-d3d12`, `libvkd3d-proton-d3d12core`
 on the link line (rpath included). `MH_KALDI_D3D_NATIVE` enables the real device path in
 `KaldiD3D11Device.cpp` / `KaldiD3D12Device.cpp`, so the libraries are no longer the portable half
@@ -317,18 +317,18 @@ D3D-specific mistakes (new descriptor fields, enum names, the SRV/UAV dimension 
 cd /home/legacy/programok/System/GuiTest
 # D3D11: DXVK Native headers + a tiny Win32 shim (GetClientRect/CreateEvent/CloseHandle/WaitForSingleObjectEx)
 for f in D3D11ExecutorPipelines D3D11ExecutorResources D3D11CommandExecutor; do
-  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DDXVK_WSI_XCB -include KaldiD3DCommon/NativeWin32Shim.hpp \
-    -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon KaldiD3D11/$f.cpp
+  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DDXVK_WSI_XCB -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
+    -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon Lib/KaldiD3D11/$f.cpp
 done
 # D3D12: the vendored directx-headers + the Wine ABI shim
 for f in D3D12ExecutorPipelines D3D12ExecutorResources D3D12CommandExecutor; do
-  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DKALDI_D3D12_WINE_ABI -include KaldiD3DCommon/NativeWin32Shim.hpp \
+  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DKALDI_D3D12_WINE_ABI -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
     -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk -I. -IKaldiD3D12 -IKaldiD3DCommon \
-    KaldiD3D12/$f.cpp
+    Lib/KaldiD3D12/$f.cpp
 done
 ```
 
-`KaldiD3DCommon/NativeWin32Shim.hpp` is the §3 shim (the two structure layouts DXVK's native
+`Lib/KaldiD3DCommon/NativeWin32Shim.hpp` is the §3 shim (the two structure layouts DXVK's native
 `windows.h` does not carry; the qmake build uses the same file). All six units compile clean (the
 only diagnostics are pre-existing `-Wnarrowing` warnings in `updateTexture2D` /
 `copyBufferToImage2D`, untouched by the array work). The loop above is worth keeping as a probe
@@ -353,7 +353,7 @@ yet done; nothing here changes §8.
   — `fromHwnd`, `vkCreateXcbSurfaceKHR`, and the `"XCB"` driver name.
 - [`extern/vkd3d-proton/libs/vkd3d/swapchain.c`](../../extern/vkd3d-proton/libs/vkd3d/swapchain.c)
   — `dxgi_vk_swap_chain_GetAdapter`, the frame the crash lands in.
-- [`KaldiD3DCommon/README.md`](../../KaldiD3DCommon/README.md) — the header provenance the
+- [`../../Lib/KaldiD3DCommon/README.md`](../../Lib/KaldiD3DCommon/README.md) — the header provenance the
   fixes in §5 belong to.
 - [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md) — the other half of the Direct3D story: how the
   HLSL these backends consume is produced.

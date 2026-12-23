@@ -114,7 +114,7 @@ left to keep in step. The compiler is an external tool like `dxc`: a local
 ```sh
 cd build/Desktop-Debug && env MAKE=/usr/bin/make /usr/bin/make -j16
 cd Sandbox && env -u DISPLAY \
-  LD_LIBRARY_PATH=$PWD/../Elvavena:$PWD/../Euphemy:$PWD/../Lotte:$PWD/../Haruka:$PWD/../Sepha:$PWD/../Kaldi:$PWD/../KaldiVK:$PWD/../KaldiGL:$PWD/../KaldiGLES \
+  LD_LIBRARY_PATH=$PWD/../Lib/Elvavena:$PWD/../Lib/Euphemy:$PWD/../Lib/Lotte:$PWD/../Lib/Haruka:$PWD/../Lib/Sepha:$PWD/../Lib/Kaldi:$PWD/../Lib/KaldiVK:$PWD/../Lib/KaldiGL:$PWD/../Lib/KaldiGLES \
   ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/out
 ```
 

@@ -200,21 +200,21 @@ target.path   = $$PREFIX/lib
 
 # The vendored headers the public SDK includes (EMBEDDING_SURFACE §6.2 accepts
 # them for the first freeze, so an install without them is not usable).
-elv_io.files   = $$files($$PWD/../../Elvavena/Io/*.hpp)
+elv_io.files   = $$files($$PWD/../../Lib/Elvavena/Io/*.hpp)
 elv_io.path    = $$PREFIX/include/Elvavena/Io
-elv_util.files = $$files($$PWD/../../Elvavena/Util/*.hpp)
+elv_util.files = $$files($$PWD/../../Lib/Elvavena/Util/*.hpp)
 elv_util.path  = $$PREFIX/include/Elvavena/Util
-euph_asset.files = $$files($$PWD/../../Euphemy/Asset/*.hpp)
+euph_asset.files = $$files($$PWD/../../Lib/Euphemy/Asset/*.hpp)
 euph_asset.path  = $$PREFIX/include/Euphemy/Asset
-euph_config.files = $$files($$PWD/../../Euphemy/Config/*.hpp)
+euph_config.files = $$files($$PWD/../../Lib/Euphemy/Config/*.hpp)
 euph_config.path  = $$PREFIX/include/Euphemy/Config
-euph_io.files  = $$files($$PWD/../../Euphemy/Io/*.hpp)
+euph_io.files  = $$files($$PWD/../../Lib/Euphemy/Io/*.hpp)
 euph_io.path   = $$PREFIX/include/Euphemy/Io
-euph_audio.files = $$files($$PWD/../../Euphemy/Media/Audio/*.hpp)
+euph_audio.files = $$files($$PWD/../../Lib/Euphemy/Media/Audio/*.hpp)
 euph_audio.path  = $$PREFIX/include/Euphemy/Media/Audio
-euph_image.files = $$files($$PWD/../../Euphemy/Media/Image/*.hpp)
+euph_image.files = $$files($$PWD/../../Lib/Euphemy/Media/Image/*.hpp)
 euph_image.path  = $$PREFIX/include/Euphemy/Media/Image
-euph_memory.files = $$files($$PWD/../../Euphemy/Memory/*.hpp)
+euph_memory.files = $$files($$PWD/../../Lib/Euphemy/Memory/*.hpp)
 euph_memory.path  = $$PREFIX/include/Euphemy/Memory
 
 # pkg-config: the file qmake generates is named after TARGET, so it is produced

@@ -46,19 +46,22 @@
    Scratch/probe programs that link the built libraries (keep them in `/tmp`, never in the repo):
 
    ```bash
-   env /usr/bin/g++ -std=gnu++2a -I. /tmp/probe.cpp \
-     -Lbuild/Desktop-Debug/{Haruka,Euphemy,Elvavena} \
+   env /usr/bin/g++ -std=gnu++2a -ILib /tmp/probe.cpp \
+     -Lbuild/Desktop-Debug/Lib/{Haruka,Euphemy,Elvavena} \
      -lHaruka -lEuphemy -lElvavena -lopenmpt -o /tmp/probe
-   LD_LIBRARY_PATH=build/Desktop-Debug/Elvavena:build/Desktop-Debug/Euphemy:build/Desktop-Debug/Lotte:build/Desktop-Debug/Haruka /tmp/probe
+   LD_LIBRARY_PATH=build/Desktop-Debug/Lib/Elvavena:build/Desktop-Debug/Lib/Euphemy:build/Desktop-Debug/Lib/Lotte:build/Desktop-Debug/Lib/Haruka /tmp/probe
    ```
 
-   For a probe that uses the window layer, add `-ISandbox -ISepha` and link
-   `-Lbuild/Desktop-Debug/Sepha -lSepha`; the Catch2 suite also needs the Kaldi stub libraries on
+   `-ILib` is the module headers' include root: the libraries live under `Lib/`, so
+   `<Lotte/LotteLib.hpp>` resolves against `Lib/` rather than the repository root.
+
+   For a probe that uses the window layer, add `-ISandbox -ILib/Sepha` and link
+   `-Lbuild/Desktop-Debug/Lib/Sepha -lSepha`; the Catch2 suite also needs the Kaldi stub libraries on
    the library path:
 
    ```bash
    cd build/Desktop-Debug && \
-   LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:Kaldi ./UnitTests/UnitTests
+   LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests
    ```
 
 **Documentation is checked, not remembered.** A header, a note or a module README is part of

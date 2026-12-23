@@ -39,7 +39,7 @@ editor; never a production-grade shader compiler.
 
 ```text
         ┌──────────────────────────────┐
-        │ GUI node editor (future)     │   Lotte/… , not started
+        │ GUI node editor (future)     │   Lib/Lotte/… , not started
         └──────────────┬───────────────┘
                        │ reads/writes
         ┌──────────────▼───────────────┐
@@ -47,11 +47,11 @@ editor; never a production-grade shader compiler.
         └──────────────┬───────────────┘
                        │ parse/serialize
         ┌──────────────▼───────────────┐
-        │ Graph model + registry       │   SpirvAsm/Graph/{Graph,NodeRegistry}.hpp
+        │ Graph model + registry       │   Lib/SpirvAsm/Graph/{Graph,NodeRegistry}.hpp
         └──────────────┬───────────────┘
                        │ lower  ← milestone (v): NOT IMPLEMENTED
         ┌──────────────▼───────────────┐
-        │ module writer                │   SpirvAsm/ModuleWriter.{hpp,cpp}
+        │ module writer                │   Lib/SpirvAsm/ModuleWriter.{hpp,cpp}
         └──────────────┬───────────────┘
                        │ uint32_t words
         ┌──────────────▼───────────────┐
@@ -67,7 +67,7 @@ exercises the real codec rather than a copy of it.
 
 ## 3. The model, in one page
 
-`SpirvAsm/Graph/Graph.hpp` is data only:
+`Lib/SpirvAsm/Graph/Graph.hpp` is data only:
 
 - `PortType` - `Float`, `Vec2`, `Vec3`, `Vec4`, `Colour`, `Mat4`, `Texture2D`, `Sampler`.
   `Colour` is a `Vec4` *with intent*: the validator lets one feed the other in either
@@ -80,7 +80,7 @@ exercises the real codec rather than a copy of it.
 - `Stage` - `Fragment` (modelled) and `Vertex` (not modelled: its sink would be a clip
   position, which is an open question in §7).
 
-`SpirvAsm/Graph/NodeRegistry.hpp` holds the catalogue and one name table per
+`Lib/SpirvAsm/Graph/NodeRegistry.hpp` holds the catalogue and one name table per
 vocabulary - `nodeKindName`/`parseNodeKind`, `portTypeName`/`parsePortType` - plus
 `validateGraph()`, which reports `DuplicateNodeId`, `UnknownNode`, `PortOutOfRange`
 and `TypeMismatch` as structured `GraphProblem`s (never formatted text: the UI decides
@@ -138,7 +138,7 @@ on JSON.
 | (iv) | 3-node graph -> JSON -> graph is `==`; schema documented; no codegen | **done** | `[spirv][graph][milestone-iv]`, `[spirv][graph][json]` |
 | (v) | generate a module from a graph | **not started, not designed** | `CodeGen.cpp` refuses with a diagnostic; `[spirv][graph][codegen]` asserts that |
 
-Milestones (i)-(iii) are hand-assembled modules in `SpirvAsm/BuiltinModules.cpp`;
+Milestones (i)-(iii) are hand-assembled modules in `Lib/SpirvAsm/BuiltinModules.cpp`;
 they are not thrown away when (v) lands - they are the reference output a generator
 would have to reproduce, and the smallest documentation of the engine's conventions.
 
@@ -296,7 +296,7 @@ cd build/Desktop-Debug && /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
 
 # the suite (the only consumer of libSpirvAsm.a)
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:SpirvAsm \
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/SpirvAsm \
     ./UnitTests/UnitTests "[spirv]"
 
 # the CLI checks, on the bytes the suite just validated
@@ -317,8 +317,8 @@ spirv-cross storage_vertex.spv --hlsl --shader-model 50 | head -1   # register(u
 - [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md) - the build-time compiler this does not
   replace.
 - [`SHADERS.md`](SHADERS.md) - the authoring policy and the descriptor conventions.
-- `SpirvAsm/README.md` - the file table and the module's own rules.
+- `Lib/SpirvAsm/README.md` - the file table and the module's own rules.
 - [`SHADERS.md`](SHADERS.md) §1 - "no vendored shading-language compiler" (rule 4).
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) §1 - "JSON is an application concern".
-- `Kaldi/KldDevice.hpp` - the two virtual functions a null backend has to implement,
+- `Lib/Kaldi/KldDevice.hpp` - the two virtual functions a null backend has to implement,
   which is why milestone (i)'s "runs on a null backend" was cheap.

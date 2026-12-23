@@ -4,8 +4,8 @@
 
 Status: design note (revision 1 — 2026-12-23). It records the dependencies and the
 division of labour behind `Lotte::Text::shapeText()`, the HarfBuzz/bidi/breaking path in
-`Lotte/Text/LteTextLayout.cpp`. The byte format that feeds it is owned by FontPacker's
-`FontPacker/BINARY_FORMAT.md`; the API contract lives in the headers under `Lotte/Text/`.
+`Lib/Lotte/Text/LteTextLayout.cpp`. The byte format that feeds it is owned by FontPacker's
+`FontPacker/BINARY_FORMAT.md`; the API contract lives in the headers under `Lib/Lotte/Text/`.
 
 ## 1. What the container now carries
 

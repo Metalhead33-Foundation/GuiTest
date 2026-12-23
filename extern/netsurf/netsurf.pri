@@ -28,8 +28,11 @@ equals(NETSURF_VENDORED, true) {
     message("NetSurf: building the vendored libcss from $$NETSURF_ROOT")
 
     # One prefix per build tree, shared by every subproject that includes this file, and
-    # inside it every object the buildsystem produces.
-    NETSURF_PREFIX = $$clean_path($$OUT_PWD/../netsurf)
+    # inside it every object the buildsystem produces. `$$shadowed($$NETSURF_ROOT)` is the
+    # checkout's directory mirrored into the shadow build tree, so Lotte (under `Lib/`) and
+    # UnitTests (at the root) agree on one prefix instead of each building a copy next to
+    # its own output directory.
+    NETSURF_PREFIX = $$clean_path($$shadowed($$NETSURF_ROOT))
     NETSURF_STAMP = $$NETSURF_PREFIX/.installed
 
     netsurf_vendored.target = $$NETSURF_STAMP

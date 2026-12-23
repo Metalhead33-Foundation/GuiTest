@@ -141,28 +141,28 @@ and state-cursor logic.
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[ringbuffer]"
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[eventloop]"
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[timer]"
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[epoll]"
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[kqueue]"
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[uring]"
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[iocp]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[ringbuffer]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[eventloop]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[timer]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[epoll]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[kqueue]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[uring]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[iocp]"
 ```
 
 ## References
 
 - [`index.md`](index.md) — the documentation tree this note is a child of.
-- [`../../Elvavena/Io/ElvEventPoller.hpp`](../../Elvavena/Io/ElvEventPoller.hpp),
-  [`../../Elvavena/Io/ElvEventLoopWakeup.hpp`](../../Elvavena/Io/ElvEventLoopWakeup.hpp) and
-  [`../../Elvavena/Io/ElvAsyncCompletion.hpp`](../../Elvavena/Io/ElvAsyncCompletion.hpp) — the
+- [`../../Elvavena/Io/ElvEventPoller.hpp`](../../Lib/Elvavena/Io/ElvEventPoller.hpp),
+  [`../../Elvavena/Io/ElvEventLoopWakeup.hpp`](../../Lib/Elvavena/Io/ElvEventLoopWakeup.hpp) and
+  [`../../Elvavena/Io/ElvAsyncCompletion.hpp`](../../Lib/Elvavena/Io/ElvAsyncCompletion.hpp) — the
   three portable seams.
-- [`../../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp`](../../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp)
+- [`../../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp`](../../Lib/Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp)
   — the command/timer loop and its cancellation token.
-- [`../../Euphemy/Platform/EuphEventPollerFactory.hpp`](../../Euphemy/Platform/EuphEventPollerFactory.hpp)
+- [`../../Euphemy/Platform/EuphEventPollerFactory.hpp`](../../Lib/Euphemy/Platform/EuphEventPollerFactory.hpp)
   — the factory that selects the concrete poller and wakeup.
-- [`../../Elvavena/Util/Containers/ElvRingBuffer.hpp`](../../Elvavena/Util/Containers/ElvRingBuffer.hpp) and
-  [`../../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp`](../../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp)
+- [`../../Elvavena/Util/Containers/ElvRingBuffer.hpp`](../../Lib/Elvavena/Util/Containers/ElvRingBuffer.hpp) and
+  [`../../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp`](../../Lib/Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp)
   — the two buffer contracts compared in this note.
 - [`../../UnitTests/tests/platform/PlatformWrappersTests.cpp`](../../UnitTests/tests/platform/PlatformWrappersTests.cpp)
   — the pollers, pollers-vs-completion split and ring buffers as executable spec.

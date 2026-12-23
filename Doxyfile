@@ -42,17 +42,19 @@ USE_MDFILE_AS_MAINPAGE = README.md
 # `AGENTS.md` is deliberately absent: it is contributor tooling, not documentation,
 # and notes refer to it as inline code for that reason (§7).
 INPUT                  = README.md \
-                         Elvavena Euphemy Haruka Kaldi Sepha \
-                         KaldiGL KaldiGLCommon KaldiGLES KaldiVK \
-                         KaldiD3D11 KaldiD3D12 KaldiD3DCommon \
-                         Lotte ShaderGen SpirvAsm Sandbox UnitTests WasmJIT docs
+                         Lib/Elvavena Lib/Euphemy Lib/Haruka Lib/Kaldi Lib/Sepha \
+                         Lib/KaldiGL Lib/KaldiGLCommon Lib/KaldiGLES Lib/KaldiVK \
+                         Lib/KaldiD3D11 Lib/KaldiD3D12 Lib/KaldiD3DCommon \
+                         Lib/Lotte Lib/SpirvAsm \
+                         Tools \
+                         Sandbox UnitTests WasmJIT docs
 FILE_PATTERNS          = *.h *.hpp *.md
 RECURSIVE              = YES
 # `Sandbox/slop_advice/` is reference material (external model output plus the images it
 # produced), not documentation of this project: it is not a note in the tree, it has no
 # page id and its LaTeX would only add warnings. It is excluded for the same reason
 # `extern/` is.
-EXCLUDE                = extern build Sandbox/slop_advice WasmJIT/AGENTS.md Elvavena/Util/Math/half.hpp Euphemy/Media/Audio/FFTConvolver Elvavena/Util/Serialization/r128.h
+EXCLUDE                = extern build Sandbox/slop_advice WasmJIT/AGENTS.md Lib/Elvavena/Util/Math/half.hpp Lib/Euphemy/Media/Audio/FFTConvolver Lib/Elvavena/Util/Serialization/r128.h
 EXCLUDE_PATTERNS       = */build/* */node_modules/* *.inc
 INPUT_ENCODING         = UTF-8
 

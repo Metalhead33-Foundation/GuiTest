@@ -2,7 +2,7 @@
 
 *Passes, resources and dependencies - the interface, and the stub that proves the ordering*
 
-Status: revision 2 — 2026-12-04. `Lotte/GFX/LteFrameGraph.hpp` and `.cpp` hold the interface and
+Status: revision 2 — 2026-12-04. `Lib/Lotte/GFX/LteFrameGraph.hpp` and `.cpp` hold the interface and
 one implementation, `LinearFrameGraph`, covered by `UnitTests '[lotte][framegraph]'`. The graph now
 schedules, derives a barrier plan, plans transient aliasing, assigns passes to the graphics/compute
 queues and optionally culls dead passes. Recording the plan into `Kld::GfxOp` remains the renderer's
@@ -106,8 +106,8 @@ Still deferred, and deliberately so:
 ## References
 
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
-- `Lotte/GFX/LteFrameGraph.hpp` — the interface, the record types and `LinearFrameGraph`,
+- `Lib/Lotte/GFX/LteFrameGraph.hpp` — the interface, the record types and `LinearFrameGraph`,
   documented declaration by declaration.
 - `UnitTests/tests/graphics/FrameGraphTests.cpp` — the executable specification of the scheduler.
 - [`CULLING.md`](CULLING.md) — the pass that fills the depth resource an occlusion pass reads.
-- `Kaldi/KldCommandBuffer.hpp` — the command stream a graph will eventually record into.
+- `Lib/Kaldi/KldCommandBuffer.hpp` — the command stream a graph will eventually record into.

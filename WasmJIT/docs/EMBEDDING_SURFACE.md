@@ -832,13 +832,13 @@ stopped on 2026-10-29 (`ES-3`):
 
 | Header | Includes | Status |
 |---|---|---|
-| `WasmType.hpp` | `Elvavena/...` (string hash containers) | **Hard.** `WasmValue.hpp` → `WasmType.hpp`, so every embedder sees it. Accepted for the first freeze as a *frozen* third-party dependency (§6.2.1), or pimpl the containers later. |
-| `WasmAgent.hpp` | `Elvavena/Util/ElvDeferStack.hpp` | **Hard.** The defer stack is an inline array in `ExecutionState` (a deliberate no-allocation design). Accepted for the first freeze; moving it out of line would add an allocation to the trap path. |
+| `WasmType.hpp` | `Lib/Elvavena/...` (string hash containers) | **Hard.** `WasmValue.hpp` → `WasmType.hpp`, so every embedder sees it. Accepted for the first freeze as a *frozen* third-party dependency (§6.2.1), or pimpl the containers later. |
+| `WasmAgent.hpp` | `Lib/Elvavena/Util/ElvDeferStack.hpp` | **Hard.** The defer stack is an inline array in `ExecutionState` (a deliberate no-allocation design). Accepted for the first freeze; moving it out of line would add an allocation to the trap path. |
 | `WasmSection.hpp` | `Elvavena` | Internal tier — fine; `WasmModule.hpp` is the public face. |
 | `WasmOpcode.hpp` | `Elvavena` | Backend-SDK tier — fine. |
 | `WasmOpcodeDispatcher.hpp` | `Elvavena` (and `Euphemy`) | Backend-SDK tier — fine. |
-| `WasmRegistryImportResolver.hpp` | ~~`Elvavena/Util/ElvStringhashMap.hpp`~~ | **Removed 2026-10-29:** the maps are `std::map<std::string, T, std::less<>>` (`NameMap`), so a `string_view` lookup still does not allocate. |
-| `WasmSafety.hpp` | ~~`Elvavena/Io/ElvIoDevice.hpp`~~ | **Removed 2026-10-29:** the two bounds helpers are templates on the device, so the header names no device type. |
+| `WasmRegistryImportResolver.hpp` | ~~`Lib/Elvavena/Util/ElvStringhashMap.hpp`~~ | **Removed 2026-10-29:** the maps are `std::map<std::string, T, std::less<>>` (`NameMap`), so a `string_view` lookup still does not allocate. |
+| `WasmSafety.hpp` | ~~`Lib/Elvavena/Io/ElvIoDevice.hpp`~~ | **Removed 2026-10-29:** the two bounds helpers are templates on the device, so the header names no device type. |
 
 The decision this forces is honest either way:
 
@@ -859,7 +859,7 @@ reader (`RuntimeConfig::fromSection` / `fromConfiguration`, and the same pair on
 reference and **forward-declares the two classes**, so no public header gains the
 vendored include and an embedder that never reads an INI file needs nothing from
 `Euphemy` to compile. `WasmBase/WasmConfiguration.cpp` is the one core source that
-includes `Euphemy/Config`; it is linked into `libWasmBase` like any other source,
+includes `Lib/Euphemy/Config`; it is linked into `libWasmBase` like any other source,
 so no new runtime dependency appears either. This is the shape any future
 ecosystem seam should take: a signature may *name* a vendored type, a header may
 not depend on it. The keys it reads and the caller-side recipes are in

@@ -6,10 +6,10 @@ Status: policy note (revision 1 — 2026-12-23). It is the companion to [`REUSE.
 (which type), [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) (which file) and
 [`ASSET_STREAMING.md`](ASSET_STREAMING.md) (where a game's world begins): those decide *what*
 exists; this note decides how a new binary payload is shaped. It is written against the two
-shipped precedents — `.lmesh` ([`LteMeshFormat.hpp`](../Lotte/GFX/LteMeshFormat.hpp)) and the
-versioned archive ([`ElvVersionedArchive.hpp`](../Elvavena/Io/ElvVersionedArchive.hpp)) — and
-the device layer both build on ([`ElvIoDevice.hpp`](../Elvavena/Io/ElvIoDevice.hpp),
-[`ElvDataStream.hpp`](../Elvavena/Io/ElvDataStream.hpp)). It opens no implementation by itself.
+shipped precedents — `.lmesh` ([`LteMeshFormat.hpp`](../Lib/Lotte/GFX/LteMeshFormat.hpp)) and the
+versioned archive ([`ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp)) — and
+the device layer both build on ([`ElvIoDevice.hpp`](../Lib/Elvavena/Io/ElvIoDevice.hpp),
+[`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp)). It opens no implementation by itself.
 
 | If you are about to… | Read |
 |---|---|
@@ -89,7 +89,7 @@ The two shipped payloads already do this: `writeMesh(Elv::Io::Device&, const Mes
 `Elv::Io::Device&`, and `DDS::inspect(Elv::Io::Device&)` does the same in Euphemy. What the rule
 buys is the whole device inventory for free, with no codec change:
 
-| Want | Device (`Euphemy/Io`) | Source |
+| Want | Device (`Lib/Euphemy/Io`) | Source |
 |---|---|---|
 | a file on disk | `File`, `MemoryMappedFile`, `Filesystem` | `EuphFile.hpp`, `EuphMemoryMapped.hpp` |
 | a file in memory | `MemoryDevice`, `PmrMemoryDevice`, `ReadOnlyBufferWrapper`, `ConstBufferDevice` | `EuphMemoryDevice.hpp`, `EuphBufferDevice.hpp`, `EuphConstBufferDevice.hpp` |
@@ -243,7 +243,7 @@ Three shapes are in use or available, and a new format picks one explicitly:
 | Shape | How a new field arrives | Cost | In the tree |
 |---|---|---|---|
 | Fixed record, strict | A single `u16` version, bumped for every change; the reader knows only its own version | Simplest; an old reader refuses a newer file outright | `.lmesh` today (`u16 version`, `u16 flags`); `MeshFileVersion = 1` |
-| Tagged fields | A field has a four-byte tag and a type; the reader skips a type it does not know | A name table and a tag per field; no random access through the body | [`ElvVersionedArchive.hpp`](../Elvavena/Io/ElvVersionedArchive.hpp) (major + per-package minor; `ArchiveStatus`) |
+| Tagged fields | A field has a four-byte tag and a type; the reader skips a type it does not know | A name table and a tag per field; no random access through the body | [`ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp) (major + per-package minor; `ArchiveStatus`) |
 | Section table | A directory of `(fourCC, byteLength)`; unknown sections are skipped by length, known ones read in any order | A small directory; per-section lengths make skipping possible | Not implemented for any engine payload; if a container needs it, add it to the generic archive layer, not to a bespoke file (`ASSET_STREAMING.md` §5 rule 2) |
 
 If a new format expects additive fields, choose the shape **now** rather than retrofitting it
@@ -314,11 +314,11 @@ every header for, and the format's note (if any) links it rather than restating 
   archive/chunk layer that a section table would belong to.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) — the header comment policy the layout block obeys.
 - [`PROCEDURAL.md`](PROCEDURAL.md) — the enum name-table rule a wire enum follows.
-- `Lotte/GFX/LteMeshFormat.hpp` — the worked `.lmesh` layout, status enum and device composition.
-- `Elvavena/Io/ElvVersionedArchive.hpp` — the tagged-field archive, its magic and major version.
-- `Elvavena/Io/ElvIoDevice.hpp`, `Elvavena/Io/ElvDataStream.hpp` — the device seam and the
+- `Lib/Lotte/GFX/LteMeshFormat.hpp` — the worked `.lmesh` layout, status enum and device composition.
+- `Lib/Elvavena/Io/ElvVersionedArchive.hpp` — the tagged-field archive, its magic and major version.
+- `Lib/Elvavena/Io/ElvIoDevice.hpp`, `Lib/Elvavena/Io/ElvDataStream.hpp` — the device seam and the
   endian-aware stream every payload goes through.
-- `Euphemy/Io/EuphZstd.hpp`, `Euphemy/Io/EuphCryptoProxyDevice.hpp` — the compression and
+- `Lib/Euphemy/Io/EuphZstd.hpp`, `Lib/Euphemy/Io/EuphCryptoProxyDevice.hpp` — the compression and
   encryption proxies that replace format flags.
 - `UnitTests/tests/graphics/mesh/MeshFormatTests.cpp` — the `.lmesh` round trip, the refusal
   paths and the zstd composition.

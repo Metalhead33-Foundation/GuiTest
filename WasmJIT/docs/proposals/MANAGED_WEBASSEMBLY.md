@@ -1322,8 +1322,8 @@ written to make that distinction visible.
 **What was read.** `WasmArtifact.hpp`, `WasmModule.hpp`, `WasmType.hpp`,
 `WasmComponent.hpp`, `WasmRuntime.hpp`, `WasmModule.cpp` (the type-section
 interning), `WasmTypeRegistry.cpp`, `WasmSection.hpp`,
-`extern/MhLib/Elvavena/Io/ElvDataStream.hpp`, `Elvavena/Util/ElvChecksum.hpp`,
-`Euphemy/Io/EuphConstBufferDevice.hpp`, `Euphemy/Io/EuphFile.hpp`, and the three
+`extern/MhLib/Elvavena/Io/ElvDataStream.hpp`, `Lib/Elvavena/Util/ElvChecksum.hpp`,
+`Lib/Euphemy/Io/EuphConstBufferDevice.hpp`, `Lib/Euphemy/Io/EuphFile.hpp`, and the three
 external precedents in §9.
 
 **What was not run, and is therefore not claimed.**

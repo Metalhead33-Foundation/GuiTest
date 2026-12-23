@@ -26,10 +26,10 @@ authoring / third-party inputs
         offline asset tooling
         (convert, validate, pack, report; FontPacker for fonts/SVG)
                   │
-                  ├──► .lmesh      mesh payload (Lotte/GFX/LteMeshFormat)
-                  ├──► .lss        surface/material script (Lotte/Material/LteSurfaceScript)
-                  ├──► .wodf       font-face payload (Lotte/Text/LteFontFace)
-                  ├──► .wodi       vector-graphic payload (Lotte/VectorGraphic/LteStoredVectorImage)
+                  ├──► .lmesh      mesh payload (Lib/Lotte/GFX/LteMeshFormat)
+                  ├──► .lss        surface/material script (Lib/Lotte/Material/LteSurfaceScript)
+                  ├──► .wodf       font-face payload (Lib/Lotte/Text/LteFontFace)
+                  ├──► .wodi       vector-graphic payload (Lib/Lotte/VectorGraphic/LteStoredVectorImage)
                   ├──► future engine formats for animations, morphs, skeletons, ...
                   └──► canonical texture payloads (DDS / PNG / ...)
                   │
@@ -63,10 +63,10 @@ boundary and the generic CPU/GPU streaming inventory.
 
 | Kind | Current position | Why |
 |---|---|---|
-| Mesh | **`.lmesh`** is the canonical mesh payload (`Lotte/GFX/LteMeshFormat`) | Its channel list travels with the bytes, so one `Gfx::MeshData` model serves every producer and consumer; compression and encryption are device wrappers rather than format flags |
-| Surface/material | **`.lss`** is the canonical surface script (`Lotte/Material/LteSurfaceScript`) | It is the engine's normalised Quake-style surface dialect; `writeSurfaceScripts()` provides the canonical writer and `toMaterial()` feeds the unified material model. The grammar and examples are in [`graphics/MATERIALS.md`](graphics/MATERIALS.md) |
-| Font face | **`.wodf`** is the canonical font-face container (`Lotte/Text/LteFontFace`, written by `extern/FontPacker`) | The canonical input is a font file (TrueType/OpenType and other FreeType-readable formats, bitmap fonts through the raster path). FontPacker writes version 5 with SDF/MSDF/MSDFA tiles, layout metrics, kerning, the raw OpenType shaping tables and the glyph-index mappings; Lotte reads the same container back for layout, shaping and atlases, so no runtime path parses a font file directly |
-| Vector graphic | **`.wodi`** is the canonical standalone vector-graphic container (`Lotte/VectorGraphic/LteStoredVectorImage`, written by `extern/FontPacker`) | The canonical input is SVG. FontPacker writes version 1: one encoded distance-field graphic plus its optional mip chain and the source/logical rectangle; the icon pipeline and `Procedural::iconSdfFromStoredVectorImage` read it back, so no runtime path parses SVG directly |
+| Mesh | **`.lmesh`** is the canonical mesh payload (`Lib/Lotte/GFX/LteMeshFormat`) | Its channel list travels with the bytes, so one `Gfx::MeshData` model serves every producer and consumer; compression and encryption are device wrappers rather than format flags |
+| Surface/material | **`.lss`** is the canonical surface script (`Lib/Lotte/Material/LteSurfaceScript`) | It is the engine's normalised Quake-style surface dialect; `writeSurfaceScripts()` provides the canonical writer and `toMaterial()` feeds the unified material model. The grammar and examples are in [`graphics/MATERIALS.md`](graphics/MATERIALS.md) |
+| Font face | **`.wodf`** is the canonical font-face container (`Lib/Lotte/Text/LteFontFace`, written by `extern/FontPacker`) | The canonical input is a font file (TrueType/OpenType and other FreeType-readable formats, bitmap fonts through the raster path). FontPacker writes version 5 with SDF/MSDF/MSDFA tiles, layout metrics, kerning, the raw OpenType shaping tables and the glyph-index mappings; Lotte reads the same container back for layout, shaping and atlases, so no runtime path parses a font file directly |
+| Vector graphic | **`.wodi`** is the canonical standalone vector-graphic container (`Lib/Lotte/VectorGraphic/LteStoredVectorImage`, written by `extern/FontPacker`) | The canonical input is SVG. FontPacker writes version 1: one encoded distance-field graphic plus its optional mip chain and the source/logical rectangle; the icon pipeline and `Procedural::iconSdfFromStoredVectorImage` read it back, so no runtime path parses SVG directly |
 | Animations, morphs, skeletons | **Not frozen yet; what the records must contain is settled in §2.3** | The engine seams exist (`SceneAnimation`, `MorphTargetSet`/`UploadedMorphTargets`, `SkinPalette`), but a file format should follow a concrete tooling path and asset need rather than invent an extension in advance |
 | Lip-sync / speech tracks | **Not frozen yet; the records are studied in §2.4** | The result of analysing a voice clip is a timed viseme track plus a viseme map per face rig; the analyser is a tool and the runtime form is the existing `MorphWeights` track, so no engine type or sampler is added |
 | Textures | **DDS + PNG is the current preference; KTX2 remains a candidate** | DDS carries GPU-ready block-compressed surfaces (the DXT1/DXT2/DXT3/DXT4/DXT5/BCn family), while PNG keeps CPU-visible alpha for clickable items, masks and similar data. KTX2 has a broader container and supercompression story, but its Basis Universal path is not complete in Euphemy; see [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) and §3.1 for the encoder findings |
@@ -308,7 +308,7 @@ The lessons this engine takes, and the ones it refuses:
 | One master skeleton, many skinned meshes | The game ships one common skeleton for the body and every armour piece; each mesh binds a subset of its bones as its own skin. The master is the shared naming space, a skin is the per-mesh subset (§2.3.2) |
 | Joints are a subset of nodes, in a fixed order | 73 nodes and 66 joints in the real asset of §2.3.1; the record keeps the joint order separate from the general node tree |
 | Anchors are named frames | `MeshTag` already is `(name, position, forward, up)`; a skeleton anchor is the same shape, attached to a joint |
-| The scene graph, node flags, editor ids and extra data are the *game's* concern | Not carried: the engine's scene graph is `Lotte/Scene`, its tags are `MeshTag`, and neither is a content file's shape |
+| The scene graph, node flags, editor ids and extra data are the *game's* concern | Not carried: the engine's scene graph is `Lib/Lotte/Scene`, its tags are `MeshTag`, and neither is a content file's shape |
 | Havok is a game concern | Not carried: physics is the `Scene::ScenePhysics` seam (`ScenePhysicsBinding`), and the intended backend is Bullet. A skeleton record carries no body, no ragdoll, no joint constraint and no collision shape |
 
 #### 2.3.4 How much of a moving target is this?
@@ -429,7 +429,7 @@ future converter (§3.1):
   right first analyser.
 - **Spectral path** — a short-time Fourier transform per frame and a frequency-band
   classification of phonemes, collapsed to visemes; CPU-heavy, hence offline. The tree already
-  has a radix-2 FFT (`Elv::Util::fft1D`/`fft2D` in `Elvavena/Util/Math/ElvFft.hpp`) that the
+  has a radix-2 FFT (`Elv::Util::fft1D`/`fft2D` in `Lib/Elvavena/Util/Math/ElvFft.hpp`) that the
   tool can use for power-of-two frames; an external FFT library such as FFTW
   (GPL-2.0-or-later, with a commercial alternative) is a tool dependency under §3.2, never
   linked into the engine.
@@ -460,7 +460,7 @@ are temporary in the intended architecture:
    runtime plugin should converge on the same types; the difference is when conversion runs,
    not what the result means.
 
-This is why `Lotte/README.md` records the Assimp decision as revisitable rather than settled:
+This is why `Lib/Lotte/README.md` records the Assimp decision as revisitable rather than settled:
 the path is tooling-first, while the runtime link stays until the tool path and the plugin seam
 are ready.
 
@@ -475,18 +475,24 @@ byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS
 
 | Stage | Input to output | What the tool calls | What already exists to reuse | Status |
 |---|---|---|---|---|
-| Tool skeleton | manifest and output directory to an exit code | `Elv::Io::Device`, `EuphFile` | `ShaderGen/ShaderGen.cpp` as the pattern (manifest, `shellQuote`, version line, first failure stops) | Direction; no converter subproject exists |
-| Mesh | glTF/Assimp to `.lmesh` | `Asset::buildMeshes` / `buildPrimitive`, `Gfx::writeMesh` | The glTF and Assimp importers; the 66-joint asset already round-trips through `.lmesh` | Available now |
-| Material | glTF/Assimp material to `.lss` | the `LteGltfIO` material model, `writeSurfaceScripts`, `parseSurfaceScripts` for diagnostics | [`MATERIALS.md`](graphics/MATERIALS.md) §3.3 and §5 | Available now; a glTF extension with no `.lss` spelling is reported, not invented |
+| Tool skeleton | manifest and output directory to an exit code | `Elv::Io::Device`, `EuphFile` | `Tools/ShaderGen/ShaderGen.cpp` as the pattern (manifest, `shellQuote`, version line, first failure stops) | Implemented: `Tools/AssetConverter` (`to-canonical`, `to-gltf`, `to-assimp`, `--version`); a manifest mode is still a TODO of that tool page |
+| Mesh | glTF/Assimp to `.lmesh` | `Asset::buildMeshes` / `buildPrimitive`, `Gfx::writeMesh` | The glTF and Assimp importers; the 66-joint asset already round-trips through `.lmesh` | Implemented in both directions: `to-canonical` reads glTF/GLB or an Assimp format into `.lmesh`, `to-gltf` and `to-assimp` write canonical meshes back |
+| Material | glTF/Assimp material to `.lss` | the `LteGltfIO` material model, `writeSurfaceScripts`, `parseSurfaceScripts` for diagnostics | [`MATERIALS.md`](graphics/MATERIALS.md) §3.3 and §5 | Implemented: `Tools/AssetConverter` writes the table through the `toMaterial` inverse and reports, never invents, a property `.lss` cannot spell |
 | Texture, CPU-visible alpha | PNG/JPEG/TGA to canonical PNG | Euphemy decode, then `PNG::encode` | `EuphPNG.hpp` | Available now |
 | Texture, GPU surface | PNG/TGA to DDS | an external encoder, then `DDS::inspect` as the check | `EuphDDS.hpp` reads and validates | Direction; encoder choice below |
 | Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette` | The accessor reader and the seams of §2.3.1 | Blocked on §2.3.5 |
 | Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
 | Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Direction; blocked on a first voice clip and a face rig's viseme map |
 | Material attribute requirements | a material plus a mesh to a diagnostic | `.lss` slot texCoord/feature use against `MeshData::VertexLayout` | `MaterialFeature`/`TextureSlot` map and `LteVertexFormat` already describe what both sides carry | Direction; small - turns a missing `uv1` or tangent stream from a silent wrong sample into a converter diagnostic |
-| Font face | various font formats (TrueType/OpenType and other FreeType-readable inputs; bitmap fonts through the raster path) to `.wodf` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lotte/Text/LteFontFace` (WODF v1-5), `LteShaping`, `LteTextLayout` read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
-| Vector graphic | SVG to `.wodi` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lotte/VectorGraphic/LteStoredVectorImage` and the icon pipeline read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
+| Font face | various font formats (TrueType/OpenType and other FreeType-readable inputs; bitmap fonts through the raster path) to `.wodf` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lib/Lotte/Text/LteFontFace` (WODF v1-5), `LteShaping`, `LteTextLayout` read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
+| Vector graphic | SVG to `.wodi` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lib/Lotte/VectorGraphic/LteStoredVectorImage` and the icon pipeline read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
 | Detail-normal bake | a detail normal map (or height field) to a reoriented (RNM) pair | the converter's tangent-space normal encoder | reoriented normal mapping is an offline operation; the runtime only blends (UDN) | Direction - only once a detail-normal slot exists (roadmap §10.1) |
+
+The first three rows are implemented by \ref mod_assetconverter (`Tools/AssetConverter`):
+`to-canonical` converts glTF/GLB or an Assimp-readable file into `<stem>.lss` and
+`<stem>_<n>.lmesh`, and `to-gltf` / `to-assimp` write canonical files back. Its module
+page records the lossy decisions and the still-open rows (textures as payloads, a
+manifest mode, the animation records of §2.3).
 
 #### 3.1.1 DDS: Euphemy reads, tools write
 
@@ -546,8 +552,8 @@ links: `Project.pro` neither builds nor links it, and the build keeps its output
 
 | Canonical pair | Input | Output | Writer | Runtime reader |
 |---|---|---|---|---|
-| Font face | **various font formats** — TrueType/OpenType and other FreeType-readable font files, with bitmap fonts routed through the raster path | **`.wodf`** (version 5) | FontPacker (`--infont ... --outbin ...`) | `Lotte/Text/LteFontFace` + `LteShaping`/`LteTextLayout`/`LteFontAtlas` |
-| Vector graphic | **SVG** | **`.wodi`** (version 1) | FontPacker (`--insvg ... --outvectorbin ...`) | `Lotte/VectorGraphic/LteStoredVectorImage` + the icon payload pipeline |
+| Font face | **various font formats** — TrueType/OpenType and other FreeType-readable font files, with bitmap fonts routed through the raster path | **`.wodf`** (version 5) | FontPacker (`--infont ... --outbin ...`) | `Lib/Lotte/Text/LteFontFace` + `LteShaping`/`LteTextLayout`/`LteFontAtlas` |
+| Vector graphic | **SVG** | **`.wodi`** (version 1) | FontPacker (`--insvg ... --outvectorbin ...`) | `Lib/Lotte/VectorGraphic/LteStoredVectorImage` + the icon payload pipeline |
 
 What "canonical" locks in:
 
@@ -598,7 +604,7 @@ incompatible (Apache 2.0 is incompatible with GPLv2-only), force the combined wo
 FFTW), or cost a per-version commercial licence. None of those is wanted for an offline
 analyser whose output is a small table of visemes. So **FFTW may be a tool dependency; the
 engine's morph and animation path never sees it.** The tree's own radix-2 FFT
-(`Elvavena/Util/Math/ElvFft.hpp`) covers the power-of-two case without any external library.
+(`Lib/Elvavena/Util/Math/ElvFft.hpp`) covers the power-of-two case without any external library.
 
 What the rule permits and forbids, in one place:
 
@@ -737,20 +743,20 @@ one.
 - [`graphics/SHADERS.md`](graphics/SHADERS.md),
   [`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.md) — the offline-compilation
   precedent for tooling-first transformation.
-- `ShaderGen/ShaderGen.cpp` — the host-tool precedent the converter roadmap follows (manifest,
+- `Tools/ShaderGen/ShaderGen.cpp` — the host-tool precedent the converter roadmap follows (manifest,
   external compiler on PATH, version report, non-zero on first failure).
 - [`SCRIPTING.md`](SCRIPTING.md) — the current Sandbox TypeScript/native-ES-module runtime and its
   QuickJS embedding.
 - [`gui/DELEGATION.md`](gui/DELEGATION.md) — the control/model delegation seam and its
   Wasm/QuickJS direction.
-- `Lotte/GFX/LteMeshFormat.hpp`, `Lotte/Material/LteSurfaceScript.hpp` — the existing canonical
+- `Lib/Lotte/GFX/LteMeshFormat.hpp`, `Lib/Lotte/Material/LteSurfaceScript.hpp` — the existing canonical
   mesh and surface-script model.
-- `Lotte/GFX/LteSkinPalette.hpp`, `Lotte/GFX/LteMorphTarget.hpp`, `Lotte/GFX/LteMorphUpload.hpp`,
-  `Lotte/Scene/LteSceneAnimation.hpp`, `Lotte/Asset/LteAnimationMetadata.hpp` — the skeleton,
+- `Lib/Lotte/GFX/LteSkinPalette.hpp`, `Lib/Lotte/GFX/LteMorphTarget.hpp`, `Lib/Lotte/GFX/LteMorphUpload.hpp`,
+  `Lib/Lotte/Scene/LteSceneAnimation.hpp`, `Lib/Lotte/Asset/LteAnimationMetadata.hpp` — the skeleton,
   morph and animation seams §2.3 inventories.
-- `Lotte/Scene/LteScenePhysics.hpp` — the embedder physics seam that keeps Havok-style skeleton
+- `Lib/Lotte/Scene/LteScenePhysics.hpp` — the embedder physics seam that keeps Havok-style skeleton
   data out of an engine payload.
-- `Lotte/Asset/LteAssimpMesh.hpp` — the Assimp per-mesh `aiBone` bridge, the name-keyed
+- `Lib/Lotte/Asset/LteAssimpMesh.hpp` — the Assimp per-mesh `aiBone` bridge, the name-keyed
   mesh-side binding precedent of §2.3.2.
 - Khronos, *glTF 2.0 Specification* §3.7.3 (Skins) and its `skin`/`node` schemas (joints,
   inverse bind matrices, `node.skin`) — <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>,
@@ -762,15 +768,15 @@ one.
   and the compatible-skeleton rules — <https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletons-in-unreal-engine>.
 - Blender Manual, *Armature Modifier* — vertex groups matched to bones by name —
   <https://docs.blender.org/manual/en/latest/modeling/modifiers/deform/armature.html>.
-- `Euphemy/Media/Audio/EuphSoundFile.hpp` — the libsndfile-backed audio decode a lip-sync
+- `Lib/Euphemy/Media/Audio/EuphSoundFile.hpp` — the libsndfile-backed audio decode a lip-sync
   analyser reuses; the record keeps the audio asset by name, not the samples.
-- `Elvavena/Util/Math/ElvFft.hpp` — the in-tree radix-2 FFT (§2.4, §3.2) that lets the analyser
+- `Lib/Elvavena/Util/Math/ElvFft.hpp` — the in-tree radix-2 FFT (§2.4, §3.2) that lets the analyser
   avoid an external FFT for power-of-two frames.
 - `LICENSE` — the Apache License 2.0 the engine libraries carry; §3.2's runtime rule.
 - FFTW — <https://www.fftw.org/> — GPL-2.0-or-later with a commercial alternative; the concrete
   GPL-in-tooling case of §3.2.
 - GNU licence list, Apache 2.0 and GPL compatibility —
   <https://www.gnu.org/licenses/license-list.html#Apache2>.
-- `Euphemy/Media/Image/EuphDDS.hpp`, `EuphKTX2.hpp`, `EuphPNG.hpp` — the texture containers and
+- `Lib/Euphemy/Media/Image/EuphDDS.hpp`, `EuphKTX2.hpp`, `EuphPNG.hpp` — the texture containers and
   codecs the canonical texture choices must fit.
 

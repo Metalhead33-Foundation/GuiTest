@@ -6,8 +6,8 @@ Status: policy note (revision 4 - 2026-12-13). It owns the JSON rule, the "enums
 strings" rule, the output pipeline and its non-goals, the
 structured-pattern primitives, the natural-material library that composes them, and the
 procedural icon pipeline. The API reference lives in the headers
-([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp), `Lotte/Procedural/*`,
-[`LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp)); the module pages list
+([`EuphNoise.hpp`](../Lib/Euphemy/Util/EuphNoise.hpp), `Lib/Lotte/Procedural/*`,
+[`LteThemeDefinition.hpp`](../Lib/Lotte/Gui/Core/LteThemeDefinition.hpp)); the module pages list
 what exists and what is still a TODO.
 
 ## 1. The two hard rules
@@ -226,8 +226,8 @@ with a `smoothStep`-shaped or linear factor, both of which already exist and are
 
 ### 5.2 The material library
 
-`Lotte/Procedural/LteGuiMaterials.hpp` paints the furniture of a fantasy interface (slate,
-gold, gems, parchment). `Lotte/Procedural/LteMaterialLibrary.hpp` paints the world around it,
+`Lib/Lotte/Procedural/LteGuiMaterials.hpp` paints the furniture of a fantasy interface (slate,
+gold, gems, parchment). `Lib/Lotte/Procedural/LteMaterialLibrary.hpp` paints the world around it,
 and both use the same contract - a material is `(position, signedDistance) -> MaterialSample`,
 a pure per-pixel function of position.
 
@@ -331,7 +331,7 @@ an older runtime reject the whole document.
 
 A theme document is JSON, but JSON has no vocabulary for typography: a font stack, a
 size in `pt` or `em`, a colour, a padding and a border width are exactly what CSS already
-names, resolves and cascade-resolves. So the theme borrows them (`Lotte/Gui/Core/LteThemeCss`):
+names, resolves and cascade-resolves. So the theme borrows them (`Lib/Lotte/Gui/Core/LteThemeCss`):
 
 | CSS | Becomes |
 |---|---|
@@ -521,25 +521,25 @@ CPU implementations are the reference images the shaders are checked against, an
 tests are the fixture. What does *not* move to the GPU is the packing and the theme
 resolution: those are layout decisions that run once per theme.
 
-**Landed for the natural-material library.** `Lotte/Procedural/LteMaterialGpu.hpp` packs
+**Landed for the natural-material library.** `Lib/Lotte/Procedural/LteMaterialGpu.hpp` packs
 each recipe into the 144-byte `ProceduralMaterialParams` block and
-`Lotte/Shaders/procedural_material.comp.hlsl` evaluates the same eleven recipes per pixel,
+`Lib/Lotte/Shaders/procedural_material.comp.hlsl` evaluates the same eleven recipes per pixel,
 writing two `float4`s per sample (`albedo.rgb + micro`, `metal + shine + gloss + pad`). The
-HLSL file shares `Lotte/Shaders/procedural_noise.hlsl` through the compiler's `#include`
-(`ShaderGen` passes `-I Lotte/Shaders`), so the noise arithmetic has one shader transcription
+HLSL file shares `Lib/Lotte/Shaders/procedural_noise.hlsl` through the compiler's `#include`
+(`ShaderGen` passes `-I Lib/Lotte/Shaders`), so the noise arithmetic has one shader transcription
 rather than one copy per shader. `evaluateProceduralMaterial` reconstructs the CPU recipe from
 the same packed block, so every packed path is checked against the existing `SurfaceMaterial`
 reference by `[procedural][materials][gpu]`. `ProceduralMaterialPass` records the bounded
 compute dispatch into a storage buffer.
 
-The 2D-to-3D bridge is `Lotte/Material/LteProceduralMaterial.hpp`: `glossToRoughness`,
+The 2D-to-3D bridge is `Lib/Lotte/Material/LteProceduralMaterial.hpp`: `glossToRoughness`,
 `applyProceduralSample` and `materialDescriptionFromProcedural` map a procedural sample onto
 `Lotte::Material::MaterialDescription` (albedo -> base colour, metal -> metalness, gloss ->
 perceptual roughness), so generated world textures and glTF materials share the 3D pipeline.
 The GUI/theme side keeps using `SurfaceMaterial` through `SurfaceCanvas`/`GuiAtlas`; it is the
 same contract, not a second material model (`docs/graphics/MATERIALS.md` §9).
 
-**Texture upload, terrain and icon compute.** `Lotte/GFX/LteProceduralMaterialTextures.hpp`
+**Texture upload, terrain and icon compute.** `Lib/Lotte/GFX/LteProceduralMaterialTextures.hpp`
 reads the compute sample buffer with `procedural_material_pack.comp.hlsl` and writes five
 `RGBA16F` storage images (sRGB base colour, glTF metallic-roughness, micro-height normal, white
 occlusion, black emissive); `handles()` feeds `ForwardPass::record`, and
@@ -560,24 +560,24 @@ captures still need a Sandbox velocity-texture producer.
 
 ## 9. References
 
-- [`Euphemy/Util/EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp) - the noise API and the
+- [`Lib/Euphemy/Util/EuphNoise.hpp`](../Lib/Euphemy/Util/EuphNoise.hpp) - the noise API and the
   degenerate-input rules.
-- [`Lotte/Procedural/LteSurfaceCanvas.hpp`](../Lotte/Procedural/LteSurfaceCanvas.hpp) -
+- [`Lib/Lotte/Procedural/LteSurfaceCanvas.hpp`](../Lib/Lotte/Procedural/LteSurfaceCanvas.hpp) -
   the painter and the lighting pass.
-- [`Lotte/Procedural/LteMaterialLibrary.hpp`](../Lotte/Procedural/LteMaterialLibrary.hpp) -
+- [`Lib/Lotte/Procedural/LteMaterialLibrary.hpp`](../Lib/Lotte/Procedural/LteMaterialLibrary.hpp) -
   the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
-- [`Lotte/Procedural/LteMaterialGpu.hpp`](../Lotte/Procedural/LteMaterialGpu.hpp) - the packed
+- [`Lib/Lotte/Procedural/LteMaterialGpu.hpp`](../Lib/Lotte/Procedural/LteMaterialGpu.hpp) - the packed
   compute params, CPU reconstruction and `ProceduralMaterialPass`; `Shaders/procedural_noise.hlsl`
   is the shared HLSL transcription included by `procedural_material.comp.hlsl`.
-- [`Lotte/Material/LteProceduralMaterial.hpp`](../Lotte/Material/LteProceduralMaterial.hpp) - the
+- [`Lib/Lotte/Material/LteProceduralMaterial.hpp`](../Lib/Lotte/Material/LteProceduralMaterial.hpp) - the
   sample-to-`MaterialDescription` bridge between the 2D and 3D material vocabularies.
-- [`Lotte/Procedural/LteIconSdf.hpp`](../Lotte/Procedural/LteIconSdf.hpp) - the icon
+- [`Lib/Lotte/Procedural/LteIconSdf.hpp`](../Lib/Lotte/Procedural/LteIconSdf.hpp) - the icon
   payload, its padding block, the two rasterisers and the `WODI` export.
-- [`Lotte/Procedural/LteIconRenderer.hpp`](../Lotte/Procedural/LteIconRenderer.hpp) - the
+- [`Lib/Lotte/Procedural/LteIconRenderer.hpp`](../Lib/Lotte/Procedural/LteIconRenderer.hpp) - the
   layer model, the palettes, the five styles, the cube and the icon atlas.
-- [`Lotte/Procedural/LteIconGlyphs.hpp`](../Lotte/Procedural/LteIconGlyphs.hpp) - the stock
+- [`Lib/Lotte/Procedural/LteIconGlyphs.hpp`](../Lib/Lotte/Procedural/LteIconGlyphs.hpp) - the stock
   glyph library and its name table.
-- [`Lotte/Gui/Core/LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp) - the theme
+- [`Lib/Lotte/Gui/Core/LteThemeDefinition.hpp`](../Lib/Lotte/Gui/Core/LteThemeDefinition.hpp) - the theme
   data form and `DefinitionTheme`.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) - the comment and note-tree policy this note
   follows.
