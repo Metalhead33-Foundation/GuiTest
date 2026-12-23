@@ -281,4 +281,10 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
 - [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
       `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
       behaviour are not exercised by CI yet.
+- [ ] `EuphKTX2` decodes the container only: the BasisLZ/ETC1S/UASTC payloads are refused by name
+      and no KTX2 or Basis encoder exists. A Basis Universal transcoder is the one recorded
+      texture-container candidate (`docs/ASSET_PIPELINE.md` §6).
+- [ ] RIFF loop metadata: the `smpl` chunk is parsed on the Haruka side (`HrkWaveMetadata`), but
+      the Euphemy `SoundFile` wrapper carries no loop points and the `cue`/`LIST` chunks are
+      not read at all.
 

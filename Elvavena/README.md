@@ -178,3 +178,7 @@ remaining limits of the current implementation:
 - [ ] Fragmented messages are delivered when reassembly completes, not in message-ordered
       position relative to other fragmented messages. Strict ordering across fragmented
       messages remains a refinement.
+- [ ] Congestion control is a fixed-rate token bucket: `CongestionController` has `NullCongestion`
+      and a per-peer `FixedRateCongestion` (`Net/ElvNetCongestion.hpp`). There is no
+      RTT- or window-driven controller and the `ClockEstimator`'s lowest-RTT sample is not fed
+      back into a rate, so loss recovery stays coarse.

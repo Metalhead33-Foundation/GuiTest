@@ -2,14 +2,13 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 2 — 2026-12-23). This note records how raw asset inputs are
+Status: direction study (revision 3 — 2026-12-23). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
-transitional, and which longer-term tooling ideas are being kept in view. Revision 2 adds the
-animation/morph/skeleton study (§2.3: what those records must contain and how much of their
-shape is actually a moving target), the texture-encoder findings and the conversion-tool
-roadmap (§3.1). It opens no implementation by itself. The speculative items in §4 are **to be
-interpreted in spirit, rather than latter**; the current contracts stay in the headers and the
-module pages.
+transitional, and which longer-term tooling ideas are being kept in view. Revision 3 adds the
+lip-sync/speech track study (§2.4: the analysis result as an asset) and the tooling licence
+policy (§3.2: the Apache-2.0 engine, any-licence tools). It opens no implementation by itself.
+The speculative items in §4 are **to be interpreted in spirit, rather than latter**; the
+current contracts stay in the headers and the module pages.
 
 ## 1. The pipeline in one page
 
@@ -62,6 +61,7 @@ boundary and the generic CPU/GPU streaming inventory.
 | Mesh | **`.lmesh`** is the canonical mesh payload (`Lotte/GFX/LteMeshFormat`) | Its channel list travels with the bytes, so one `Gfx::MeshData` model serves every producer and consumer; compression and encryption are device wrappers rather than format flags |
 | Surface/material | **`.lss`** is the canonical surface script (`Lotte/Material/LteSurfaceScript`) | It is the engine's normalised Quake-style surface dialect; `writeSurfaceScripts()` provides the canonical writer and `toMaterial()` feeds the unified material model. The grammar and examples are in [`graphics/MATERIALS.md`](graphics/MATERIALS.md) |
 | Animations, morphs, skeletons | **Not frozen yet; what the records must contain is settled in §2.3** | The engine seams exist (`SceneAnimation`, `MorphTargetSet`/`UploadedMorphTargets`, `SkinPalette`), but a file format should follow a concrete tooling path and asset need rather than invent an extension in advance |
+| Lip-sync / speech tracks | **Not frozen yet; the records are studied in §2.4** | The result of analysing a voice clip is a timed viseme track plus a viseme map per face rig; the analyser is a tool and the runtime form is the existing `MorphWeights` track, so no engine type or sampler is added |
 | Textures | **DDS + PNG is the current preference; KTX2 remains a candidate** | DDS carries GPU-ready block-compressed surfaces (the DXT1/DXT2/DXT3/DXT4/DXT5/BCn family), while PNG keeps CPU-visible alpha for clickable items, masks and similar data. KTX2 has a broader container and supercompression story, but its Basis Universal path is not complete in Euphemy; see [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) and §3.1 for the encoder findings |
 
 ### 2.1 Why `.lmesh` and `.lss` are the anchor
@@ -363,6 +363,72 @@ primitives, and target *names*, which the importer does not extract.
 None of steps 1-6 is a finished asset need being pre-empted; each one changes what a file
 *would* have to store. Doing them first is what keeps the format from being a guess.
 
+### 2.4 Lip-sync and speech tracks: the analysis result as an asset
+
+A voice line needs a face that moves with it. The result of analysing a voice clip is not
+audio and not a new shader: it is a **timed sequence of visemes** — the visible mouth shapes.
+A phoneme is the smallest unit of speech that is *heard* (about forty-four for English); a
+viseme is the smallest unit that is *seen* (a dozen or so archetypes suffice). Several
+phonemes share one viseme, and a timing error is more noticeable than a misclassified phoneme,
+so the asset records visemes and times, not a phoneme transcript.
+
+Two small records, plus the audio asset that already exists:
+
+**Speech (viseme) track record.**
+
+| Field | Why it is required |
+|---|---|
+| Track name and identity | A voice line pairs with one track; the game starts both together |
+| The audio asset it was analysed from, by name | Playback drives the face from the track and the sound from Haruka; the record never carries samples, and the reference lets a tool re-analyse or a game check the pairing |
+| Duration, and the time base in seconds from the start of the audio clip | The same convention as `SceneAnimation`'s `time` and `AnimationClipMetadata::durationSeconds`; only notifies are normalised elsewhere |
+| Keyframes: time, **viseme name**, amount in `[0, 1]`; times monotonic | The amount is a blend weight, including the closed-mouth zero; the name is a viseme, not a morph-target index, so the same track plays on different faces and in different languages |
+| The viseme vocabulary used (string table) | Names are the shared vocabulary between the track and a face's viseme map; the track does not own a face's morph indices |
+| Optional provenance: source text or phoneme list, analyser version, language | For regeneration and diagnostics; not read at runtime |
+
+**Viseme map record (one per face rig).**
+
+| Field | Why it is required |
+|---|---|
+| The morph set it binds (mesh or primitive name) | The map translates a viseme into weights on one `MorphTargetSet`; one face rig is one map |
+| Per viseme: sparse target weights (target name or index + weight) | A face rig's morph targets are named (jaw, lips, ...) and a viseme is usually a small blend rather than one target; `MorphTargetSet` holds arbitrary target counts |
+| Unknown or missing viseme | Resolves to zero and never fails the clip; a face without a mouth still loads the track |
+
+**How it runs: no new sampler.** At cook or first use, expand the track against one viseme map
+into an ordinary `MorphWeights` clip: each key becomes a `SceneAnimationKey` whose `weights`
+vector is the amount times the viseme's map vector, on a `SceneAnimationTrack` with
+`SceneAnimationPath::MorphWeights`. `SceneAnimation` already interpolates full weight vectors
+between keys and `SceneAnimationKey::weights` already carries more than four targets, so a
+crossfade from one viseme to the next is simply two adjacent keys; `SceneMorphNode` already
+binds the `MorphTargetSet`, and `SceneAnimationManager` already plays it beside blink, look-at
+and emotion tracks (the same idea as one animation channel per concurrent facial motion). The
+work is the analyser and the expansion, not an engine type.
+
+**Not in the records**: audio samples (`Euphemy` decodes with `SoundFile`, `Haruka` plays);
+morph deltas (`MorphTargetSet`); phoneme-level timing (provenance only); emotion, blinking and
+eye movement (ordinary parallel tracks); the analyser's parameters; a face's morph-target
+indices (the viseme map owns them).
+
+**The analyser is a tool, not the engine.** It runs offline, like the shader compiler and the
+future converter (§3.1):
+
+- **Amplitude path** — average absolute amplitude in short windows, normalised against a
+  fraction of the peak, a few amplitude bands mapped to mouth-openness visemes. Cheap, no FFT,
+  and good enough to move the mouth in time; it does not distinguish phonemes. This is the
+  right first analyser.
+- **Spectral path** — a short-time Fourier transform per frame and a frequency-band
+  classification of phonemes, collapsed to visemes; CPU-heavy, hence offline. The tree already
+  has a radix-2 FFT (`Elv::Util::fft1D`/`fft2D` in `Elvavena/Util/Math/ElvFft.hpp`) that the
+  tool can use for power-of-two frames; an external FFT library such as FFTW
+  (GPL-2.0-or-later, with a commercial alternative) is a tool dependency under §3.2, never
+  linked into the engine.
+- **Text or phoneme timing** from a speech synthesiser or forced alignment is a third input to
+  the same records; the manual path (write the phonemes, read the timings) costs the most and
+  gives the best result per line.
+
+**Status: a field study, not a format.** No extension, magic or layout is frozen; the records
+follow [`BINARY_FORMATS.md`](BINARY_FORMATS.md) once an analyser and a first voice line exist,
+and the tool stage is in §3.1.
+
 ## 3. Tooling first, runtime plugins second
 
 The tree currently links glTF and Assimp importers for runtime loading. Those dependencies
@@ -404,6 +470,9 @@ byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS
 | Texture, GPU surface | PNG/TGA to DDS | an external encoder, then `DDS::inspect` as the check | `EuphDDS.hpp` reads and validates | Direction; encoder choice below |
 | Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette` | The accessor reader and the seams of §2.3.1 | Blocked on §2.3.5 |
 | Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
+| Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Direction; blocked on a first voice clip and a face rig's viseme map |
+| Material attribute requirements | a material plus a mesh to a diagnostic | `.lss` slot texCoord/feature use against `MeshData::VertexLayout` | `MaterialFeature`/`TextureSlot` map and `LteVertexFormat` already describe what both sides carry | Direction; small - turns a missing `uv1` or tangent stream from a silent wrong sample into a converter diagnostic |
+| Detail-normal bake | a detail normal map (or height field) to a reoriented (RNM) pair | the converter's tangent-space normal encoder | reoriented normal mapping is an offline operation; the runtime only blends (UDN) | Direction - only once a detail-normal slot exists (roadmap §10.1) |
 
 #### 3.1.1 DDS: Euphemy reads, tools write
 
@@ -453,6 +522,62 @@ shipping need that DDS + PNG cannot express (richer mip/array/cubemap metadata t
 supercompression beyond a whole-file Zstd wrap, or a platform that consumes only KTX2); none is
 present, and the choice is not a migration of the existing texture pair.
 
+### 3.2 Tooling licences: Apache-2.0 engine, any-licence tools
+
+The root `LICENSE` is the Apache License 2.0 and covers the engine libraries the project ships:
+Elvavena, Euphemy, Haruka, Kaldi and its backends, Lotte and Sepha, plus the `Sandbox`,
+`UnitTests` and `ShaderGen` subprojects that link them. Every dependency linked into a shipped
+engine library must be compatible with Apache 2.0 — Apache-2.0, MIT, BSD, ISC, zlib, Boost and
+public domain are; **GPL, AGPL and LGPL are not**. That is the runtime rule, and it does not
+change here.
+
+Tooling is different, and the difference is deliberate: a conversion or analysis tool is a
+**separate host executable** that the build or the asset pipeline runs. It is not linked into
+the engine and not shipped with the runtime, so it may be under any licence its author
+chooses — including GPL-2.0-or-later, GPL-3.0 or LGPL — and may therefore link GPL libraries.
+
+| Component | Licence | May link a GPL library? | Boundary |
+|---|---|---|---|
+| Engine libraries and runtime (`Elvavena`, `Euphemy`, `Haruka`, `Kaldi` and its backends, `Lotte`, `Sepha`) | Apache-2.0 (root `LICENSE`) | **No** | Shipped in the runtime; a GPL/AGPL/LGPL dependency is refused |
+| `UnitTests`, `Sandbox`, `ShaderGen` today | Apache-2.0 (root `LICENSE`) | **No** while they link the engine libraries | Same build and same licence as the libraries |
+| A future converter, analyser or editor tool | Anything: its own `LICENSE` in its own directory or package | **Yes** — for example FFTW linked into a GPL speech analyser | Process boundary: the engine invokes it, or never talks to it at all; it produces and consumes engine file formats and is not linked with the runtime |
+| External binaries the pipeline calls (`dxc`, `naga`, `magick`, `nvcompress`, `s2tc_compress`, a GPL FFT tool) | Their own | Not applicable — never linked, only run | The engine and the converter run them as subprocesses |
+
+**The concrete case is FFTW.** The speech-analysis path for lip-sync needs a Fourier transform
+(§2.4), and FFTW is the usual recommendation. `sci-libs/fftw` is **GPL-2.0-or-later**
+(`equery m sci-libs/fftw`) and the FFTW project offers a paid commercial licence to users who
+will not release their software under the GPL. Linking it into the engine would either be
+incompatible (Apache 2.0 is incompatible with GPLv2-only), force the combined work under GPLv3
+(Apache 2.0 is compatible with GPLv3, but that would relicense the engine when shipped with
+FFTW), or cost a per-version commercial licence. None of those is wanted for an offline
+analyser whose output is a small table of visemes. So **FFTW may be a tool dependency; the
+engine's morph and animation path never sees it.** The tree's own radix-2 FFT
+(`Elvavena/Util/Math/ElvFft.hpp`) covers the power-of-two case without any external library.
+
+What the rule permits and forbids, in one place:
+
+- **Permitted**: a GPL-licensed analyser or converter that links FFTW, reads the canonical mesh
+  and surface payloads, decodes audio through Euphemy's libraries in a separate process, and
+  emits canonical files. File formats are an interface, not a derivative work; the tool is not
+  distributed as part of the engine.
+- **Permitted**: a permissive (MIT, BSD, Apache-2.0) tool that links the engine libraries
+  directly, because nothing in that combination pulls the engine under a copyleft licence.
+- **Not permitted**: a GPL, AGPL or LGPL source, header or object in an engine library or in
+  the runtime link line. A GPLv2-only tool must not link the Apache-2.0 engine libraries either
+  (license the tool GPLv3-or-later, or invoke an Apache-2.0 helper as a separate process).
+- **Not permitted**: presenting a GPL tool as Apache-2.0. It carries its own `LICENSE` and
+  notice; if the tool is distributed, its source must be available under its licence, as the
+  GPL requires.
+- **Unchanged**: the engine must build, run and ship without any tool present (§3's
+  tooling-first rule). The licence boundary is the same boundary as the runtime dependency
+  boundary.
+
+This is a policy statement, not legal advice; the compatibility statements follow the
+Apache-2.0 / GPL compatibility position
+(`https://www.gnu.org/licenses/license-list.html#Apache2`,
+`https://www.apache.org/licenses/LICENSE-2.0`). A tool that is meant to be GPL is a separate
+directory or project with its own `LICENSE`; the root `LICENSE` does not cover it.
+
 ## 4. Longer-term ecosystem direction
 
 > **Caveat.** The items below are directional and explicitly speculative. They are **to be
@@ -494,7 +619,7 @@ the offline build artefacts:
 | Shaders | HLSL/WGSL sources → SPIR-V modules | `ShaderGen` offline toolchain; embedded in `libLotte.so`; no runtime compiler |
 | Textures | PNG, JPEG, TGA, DDS, WebP, GIF decode, KTX2 container | Euphemy codecs and runtime compatibility; canonical cooked preference DDS + PNG, KTX2 candidate |
 | Binary format rules | the shape every new payload follows | [`BINARY_FORMATS.md`](BINARY_FORMATS.md); a record on a `Device`, a big-endian `DataStream`, no compression flag |
-| Future engine payloads | Animations, morphs, skeletons and other engine concepts | Model seams exist; the record fields are in §2.3, the bytes deliberately not frozen yet |
+| Future engine payloads | Animations, morphs, skeletons, lip-sync tracks and other engine concepts | Model seams exist; the record fields are in §2.3 and §2.4, the bytes deliberately not frozen yet |
 | Scripting and UI data | TypeScript/JavaScript, JSON/XML/theme data, future Wasm | Sandbox/`Lotte::Gui` direction; no new schema in this note |
 | World/scene data | Game-owned world data, renderer runtime payloads, scene graph | No core `WorldData` format; scene graph serialization deliberately deferred in [`ASSET_STREAMING.md`](ASSET_STREAMING.md) |
 
@@ -517,12 +642,19 @@ one.
 | Should a scene graph be serialisable? | Deliberately deferred; see `ASSET_STREAMING.md` and the scene-graph boundary there |
 | How far does `DELEGATION.md` extend to JavaScript/Wasm, and what control-data format accompanies a Qt editor? | Documented as a direction only; the bounded version is the JS/Wasm delegation mapping plus an editable control-data format, while the VB-like Wasm target remains speculative |
 | Where does tooling live relative to the engine? | Outside the runtime libraries; it should emit the canonical files and reuse engine data definitions/validators without becoming a runtime dependency |
+| Where does lip-sync data come from, and in what form? | A speech (viseme) track plus a per-face viseme map (§2.4), expanded to an ordinary `MorphWeights` clip; no file is frozen. The analyser is a tool and the audio is decoded by Euphemy and played by Haruka |
+| May a tool depend on a GPL library, and may the engine? | Tools: yes, process-separated and any licence, FFTW included; engine: no GPL/AGPL/LGPL dependency, Apache-2.0 stays the runtime licence (§3.2) |
 
 
 ## 7. Deliberately not decided here
 
-- No new file extensions, magic numbers or byte layouts for animations, morphs, skeletons or
-  scenes; §2.3's record fields are a study, not a schema, and freeze nothing.
+- No new file extensions, magic numbers or byte layouts for animations, morphs, skeletons,
+  lip-sync tracks or scenes; §2.3's and §2.4's record fields are a study, not a schema, and
+  freeze nothing.
+- No lip-sync analyser, viseme vocabulary or speech-track engine type in this note; §2.4 is a
+  field study and the analyser is a tool.
+- No licence change: the engine libraries stay Apache-2.0 and link no GPL/AGPL/LGPL; §3.2 is a
+  tooling policy, not a relicensing of the runtime.
 - No encoder in Euphemy and no change to its image codecs; PNG/JPEG/TGA/DDS/WebP/GIF/KTX2
   compatibility stays, the converter calls host encoders and validates with `DDS::inspect`.
 - No converter subproject in this note; §3.1 is the roadmap for one, not an implementation.
@@ -575,6 +707,15 @@ one.
   and the compatible-skeleton rules — <https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletons-in-unreal-engine>.
 - Blender Manual, *Armature Modifier* — vertex groups matched to bones by name —
   <https://docs.blender.org/manual/en/latest/modeling/modifiers/deform/armature.html>.
+- `Euphemy/Media/Audio/EuphSoundFile.hpp` — the libsndfile-backed audio decode a lip-sync
+  analyser reuses; the record keeps the audio asset by name, not the samples.
+- `Elvavena/Util/Math/ElvFft.hpp` — the in-tree radix-2 FFT (§2.4, §3.2) that lets the analyser
+  avoid an external FFT for power-of-two frames.
+- `LICENSE` — the Apache License 2.0 the engine libraries carry; §3.2's runtime rule.
+- FFTW — <https://www.fftw.org/> — GPL-2.0-or-later with a commercial alternative; the concrete
+  GPL-in-tooling case of §3.2.
+- GNU licence list, Apache 2.0 and GPL compatibility —
+  <https://www.gnu.org/licenses/license-list.html#Apache2>.
 - `Euphemy/Media/Image/EuphDDS.hpp`, `EuphKTX2.hpp`, `EuphPNG.hpp` — the texture containers and
   codecs the canonical texture choices must fit.
 
