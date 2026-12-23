@@ -853,10 +853,11 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       moment and `R16F`/`R32F` targets, single-pass emit, object-space hashed alpha, the
       stochastic-transparency coverage probe, the moment-based OIT tier, render-pass load/store
       and subpasses, specular multiscatter compensation, specular occlusion, logarithmic cluster
-      slices, physical light units with an EV camera, emissive exposure weight and refraction
-      mode, multi-bounce AO and SH irradiance, detail-normal blending / alpha-to-coverage /
-      skinned decals, exposure readback and a filmic curve, and the scene seams above) are rows
-      1-14 there, each with the seam and the tag that would prove it.
+      slices, physical light units with an EV camera, refraction mode and thickness semantics,
+      multi-bounce AO and SH irradiance, detail-normal blending / alpha-to-coverage / skinned
+      decals, exposure readback and a filmic curve, the scene seams above, and emissive radiance
+      against the bright-pass threshold) are rows 1-15 there, each with the seam and the tag
+      that would prove it.
 - [ ] **`ShaderGen` reports bytes, not instructions**, although its own comment says the scarce
       resource is instruction count. What is missing is a per-module statistics line - instruction
       count from the parsed SPIR-V (or `spirv-dis`), resource/binding and input/output counts, word
