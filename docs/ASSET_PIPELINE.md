@@ -134,8 +134,10 @@ different things, and the next section keeps them apart.
 
 #### 2.3.2 What the records must contain
 
-Three concepts cover the whole area, and none of them is named or sized here: the field lists
-are what the engine already needs, derived from the headers above.
+Four records cover the whole area — a master skeleton, a skin per joint-index space, a morph set
+per shape-keyed mesh and a clip — and none of them is named or sized here: the field lists are
+what the engine already needs, derived from the headers above. Who owns which of them is in the
+paragraph below.
 
 **Master skeleton and skin — two records, not one.** A character is not one mesh. A body, a
 head, hair, armour pieces, a weapon are separate meshes, each with its own `JOINTS_0` stream and
@@ -149,19 +151,64 @@ of them in one draw. There is no contradiction, because the two are separate rec
   references and the inverse bind matrix for each, and nothing else. `JOINTS_0` indexes this
   list, `SkinPalette` is sized to it, and `GltfSkin::joints` is literally this list of node
   indices. The importer already separates the two (`GltfAsset::nodes` is the shared tree,
-  `GltfSkin` is the slice); what is missing is a record that writes them down.
+  `GltfSkin` is the slice); what is missing is a record that writes them down. The skin is its
+  own record, shared by name: several meshes that index the same joint order (glTF's usual one
+  skin per character) name the same skin.
 
-A skin references the master by joint **name** (or a master index) and keeps its own local
-order; the two skins that share a spine each list it at their own local index. A master joint
-that no mesh's skin lists — an IK helper, a facial driver bone, an anchor — costs nothing in a
-draw. A clip targets the master skeleton, and resolving a master joint to a skin's local index
-is the playback bridge's job (§2.3.5). The 256 limit therefore bounds one skin, and the
-established answer to a mesh whose skin would exceed it is to **split the mesh** (body, head
-and armour already are separate meshes), not to widen the index. For this project's target, a
-human-scale character is comfortably under 256 joints per skin — the 66-joint asset is the
-representative figure — so the split is a serialisation rule rather than a forced workflow;
-it still has to be modelled, because a 700-800-bone master skeleton is a normal content shape
-and one character is several meshes.
+A skin references the master by joint **name** and keeps its own local order; the two skins
+that share a spine each list it at their own local index. A master joint that no mesh's skin
+lists — an IK helper, a facial driver bone, an anchor — costs nothing in a draw. A clip targets
+the master skeleton, and resolving a master joint to a skin's local index is the playback
+bridge's job (§2.3.5). The 256 limit therefore bounds one skin, and the established answer to a
+mesh whose skin would exceed it is to **split the mesh** (body, head and armour already are
+separate meshes), not to widen the index. For this project's target, a human-scale character is
+comfortably under 256 joints per skin — the 66-joint asset is the representative figure — so
+the split is a serialisation rule rather than a forced workflow; it still has to be modelled,
+because a 700-800-bone master skeleton is a normal content shape and one character is several
+meshes.
+
+**Who owns the skin.** The two records divide ownership along the line every industry format
+draws:
+
+- the **master skeleton owns the names** — the joint namespace, the hierarchy, the rest pose
+  and the anchors. It does **not** own a list of skins: a skeleton does not know which meshes
+  will bind to it;
+- the **skin owns the local index space and the inverse bind matrices**. Its ordered joint list
+  *is* the meaning of the `u8` values in `JOINTS_0`/`WEIGHTS_0`; the palette is sized to it;
+- the **mesh owns only the per-vertex indices and weights**. `.lmesh` already carries
+  `JOINTS_0`/`WEIGHTS_0` and nothing else: no joint names, no skeleton reference;
+- the **draw or model owns the pairing**: which mesh is drawn with which skin against which
+  master skeleton. That is the glTF `node.skin` slot; in this tree it is scene or game data,
+  not a payload record (scene serialisation is deferred, [`ASSET_STREAMING.md`](ASSET_STREAMING.md)
+  §2).
+
+The standards agree on that split and differ mainly in where the binding lives:
+
+| Format or engine | The skeleton owns | The mesh-side binding owns | Where the link lives |
+|---|---|---|---|
+| **glTF 2.0** | the node tree; a joint is a node and its name is the node's name | `skin.joints` — "Indices of the joint nodes", ordered and unique; `inverseBindMatrices` — "When undefined, all inverse bind matrices are identity"; `JOINTS_0` indexes `skin.joints` | `skins` are root-level objects; `node.skin` — "The index of the skin to use for instantiating a mesh" — pairs a skin with that node's mesh, and `skin` requires `mesh` |
+| **USD (UsdSkel)** | `Skeleton`: `joints` ("the set of joints that make up the skeleton, and their order", as path tokens, i.e. names), `jointNames`, `bindTransforms`, `restTransforms` | the mesh's `primvars:skel:jointIndices`/`jointWeights`, and the optional `skel:joints` — "the list of joints to which jointIndices apply. If not defined, jointIndices applies to the ordered list of joints defined in the bound Skeleton's joints attribute" | `SkelBindingAPI` on the mesh prim: the `skel:skeleton` relationship, plus `skel:joints` when a mesh uses its own ordered subset |
+| **Unreal Engine** | the `Skeleton` asset: the shared bone hierarchy and names; it also stores the animation data (notifies, curves, slots, retarget sources) | the `SkeletalMesh` asset: its own reference skeleton and skin weights; the Skeleton Tree explicitly lists bones that "don't influence vertices on the Skeletal Mesh" | the Skeletal Mesh references the Skeleton; "a single Skeleton Asset can be used by multiple Skeletal Meshes, so long as the Skeletal Meshes use the same general rig hierarchy … the names and hierarchical order of your Bones must be consistent" |
+| **Blender** | the armature object and its bone names | vertex groups, matched by name: "a bone named 'forearm' will only affect the vertices in the 'forearm' vertex group" — the mesh carries no bone index | the Armature modifier on the mesh plus the name match |
+| **FBX, Collada, Assimp** | the scene node graph and its names | a skin/deformer on the geometry whose clusters or bones refer to the joints by name (Assimp: `aiBone::mName`, inverted into channels by `LteAssimpMesh`) | the skin travels with the mesh |
+
+Nothing in that table puts a list of skins inside the skeleton, and nothing puts joint names
+into the vertex data. The tempting alternatives are the ones the standards avoid:
+
+| Tempting shape | Why not |
+|---|---|
+| the master skeleton carries a "canonical set of sub-skins" | the skeleton would need an edit whenever a mesh is added (two mods adding meshes would merge the same file); a mesh could not be rebound to another compatible skeleton; the skeleton turns into a character asset instead of a namespace. A *group* of skins is a package/manifest concern, not a field of the skeleton |
+| the skin inside `.lmesh` (names and bind matrices in the mesh blob) | `.lmesh` stops being geometry only: one mesh could no longer be drawn with two skins or used statically without paying for skin data, and the inverse bind matrices — which are per *skin* — would freeze a bind pose into the geometry |
+| a `std::map<uint8_t, std::string>` or `std::map<std::string, uint8_t>` in the record | a map adds an ordering and a second key space that has to be kept consistent with the list; the list is an array whose **position is the index**. Store the array; build the reverse lookup (name to local index) once at load |
+| a `std::array<std::string, 256>` | it writes 256 into the format and pads a 60-joint skin with 196 empty strings; 256 is the present `U8x4` channel limit, not a fact about the skin. A variable-length ordered array says the same thing and survives a wider channel |
+
+**What the skin record stores, then.** An ordered array of **master joint names** — index `j`
+equals the value in `JOINTS_0`, names unique, every name resolving in the referenced master
+skeleton — plus the parallel inverse bind matrices; the record also names the master skeleton
+it was authored against. Joint names rather than master indices is what keeps a skin valid when
+the master skeleton grows or is reordered: Unreal's skeleton merge *appends* bones and still
+shares the skeleton, and XPMSSE is exactly a skeleton with extra named bones. The
+name-to-master-index lookup is derived at load; validation is "resolve every name".
 
 **Master skeleton record.**
 
@@ -173,15 +220,14 @@ and one character is several meshes.
 | Named anchors: name, and either a joint reference or a local frame | The XPMSSE lesson (§2.3.3): weapon, shield, quiver, camera and body-shaping nodes are addressed by name; `MeshTag`'s `(name, position, forward, up)` is already the frame shape. On the master, every mesh and every clip of the character finds the same anchor name |
 | Units and handedness | Metres, right-handed, Y-up — the glTF convention [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 fixes; no per-file scale rule |
 
-**Skin record (one per skinned mesh or draw).**
+**Skin record (one per joint-index space; shared by any mesh that indexes it).**
 
 | Field | Why it is required |
 |---|---|
-| The master skeleton and the mesh it binds | The skin is the bridge between the two; its name is what a scene node's `GltfNode::skin` points at |
-| Ordered joint list (master joint name or index per entry) | This order is the contract: index `j` is an index a `JOINTS_0` component holds and the row `SkinPalette` composes — `GltfSkin::joints` today. Two skins may overlap; each has its own order |
-| Per joint: inverse bind matrix | `SkinPalette` composes `jointWorld * inverseBind`; read from the skin's accessor, and a document that omits it means the bind pose is the node's own (`buildSkinPalette`) |
+| Skin name and the master skeleton it was authored against | The draw references the skin by name; the master name lets a load validate that every joint name resolves and that the bind pose matches. The mesh is not a field of the skin: the pairing is the draw's (glTF's `node.skin`) |
+| Ordered joint list: **master joint names**, position = local index | This order is the contract: index `j` is the value a `JOINTS_0` component holds and the row `SkinPalette` composes — `GltfSkin::joints` today. Names are unique and every one resolves in the master; two skins may overlap, each with its own order. Names, not master indices, so a master skeleton can gain or reorder bones without invalidating the skin |
+| Per joint: inverse bind matrix | `SkinPalette` composes `jointWorld * inverseBind`; read from the skin's accessor. glTF's absent array means identities; `buildSkinPalette` follows the same convention. The matrices are per skin, so a skin carries its own bind pose rather than inheriting the master's rest pose |
 | Joint count | One skin is bounded by the joint channel: 256 with `U8x4`, and the palette's SSBO/texture is sized to the skin. A skin over the limit is a split mesh or a wider channel (`GltfMeshOptions::jointsFormat`) plus a shader variant |
-| Bind pose override, if the source has one | A skin's bind pose can differ from the rest pose and from another skin's bind pose; the inverse bind matrices are per skin, not per master joint |
 
 **Morph set.** A morph is per-vertex deltas against a base vertex list, in that list's order
 (`MorphTarget` / `MorphTargetSet`), never a second mesh.
@@ -202,7 +248,7 @@ runtime shape (`keys`, `time` in seconds, `duration`, `loop`).
 | Field | Why it is required |
 |---|---|
 | Clip name and duration | `SceneAnimation::name`/`duration`; `AnimationClipMetadata::clipName`/`durationSeconds`; time in seconds (f32 or f64, pick one), not frames and not normalised — only notifies are normalised |
-| Per channel: target | A **master-skeleton** joint or node (by index in the master's node list, or by name); not a skin-local index and not a name string repeated per channel. A clip is authored against the master; each skin maps the subset it carries to its own palette order |
+| Per channel: target | A **master-skeleton** joint or node, addressed **by name** (interned in the record's string table). USD's `SkelAnimation.joints` is the same shape — "The order of the joints as listed here may vary from the order of joints on the Skeleton itself" — and names are what keep a clip valid when the master gains or reorders bones. Not a skin-local index; a master index is a resolved lookup, not the identity. A clip is authored against the master; each skin maps the subset it carries to its own palette order |
 | Per channel: path | `Translation`, `Rotation`, `Scale`, `Weights`; `Visibility` is an engine extension (glTF has no such channel, `SceneAnimationPath` does) |
 | Per channel: interpolation | `Step`, `Linear`, `CubicSpline`; the runtime samples `Step`/`Linear` today. The record must either carry tangents and the sampler grow Hermite support, or the cook bakes — the Sandbox currently keeps the key value and drops the tangents, which is a lossy placeholder, not a decision |
 | Keyframe times and values | Monotonic times; values per path; a weights channel is `keyCount` × target count scalars (× 3 for cubic) — `SceneAnimationKey::weights` already holds the full vector for more than four targets |
@@ -298,10 +344,12 @@ primitives, and target *names*, which the importer does not extract.
 
 1. Playback bridge: animated joint transform to `SkinPalette` to skinned draw, with the texture
    fallback variant decided (not merely noted).
-2. Decide the master/skin record split: the master skeleton as the naming hierarchy and the clip
-   target; one skin per mesh (ordered master-joint references and per-joint inverse binds, at
-   most the channel's joint budget); a clip naming a master joint, each skin resolving it to
-   its local palette order. A mesh that would exceed the budget is split, not widened.
+2. Decide the master/skin records and their ownership: the master skeleton owns names,
+   hierarchy, rest pose and anchors; a skin is its own record owning the ordered local joint
+   list (an array of master joint names, position = index) and the per-joint inverse binds;
+   the mesh keeps only `JOINTS_0`/`WEIGHTS_0`; the draw pairs mesh and skin. A clip names master
+   joints by name, each skin resolves them to its local order, and a mesh that would exceed
+   the channel's joint budget is split rather than widened.
 3. Decide the two remaining variants: cubic tangents vs baked linear keys; shared morph weights
    across primitives.
 4. Decide the weight range: normalise at cook, or relax the clamp.
@@ -462,6 +510,7 @@ one.
 | Question | Current state |
 |---|---|
 | What are the canonical file formats for animations, morphs and skeletons? | The field list is settled in §2.3.2; no extension, magic or byte layout is frozen. The remaining prerequisites are the joint-to-palette playback bridge and the open decisions of §2.3.5; the bytes follow [`BINARY_FORMATS.md`](BINARY_FORMATS.md) |
+| Who owns a skin: the master skeleton, the mesh, or a separate record? | The master skeleton owns the names and hierarchy; a skin is its own record owning the ordered local joint list (an array of master joint names) and the per-joint inverse bind matrices; the mesh keeps only `JOINTS_0`/`WEIGHTS_0`; the draw pairs mesh and skin. The standards agree — glTF `skins` + `node.skin`, USD `SkelBindingAPI`, Unreal's shared `Skeleton` with per-mesh `SkeletalMesh` weights — and the rejected shapes are listed in §2.3.2 |
 | DDS + PNG or KTX2 as the canonical texture pair? | DDS + PNG confirmed for the first cut: PNG through Euphemy, DDS through an external encoder (`nvcompress` for BC1-BC7/DX10, `magick` for a quick BC1, `s2tc_compress` for BC1-3) validated by `DDS::inspect`. KTX2 stays a candidate: no KTX2 or Basis encoder is present, and the reader is container-only (§3.1.1) |
 | Which encoder writes the canonical DDS, and does Euphemy ever encode one? | External host tools now, chosen per format family; a port of `s2tc`'s BC1-3 encoder is the bounded in-process option if a need appears; no encoder is vendored or linked (§3.1.1) |
 | When do glTF and Assimp leave the runtime, and do plugins keep them? | Tooling-first path is preferred; runtime plugins remain a valid optional seam; no removal schedule is frozen |
@@ -514,6 +563,18 @@ one.
   morph and animation seams §2.3 inventories.
 - `Lotte/Scene/LteScenePhysics.hpp` — the embedder physics seam that keeps Havok-style skeleton
   data out of an engine payload.
+- `Lotte/Asset/LteAssimpMesh.hpp` — the Assimp per-mesh `aiBone` bridge, the name-keyed
+  mesh-side binding precedent of §2.3.2.
+- Khronos, *glTF 2.0 Specification* §3.7.3 (Skins) and its `skin`/`node` schemas (joints,
+  inverse bind matrices, `node.skin`) — <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>,
+  `specification/2.0/schema/skin.schema.json`.
+- Pixar, *UsdSkel* — `Skeleton` (`joints`, `jointNames`, `bindTransforms`, `restTransforms`),
+  `SkelBindingAPI` (`skel:skeleton`, `skel:joints`, `jointIndices`) and `SkelAnimation` —
+  <https://openusd.org/release/api/usd_skel_page_front.html>.
+- Epic Games, *Skeletons in Unreal Engine* — the shared `Skeleton` asset, its bone subset view
+  and the compatible-skeleton rules — <https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletons-in-unreal-engine>.
+- Blender Manual, *Armature Modifier* — vertex groups matched to bones by name —
+  <https://docs.blender.org/manual/en/latest/modeling/modifiers/deform/armature.html>.
 - `Euphemy/Media/Image/EuphDDS.hpp`, `EuphKTX2.hpp`, `EuphPNG.hpp` — the texture containers and
   codecs the canonical texture choices must fit.
 
