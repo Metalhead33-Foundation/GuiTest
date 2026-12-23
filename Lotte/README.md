@@ -27,7 +27,7 @@ input routing are still on the TODO list.
 | qmake target | `Lotte` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_LOTTE_EXPORT` while building, `MH_LOTTE_API` for consumers |
 | Consumer hook | `include(Lotte/Lotte.pri)` adds the include path and links Lotte/Euphemy/Elvavena |
-| Dependencies | Elvavena, Euphemy, Kaldi headers, GLM, utfcpp (header-only, `#include <utf8cpp/utf8.h>`). **No shader compiler**: modules are embedded at build time by the `ShaderGen` subproject |
+| Dependencies | Elvavena, Euphemy, Kaldi headers, GLM, utfcpp (header-only, `#include <utf8cpp/utf8.h>`), HarfBuzz (`media-libs/harfbuzz`), libunibreak (`dev-libs/libunibreak`), the vendored SheenBidi submodule in `extern/SheenBidi` (compiled into the library by `extern/sheenbidi.pri`), Assimp, and optional libcss from `extern/netsurf`. **No shader compiler**: modules are embedded at build time by the `ShaderGen` subproject |
 
 Compiled units: `Asset/LteGpuAssetStreamer.cpp`, `Conf/LteBackendConfig.cpp`,
 `GFX/LteKaldiContext.cpp`, `GFX/LtePipeline.cpp`, `GFX/LteResourceFactory.cpp`,
@@ -37,9 +37,13 @@ Compiled units: `Asset/LteGpuAssetStreamer.cpp`, `Conf/LteBackendConfig.cpp`,
 `Gui/Core/LteTexturedWidget.cpp`, `Gui/Core/LteWidget.cpp`, `Gui/Core/LteThemeDefinition.cpp`,
 `Procedural/LteGuiAtlas.cpp`, `Procedural/LteGuiMaterials.cpp`,
 `Procedural/LteIconGlyphs.cpp`, `Procedural/LteIconRenderer.cpp`, `Procedural/LteIconSdf.cpp`,
-`Procedural/LteShelfPack.cpp`, `Procedural/LteSurfaceCanvas.cpp` and the ten `Text/*.cpp`
-files. `Procedural/LteSdf.hpp` and the remaining `Gui/` and `GFX/` headers are header-only
-(templates plus inline recording helpers).
+`Procedural/LteShelfPack.cpp`, `Procedural/LteSurfaceCanvas.cpp` and the `Text/*.cpp`
+files (`LteBidi.cpp`, `LteCssStyle.cpp`, `LteFontFace.cpp`, `LteFontAtlas.cpp`,
+`LteFontRepository.cpp`, `LteHtmlEntities.cpp`, `LteMarkupColour.cpp`, `LteMarkupStack.cpp`,
+`LteMml.cpp`, `LteRichDocument.cpp`, `LteRichText.cpp`, `LteShaping.cpp`,
+`LteTextLayout.cpp`, `LteTextRenderer.cpp`, `LteWordBreak.cpp`). `Procedural/LteSdf.hpp`
+and the remaining `Gui/` and `GFX/` headers are header-only (templates plus inline
+recording helpers).
 
 Kaldi is consumed header-only through `Kaldi.pri`. Do not add `-lKaldi` or `libKaldi`
 to Lotte; use the top-level include path.
@@ -90,7 +94,7 @@ experiment (what it measured, deleted and kept) and
 | `LotteLib.hpp` | `MH_LOTTE_API` export macro |
 | `LteKld.hpp` | Lotte aliases over the Kaldi facade: `CommandBuffer`, `Buffer`, `Framebuffer`, `Fence`, `Image`, `Pipeline`, `ComputePipeline`, `QueryPool`, `Sampler`, `Texture`, `Swapchain`, `RenderPass`, plus `OpAllocator`/`HandleAllocator` |
 | `Asset/LteGpuAssetStreamer.hpp` / `.cpp` | `GpuAssetStreamer` - bridges Euphemy's CPU `ResourceRegistry` to Kaldi command buffers. Queues buffer/texture uploads and evictions, accounts GPU bytes against a budget, clamps requested mip counts to the decoded dimensions, and records work into move-only `GpuCommandBatch` objects that keep payload memory alive until commit or fail |
-| `Text/LteFontFace.hpp` | FontPacker-compatible `WODF` font-face format (versions 1-3): SDF/MSDF/MSDFA channel types, distance metrics, glyph metrics, kerning tables, v2+ distance ranges/encoding flags/midpoint, float advances (26.6 decoded on import), deterministic absolute-offset TOC, and both importer (`operator>>`) and exporter (`operator<<`) over `Elv::Io::DataStream` |
+| `Text/LteFontFace.hpp` / `.cpp` | FontPacker-compatible `WODF` font-face format (versions 1-5): SDF/MSDF/MSDFA channel types, distance metrics, glyph metrics, kerning tables, v2+ distance ranges/encoding flags/midpoint, float advances (26.6 decoded on import), v4 raw OpenType shaping tables, v5 face/typographic metadata, variation/name/strike/track-kerning/UVS collections and glyph-index mappings (`findGlyph(glyphIndex)`), deterministic absolute-offset TOC, `createHarfBuzzFace()` (HarfBuzz face rebuilt from the stored tables), and both importer (`operator>>`) and exporter (`operator<<`) over `Elv::Io::DataStream` |
 | `VectorGraphic/LteStoredVectorImage.hpp` | FontPacker-compatible `WODI` stored-vector-image format with mip levels, encoding flags and stream import/export, plus the `readStoredVectorImage`/`writeStoredVectorImage` wrappers a caller of a `.wodi` file actually uses. The format is the icon pipeline's asset container in both directions: `Procedural::toStoredVectorImage` writes one, `Procedural::iconSdfFromStoredVectorImage` reads one back as an icon payload |
 | `Conf/LteBackendConfig.hpp` / `.cpp` | Bridge between `Kld::ConfigProvider` and `Euph::Conf::Configuration`: writes a backend's field defaults into an `.ini`, serializes/parses the text, loads/saves through `Elv::Io::System`, and applies the file back through a `Kld::ConfigReader` (which clamps every value) |
 | `GFX/LtePipeline.hpp` / `.cpp` | `ShaderBinary` (owning SPIR-V blob + its `Kld::ShaderBinaryDescriptor` view), `Pipeline` (the stages and vertex input of one pipeline, plus `shaderDescriptors()` for the create command) and `shaderStageName()`. **No compiler**: this file stopped compiling shaders on `offline-shaders-experiment` - it owns data the offline step produced. |
@@ -185,7 +189,9 @@ context.endFrame();
 |---|---|
 | `LteFontWeight.hpp` | `FontWeight` - CSS-style 100-900 weight ladder, normal 400, bold 700; value/clamping helpers, CSS `bolder`/`lighter` steps, and `effectiveWeight()` compatibility with the legacy boolean `bold` flag |
 | `LteTextAttributes.hpp` | `Colour`, `TextDirection` (auto/LTR/RTL), `FontWeight` (CSS 100-900; normal 400, bold 700), `TextAttributes` (colour, family, size, weight/bold/italic/underline/strikethrough) and `TextRun` (one `std::u32string` plus its attributes) |
-| `LteBidi.hpp` / `.cpp` | Dependency-free UAX#9 subset: `BidiClass`, `bidiClassOf`, `resolveBidiLevels`, `visualBidiOrder`, `resolveBidiRuns`, `visualBidiText` and `containsRightToLeft`; paragraph base direction, strong RTL/LTR runs, European/Arabic numbers, neutrals and the L2 reversal pass; `[text][bidi]` |
+| `LteBidi.hpp` / `.cpp` | UAX#9 bidirectional analysis backed by the vendored **SheenBidi**: `BidiClass`, `bidiClassOf`, `resolveBidiLevels`, `visualBidiOrder`, `resolveBidiRuns`, `visualBidiText` and `containsRightToLeft`; paragraph levels (P2-P3), explicit embeddings/isolates (X1-I2), the full Bidi_Class table and the L1-L2 reordering pass; `[text][bidi]` |
+| `LteWordBreak.hpp` / `.cpp` | Unicode word/line break queries: `isWordCodePoint`/`isIdeographic` from SheenBidi's general-category and script tables, `wordBreakBoundaries`/`isLineBreakAllowed`/`lineBreakOpportunities` from **libunibreak** (UAX#29/UAX#14), plus the `DictionarySegmenter` host seam for Thai/Lao/Khmer/Japanese; `[text][wordbreak]` |
+| `LteShaping.hpp` / `.cpp` | `ShapedGlyph` and `shapeText()` - HarfBuzz shaping over `PreprocessedFontFace::openTypeTables`: glyph indices, clusters, 1/64-pixel offsets and advances (including `GSUB`/`GPOS` ligatures and kerning); tasks without stored tables fall back to per-code-point layout; `[text][shaping]` |
 | `LteUtf.hpp` | UTF-8 ↔ UTF-32 conversion over [utfcpp](https://github.com/nemtrif/utfcpp) (replaces the deprecated `std::codecvt` usage); invalid input decodes to U+FFFD instead of throwing |
 | `LteRichText.hpp` / `.cpp` | `RichTextProcessor` - buffers UTF-8, emits `TextRun`s on attribute changes, merges adjacent runs with equal attributes, and keeps the original `enable*`/`disable*`/`Manipulator`/`operator<<` surface |
 | `LteMarkupStack.hpp` / `.cpp` | `MarkupStack` - per-attribute nesting depths (colour, family, size, bold, italic, underline, strikethrough) driving a processor |
@@ -193,9 +199,9 @@ context.endFrame();
 | `LteCssStyle.hpp` / `.cpp` | **Optional, needs `libcss`.** The vendored checkout in `extern/netsurf/libcss` is built (with its own buildsystem, PIC, statically) into `build/.../netsurf` by `extern/netsurf/netsurf.pri`; `LOTTE_USE_SYSTEM_CSS=1` at qmake time links the host copy instead. `CssStylesheet` (markup defaults + author sheet, `css_select_ctx`), `CssStyleResolver` (MML element stack -> libcss node tree -> `TextAttributes`, with inheritance via `css_computed_style_compose`, unit conversion and decoration propagation) and the one-call `styleMarkup()`. Scope, limits and the libcss 0.9.2 landmines are documented in [`Text/MML.md`](Text/MML.md) |
 | `LteHtmlEntities.hpp` / `.cpp` | Named/decimal/hexadecimal HTML character references; the 2,124-entry table is carried over verbatim from the old tree |
 | `LteMarkupColour.hpp` / `.cpp` | `parseMarkupColour()` - web colour names, `#RGB(A)` / `#RRGGBB(AA)` hex, and normalized or byte component lists |
-| `LteTextLayout.hpp` / `.cpp` | `layoutRun()` / `layoutRuns()` / `layoutResolvedRuns()` - glyph placement from a `PreprocessedFontFace` (intended box, bearings, measured line height, newline handling, italic shear, per-run underline/strikethrough segments, optional word spacing), cross-run kerning, runtime `LigatureRule` substitutions (`PreprocessedFontFace::ligatures`), `maxWidth` greedy wrapping at spaces/hyphens/CJK boundaries, and bidi ordering through `TextDirection` producing `PlacedGlyph`/`DecorationLine`/`TextStyle`. Each glyph records its face (`TextLayout::faces` + `faceIndex`), effective em size and effective numeric weight, so a renderer can pick the right atlas and synthesize the remaining weight delta. `TextLayout::bounds()` returns the `TextBounds` box the quads cover and `TextLayout::translate()` moves a finished layout, which is what lets a caller centre a block inside a rectangle it only learns about after layout |
-| `LteFontAtlas.hpp` / `.cpp` | `FontAtlas` - lazy, multi-page glyph atlas for one face: decodes `StoredCharacter::sdf` through Euphemy (PNG/TGA/JPEG/WebP), shelf-packs `S x S` tiles into `WriteableTexture2D` RGBA8 pages with a gutter, records uploads, and implements `GlyphAtlasMapping` including `pageForGlyph()`; `appendGlyphQuads()` turns a layout into textured quads |
-| `LteFontRepository.hpp` / `.cpp` | `FontRepository` - resolves a family name and numeric `FontWeight` request to the nearest registered `PreprocessedFontFace` (real weight variants or regular for shader-synthesized weight) and owns one lazily created `FontAtlas` per face. WODF has no weight metadata, so `FontStyle` registration supplies it (default 400; bold alias 700). `addFaceFromFile()` opens through an `Elv::Io::System`; `addFaceFromDevice()` consumes an already-open `Elv::Io::Device`. `loadFontFace()` accepts the same two forms and parses a `.wodf` through `FontDataStream` |
+| `LteTextLayout.hpp` / `.cpp` | `layoutRun()` / `layoutRuns()` / `layoutResolvedRuns()` - glyph placement from a `PreprocessedFontFace` (intended box, bearings, measured line height, newline handling, italic shear, per-run underline/strikethrough segments, optional word spacing), HarfBuzz shaping of version 4+ faces (glyph indices resolved through `findGlyph`, so v5 `glyphCharacters` reach the atlas), cross-run kerning and runtime `LigatureRule` substitutions on legacy faces, `maxWidth` greedy wrapping with libunibreak line-break opportunities, and SheenBidi bidi ordering producing `PlacedGlyph`/`DecorationLine`/`TextStyle`. Each glyph records its face (`TextLayout::faces` + `faceIndex`), shaped glyph index when present, effective em size and effective numeric weight, so a renderer can pick the right atlas and synthesize the remaining weight delta. `TextLayout::bounds()` returns the `TextBounds` box the quads cover and `TextLayout::translate()` moves a finished layout, which is what lets a caller centre a block inside a rectangle it only learns about after layout |
+| `LteFontAtlas.hpp` / `.cpp` | `FontAtlas` - lazy, multi-page glyph atlas for one face: decodes `StoredCharacter::sdf` through Euphemy (PNG/TGA/JPEG/WebP), shelf-packs `S x S` tiles into `WriteableTexture2D` RGBA8 pages with a gutter, records uploads, and implements `GlyphAtlasMapping` including `pageForGlyph()` and the glyph-index `ensureGlyphIndex()`/`mapGlyphIndex()`/`pageForGlyphIndex()` route; `appendGlyphQuads()` turns a layout into textured quads |
+| `LteFontRepository.hpp` / `.cpp` | `FontRepository` - resolves a family name and numeric `FontWeight` request to the nearest registered `PreprocessedFontFace` (real weight variants or regular for shader-synthesized weight) and owns one lazily created `FontAtlas` per face. Version 5 faces supply their OS/2 `weightClass`; `FontStyle` registration is the fallback for older files (default 400; bold alias 700) and overrides the metadata when non-default. `addFaceFromFile()` opens through an `Elv::Io::System`; `addFaceFromDevice()` consumes an already-open `Elv::Io::Device`. `loadFontFace()` accepts the same two forms and parses a `.wodf` through `FontDataStream` |
 | `LteTextRenderer.hpp` / `.cpp` | `TextRenderer` - one SDF/MSDF/MSDFA pipeline and one vertex format for glyphs and decoration quads. `prepare()` ensures/records atlas uploads outside the frame, `render()` batches quads per atlas page, and `flush()` records the indexed draws. Colour is per vertex, weight is a per-vertex SDF threshold offset *in pixels* derived from the requested-vs-face weight delta (`TextRendererSettings::boldStrength`, 2.5% of the em per 300 units) plus a constant negative `weightBias` (-1% of the em) that thins every run slightly, because a per-axis-normalised SDF contour otherwise reads fatter than the drawn outline; the shader divides by the pixel range, so a 1 px offset dilates by exactly one pixel instead of saturating the whole padded quad (400 -> 700 reproduces the historical 4%-of-em dilation), and `3` in `params.x` draws solid underline/strikethrough quads that use `fwidth()` on their UVs for SDF-style edge anti-aliasing |
 | `MML.md` | The MML language specification and the CSS integration study |
 
@@ -387,13 +393,30 @@ upstream specification:
 
 <https://github.com/Metalhead33-Foundation/FontPacker/blob/master/BINARY_FORMAT.md>
 
-`WODF` versions 1, 2 and 3 are readable and writable. New faces are written as
-version 3; a loaded older face keeps its version. Version 2 added `distanceRangeX`/`Y`,
+`WODF` versions 1, 2, 3, 4 and 5 are readable and writable. New faces are written as
+version 5; a loaded older face keeps its version. Version 2 added `distanceRangeX`/`Y`,
 `encodingFlags` and `midpointAdjustment` to the header; version 3 stores each glyph's
-advances as float pixels instead of raw 26.6 (version 1 SVG faces stored plain pixels).
-The importer always exposes float pixels in `StoredCharacter`, and the exporter
-re-encodes the advances for the container version it is writing. Glyphs and kerning
-pairs are written in ascending code-point order, so the output is deterministic.
+advances as float pixels instead of raw 26.6 (version 1 SVG faces stored plain pixels);
+version 4 adds the raw OpenType shaping tables (`openTypeTables`); version 5 adds the
+face/typographic metadata block (`Version5Header`), the glyph-index mappings
+(`codePointToGlyphIndex`, `glyphToCodePoints`, `glyphCharacters` in `Version5IndexData`)
+and the extended per-glyph block (`glyphIndex`, linear advances, ink bounds and
+`glyphName`). The importer always exposes float pixels in `StoredCharacter`, and the
+exporter re-encodes the advances for the container version it is writing. Glyphs and
+kerning pairs are written in ascending code-point order, so the output is deterministic.
+
+The text pipeline consumes the new blocks directly: `LteShaping` rebuilds a HarfBuzz face
+from `openTypeTables` (`PreprocessedFontFace::createHarfBuzzFace()`), `LteTextLayout`
+maps shaped glyph indices through `findGlyph()` (covering `glyphCharacters` tiles that
+have no code point), `LteBidi` uses SheenBidi for UAX#9 and `LteWordBreak` uses
+libunibreak for UAX#29/UAX#14. `docs/text/FONT_SHAPING.md` records the design and the
+dependency list.
+
+The producer of both containers is vendored as **tooling only** in `extern/FontPacker`
+(<https://github.com/Metalhead33-Foundation/FontPacker>): `Project.pro` neither builds
+nor links it, and Lotte only consumes the files it writes. Build the tool out-of-tree
+under `build/` when regenerating assets (for example
+`mkdir -p build/fontpacker && cd build/fontpacker && /usr/bin/qmake6 ../../extern/FontPacker/FontPacker.pro && make -j`).
 
 Both containers keep the padding inside the logical size (`(L - 2P)` content box).
 Drawing a glyph therefore means mapping the whole `S x S` tile onto the intended
@@ -584,10 +607,17 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       because the metric box is stretched before downsampling, the padding is baked
       in, MSDF is stored as RGB888, and the quad is the intended box expanded by the
       padding runway (`width * P / (L - 2P)` per axis).
-- [ ] No text shaping beyond glyph placement: kerning is applied per pair within a run
-      (offsets are pixels at the face's reference size, as FontPacker stores them), but
-      pairs that straddle a run boundary are not kerned, and there is no bidi, no line
-      breaking by width, and no ligature substitution.
+- [x] Text shaping, bidi and breaking are in. `Text/LteShaping` shapes version 4+ faces
+      with HarfBuzz from the stored `openTypeTables` (`GSUB`/`GPOS` ligatures,
+      substitutions and positioning; glyph indices resolve through `findGlyph`, so v5
+      `glyphCharacters` tiles are drawn); legacy faces keep per-pair kerning and runtime
+      `LigatureRule` substitution. `Text/LteBidi` runs the full UAX#9 algorithm through
+      the vendored SheenBidi, and `Text/LteWordBreak` supplies UAX#29 word boundaries and
+      UAX#14 line-break opportunities through libunibreak (driving `maxWidth` wrapping).
+      Remaining limits: a run boundary still splits a shaping context (a pair straddling
+      two style runs is not ligated or kerned across them), language tags are supplied by
+      the caller rather than resolved from the text environment, and variable-font
+      instances are not selected at layout time.
 - [x] Bold and italic are supported without another atlas. `TextAttributes` carries a
       numeric `FontWeight` (normal 400, bold 700); `FontRepository` selects the
       nearest registered face, and the renderer turns the remaining weight delta into
@@ -833,13 +863,17 @@ box, a combo box and a dialog will all agree on typography without knowing what 
 - [x] Text and geometry are covered by `testTextPipeline()` and `testGeometryBatches()` in
       `Sandbox`; the font and vector-image formats by `testFontParser()` and
       `testFontRoundTrip()`. `UnitTests/tests/text/FontRoundTripTests.cpp` additionally checks
-      the version 1/2/3 advance encodings, the raw version 3 header offsets, the padded
+      the version 1/2/3 advance encodings, the raw version 3 header offsets, the version 4
+      OpenType tables, the version 5 metadata/index round trip and `findGlyph()`, the padded
       glyph quad and the `WODI` geometry helpers; `TextRenderingTests.cpp` covers the
-      repository, atlas packing/upload recording, per-vertex colour/weight, decoration
-      quads and multi-page draw runs. The CPU half of the cursor/texture code is covered
-      by `CursorTests` and `WriteableTexture2DTests`; the renderer itself has no
-      automated frame-level/pixel test.
+      repository, atlas packing/upload recording, glyph-index tiles, per-vertex
+      colour/weight, decoration quads, multi-page draw runs, HarfBuzz shaping from stored
+      tables, SheenBidi bidi cases and libunibreak word/line breaks. The CPU half of the
+      cursor/texture code is covered by `CursorTests` and `WriteableTexture2DTests`; the
+      renderer itself has no automated frame-level/pixel test.
 - [ ] The CBOR map variants of the FontPacker specification are not implemented.
+- [ ] `WODF` version 5 `variationAxes`/`namedInstances` are parsed and exposed but not yet
+      applied to HarfBuzz (`hb_font_set_variations`).
 - [x] `KerningMap` and the glyph map stay `std::unordered_map`s in memory, but the
       exporter sorts both by code point, so exported font files are byte-deterministic
       and match FontPacker's `QMap` ordering.

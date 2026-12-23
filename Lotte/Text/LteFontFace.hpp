@@ -64,6 +64,9 @@ inline DataStream<endianness, IoType>& operator>>(DataStream<endianness, IoType>
 } // namespace Io
 } // namespace Elv
 
+/** @brief Opaque HarfBuzz face handle; only a pointer type is needed here. */
+struct hb_face_t;
+
 namespace Lotte {
 /** @brief Text and font data APIs for Lotte. */
 namespace Text {
@@ -74,16 +77,29 @@ inline constexpr std::array<char, 4> FontFaceMagic = { 'W', 'O', 'D', 'F' };
 /**
  * @brief Format version written by new font faces.
  *
- * FontPacker's current version is 3. Version 2 added the nominal distance
+ * FontPacker's current version is 5. Version 2 added the nominal distance
  * ranges, the encoding flags and the midpoint adjustment to the header;
  * version 3 changed each glyph's `advance_x`/`advance_y` from a raw 26.6
- * fixed-point integer to a float in pixels. The record sizes and offsets are
- * identical in versions 2 and 3.
+ * fixed-point integer to a float in pixels; version 4 added the raw OpenType
+ * shaping tables (`openTypeTables`) so HarfBuzz can shape the face without the
+ * original font; version 5 added the face/typographic metadata block, the
+ * glyph-index mappings (`codePointToGlyphIndex`, `glyphToCodePoints`,
+ * `glyphCharacters`) and the per-glyph extended block (`glyphIndex`, linear
+ * advances, ink bounds and glyph name). A loaded older file keeps its version.
  */
-inline constexpr std::uint32_t FontFaceVersion = 3;
+inline constexpr std::uint32_t FontFaceVersion = 5;
 
 /** @brief Oldest reader-supported font face version. */
 inline constexpr std::uint32_t FontFaceMinVersion = 1;
+
+/** @brief Version at which `advance_x`/`advance_y` became float pixels. */
+inline constexpr std::uint32_t FontFaceFloatAdvanceVersion = 3;
+
+/** @brief Version that added the raw OpenType shaping tables. */
+inline constexpr std::uint32_t FontFaceOpenTypeTableVersion = 4;
+
+/** @brief Version that added face metadata, glyph-index mappings and the extended glyph block. */
+inline constexpr std::uint32_t FontFaceExtendedGlyphVersion = 5;
 
 /** @brief Scale of the raw 26.6 fixed-point advances stored by versions 1 and 2. */
 inline constexpr float FixedPoint26_6 = 64.0f;
@@ -156,10 +172,13 @@ enum class EncodingFlag : std::uint32_t {
 /**
  * @brief Kerning offsets keyed by the second Unicode code point.
  *
- * Values are FreeType kerning offsets in **pixels at the face's reference size**
- * (FontPacker converts the 26.6 vector returned by `FT_Get_Kerning()` before storing
- * it), so they are used exactly like `bearingX`/`width` once scaled to the requested
- * run size. Most fonts carry no kerning at all, in which case the whole map is empty.
+ * Values are kerning offsets in **pixels at the face's reference size** (FontPacker
+ * produces version 4+ faces from HarfBuzz shaping, covering `GPOS` as well as the legacy
+ * `kern` table; older files came from `FT_Get_Kerning()`), so they are used exactly like
+ * `bearingX`/`width` once scaled to the requested run size. The map stores one simple
+ * pair adjustment; contextual or ligature-dependent positioning comes from the stored
+ * OpenType tables instead. Most fonts carry no kerning at all, in which case the whole
+ * map is empty.
  */
 using PerCharacterKerning = std::unordered_map<std::uint32_t, glm::fvec2>;
 
@@ -167,12 +186,89 @@ using PerCharacterKerning = std::unordered_map<std::uint32_t, glm::fvec2>;
 using KerningMap = std::unordered_map<std::uint32_t, PerCharacterKerning>;
 
 /**
+ * @brief Raw OpenType shaping tables keyed by their 4-byte table tag.
+ *
+ * Version 4 and later store the tables HarfBuzz needs (`cmap`, `hmtx`, `GSUB`,
+ * `GPOS`, ...) verbatim. The map's ascending key order is the serialization
+ * order, which is what FontPacker's `QMap` writes.
+ */
+using OpenTypeTableMap = std::map<std::string, std::vector<std::byte>>;
+
+/** @brief One OpenType variation axis (version 5+). */
+struct VariationAxis {
+	/** @brief 4-byte axis tag, e.g. `wght`. */
+	std::string tag;
+	/** @brief Resolved axis display name; may be empty. */
+	std::string name;
+	/** @brief Minimum user-space value. */
+	float minValue = 0.0f;
+	/** @brief Default user-space value. */
+	float defaultValue = 0.0f;
+	/** @brief Maximum user-space value. */
+	float maxValue = 0.0f;
+	/** @brief HarfBuzz `hb_ot_var_axis_flags_t` bits. */
+	std::uint32_t flags = 0;
+	/** @brief Compares every field. */
+	bool operator==(const VariationAxis&) const = default;
+};
+
+/** @brief One named instance of a variable font (version 5+). */
+struct NamedInstance {
+	/** @brief Subfamily name resolved from the `name` table; may be empty. */
+	std::string subfamilyName;
+	/** @brief PostScript name resolved from the `name` table; may be empty. */
+	std::string postScriptName;
+	/** @brief Design-space coordinates, one per variation axis. */
+	std::vector<float> coordinates;
+	/** @brief Compares every field. */
+	bool operator==(const NamedInstance&) const = default;
+};
+
+/** @brief One localized `name` table entry (version 5+). */
+struct LocalizedName {
+	/** @brief OpenType name ID. */
+	std::uint32_t nameId = 0;
+	/** @brief BCP 47 language tag; may be empty for the default language. */
+	std::string language;
+	/** @brief Decoded UTF-8 text. */
+	std::string text;
+	/** @brief Compares every field. */
+	bool operator==(const LocalizedName&) const = default;
+};
+
+/** @brief One embedded bitmap strike (version 5+). */
+struct BitmapStrike {
+	/** @brief Horizontal ppem in pixels. */
+	float xPpem = 0.0f;
+	/** @brief Vertical ppem in pixels. */
+	float yPpem = 0.0f;
+	/** @brief Average glyph width in pixels. */
+	float width = 0.0f;
+	/** @brief Baseline-to-baseline height in pixels. */
+	float height = 0.0f;
+	/** @brief Nominal point size. */
+	float size = 0.0f;
+	/** @brief Compares every field. */
+	bool operator==(const BitmapStrike&) const = default;
+};
+
+/** @brief One sampled Type1/AFM track-kerning value (version 5+). */
+struct TrackKerningSample {
+	/** @brief Tracking degree passed to the source font API. */
+	float degree = 0.0f;
+	/** @brief Uniform kerning adjustment in pixels at `em = L - P`. */
+	float kerning = 0.0f;
+	/** @brief Compares every field. */
+	bool operator==(const TrackKerningSample&) const = default;
+};
+
+/**
  * @brief One ligature substitution rule for a preprocessed face.
  *
  * The rule is a code-point sequence mapped to another code-point sequence whose
- * glyphs must exist in the face. It is a runtime table because FontPacker's WODF
- * format has no OpenType GSUB section; hosts can install tables for faces whose
- * ligature glyphs are already present in the atlas.
+ * glyphs must exist in the face. Version 4+ faces carry the real OpenType `GSUB`
+ * table and are shaped by HarfBuzz; this runtime table remains for legacy faces
+ * and for hosts whose ligature glyphs are keyed by code point in a hand-built face.
  */
 struct LigatureRule {
 	/** @brief Input code points to match, longest rules first when installed. */
@@ -209,11 +305,12 @@ struct GlyphTOCEntry {
  * and the bearings are 0; the texture holds the whole viewport.
  *
  * Units: every field is in **pixels at `em = bitmapLogicalSize - bitmapPadding`**
- * for font input, and in SVG user units for SVG input. Version 3 stores
+ * for font input, and in SVG user units for SVG input. Version 3 and later store
  * `advanceX`/`advanceY` as float pixels. Versions 1 and 2 stored raw 26.6
  * integers (version 1 SVG faces stored plain pixels); the importer converts them
  * to float pixels, and the exporter re-encodes them when writing an older
- * container version.
+ * container version. Version 5 adds the `glyphIndex`, linear advances, ink
+ * bounding box and glyph name, which are in the same pixel/user unit space.
  */
 struct StoredCharacter {
 	/** @brief Whether this glyph entry contains usable metric and bitmap data. */
@@ -246,6 +343,22 @@ struct StoredCharacter {
 	float vertBearingY = 0.0f;
 	/** @brief Vertical advance in float pixels; valid only when `hasVert` is true. */
 	float vertAdvance = 0.0f;
+	/** @brief Version 5+: FreeType glyph index used to generate the tile (0 for SVG/unset). */
+	std::uint32_t glyphIndex = 0;
+	/** @brief Version 5+: unhinted linear horizontal advance in float pixels. */
+	float linearHoriAdvance = 0.0f;
+	/** @brief Version 5+: unhinted linear vertical advance in float pixels. */
+	float linearVertAdvance = 0.0f;
+	/** @brief Version 5+: ink bounding box minimum X, in face pixels (y up). */
+	float inkMinX = 0.0f;
+	/** @brief Version 5+: ink bounding box minimum Y, in face pixels (y up). */
+	float inkMinY = 0.0f;
+	/** @brief Version 5+: ink bounding box maximum X, in face pixels (y up). */
+	float inkMaxX = 0.0f;
+	/** @brief Version 5+: ink bounding box maximum Y, in face pixels (y up). */
+	float inkMaxY = 0.0f;
+	/** @brief Version 5+: glyph name from `FT_Get_Glyph_Name`; may be empty. */
+	std::string glyphName;
 	/** @brief Raw encoded SDF bitmap bytes using the parent font's imageFormat. */
 	std::vector<std::byte> sdf;
 };
@@ -255,10 +368,10 @@ struct PreprocessedFontFace {
 	/**
 	 * @brief FontPacker binary format version written after the WODF magic.
 	 *
-	 * New faces are written as version 3. A loaded version 1 or 2 face keeps its
-	 * version. Version 1 is legacy: its four float metric fields hold outline
-	 * bounds for outline/SVG glyphs, its SVG advances are plain pixels and its
-	 * `bitmapSize` may be 0; regenerate the asset to obtain version 3.
+	 * New faces are written as version 5. A loaded older face keeps its version.
+	 * Version 1 is legacy: its four float metric fields hold outline bounds for
+	 * outline/SVG glyphs, its SVG advances are plain pixels and its `bitmapSize`
+	 * may be 0; regenerate the asset to obtain version 5.
 	 */
 	std::uint32_t version = FontFaceVersion;
 	/** @brief UTF-8 font family name. */
@@ -327,13 +440,173 @@ struct PreprocessedFontFace {
 	float midpointAdjustment = 1.0f;
 	/** @brief Sparse font kerning table keyed as first code point, second code point, offset. */
 	KerningMap kerning;
+	/**
+	 * @brief Version 4+: raw OpenType shaping tables keyed by their 4-byte tag.
+	 *
+	 * Contains `cmap`, metrics, layout and variation tables (never outlines).
+	 * Empty for SVG-backed faces and legacy files.
+	 */
+	OpenTypeTableMap openTypeTables;
 	/** @brief Optional runtime ligature substitutions; empty means no substitution. */
 	std::vector<LigatureRule> ligatures;
 	/** @brief Stored glyph payloads keyed by Unicode code point. */
 	std::unordered_map<std::uint32_t, StoredCharacter> glyphs;
 
+	/** @brief Version 5+: face style name. */
+	std::string styleName;
+	/** @brief Version 5+: PostScript name. */
+	std::string postScriptName;
+	/** @brief Version 5+: FreeType `FT_STYLE_FLAG_*` bits. */
+	std::uint32_t styleFlags = 0;
+	/** @brief Version 5+: number of glyphs in the face. */
+	std::uint32_t numGlyphs = 0;
+	/** @brief Version 5+: FreeType `FT_FACE_FLAG_*` bits. */
+	std::uint32_t faceFlags = 0;
+	/** @brief Version 5+: OS/2 `usWeightClass` (400 regular; 0 when unavailable). */
+	std::uint32_t weightClass = 0;
+	/** @brief Version 5+: OS/2 `usWidthClass` (1-9; 0 when unavailable). */
+	std::uint32_t widthClass = 0;
+	/** @brief Version 5+: selected charmap platform ID. */
+	std::uint32_t charmapPlatformId = 0;
+	/** @brief Version 5+: selected charmap encoding ID. */
+	std::uint32_t charmapEncodingId = 0;
+	/** @brief Version 5+: selected FreeType `FT_Encoding` tag. */
+	std::uint32_t charmapEncoding = 0;
+	/** @brief Version 5+: font-wide bounding box minimum X. */
+	float bboxMinX = 0.0f;
+	/** @brief Version 5+: font-wide bounding box minimum Y (y up). */
+	float bboxMinY = 0.0f;
+	/** @brief Version 5+: font-wide bounding box maximum X. */
+	float bboxMaxX = 0.0f;
+	/** @brief Version 5+: font-wide bounding box maximum Y (y up). */
+	float bboxMaxY = 0.0f;
+	/** @brief Version 5+: underline centre line offset. */
+	float underlinePosition = 0.0f;
+	/** @brief Version 5+: underline thickness. */
+	float underlineThickness = 0.0f;
+	/** @brief Version 5+: face maximum horizontal advance. */
+	float maxAdvanceWidth = 0.0f;
+	/** @brief Version 5+: face maximum vertical advance. */
+	float maxAdvanceHeight = 0.0f;
+	/** @brief Version 5+: typographic x-height. */
+	float xHeight = 0.0f;
+	/** @brief Version 5+: typographic cap height. */
+	float capHeight = 0.0f;
+	/** @brief Version 5+: strikeout line offset. */
+	float strikeoutPosition = 0.0f;
+	/** @brief Version 5+: strikeout line thickness. */
+	float strikeoutSize = 0.0f;
+	/** @brief Version 5+: subscript em X size. */
+	float subscriptXSize = 0.0f;
+	/** @brief Version 5+: subscript em Y size. */
+	float subscriptYSize = 0.0f;
+	/** @brief Version 5+: subscript X offset. */
+	float subscriptXOffset = 0.0f;
+	/** @brief Version 5+: subscript Y offset. */
+	float subscriptYOffset = 0.0f;
+	/** @brief Version 5+: superscript em X size. */
+	float superscriptXSize = 0.0f;
+	/** @brief Version 5+: superscript em Y size. */
+	float superscriptYSize = 0.0f;
+	/** @brief Version 5+: superscript X offset. */
+	float superscriptXOffset = 0.0f;
+	/** @brief Version 5+: superscript Y offset. */
+	float superscriptYOffset = 0.0f;
+	/** @brief Version 5+: horizontal caret rise (slope). */
+	float caretRise = 0.0f;
+	/** @brief Version 5+: horizontal caret run. */
+	float caretRun = 0.0f;
+	/** @brief Version 5+: horizontal caret offset. */
+	float caretOffset = 0.0f;
+	/** @brief Version 5+: horizontal line gap. */
+	float horizontalLineGap = 0.0f;
+	/** @brief Version 5+: vertical line gap. */
+	float verticalLineGap = 0.0f;
+	/** @brief Version 5+: horizontal clipping ascent. */
+	float horizontalClippingAscent = 0.0f;
+	/** @brief Version 5+: horizontal clipping descent. */
+	float horizontalClippingDescent = 0.0f;
+	/** @brief Version 5+: vertical ascender. */
+	float verticalAscender = 0.0f;
+	/** @brief Version 5+: vertical descender. */
+	float verticalDescender = 0.0f;
+	/** @brief Version 5+: variable-font axes; empty for static fonts. */
+	std::vector<VariationAxis> variationAxes;
+	/** @brief Version 5+: variable-font named instances. */
+	std::vector<NamedInstance> namedInstances;
+	/** @brief Version 5+: localized `name` table entries. */
+	std::vector<LocalizedName> localizedNames;
+	/** @brief Version 5+: embedded bitmap strikes. */
+	std::vector<BitmapStrike> bitmapStrikes;
+	/** @brief Version 5+: sampled Type1/AFM track kerning. */
+	std::vector<TrackKerningSample> trackKerning;
+	/** @brief Version 5+: variation selector -> (base code point -> variation glyph index). */
+	std::map<std::uint32_t, std::map<std::uint32_t, std::uint32_t>> variationSelectorGlyphs;
+	/** @brief Version 5+: processed code point -> glyph index. */
+	std::map<std::uint32_t, std::uint32_t> codePointToGlyphIndex;
+	/** @brief Version 5+: glyph index -> processed code points that map to it. */
+	std::map<std::uint32_t, std::vector<std::uint32_t>> glyphToCodePoints;
+	/**
+	 * @brief Version 5+: glyph-index-keyed payloads for glyphs without a code point.
+	 *
+	 * These are the GSUB ligature/alternate and extra glyphs added with a glyph
+	 * range; they have no code point, so @ref findGlyph resolves them here first.
+	 */
+	std::map<std::uint32_t, StoredCharacter> glyphCharacters;
+
 	/** @brief Resolves the stored square size, falling back to `L` for legacy version 1 files. */
 	std::uint32_t storedBitmapSize() const { return bitmapSize ? bitmapSize : bitmapLogicalSize; }
+
+	/** @brief Whether the face carries stored HarfBuzz OpenType tables (version 4+). */
+	bool hasOpenTypeTables() const noexcept { return !openTypeTables.empty(); }
+
+	/** @brief Whether the face carries version 5 glyph-index mappings. */
+	bool hasGlyphIndexMappings() const noexcept
+	{
+		return !glyphCharacters.empty() || !glyphToCodePoints.empty() || !codePointToGlyphIndex.empty();
+	}
+
+	/**
+	 * @brief Finds the stored glyph for a glyph index.
+	 *
+	 * Checks @ref glyphCharacters first, then resolves through
+	 * @ref glyphToCodePoints to the first matching @ref glyphs entry. Faces
+	 * without the reverse map fall back to scanning `StoredCharacter::glyphIndex`.
+	 * @param glyphIndex Glyph index to resolve.
+	 * @return Pointer to the stored glyph, or null when it is not present.
+	 */
+	const StoredCharacter* findGlyph(std::uint32_t glyphIndex) const
+	{
+		const auto extra = glyphCharacters.find(glyphIndex);
+		if (extra != glyphCharacters.end()) return &extra->second;
+		const auto codePoints = glyphToCodePoints.find(glyphIndex);
+		if (codePoints != glyphToCodePoints.end()) {
+			for (const std::uint32_t codePoint : codePoints->second) {
+				const auto found = glyphs.find(codePoint);
+				if (found != glyphs.end()) return &found->second;
+			}
+		}
+		if (glyphToCodePoints.empty()) {
+			// Hand-built faces may set StoredCharacter::glyphIndex without
+			// filling the reverse map.
+			for (const auto& entry : glyphs) {
+				if (entry.second.glyphIndex == glyphIndex) return &entry.second;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * @brief Builds a HarfBuzz face from the stored OpenType tables.
+	 *
+	 * The returned face copies the table bytes, so it is independent of this
+	 * object's lifetime. Callers own the result and release it with
+	 * `hb_face_destroy`. Shape with `hb_font_create()` +
+	 * `hb_ot_font_set_funcs()`; the text pipeline does this in
+	 * `LteShaping.hpp`.
+	 * @return A new `hb_face_t`, or null when no tables are stored.
+	 */
+	MH_LOTTE_API hb_face_t* createHarfBuzzFace() const;
 
 	/** @brief Returns the effective em size the metrics are expressed in, or 0 when unknown. */
 	std::uint32_t referenceEmSize() const
@@ -495,6 +768,40 @@ inline std::uint32_t encodePlainAdvance(float value)
 	return static_cast<std::uint32_t>(rounded);
 }
 
+/**
+ * @brief Writes raw bytes with no length prefix.
+ * @tparam IoType Elv device-like type wrapped by the DataStream.
+ * @param stream Big-endian FontPacker data stream.
+ * @param data Bytes to write.
+ * @param size Number of bytes to write.
+ * @param field Human-readable field name used in diagnostics.
+ * @throws std::runtime_error if the device accepts fewer bytes than requested.
+ */
+template <Elv::Io::DeviceLike IoType>
+inline void writeRawBytes(FontDataStream<IoType>& stream, const void* data, std::size_t size, const char* field)
+{
+	if (size == 0) return;
+	if (stream.device.write(data, 1, size) != size)
+		throw std::runtime_error(std::string("Failed to write ") + field);
+}
+
+/**
+ * @brief Reads raw bytes with no length prefix.
+ * @tparam IoType Elv device-like type wrapped by the DataStream.
+ * @param stream Big-endian FontPacker data stream.
+ * @param data Destination buffer.
+ * @param size Number of bytes to read.
+ * @param field Human-readable field name used in diagnostics.
+ * @throws std::runtime_error if the device provides fewer bytes than requested.
+ */
+template <Elv::Io::DeviceLike IoType>
+inline void readRawBytes(FontDataStream<IoType>& stream, void* data, std::size_t size, const char* field)
+{
+	if (size == 0) return;
+	if (stream.device.read(data, 1, size) != size)
+		throw std::runtime_error(std::string("Failed to read ") + field);
+}
+
 } // namespace Detail
 
 /**
@@ -584,15 +891,16 @@ inline FontDataStream<IoType>& operator>>(FontDataStream<IoType>& left, GlyphTOC
 /**
  * @brief Writes a stored glyph payload in a specific container version.
  *
- * The record layout is identical in every supported version; only the
- * `advanceX`/`advanceY` encoding changes: version 3+ writes float pixels,
- * versions 1 and 2 write a raw 26.6 integer (a version 1 SVG face writes a
- * plain pixel integer instead).
+ * The layout changes by version: versions 1 and 2 encode the advances as raw
+ * 26.6 fixed-point integers (version 1 SVG faces as plain pixels), version 3
+ * writes them as float pixels, version 4 is identical to version 3, and version
+ * 5 inserts the extended block (`glyphIndex`, linear advances, ink bounds and
+ * the length-prefixed glyph name) before the SDF payload.
  *
  * @tparam IoType Elv device-like type wrapped by the DataStream.
  * @param left Big-endian FontPacker data stream.
  * @param right Glyph payload to write.
- * @param version Container version that governs the advance encoding.
+ * @param version Container version that governs the record layout.
  * @param legacySvgAdvances Whether this is a version 1 SVG-backed face.
  */
 template <Elv::Io::DeviceLike IoType>
@@ -604,7 +912,7 @@ inline void writeStoredCharacter(FontDataStream<IoType>& left, const StoredChara
 		return;
 
 	left << right.width << right.height << right.bearingX << right.bearingY;
-	if (version >= FontFaceVersion) {
+	if (version >= FontFaceFloatAdvanceVersion) {
 		left << right.advanceX << right.advanceY;
 	} else if (legacySvgAdvances) {
 		left << Detail::encodePlainAdvance(right.advanceX) << Detail::encodePlainAdvance(right.advanceY);
@@ -614,6 +922,11 @@ inline void writeStoredCharacter(FontDataStream<IoType>& left, const StoredChara
 	left << right.metricWidth << right.metricHeight
 		 << right.horiBearingX << right.horiBearingY << right.horiAdvance
 		 << right.vertBearingX << right.vertBearingY << right.vertAdvance;
+	if (version >= FontFaceExtendedGlyphVersion) {
+		left << right.glyphIndex << right.linearHoriAdvance << right.linearVertAdvance
+			 << right.inkMinX << right.inkMinY << right.inkMaxX << right.inkMaxY
+			 << right.glyphName;
+	}
 	Detail::checkedUint32Size(right.sdf.size(), "sdf length");
 	left << right.sdf;
 }
@@ -634,7 +947,7 @@ inline void readStoredCharacter(FontDataStream<IoType>& left, StoredCharacter& r
 	left >> decoded.valid;
 	if (decoded.valid) {
 		left >> decoded.width >> decoded.height >> decoded.bearingX >> decoded.bearingY;
-		if (version >= FontFaceVersion) {
+		if (version >= FontFaceFloatAdvanceVersion) {
 			left >> decoded.advanceX >> decoded.advanceY;
 		} else {
 			std::uint32_t rawX = 0;
@@ -650,8 +963,13 @@ inline void readStoredCharacter(FontDataStream<IoType>& left, StoredCharacter& r
 		}
 		left >> decoded.metricWidth >> decoded.metricHeight
 			 >> decoded.horiBearingX >> decoded.horiBearingY >> decoded.horiAdvance
-			 >> decoded.vertBearingX >> decoded.vertBearingY >> decoded.vertAdvance
-			 >> decoded.sdf;
+			 >> decoded.vertBearingX >> decoded.vertBearingY >> decoded.vertAdvance;
+		if (version >= FontFaceExtendedGlyphVersion) {
+			left >> decoded.glyphIndex >> decoded.linearHoriAdvance >> decoded.linearVertAdvance
+				 >> decoded.inkMinX >> decoded.inkMinY >> decoded.inkMaxX >> decoded.inkMaxY
+				 >> decoded.glyphName;
+		}
+		left >> decoded.sdf;
 	}
 	right = std::move(decoded);
 }
@@ -683,6 +1001,214 @@ inline FontDataStream<IoType>& operator>>(FontDataStream<IoType>& left, StoredCh
 	readStoredCharacter(left, right, FontFaceVersion, false);
 	return left;
 }
+
+/** @brief Internal helpers for the version 5 blocks of a font face. */
+namespace Detail {
+
+/**
+ * @brief Writes the version 5 face metadata / typographic header.
+ * @tparam IoType Elv device-like type wrapped by the DataStream.
+ * @param stream Big-endian FontPacker data stream.
+ * @param face Face whose version 5 fields are written.
+ * @throws std::runtime_error if a variation-axis tag is not exactly four bytes.
+ */
+template <Elv::Io::DeviceLike IoType>
+inline void writeV5Header(FontDataStream<IoType>& stream, const PreprocessedFontFace& face)
+{
+	stream << face.styleName << face.postScriptName
+		   << face.styleFlags << face.numGlyphs << face.faceFlags
+		   << face.weightClass << face.widthClass
+		   << face.charmapPlatformId << face.charmapEncodingId << face.charmapEncoding
+		   << face.bboxMinX << face.bboxMinY << face.bboxMaxX << face.bboxMaxY
+		   << face.underlinePosition << face.underlineThickness
+		   << face.maxAdvanceWidth << face.maxAdvanceHeight
+		   << face.xHeight << face.capHeight
+		   << face.strikeoutPosition << face.strikeoutSize
+		   << face.subscriptXSize << face.subscriptYSize << face.subscriptXOffset << face.subscriptYOffset
+		   << face.superscriptXSize << face.superscriptYSize << face.superscriptXOffset << face.superscriptYOffset
+		   << face.caretRise << face.caretRun << face.caretOffset
+		   << face.horizontalLineGap << face.verticalLineGap
+		   << face.horizontalClippingAscent << face.horizontalClippingDescent
+		   << face.verticalAscender << face.verticalDescender;
+
+	stream << checkedUint32Size(face.variationAxes.size(), "variation axis count");
+	for (const VariationAxis& axis : face.variationAxes) {
+		if (axis.tag.size() != 4)
+			throw std::runtime_error("Variation axis tags must be exactly 4 bytes.");
+		writeRawBytes(stream, axis.tag.data(), 4, "variation axis tag");
+		stream << axis.minValue << axis.defaultValue << axis.maxValue << axis.flags << axis.name;
+	}
+
+	stream << checkedUint32Size(face.namedInstances.size(), "named instance count");
+	for (const NamedInstance& instance : face.namedInstances) {
+		stream << instance.subfamilyName << instance.postScriptName << instance.coordinates;
+	}
+
+	stream << checkedUint32Size(face.localizedNames.size(), "localized name count");
+	for (const LocalizedName& name : face.localizedNames) {
+		stream << name.nameId << name.language << name.text;
+	}
+
+	stream << checkedUint32Size(face.bitmapStrikes.size(), "bitmap strike count");
+	for (const BitmapStrike& strike : face.bitmapStrikes) {
+		stream << strike.xPpem << strike.yPpem << strike.width << strike.height << strike.size;
+	}
+
+	stream << checkedUint32Size(face.trackKerning.size(), "track kerning count");
+	for (const TrackKerningSample& sample : face.trackKerning) {
+		stream << sample.degree << sample.kerning;
+	}
+
+	stream << checkedUint32Size(face.variationSelectorGlyphs.size(), "variation selector count");
+	for (const auto& selector : face.variationSelectorGlyphs) {
+		stream << selector.first << selector.second;
+	}
+}
+
+/**
+ * @brief Reads the version 5 face metadata / typographic header.
+ * @tparam IoType Elv device-like type wrapped by the DataStream.
+ * @param stream Big-endian FontPacker data stream.
+ * @param face Destination face.
+ * @throws std::runtime_error if a variation-axis tag is truncated.
+ */
+template <Elv::Io::DeviceLike IoType>
+inline void readV5Header(FontDataStream<IoType>& stream, PreprocessedFontFace& face)
+{
+	stream >> face.styleName >> face.postScriptName
+		   >> face.styleFlags >> face.numGlyphs >> face.faceFlags
+		   >> face.weightClass >> face.widthClass
+		   >> face.charmapPlatformId >> face.charmapEncodingId >> face.charmapEncoding
+		   >> face.bboxMinX >> face.bboxMinY >> face.bboxMaxX >> face.bboxMaxY
+		   >> face.underlinePosition >> face.underlineThickness
+		   >> face.maxAdvanceWidth >> face.maxAdvanceHeight
+		   >> face.xHeight >> face.capHeight
+		   >> face.strikeoutPosition >> face.strikeoutSize
+		   >> face.subscriptXSize >> face.subscriptYSize >> face.subscriptXOffset >> face.subscriptYOffset
+		   >> face.superscriptXSize >> face.superscriptYSize >> face.superscriptXOffset >> face.superscriptYOffset
+		   >> face.caretRise >> face.caretRun >> face.caretOffset
+		   >> face.horizontalLineGap >> face.verticalLineGap
+		   >> face.horizontalClippingAscent >> face.horizontalClippingDescent
+		   >> face.verticalAscender >> face.verticalDescender;
+
+	std::uint32_t axisCount = 0;
+	stream >> axisCount;
+	face.variationAxes.reserve(axisCount);
+	for (std::uint32_t i = 0; i < axisCount; ++i) {
+		VariationAxis axis;
+		char tag[4] = {};
+		readRawBytes(stream, tag, 4, "variation axis tag");
+		axis.tag.assign(tag, 4);
+		stream >> axis.minValue >> axis.defaultValue >> axis.maxValue >> axis.flags >> axis.name;
+		face.variationAxes.push_back(std::move(axis));
+	}
+
+	std::uint32_t instanceCount = 0;
+	stream >> instanceCount;
+	face.namedInstances.reserve(instanceCount);
+	for (std::uint32_t i = 0; i < instanceCount; ++i) {
+		NamedInstance instance;
+		stream >> instance.subfamilyName >> instance.postScriptName;
+		std::uint32_t coordinateCount = 0;
+		stream >> coordinateCount;
+		instance.coordinates.reserve(coordinateCount);
+		for (std::uint32_t j = 0; j < coordinateCount; ++j) {
+			float coordinate = 0.0f;
+			stream >> coordinate;
+			instance.coordinates.push_back(coordinate);
+		}
+		face.namedInstances.push_back(std::move(instance));
+	}
+
+	std::uint32_t nameCount = 0;
+	stream >> nameCount;
+	face.localizedNames.reserve(nameCount);
+	for (std::uint32_t i = 0; i < nameCount; ++i) {
+		LocalizedName name;
+		stream >> name.nameId >> name.language >> name.text;
+		face.localizedNames.push_back(std::move(name));
+	}
+
+	std::uint32_t strikeCount = 0;
+	stream >> strikeCount;
+	face.bitmapStrikes.reserve(strikeCount);
+	for (std::uint32_t i = 0; i < strikeCount; ++i) {
+		BitmapStrike strike;
+		stream >> strike.xPpem >> strike.yPpem >> strike.width >> strike.height >> strike.size;
+		face.bitmapStrikes.push_back(strike);
+	}
+
+	std::uint32_t trackCount = 0;
+	stream >> trackCount;
+	face.trackKerning.reserve(trackCount);
+	for (std::uint32_t i = 0; i < trackCount; ++i) {
+		TrackKerningSample sample;
+		stream >> sample.degree >> sample.kerning;
+		face.trackKerning.push_back(sample);
+	}
+
+	std::uint32_t selectorCount = 0;
+	stream >> selectorCount;
+	for (std::uint32_t i = 0; i < selectorCount; ++i) {
+		std::uint32_t selector = 0;
+		std::uint32_t mappingCount = 0;
+		stream >> selector >> mappingCount;
+		std::map<std::uint32_t, std::uint32_t> mappings;
+		for (std::uint32_t j = 0; j < mappingCount; ++j) {
+			std::uint32_t base = 0;
+			std::uint32_t glyph = 0;
+			stream >> base >> glyph;
+			mappings.emplace(base, glyph);
+		}
+		face.variationSelectorGlyphs.emplace(selector, std::move(mappings));
+	}
+}
+
+/**
+ * @brief Writes the version 5 glyph-index mappings and glyph-indexed payloads.
+ * @tparam IoType Elv device-like type wrapped by the DataStream.
+ * @param stream Big-endian FontPacker data stream.
+ * @param face Face whose version 5 index data is written.
+ * @param version Container version that governs the inline glyph payloads.
+ */
+template <Elv::Io::DeviceLike IoType>
+inline void writeV5IndexData(FontDataStream<IoType>& stream, const PreprocessedFontFace& face,
+							 std::uint32_t version)
+{
+	stream << face.codePointToGlyphIndex;
+	stream << face.glyphToCodePoints;
+	stream << checkedUint32Size(face.glyphCharacters.size(), "glyph character count");
+	for (const auto& entry : face.glyphCharacters) {
+		stream << entry.first;
+		writeStoredCharacter(stream, entry.second, version, false);
+	}
+}
+
+/**
+ * @brief Reads the version 5 glyph-index mappings and glyph-indexed payloads.
+ * @tparam IoType Elv device-like type wrapped by the DataStream.
+ * @param stream Big-endian FontPacker data stream.
+ * @param face Destination face.
+ * @param version Container version that governs the inline glyph payloads.
+ */
+template <Elv::Io::DeviceLike IoType>
+inline void readV5IndexData(FontDataStream<IoType>& stream, PreprocessedFontFace& face,
+							std::uint32_t version)
+{
+	stream >> face.codePointToGlyphIndex;
+	stream >> face.glyphToCodePoints;
+	std::uint32_t glyphCharacterCount = 0;
+	stream >> glyphCharacterCount;
+	for (std::uint32_t i = 0; i < glyphCharacterCount; ++i) {
+		std::uint32_t glyphIndex = 0;
+		stream >> glyphIndex;
+		StoredCharacter character;
+		readStoredCharacter(stream, character, version, false);
+		face.glyphCharacters.emplace(glyphIndex, std::move(character));
+	}
+}
+
+} // namespace Detail
 
 /**
  * @brief Writes a complete FontPacker preprocessed font face.
@@ -727,6 +1253,19 @@ inline FontDataStream<IoType>& operator<<(FontDataStream<IoType>& left, const Pr
 		left << right.distanceRangeX << right.distanceRangeY
 			 << right.encodingFlags << midpoint;
 	}
+	if (right.version >= FontFaceExtendedGlyphVersion) {
+		Detail::writeV5Header(left, right);
+	}
+	if (right.version >= FontFaceOpenTypeTableVersion) {
+		left << Detail::checkedUint32Size(right.openTypeTables.size(), "OpenType table count");
+		for (const auto& table : right.openTypeTables) {
+			if (table.first.size() != 4)
+				throw std::runtime_error("OpenType table tags must be exactly 4 bytes.");
+			Detail::writeRawBytes(left, table.first.data(), 4, "OpenType table tag");
+			left << Detail::checkedUint32Size(table.second.size(), "OpenType table length");
+			Detail::writeRawBytes(left, table.second.data(), table.second.size(), "OpenType table data");
+		}
+	}
 
 	const std::uint32_t charCount = Detail::checkedUint32Size(right.glyphs.size(), "glyph count");
 	std::vector<GlyphTOCEntry> placeholders(charCount);
@@ -741,6 +1280,9 @@ inline FontDataStream<IoType>& operator<<(FontDataStream<IoType>& left, const Pr
 			orderedKerning[first.first][second.first] = second.second;
 	}
 	left << orderedKerning;
+	if (right.version >= FontFaceExtendedGlyphVersion) {
+		Detail::writeV5IndexData(left, right, right.version);
+	}
 
 	std::vector<std::uint32_t> codePoints;
 	codePoints.reserve(right.glyphs.size());
@@ -765,10 +1307,12 @@ inline FontDataStream<IoType>& operator<<(FontDataStream<IoType>& left, const Pr
 
 /**
  * @brief Reads a complete FontPacker preprocessed font face.
- * @details The importer reads the TOC and kerning block first, then seeks to
- * each absolute glyph offset to import stored glyph payloads. Versions 1, 2 and
- * 3 are accepted; version 1 files get the nominal distance ranges reconstructed
- * in memory, and versions 1/2 advances are converted from 26.6 to float pixels.
+ * @details The importer reads the header, the version 5 metadata block, the
+ * version 4 OpenType tables, the TOC, kerning and the version 5 index data, then
+ * seeks to each absolute glyph offset to import stored glyph payloads. Versions
+ * 1-5 are accepted; version 1 files get the nominal distance ranges
+ * reconstructed in memory, and versions 1/2 advances are converted from 26.6 to
+ * float pixels.
  * @tparam IoType Elv device-like type wrapped by the DataStream.
  * @param left Big-endian FontPacker data stream.
  * @param right Destination font face.
@@ -818,11 +1362,33 @@ inline FontDataStream<IoType>& operator>>(FontDataStream<IoType>& left, Preproce
 			decoded.distanceRangeY = nominal;
 		}
 	}
+	if (decoded.version >= FontFaceExtendedGlyphVersion) {
+		Detail::readV5Header(left, decoded);
+	}
+	if (decoded.version >= FontFaceOpenTypeTableVersion) {
+		std::uint32_t tableCount = 0;
+		left >> tableCount;
+		for (std::uint32_t i = 0; i < tableCount; ++i) {
+			char tag[4] = {};
+			Detail::readRawBytes(left, tag, 4, "OpenType table tag");
+			std::uint32_t tableSize = 0;
+			left >> tableSize;
+			if (tableSize > static_cast<std::uint32_t>(std::numeric_limits<int>::max()))
+				throw std::runtime_error("OpenType table is too large to load.");
+			std::vector<std::byte> contents(tableSize);
+			Detail::readRawBytes(left, contents.data(), contents.size(), "OpenType table data");
+			if (tableSize != 0)
+				decoded.openTypeTables.emplace(std::string(tag, 4), std::move(contents));
+		}
+	}
 
 	std::vector<GlyphTOCEntry> toc;
 	left >> toc;
 
 	left >> decoded.kerning;
+	if (decoded.version >= FontFaceExtendedGlyphVersion) {
+		Detail::readV5IndexData(left, decoded, decoded.version);
+	}
 
 	const bool legacySvgAdvances = decoded.hasLegacySvgAdvances();
 	decoded.glyphs.reserve(toc.size());

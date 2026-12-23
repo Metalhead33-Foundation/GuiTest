@@ -2,16 +2,15 @@
 #define LTEBIDI_HPP
 /**
  * @file LteBidi.hpp
- * @brief Dependency-free subset of Unicode bidirectional ordering for text layout.
+ * @brief Unicode bidirectional analysis (UAX#9) for text layout.
  *
- * This is deliberately a compact UAX#9 implementation for the cases a GUI text
- * renderer encounters: strong LTR/RTL runs, European/Arabic numbers, neutral
- * punctuation, paragraph base direction and the L2 visual reordering pass. It
- * does not ship a full Unicode Bidi_Class table; the ranges cover Latin,
- * Greek/Cyrillic, Hebrew/Arabic and the common punctuation/digit blocks, with
- * explicit embedding/isolate controls treated as formatting characters. A host
- * that needs the complete UAX#9 data can replace the classifier without changing
- * the layout API.
+ * The implementation is backed by the vendored SheenBidi library
+ * (`extern/SheenBidi`, <https://github.com/Tehreer/SheenBidi>): the full
+ * Unicode Bidi_Class table, paragraph levels (P2-P3), explicit embeddings and
+ * isolates (X1-I2) and the L1-L2 reordering pass come from that library. This
+ * header keeps Lotte's own small vocabulary - one class enumeration, level and
+ * run queries, and the visual-order permutation - so layout code does not
+ * depend on SheenBidi's types.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Text/LteTextAttributes.hpp>
@@ -37,6 +36,7 @@ enum class BidiClass : std::uint8_t {
 	NSM, /**< Non-spacing mark. */
 	B,   /**< Paragraph separator. */
 	BN,  /**< Boundary neutral / explicit formatting control. */
+	S    /**< Segment separator. */
 };
 
 /** @brief Returns the bidi class of one Unicode code point. */

@@ -122,6 +122,18 @@
  * boundary would have to be resolved against the *previous* run's face, and
  * `layoutRun()` does not see it.
  *
+ * @section lte_text_layout_shaping HarfBuzz shaping and glyph indices
+ *
+ * When the face carries version 4+ OpenType tables (`PreprocessedFontFace::hasOpenTypeTables`),
+ * each text segment between newlines is shaped by `LteShaping.hpp`: HarfBuzz returns glyph
+ * indices, offsets and advances from `GSUB`/`GPOS` (including ligatures and kerning), and the
+ * tile is resolved with `PreprocessedFontFace::findGlyph(glyphIndex)` - which also reaches
+ * version 5 `glyphCharacters` that have no code point. `PlacedGlyph::glyphIndex` records that
+ * index so the atlas and renderer can map the tile without a code point. Faces without stored
+ * tables keep the per-code-point path (and its `kerning` table and runtime `LigatureRule`s).
+ * Bidirectional reordering is done by SheenBidi (`LteBidi.hpp`), and line/word break
+ * opportunities by libunibreak (`LteWordBreak.hpp`).
+ *
  * @section lte_text_layout_changes Changes from the original
  *
  * - **Pixels, not normalized device coordinates.** The original stored
@@ -134,7 +146,7 @@
  *   not a texture coordinate. `LteFontAtlas.hpp` supplies the texture coordinates
  *   and page number through `FontAtlas`, and `LteTextRenderer.hpp` turns that into
  *   vertex/index data and draw commands.
- * - **Advances are float pixels.** FontPacker version 3 stores `advance_x` as a
+ * - **Advances are float pixels.** FontPacker version 3 and later store `advance_x` as a
  *   float; versions 1 and 2 are decoded from raw 26.6 by the font-face importer
  *   (with the version 1 SVG plain-pixel exception). `horiAdvance` is a float pixel
  *   value in every version and is preferred. Note that `bearingX`, `bearingY`,
@@ -157,6 +169,7 @@
 #include <Lotte/Text/LteFontFace.hpp>
 #include <Lotte/Text/LteTextAttributes.hpp>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -201,8 +214,16 @@ struct TextStyle {
 
 /** @brief One positioned glyph in layout space (pixels, `y` growing downwards). */
 struct PlacedGlyph {
-	/** @brief Code point to draw. */
+	/** @brief Code point to draw (for shaped glyphs: the cluster's source code point). */
 	char32_t codePoint = U' ';
+	/**
+	 * @brief Shaped glyph index when the tile is glyph-index-keyed, or nullopt.
+	 *
+	 * Set by the HarfBuzz shaping path; the atlas and renderer prefer it over
+	 * @ref codePoint so version 5 `glyphCharacters` (ligatures/alternates with no
+	 * code point) resolve to their own tile.
+	 */
+	std::optional<std::uint32_t> glyphIndex;
 	/** @brief Top-left corner of the padded drawing quad (content box minus the runway). */
 	glm::fvec2 position = glm::fvec2(0.0f);
 	/** @brief Size of the padded drawing quad in layout units. */
@@ -423,13 +444,15 @@ inline float getGlyphPaddingRatio(const PreprocessedFontFace& face)
 /**
  * @brief Lays out one run into a shared layout and updates the cursor state.
  * @param face Preprocessed font face that supplies metrics for the run.
- * @param text Code points of the run.
+ * @param text Code points of the run (logical order for a right-to-left run).
  * @param attributes Styling of the run.
  * @param state Cursor state; mutated in place so runs chain correctly.
  * @param layout Destination layout; glyphs, lines and styles are appended.
+ * @param direction Shaping direction of the run; `Auto` guesses it.
  */
 MH_LOTTE_API void layoutRun(const PreprocessedFontFace& face, std::u32string_view text,
-							const TextAttributes& attributes, TextLayoutState& state, TextLayout& layout);
+							const TextAttributes& attributes, TextLayoutState& state, TextLayout& layout,
+							TextDirection direction = TextDirection::Auto);
 
 /** @brief One run with its face already resolved, ready for bidi/wrapping/layout. */
 struct ResolvedTextRun {
@@ -437,6 +460,8 @@ struct ResolvedTextRun {
 	const PreprocessedFontFace* face = nullptr;
 	/** @brief Text and attributes of the run. */
 	TextRun run;
+	/** @brief Shaping direction resolved by the bidi pass; `Auto` for unidirectional runs. */
+	TextDirection direction = TextDirection::Auto;
 };
 
 /**

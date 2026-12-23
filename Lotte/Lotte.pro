@@ -28,6 +28,19 @@ LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 # Might. No guarantees. Still, to be considered, to keep the library lean.
 LIBS += -lassimp
 
+# --- text shaping and segmentation ------------------------------------------------------
+#
+# HarfBuzz (`media-libs/harfbuzz`) shapes text from the OpenType tables stored in
+# a version 4+ `WODF` face (`LteFontFace.hpp` / `LteShaping.hpp`). libunibreak
+# (`dev-libs/libunibreak`) supplies the UAX#29 word and UAX#14 line break
+# opportunities (`LteWordBreak.hpp`, `LteTextLayout.hpp`). SheenBidi is vendored
+# in `extern/SheenBidi` and compiled into the library by its `.pri`: it performs
+# the UAX#9 bidirectional analysis behind `LteBidi.hpp`.
+# `docs/text/FONT_SHAPING.md` owns the design and the dependency list.
+CONFIG += link_pkgconfig
+PKGCONFIG += harfbuzz libunibreak
+include($$PWD/../extern/sheenbidi.pri)
+
 
 # CSS support for MML is optional. libcss (NetSurf) is a C library needed by one
 # module only, and `Text/LteCssStyle.cpp` compiles to nothing without the define,
@@ -215,7 +228,9 @@ SOURCES += \
     Procedural/LteSurfaceCanvas.cpp \
     Text/LteBidi.cpp \
     Text/LteCssStyle.cpp \
+    Text/LteFontFace.cpp \
     Text/LteRichDocument.cpp \
+    Text/LteShaping.cpp \
     Text/LteFontAtlas.cpp \
     Text/LteFontRepository.cpp \
     Text/LteHtmlEntities.cpp \
@@ -444,6 +459,7 @@ HEADERS += \
     Text/LteMarkupStack.hpp \
     Text/LteMml.hpp \
     Text/LteRichText.hpp \
+    Text/LteShaping.hpp \
     Text/LteTextAttributes.hpp \
     Text/LteTextLayout.hpp \
     Text/LteTextRenderer.hpp \
@@ -456,6 +472,7 @@ DISTFILES += \
     ../docs/graphics/CLUSTERED_LIGHTS.md \
     ../docs/graphics/CULLING.md \
     ../docs/graphics/FRAME_GRAPH.md \
+    ../docs/text/FONT_SHAPING.md \
     ../docs/text/MML_CSS.md \
     ../docs/text/index.md \
     Lotte.pri \

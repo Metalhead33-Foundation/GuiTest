@@ -76,6 +76,13 @@ void FontRepository::addFace(std::string id, std::string familyName,
 	if (id.empty()) {
 		id = familyName.empty() ? "unnamed" : familyName;
 	}
+	// Version 5 WODF faces carry the OS/2 weight class; older files and hand-built
+	// faces do not, so the repository registration remains the fallback. An
+	// explicit registration weight always wins over the container metadata.
+	if (style.weight == DefaultFontWeight && !style.bold
+		&& face->weightClass >= 100u && face->weightClass <= 900u) {
+		style.weight = fontWeightFromValue(static_cast<std::uint16_t>(face->weightClass));
+	}
 	const std::string key = normalize(id);
 	const std::string familyKey = normalize(familyName);
 

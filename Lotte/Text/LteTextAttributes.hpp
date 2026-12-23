@@ -63,8 +63,8 @@ struct TextAttributes {
 	 *
 	 * The default is CSS `normal` (400). `[b]`/`<strong>` and
 	 * `font-weight: bold` resolve to 700 through @ref effectiveWeight(). A face's
-	 * own weight comes from its repository registration, because WODF has no weight
-	 * metadata.
+	 * own weight comes from its version 5 `weightClass` (OS/2 `usWeightClass`)
+	 * when present, or from its repository registration for older WODF files.
 	 */
 	FontWeight weight = DefaultFontWeight;
 	/** @brief Italic (oblique shear) request. */

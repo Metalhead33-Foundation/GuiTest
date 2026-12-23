@@ -82,7 +82,10 @@
 namespace Lotte {
 namespace Text {
 
-/** @brief Maps code points to a rectangle in a glyph atlas. */
+/** @brief Page index that means "this glyph is not in the atlas". */
+inline constexpr std::uint32_t InvalidAtlasPage = std::numeric_limits<std::uint32_t>::max();
+
+/** @brief Maps code points (or glyph indices) to a rectangle in a glyph atlas. */
 class GlyphAtlasMapping
 {
 public:
@@ -117,10 +120,38 @@ public:
 		(void)codePoint; // the default mapping is single-page, so every glyph reports page 0
 		return 0;
 	}
-};
 
-/** @brief Page index that means "this glyph is not in the atlas". */
-inline constexpr std::uint32_t InvalidAtlasPage = std::numeric_limits<std::uint32_t>::max();
+	/**
+	 * @brief Looks up the normalized texture rectangle of one shaped glyph tile.
+	 *
+	 * Version 5 `WODF` faces can carry glyphs without a code point (GSUB
+	 * ligatures/alternates in `glyphCharacters`); the layout records the shaped
+	 * glyph index and this overload maps it directly. The default implementation
+	 * fails, so mappings that only key by code point keep working.
+	 * @param glyphIndex Shaped glyph index.
+	 * @param uv0 Receives the top-left texture coordinate of the tile.
+	 * @param uv1 Receives the bottom-right texture coordinate of the tile.
+	 * @return `true` when the glyph index is present in the atlas.
+	 */
+	virtual bool mapGlyphIndex(std::uint32_t glyphIndex, glm::fvec2& uv0, glm::fvec2& uv1) const
+	{
+		(void)glyphIndex;
+		(void)uv0;
+		(void)uv1;
+		return false;
+	}
+
+	/**
+	 * @brief Returns the page index that owns a shaped glyph's tile.
+	 * @param glyphIndex Shaped glyph index.
+	 * @return Page index, or @ref InvalidAtlasPage when not mapped.
+	 */
+	virtual std::uint32_t pageForGlyphIndex(std::uint32_t glyphIndex) const
+	{
+		(void)glyphIndex;
+		return InvalidAtlasPage;
+	}
+};
 
 /** @brief Mapping that contains no glyphs; every lookup fails. */
 class EmptyGlyphAtlasMapping final : public GlyphAtlasMapping
@@ -209,6 +240,16 @@ public:
 	bool ensureGlyph(char32_t codePoint);
 
 	/**
+	 * @brief Ensures one glyph index is decoded and packed.
+	 *
+	 * Resolves the tile through `PreprocessedFontFace::findGlyph()`, which covers
+	 * both code-point glyphs and version 5 `glyphCharacters`.
+	 * @return `true` when mapped; `false` when the face has no such glyph or the
+	 *         glyph has no drawable payload.
+	 */
+	bool ensureGlyphIndex(std::uint32_t glyphIndex);
+
+	/**
 	 * @brief Ensures every glyph of @p layout that belongs to this atlas's face.
 	 * @return Number of glyphs that were newly decoded and packed.
 	 */
@@ -227,10 +268,17 @@ public:
 	/** @brief Looks up a code point without decoding it. */
 	const FontAtlasGlyph* findGlyph(char32_t codePoint) const;
 
+	/** @brief Looks up a glyph index without decoding it. */
+	const FontAtlasGlyph* findGlyphIndex(std::uint32_t glyphIndex) const;
+
 	/** @brief Maps a code point to normalized page coordinates (whole tile). */
 	bool mapGlyph(char32_t codePoint, glm::fvec2& uv0, glm::fvec2& uv1) const override;
+	/** @brief Maps a glyph index to normalized page coordinates (whole tile). */
+	bool mapGlyphIndex(std::uint32_t glyphIndex, glm::fvec2& uv0, glm::fvec2& uv1) const override;
 	/** @brief Page that owns @p codePoint, or @ref InvalidAtlasPage. */
 	std::uint32_t pageForGlyph(char32_t codePoint) const override;
+	/** @brief Page that owns @p glyphIndex, or @ref InvalidAtlasPage. */
+	std::uint32_t pageForGlyphIndex(std::uint32_t glyphIndex) const override;
 
 	/** @brief Kaldi texture handle of a page, or 0 when out of range. */
 	Kld::HandleId pageTexture(std::uint32_t page) const;
@@ -268,7 +316,9 @@ private:
 	/** @brief Finds room for one tile, adding pages as needed. */
 	bool allocateTile(FontAtlasGlyph& glyph);
 	/** @brief Decodes @p glyph's payload and stamps it at @p target. */
-	void stampGlyph(char32_t codePoint, const StoredCharacter& glyph, const FontAtlasGlyph& target);
+	void stampGlyph(std::uint64_t key, const StoredCharacter& glyph, const FontAtlasGlyph& target);
+	/** @brief Ensures the glyph behind @p key is decoded and packed. */
+	bool ensureGlyphKey(std::uint64_t key, const StoredCharacter* glyph);
 
 	/** @brief Non-owning factory; outlives the atlas by contract. */
 	Gfx::ResourceFactory* factory_ = nullptr;
@@ -282,10 +332,14 @@ private:
 	std::uint32_t cellSize_ = 0;
 	/** @brief Allocated pages. */
 	std::vector<Page> pages_;
-	/** @brief Mapped glyphs. */
-	std::unordered_map<char32_t, FontAtlasGlyph> glyphs_;
-	/** @brief Code points that cannot be drawn (missing, invalid or empty). */
-	std::unordered_set<char32_t> unavailable_;
+	/**
+	 * @brief Mapped glyphs keyed by `(indexed << 32) | id`.
+	 *
+	 * A code point uses the low half alone; a glyph-index-keyed tile sets bit 32.
+	 */
+	std::unordered_map<std::uint64_t, FontAtlasGlyph> glyphs_;
+	/** @brief Keys that cannot be drawn (missing, invalid or empty). */
+	std::unordered_set<std::uint64_t> unavailable_;
 	/** @brief True when page creation or a stamp recorded commands not yet submitted. */
 	bool pendingUploads_ = false;
 };
@@ -323,8 +377,27 @@ bool buildGlyphQuad(const PlacedGlyph& glyph, const Mapping& mapping, GlyphQuad&
 {
 	glm::fvec2 uv0(0.0f);
 	glm::fvec2 uv1(0.0f);
-	if (!mapping.mapGlyph(glyph.codePoint, uv0, uv1)) {
-		return false;
+	std::uint32_t page = InvalidAtlasPage;
+	bool mapped = false;
+	if (glyph.glyphIndex.has_value()) {
+		if constexpr (requires(const Mapping& m) {
+			m.mapGlyphIndex(std::uint32_t(0), uv0, uv1);
+			m.pageForGlyphIndex(std::uint32_t(0));
+		}) {
+			// A glyph-index-keyed tile must not fall back to the cluster's code
+			// point: the code point may own a different single-letter tile.
+			if (!mapping.mapGlyphIndex(*glyph.glyphIndex, uv0, uv1)) {
+				return false;
+			}
+			page = mapping.pageForGlyphIndex(*glyph.glyphIndex);
+			mapped = true;
+		}
+	}
+	if (!mapped) {
+		if (!mapping.mapGlyph(glyph.codePoint, uv0, uv1)) {
+			return false;
+		}
+		page = mapping.pageForGlyph(glyph.codePoint);
 	}
 	const glm::fvec2 topLeft = glyph.position;
 	const glm::fvec2 bottomRight = glyph.position + glyph.size;
@@ -343,7 +416,7 @@ bool buildGlyphQuad(const PlacedGlyph& glyph, const Mapping& mapping, GlyphQuad&
 	quad.uv[1] = glm::fvec2(uv1.x, uv0.y);
 	quad.uv[2] = glm::fvec2(uv0.x, uv1.y);
 	quad.uv[3] = uv1;
-	quad.page = mapping.pageForGlyph(glyph.codePoint);
+	quad.page = page;
 	quad.styleIndex = glyph.styleIndex;
 	return true;
 }

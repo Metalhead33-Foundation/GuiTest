@@ -115,9 +115,14 @@ bool TextRenderer::prepare(const TextLayout& layout)
 		if (atlas == nullptr) {
 			continue;
 		}
-		// ensureGlyph() records create/update work into the dispatcher; the caller
-		// submits it before beginFrame().
-		atlas->ensureGlyph(glyph.codePoint);
+		// ensureGlyph*() records create/update work into the dispatcher; the caller
+		// submits it before beginFrame(). Shaped glyphs are glyph-index-keyed so
+		// version 5 ligature/alternate tiles resolve too.
+		if (glyph.glyphIndex.has_value()) {
+			atlas->ensureGlyphIndex(*glyph.glyphIndex);
+		} else {
+			atlas->ensureGlyph(glyph.codePoint);
+		}
 		if (std::find(atlases.begin(), atlases.end(), atlas) == atlases.end()) {
 			atlases.push_back(atlas);
 		}
@@ -230,10 +235,11 @@ std::size_t TextRenderer::render(const TextLayout& layout)
 		const float tileSize = float(atlas->tileSize());
 		const glm::fvec2 pxRange(effectiveDistanceRange(*face, true) * glyph.size.x / tileSize,
 								 effectiveDistanceRange(*face, false) * glyph.size.y / tileSize);
-		// WODF has no weight metadata, so the repository registration supplies the
-		// face weight. A 300-unit increase (normal -> bold) reproduces the historical
-		// 2.5%-of-em dilation, and every run is additionally thinned by the constant
-		// bias so the reconstructed contour keeps a crisp edge (see the settings doc).
+		// Version 5 WODF faces carry their OS/2 weight class; older files fall back
+		// to the repository registration (see FontRepository). A 300-unit increase
+		// (normal -> bold) reproduces the historical 2.5%-of-em dilation, and every
+		// run is additionally thinned by the constant bias so the reconstructed
+		// contour keeps a crisp edge (see the settings doc).
 		const FontWeight faceWeight = repository_->weightForFace(face);
 		const float weightDelta = float(fontWeightValue(style.effectiveWeight()))
 			- float(fontWeightValue(faceWeight));

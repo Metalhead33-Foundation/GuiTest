@@ -2,13 +2,15 @@
 #define LTEWORDBREAK_HPP
 /**
  * @file LteWordBreak.hpp
- * @brief Unicode word-character classification without a segmentation dictionary.
+ * @brief Word and line break queries backed by libunibreak and SheenBidi's Unicode tables.
  *
  * `TextInput` needs one question answered for Ctrl+arrow and double click: is this code point part
- * of a word? This is a generated range table of the Unicode letter, number, connector-punctuation
- * and combining-mark categories, plus an explicit CJK ideograph test. It is not UAX#29 dictionary
- * segmentation; scripts that need a dictionary (Thai, Lao, Khmer, Japanese) still fall back to a
- * word run, and the ideograph test makes Han characters step one at a time.
+ * of a word? `isWordCodePoint` answers it from SheenBidi's general-category table, and
+ * `isIdeographic` from its script table. Full UAX#29 word boundaries and UAX#14 line-break
+ * opportunities come from libunibreak (`wordBreakBoundaries`, `isLineBreakAllowed`,
+ * `lineBreakOpportunities`); `TextLayout` uses the line-breaking query for wrapping. Scripts
+ * that need a dictionary (Thai, Lao, Khmer, Japanese) still accept a host `WordSegmenter`, and
+ * the ideograph test makes Han characters step one at a time without one.
  */
 #include <cstdint>
 #include <functional>
@@ -24,6 +26,36 @@ bool isWordCodePoint(char32_t codepoint) noexcept;
 
 /** @brief True for a Han ideograph, which is one word per code point without a dictionary. */
 bool isIdeographic(char32_t codepoint) noexcept;
+
+/**
+ * @brief Returns the UAX#29 word-break boundaries of @p text.
+ *
+ * Indices are code-point offsets; the list always ends with `text.size()`.
+ * @param text UTF-32 text to segment.
+ * @param language Optional BCP 47 language tag for language-specific rules.
+ */
+std::vector<std::size_t> wordBreakBoundaries(std::u32string_view text,
+											 std::string_view language = {});
+
+/**
+ * @brief True when UAX#14 allows a line break between @p before and @p after.
+ * @param before Code point before the break opportunity.
+ * @param after Code point after it.
+ * @param language Optional BCP 47 language tag.
+ */
+bool isLineBreakAllowed(char32_t before, char32_t after, std::string_view language = {});
+
+/**
+ * @brief Returns the UAX#14 line-break opportunity after each code point.
+ *
+ * A `true` entry at index `i` means a line may end after `text[i]` (a mandatory
+ * or allowed break); the final code point is reported `false` because the end of
+ * the text is not a wrap point of its own.
+ * @param text UTF-32 text to analyse.
+ * @param language Optional BCP 47 language tag.
+ */
+std::vector<bool> lineBreakOpportunities(std::u32string_view text,
+										 std::string_view language = {});
 
 /**
  * @brief A host dictionary's word boundary callback.

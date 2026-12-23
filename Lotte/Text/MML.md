@@ -34,8 +34,10 @@
 
 ### Font weights
 
-WODF has no font-weight metadata, so a face's weight comes from its
-`FontRepository` registration. An unannotated face is treated as **normal (400)**;
+A version 5 WODF face carries its OS/2 `weightClass`, which is the face's weight;
+older files and hand-built faces have none, so the weight comes from the
+`FontRepository` registration instead (a non-default registration overrides the
+container value). An unannotated face is treated as **normal (400)**;
 `b`/`strong` are the conventional alias for **bold (700)**. Of 245 regular/bold
 font pairs on the development host, 243 used exactly 400 and 700 (mean difference
 299.18), which is why those values are the defaults.

@@ -30,6 +30,12 @@ Gfx::Rgba8Image decodePayload(const PreprocessedFontFace& face, const std::vecto
 	return Gfx::decodeImagePayload(span, face.imageFormatName());
 }
 
+/** @brief Builds the atlas key for a code point (low 32 bits) or glyph index (bit 32 set). */
+std::uint64_t glyphKey(bool indexed, std::uint32_t id) noexcept
+{
+	return (indexed ? (std::uint64_t(1) << 32) : std::uint64_t(0)) | std::uint64_t(id);
+}
+
 } // namespace
 
 FontAtlas::FontAtlas(Gfx::ResourceFactory& factory, std::shared_ptr<const PreprocessedFontFace> face,
@@ -91,21 +97,21 @@ bool FontAtlas::allocateTile(FontAtlasGlyph& glyph)
 	return true;
 }
 
-void FontAtlas::stampGlyph(char32_t codePoint, const StoredCharacter& glyph,
+void FontAtlas::stampGlyph(std::uint64_t key, const StoredCharacter& glyph,
 						   const FontAtlasGlyph& target)
 {
 	Gfx::Rgba8Image image;
+	const std::string label = (key >> 32) != 0
+		? "glyph #" + std::to_string(key & 0xFFFFFFFFu)
+		: "U+" + std::to_string(key & 0xFFFFFFFFu);
 	try {
 		image = decodePayload(*face_, glyph.sdf);
 	} catch (const std::exception& error) {
-		throw std::runtime_error("FontAtlas: failed to decode U+" +
-								 std::to_string(static_cast<std::uint32_t>(codePoint)) + ": " +
-								 error.what());
+		throw std::runtime_error("FontAtlas: failed to decode " + label + ": " + error.what());
 	}
 	const Euph::Media::Image::ImageDimensions& dimensions = image.getDimensions();
 	if (dimensions.width != tileSize_ || dimensions.height != tileSize_) {
-		throw std::runtime_error("FontAtlas: decoded tile for U+" +
-								 std::to_string(static_cast<std::uint32_t>(codePoint)) +
+		throw std::runtime_error("FontAtlas: decoded tile for " + label +
 								 " is not " + std::to_string(tileSize_) + "x" +
 								 std::to_string(tileSize_));
 	}
@@ -118,25 +124,39 @@ void FontAtlas::stampGlyph(char32_t codePoint, const StoredCharacter& glyph,
 	pendingUploads_ = true;
 }
 
-bool FontAtlas::ensureGlyph(char32_t codePoint)
+bool FontAtlas::ensureGlyphKey(std::uint64_t key, const StoredCharacter* glyph)
 {
-	if (glyphs_.find(codePoint) != glyphs_.end()) {
+	if (glyphs_.find(key) != glyphs_.end()) {
 		return true;
 	}
-	if (unavailable_.find(codePoint) != unavailable_.end()) {
+	if (unavailable_.find(key) != unavailable_.end()) {
 		return false;
 	}
-	const auto found = face_->glyphs.find(static_cast<std::uint32_t>(codePoint));
-	if (found == face_->glyphs.end() || !found->second.valid || found->second.sdf.empty()) {
-		unavailable_.insert(codePoint);
+	if (glyph == nullptr || !glyph->valid || glyph->sdf.empty()) {
+		unavailable_.insert(key);
 		return false;
 	}
 
 	FontAtlasGlyph target;
 	allocateTile(target);
-	stampGlyph(codePoint, found->second, target);
-	glyphs_.emplace(codePoint, target);
+	stampGlyph(key, *glyph, target);
+	glyphs_.emplace(key, target);
 	return true;
+}
+
+bool FontAtlas::ensureGlyph(char32_t codePoint)
+{
+	const std::uint32_t id = static_cast<std::uint32_t>(codePoint);
+	const auto found = face_->glyphs.find(id);
+	const StoredCharacter* glyph =
+		found == face_->glyphs.end() ? nullptr : &found->second;
+	return ensureGlyphKey(glyphKey(false, id), glyph);
+}
+
+bool FontAtlas::ensureGlyphIndex(std::uint32_t glyphIndex)
+{
+	const StoredCharacter* glyph = face_->findGlyph(glyphIndex);
+	return ensureGlyphKey(glyphKey(true, glyphIndex), glyph);
 }
 
 std::size_t FontAtlas::ensureGlyphs(const TextLayout& layout)
@@ -146,11 +166,17 @@ std::size_t FontAtlas::ensureGlyphs(const TextLayout& layout)
 		if (glyph.faceIndex >= layout.faces.size() || layout.faces[glyph.faceIndex] != face_.get()) {
 			continue;
 		}
-		if (glyphs_.find(glyph.codePoint) != glyphs_.end() ||
-			unavailable_.find(glyph.codePoint) != unavailable_.end()) {
+		const std::uint64_t key = glyph.glyphIndex.has_value()
+			? glyphKey(true, *glyph.glyphIndex)
+			: glyphKey(false, static_cast<std::uint32_t>(glyph.codePoint));
+		if (glyphs_.find(key) != glyphs_.end() ||
+			unavailable_.find(key) != unavailable_.end()) {
 			continue;
 		}
-		if (ensureGlyph(glyph.codePoint)) {
+		const bool ensured = glyph.glyphIndex.has_value()
+			? ensureGlyphIndex(*glyph.glyphIndex)
+			: ensureGlyph(glyph.codePoint);
+		if (ensured) {
 			++added;
 		}
 	}
@@ -181,30 +207,60 @@ bool FontAtlas::recordUpdates()
 
 const FontAtlasGlyph* FontAtlas::findGlyph(char32_t codePoint) const
 {
-	const auto found = glyphs_.find(codePoint);
+	const auto found = glyphs_.find(glyphKey(false, static_cast<std::uint32_t>(codePoint)));
 	return found == glyphs_.end() ? nullptr : &found->second;
 }
 
-bool FontAtlas::mapGlyph(char32_t codePoint, glm::fvec2& uv0, glm::fvec2& uv1) const
+const FontAtlasGlyph* FontAtlas::findGlyphIndex(std::uint32_t glyphIndex) const
 {
-	const FontAtlasGlyph* glyph = findGlyph(codePoint);
-	if (glyph == nullptr || glyph->page >= pages_.size()) {
+	const auto found = glyphs_.find(glyphKey(true, glyphIndex));
+	return found == glyphs_.end() ? nullptr : &found->second;
+}
+
+namespace {
+
+/** @brief Maps a located atlas glyph to normalized page coordinates. */
+bool mapAtlasGlyph(const FontAtlasGlyph* glyph, std::uint32_t tileSize,
+				   std::uint32_t pageWidth, std::uint32_t pageHeight,
+				   std::size_t pageCount, glm::fvec2& uv0, glm::fvec2& uv1)
+{
+	if (glyph == nullptr || glyph->page >= pageCount) {
 		return false;
 	}
-	const float width = static_cast<float>(settings_.pageWidth);
-	const float height = static_cast<float>(settings_.pageHeight);
+	const float width = static_cast<float>(pageWidth);
+	const float height = static_cast<float>(pageHeight);
 	const float left = static_cast<float>(glyph->x) / width;
 	const float top = static_cast<float>(glyph->y) / height;
-	const float right = static_cast<float>(glyph->x + tileSize_) / width;
-	const float bottom = static_cast<float>(glyph->y + tileSize_) / height;
+	const float right = static_cast<float>(glyph->x + tileSize) / width;
+	const float bottom = static_cast<float>(glyph->y + tileSize) / height;
 	uv0 = glm::fvec2(left, top);
 	uv1 = glm::fvec2(right, bottom);
 	return true;
 }
 
+} // namespace
+
+bool FontAtlas::mapGlyph(char32_t codePoint, glm::fvec2& uv0, glm::fvec2& uv1) const
+{
+	return mapAtlasGlyph(findGlyph(codePoint), tileSize_, settings_.pageWidth,
+						 settings_.pageHeight, pages_.size(), uv0, uv1);
+}
+
+bool FontAtlas::mapGlyphIndex(std::uint32_t glyphIndex, glm::fvec2& uv0, glm::fvec2& uv1) const
+{
+	return mapAtlasGlyph(findGlyphIndex(glyphIndex), tileSize_, settings_.pageWidth,
+						 settings_.pageHeight, pages_.size(), uv0, uv1);
+}
+
 std::uint32_t FontAtlas::pageForGlyph(char32_t codePoint) const
 {
 	const FontAtlasGlyph* glyph = findGlyph(codePoint);
+	return glyph == nullptr ? InvalidAtlasPage : glyph->page;
+}
+
+std::uint32_t FontAtlas::pageForGlyphIndex(std::uint32_t glyphIndex) const
+{
+	const FontAtlasGlyph* glyph = findGlyphIndex(glyphIndex);
 	return glyph == nullptr ? InvalidAtlasPage : glyph->page;
 }
 

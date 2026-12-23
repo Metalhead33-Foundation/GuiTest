@@ -18,8 +18,10 @@
  * When it does not, the regular face is returned and `TextLayout` records the
  * requested weight so the SDF shader dilates the contour. Italic is always
  * synthesized (a shear in `LteTextLayout`), so it does not affect face selection.
- * WODF has no weight metadata, so the repository registration supplies each face's
- * weight; an unannotated face is treated as @ref Lotte::Text::FontWeight::Normal (400).
+ * Version 5 WODF faces carry their OS/2 weight class; the repository registration
+ * supplies the weight for older files and overrides the metadata when it names a
+ * non-default weight. An unannotated face with no `weightClass` is treated as
+ * @ref Lotte::Text::FontWeight::Normal (400).
  *
  * @section lte_font_repository_atlas Atlas association
  *
@@ -62,9 +64,10 @@ struct FontStyle {
 	/**
 	 * @brief Weight of the registered face.
 	 *
-	 * WODF has no weight metadata, so this registration value is the source of
-	 * truth for face selection. The default is @ref FontWeight::Normal; the legacy
-	 * `bold` flag raises it to @ref FontWeight::Bold through @ref effectiveWeight().
+	 * Version 5 WODF files carry `weightClass`; this registration value is the
+	 * fallback for older files and the override when it differs from the default.
+	 * The default is @ref FontWeight::Normal; the legacy `bold` flag raises it to
+	 * @ref FontWeight::Bold through @ref effectiveWeight().
 	 */
 	FontWeight weight = DefaultFontWeight;
 
@@ -184,10 +187,11 @@ public:
 	bool isBoldVariant(const PreprocessedFontFace* face) const;
 
 	/**
-	 * @brief Returns the registered weight of a face.
+	 * @brief Returns the effective weight of a face.
 	 *
-	 * Faces are registered with @ref FontStyle, because WODF carries no weight
-	 * metadata. An unregistered face is treated as @ref FontWeight::Normal.
+	 * Uses the version 5 `weightClass` when the registration left the weight at
+	 * the default, otherwise the registered @ref FontStyle. An unregistered face
+	 * is treated as @ref FontWeight::Normal.
 	 */
 	FontWeight weightForFace(const PreprocessedFontFace* face) const;
 

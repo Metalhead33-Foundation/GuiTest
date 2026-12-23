@@ -8,6 +8,9 @@ TARGET = UnitTests
 # libraries providing the framework and main()). The pkg-config module is the portable
 # way to reach both; it expands to "-lCatch2Main -lCatch2".
 PKGCONFIG += catch2-with-main
+# The text tests exercise HarfBuzz shaping and libunibreak segmentation through
+# Lotte, and construct HarfBuzz faces from stored OpenType tables.
+PKGCONFIG += harfbuzz libunibreak
 
 # Lotte's CSS-for-MML module is optional and only compiled when libcss is present;
 # the tests for it are guarded by the same define, so they disappear with it. The define

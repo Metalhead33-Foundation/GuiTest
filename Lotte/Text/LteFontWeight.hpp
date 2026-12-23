@@ -4,11 +4,13 @@
  * @file LteFontWeight.hpp
  * @brief Numeric font weights shared by text attributes, CSS, layout and rendering.
  *
- * WODF has no weight metadata, so a face's weight is a property of its repository
- * registration, not of the container. The default is CSS `normal` (400). Font
- * families conventionally provide a bold face at 700: of 245 regular/bold pairs
- * installed on the development host, 243 used exactly 400 and 700, and the mean
- * was 299.18, so 400 -> 700 is the best portable assumption.
+ * A version 5 WODF face stores its OS/2 weight class (`weightClass`, 400 for
+ * regular); older versions carry none, so `FontRepository` uses the container
+ * value when present and the registration's `FontStyle` as the fallback. The
+ * default is CSS `normal` (400). Font families conventionally provide a bold
+ * face at 700: of 245 regular/bold pairs installed on the development host, 243
+ * used exactly 400 and 700, and the mean was 299.18, so 400 -> 700 is the best
+ * portable assumption.
  *
  * `FontWeight` remains deliberately coarse (the standard CSS 100-step ladder). A
  * renderer only needs a relative weight delta, not an exact continuous value.
