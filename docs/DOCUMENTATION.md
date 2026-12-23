@@ -340,7 +340,7 @@ what a flat tree is. The root hierarchy is therefore built by six index pages:
 
 | Index page | Id | Children |
 |---|---|---|
-| [`index.md`](index.md) | `docs_index` | The five root folder nodes, the WasmJIT note-tree node, and the six notes that live in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
+| [`index.md`](index.md) | `docs_index` | The five root folder nodes, the WasmJIT note-tree node, and the seven notes that live in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `BINARY_FORMATS.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
 | [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The seventeen graphics notes |
 | [`gui/index.md`](gui/index.md) | `docs_gui_index` | The four GUI notes |
 | [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the eighteen `<Module>/README.md` files |

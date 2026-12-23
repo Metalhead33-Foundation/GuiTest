@@ -2,11 +2,14 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 1 — 2026-12-22). This note records how raw asset inputs are
+Status: direction study (revision 2 — 2026-12-23). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
-transitional, and which longer-term tooling ideas are being kept in view. It opens no
-implementation by itself. The speculative items in §4 are **to be interpreted in spirit, rather
-than latter**; the current contracts stay in the headers and the module pages.
+transitional, and which longer-term tooling ideas are being kept in view. Revision 2 adds the
+animation/morph/skeleton study (§2.3: what those records must contain and how much of their
+shape is actually a moving target), the texture-encoder findings and the conversion-tool
+roadmap (§3.1). It opens no implementation by itself. The speculative items in §4 are **to be
+interpreted in spirit, rather than latter**; the current contracts stay in the headers and the
+module pages.
 
 ## 1. The pipeline in one page
 
@@ -58,8 +61,8 @@ boundary and the generic CPU/GPU streaming inventory.
 |---|---|---|
 | Mesh | **`.lmesh`** is the canonical mesh payload (`Lotte/GFX/LteMeshFormat`) | Its channel list travels with the bytes, so one `Gfx::MeshData` model serves every producer and consumer; compression and encryption are device wrappers rather than format flags |
 | Surface/material | **`.lss`** is the canonical surface script (`Lotte/Material/LteSurfaceScript`) | It is the engine's normalised Quake-style surface dialect; `writeSurfaceScripts()` provides the canonical writer and `toMaterial()` feeds the unified material model. The grammar and examples are in [`graphics/MATERIALS.md`](graphics/MATERIALS.md) |
-| Animations, morphs, skeletons | **Not frozen yet** | The engine seams exist (`SceneAnimation`, `MorphTargetSet`/`UploadedMorphTargets`, `SkinPalette`), but a file format should follow a concrete tooling path and asset need rather than invent an extension in advance |
-| Textures | **DDS + PNG is the current preference; KTX2 remains a candidate** | DDS carries GPU-ready block-compressed surfaces (the DXT1/DXT2/DXT3/DXT4/DXT5/BCn family), while PNG keeps CPU-visible alpha for clickable items, masks and similar data. KTX2 has a broader container and supercompression story, but its Basis Universal path is not complete in Euphemy; see [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) |
+| Animations, morphs, skeletons | **Not frozen yet; what the records must contain is settled in §2.3** | The engine seams exist (`SceneAnimation`, `MorphTargetSet`/`UploadedMorphTargets`, `SkinPalette`), but a file format should follow a concrete tooling path and asset need rather than invent an extension in advance |
+| Textures | **DDS + PNG is the current preference; KTX2 remains a candidate** | DDS carries GPU-ready block-compressed surfaces (the DXT1/DXT2/DXT3/DXT4/DXT5/BCn family), while PNG keeps CPU-visible alpha for clickable items, masks and similar data. KTX2 has a broader container and supercompression story, but its Basis Universal path is not complete in Euphemy; see [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) and §3.1 for the encoder findings |
 
 ### 2.1 Why `.lmesh` and `.lss` are the anchor
 
@@ -94,6 +97,183 @@ The current preference is:
   sole canonical container yet; Euphemy's KTX2 support is a container reader without the Basis
   transcoder, and DDS remains decode-only in Euphemy, so DDS writing is a tooling concern.
 
+### 2.3 Animations, morphs and skeletons: what the file must carry
+
+The open question is not "which extension" — it is what a canonical record for a skeleton, a
+morph set and an animation clip must contain, and whether that content is stable enough to
+freeze. This section answers at the level of **records and fields**. It proposes no extension,
+no magic and no layout; the byte-level rules are in [`BINARY_FORMATS.md`](BINARY_FORMATS.md),
+to be applied when the field list below is backed by a working playback path.
+
+#### 2.3.1 What the engine already has
+
+The seams are real and tested; the inventory is the reuse check `REUSE.md` requires before a
+file format is added. What the right-hand column names is not "missing from the engine" — it is
+what a file would have to carry, and which of those pieces do not exist yet to derive it from.
+
+| Seam | Header | What it holds | What is still missing |
+|---|---|---|---|
+| Skin and skeleton import | `Asset/LteGltfIO.hpp` (`GltfSkin`: name, joint node indices in palette order, skeleton root, inverse-bind accessor), `GltfNode` hierarchy, `GltfNode::skin` | Joint order, root, bind matrices; joint names exist as `GltfNode::name` | Nothing ties a name to a joint index in a record a tool can write; anchors are mesh-local (`MeshTag`), not joint-bound |
+| Per-vertex skinning | `GFX/LteVertexFormat.hpp` (`Joints0..`, `Weights0..`), `Asset/LteGltfMesh.hpp` (`U8x4` joints, `UN8x4` weights, four influences, normalised at import), `Shaders/lambert_skinned.vert.hlsl`, `Shaders/shadow_skinned.vert.hlsl` | Hard skinning, four influences, one `u8` joint index per influence | A skin with more than 256 joints needs a wider channel and a pipeline variant; soft skinning is refused on purpose |
+| Joint palette | `GFX/LteSkinPalette.hpp` (`SkinPalette`, `UploadedSkinPalette`) | `jointWorld * inverseBind` per joint; an SSBO; an `RGBA32F` four-texel fallback image; the dual-quaternion shape noted | The texture-fallback shader variant is not written; the dual-quaternion path is opt-in, not implemented |
+| Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Asset/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to `[0, 1]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step; glTF target *names* (`extras.targetNames`) are not extracted |
+| Clip import | `Asset/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | No baked sampler table; `SceneAnimation` has no `CubicSpline` (the Sandbox plays the key value and drops tangents); `Weights` channels are resolved per primitive |
+| Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **No joint/skin playback**: nothing composes an animated joint transform into a `SkinPalette`. The Sandbox animates node TRS, morph weights and material pointer clips only |
+| Notifies | `Asset/LteAnimationMetadata.hpp` (`AnimationNotify`, `AnimationClipMetadata`, `advanceAnimationNotifies`) | Named events at normalised time, half-open intervals, loop wrap | The clip's loop policy is playback state (`SceneAnimation::loop`), not metadata |
+| Anchors | `Asset/LteAnimationMetadata.hpp` (`MeshTag`: name, position, forward, up; `findMeshTag`, `meshTagTransform`) | Named attachment frames on a mesh | Not on a joint; no name lookup that spans a skeleton and a mesh |
+
+Two facts set the scale. `docs/graphics/MATERIALS.md` §7 records a real rigged asset that goes
+through the importer today: **73 nodes, one skin, 66 joints**, an inverse-bind accessor,
+`JOINTS_0`/`WEIGHTS_0` streams and no animation — the 7 nodes outside the joint list are
+whatever the document puts there (helpers, proxies, scene nodes), and that difference between
+"nodes" and "joints" is exactly what a skeleton record has to keep straight. And the default
+`U8x4` joint channel puts a hard ceiling of 256 joints on the shipping vertex format: a
+66-joint character is comfortable, a 300-bone cinematic rig is a
+`GltfMeshOptions::jointsFormat` change plus a shader variant, not an unlimited palette.
+
+#### 2.3.2 What the records must contain
+
+Three records cover the whole concept, and none of them is named or sized here: the field lists
+are what the engine already needs, derived from the headers above.
+
+**Skeleton.** The joint order is the contract: index `j` of the record is an index a `JOINTS_0`
+component holds and the row `SkinPalette` composes, in the same order `GltfSkin::joints` already
+defines.
+
+| Field | Why it is required |
+|---|---|
+| Skeleton name and identity | The clip and the mesh reference one skeleton; a name is what a mod or a game looks up |
+| Joint count and ordered joint list | `JOINTS_0` is an index into this order; the palette is one matrix per entry (`SkinPalette`, `UploadedSkinPalette`) |
+| Per joint: **name** | The cross-file contract: weight painting, animation authoring, anchors and mods address a bone by name; a numeric index is not stable across an edit |
+| Per joint: parent index (or "root") | The hierarchy; a flat list of `(name, parent)` is sufficient for everything the palette needs, with the general node tree remaining an importer concern |
+| Per joint: rest pose local transform | Translation, rotation (xyzw) and scale; the pose the skeleton is authored in, and what an animated joint node replaces |
+| Per joint: inverse bind matrix | `SkinPalette` composes `jointWorld * inverseBind`; the glTF importer reads it as an accessor, and a document that omits it means the bind pose is the node's own (`buildSkinPalette`) |
+| Skeleton root | `GltfSkin::skeleton`; the root motion convention reads it |
+| Named anchors: name, and either a joint index or a local frame | The XPMSSE lesson (§2.3.3): weapon, shield, quiver, camera and body-shaping nodes are addressed by name; `MeshTag`'s `(name, position, forward, up)` is already the frame shape |
+| Units and handedness | Metres, right-handed, Y-up — the glTF convention [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 fixes; no per-file scale rule |
+
+**Morph set.** A morph is per-vertex deltas against a base vertex list, in that list's order
+(`MorphTarget` / `MorphTargetSet`), never a second mesh.
+
+| Field | Why it is required |
+|---|---|
+| Base vertex count (and which mesh/primitive it belongs to) | Every non-empty delta array has exactly `vertexCount()` entries; the order is the base mesh's order |
+| Target count and order | The weight vector's order; `MorphUniforms::info` carries the count to the shader |
+| Per target: name | The face-slider vocabulary (a jaw, an eye, a smile). glTF carries it in `extras.targetNames`; the importer does not extract it today, so a tool has to read it or the name is lost |
+| Per target: position, normal and tangent deltas | `MorphTarget`'s three arrays; an empty array means "this target does not move that channel" |
+| Default weights | glTF `mesh.weights`, with per-node weights overriding them |
+| Weight range | `MorphTargetSet::setWeight` clamps to `[0, 1]`; glTF does not. The record and the runtime must agree — either the cook normalises or the clamp is relaxed; today the clamp is the runtime's word |
+| Shared-weight scope | glTF's weights are per mesh, while `buildMorphTargetSet` is per primitive and each `MorphTargetSet` owns its own vector. A multi-primitive face needs one shared weight list or a host that keeps the sets in step |
+
+**Animation clip.** A clip is a set of channels sampled over time; `SceneAnimation` is the
+runtime shape (`keys`, `time` in seconds, `duration`, `loop`).
+
+| Field | Why it is required |
+|---|---|
+| Clip name and duration | `SceneAnimation::name`/`duration`; `AnimationClipMetadata::clipName`/`durationSeconds`; time in seconds (f32 or f64, pick one), not frames and not normalised — only notifies are normalised |
+| Per channel: target | Joint index in the skeleton's joint order (or a node id for a non-joint node); not a name string repeated per channel |
+| Per channel: path | `Translation`, `Rotation`, `Scale`, `Weights`; `Visibility` is an engine extension (glTF has no such channel, `SceneAnimationPath` does) |
+| Per channel: interpolation | `Step`, `Linear`, `CubicSpline`; the runtime samples `Step`/`Linear` today. The record must either carry tangents and the sampler grow Hermite support, or the cook bakes — the Sandbox currently keeps the key value and drops the tangents, which is a lossy placeholder, not a decision |
+| Keyframe times and values | Monotonic times; values per path; a weights channel is `keyCount` × target count scalars (× 3 for cubic) — `SceneAnimationKey::weights` already holds the full vector for more than four targets |
+| Per clip: notifies | `AnimationNotify` (name, normalised time) and `advanceAnimationNotifies`'s half-open interval and loop-wrap rules |
+| Loop, speed, blend weights | **Not in the record.** `SceneAnimation::loop`/`speed` and any blend tree are playback state or game policy |
+| IK, constraints, retargeting, additive layers, root motion | **Not in the record.** Bake at the tool, solve at runtime or in Bullet (the `Scene::ScenePhysics` seam); root motion is the root joint's translation track, and whether to extract it is game policy |
+
+The rule behind the "not in the record" rows is the one §7 of
+[`graphics/MATERIALS.md`](graphics/MATERIALS.md) states: **keyframes are baked**. A runtime
+that ships a rig solver in a content file has frozen one DCC's constraint model into the
+engine; a game that needs IK applies it at runtime and one that needs a blend tree owns one.
+
+#### 2.3.3 A comparable mod skeleton: what 73.6 KB is made of
+
+The Skyrim mod "XP32 Maximum Skeleton Special Extended" ships a `skeleton.nif` of about 73.6 KB.
+It is the right comparison because it does everything a player expects a skeleton file to do,
+and it is a different kind of file from what this engine needs.
+
+A NIF is Gamebryo/NetImmerse's scene-graph archive. Its body is a block table of `NiNode`s: each
+carries a **name string**, a local transform, node flags, an editor id, and links to extra data
+and controllers. In a character skeleton, the named nodes are the bone list the rest of the
+game addresses:
+
+| What the nodes are | Role |
+|---|---|
+| Deforming joints | The spine, neck and head, clavicle, arm, hand, thigh, calf and foot chain: the nodes a mesh's vertex weights name |
+| Named anchors | Weapon draw and holster, shield, bow and quiver, first- and third-person camera, animation-object nodes: things the game or another mod finds *by name* |
+| Body-shaping helpers | XPMSSE's extra nodes that a body mod uses to drive proportions; installers and scripts address them by name |
+| Node metadata | Node flags, editor ids, extra data and controller links: the game's scene graph needs them, a renderer does not |
+
+Two numbers deflate the file. A joint is a name, a 3×4 transform and a parent link, i.e. tens of
+bytes; a hundred of them plus the name table is a few KiB. What takes the rest is the NIF
+container itself (block table, string table, per-node metadata, extra-data and controller
+blocks), and the skeleton is paired with Havok `.hkx` files — behaviour graphs and the Havok
+ragdoll/collision skeleton — that carry the physics. The meshes that bind to it (body and
+armour NIFs) weight-paint their vertices to those bone *names*; the animations target those
+node *names*; the game looks anchors up by name.
+
+The lessons this engine takes, and the ones it refuses:
+
+| Lesson | How it lands here |
+|---|---|
+| The **name** is the interface, not the transform | The skeleton record carries a name per joint and per anchor, and a name-to-index lookup; `GltfNode::name` exists, and joining it to `GltfSkin::joints` is what the importer has to keep |
+| Joints are a subset of nodes, in a fixed order | 73 nodes and 66 joints in the real asset of §2.3.1; the record keeps the joint order separate from the general node tree |
+| Anchors are named frames | `MeshTag` already is `(name, position, forward, up)`; a skeleton anchor is the same shape, attached to a joint |
+| The scene graph, node flags, editor ids and extra data are the *game's* concern | Not carried: the engine's scene graph is `Lotte/Scene`, its tags are `MeshTag`, and neither is a content file's shape |
+| Havok is a game concern | Not carried: physics is the `Scene::ScenePhysics` seam (`ScenePhysicsBinding`), and the intended backend is Bullet. A skeleton record carries no body, no ragdoll, no joint constraint and no collision shape |
+
+#### 2.3.4 How much of a moving target is this?
+
+Separate the layers; they move at very different speeds.
+
+| Layer | What it is | Volatility | Why |
+|---|---|---|---|
+| The runtime contract | Four influences per vertex, one `u8` joint index, a `mat4` palette (or four `RGBA32F` texels), per-vertex morph deltas plus a weight vector, a clip sampled at a time in seconds, named notifies, named anchors | **Low** | It is the industry-default hard-skin and blend-shape morphology, exercised by glTF 2.0 and by the shaders already in the tree. A dual-quaternion gather changes the shader and not the fields; a fifth influence is a channel change, not a redesign |
+| The serialised schema | The three records of §2.3.2: index spaces, name tables, per-primitive vs per-mesh morph scope, keyframe packing | **Medium, and currently unexercised** | The joint-animation playback bridge and the baked sampler table are not written; until they exist, the packing of a clip and the scope of a weight vector are guesses |
+| Authoring and content features | IK, constraints, retargeting, blend masks, additive layers, facial drivers, cloth and physics-driven bones | **High** | Each is a DCC or a game feature; shipping one in the file freezes one tool's model. The answer is bake at the tool, solve at runtime |
+| Conventions carried as data | Bone names, anchor names, rest-pose conventions, source units | **High, but data** | XPMSSE's node list changes with the mod, not with the file format; a name table is designed for exactly this |
+
+The verdict is that the target is **mostly small**. The engine-side payload is a handful of
+arrays that has not changed shape in twenty years of hard skinning, and the churn in a skeleton
+file is authoring features that a baked pipeline drops at the tool boundary. Three things could
+still force a schema change, and all three are variant decisions rather than redesigns: a joint
+index wider than 255 (a wider channel plus a shader variant), cubic-spline tangents kept in the
+clip (Hermite sampling), and shared morph weights across a mesh's primitives.
+
+What is *not* settled is the one thing the bytes would encode: the bridge from an animated joint
+transform to a `SkinPalette`. That is why the bytes wait.
+
+#### 2.3.5 Verdict and the prerequisites for freezing bytes
+
+**For hard skinning:** the seams are production-ready as data. The vertex channels, the four
+influences, `SkinPalette`/`UploadedSkinPalette` and the skinned forward and shadow shaders carry
+a rigged character end to end, and the real 66-joint asset already goes through the importer and
+a `.lmesh` round trip. What is not written is the **playback bridge** — reading an animated
+joint's transform and composing the palette each frame — plus the palette's texture-fallback
+shader variant and the optional dual-quaternion path. For a game that poses a rig procedurally
+or through gameplay code, the palette is enough today; for a game that plays skeletal animation
+clips, the bridge is the missing piece.
+
+**For faces:** the morph path is complete as data and as a shader path (deltas, `MorphUniforms`,
+the morph pipeline variants, `SceneMorphNode`, `MorphWeights` tracks). The gaps are the weight
+range (`[0, 1]` clamp against glTF's unbounded weights), the shared weight vector across
+primitives, and target *names*, which the importer does not extract.
+
+**So: do not freeze the bytes yet, and do freeze the field list.** The order of work is:
+
+1. Playback bridge: animated joint transform to `SkinPalette` to skinned draw, with the texture
+   fallback variant decided (not merely noted).
+2. Decide the three variants above: cubic tangents vs baked linear keys; shared morph weights
+   across primitives; joint-index width.
+3. Decide the weight range: normalise at cook, or relax the clamp.
+4. Capture the names: joint names beside the joint indices, and glTF `extras.targetNames` for
+   morph targets.
+5. Decide whether anchors are joints or named leaves, and whether `MeshTag` is the shared shape.
+6. Only then write the records of §2.3.2 to the rules of
+   [`BINARY_FORMATS.md`](BINARY_FORMATS.md), with the tool roadmap of §3.1 as the conversion
+   path.
+
+None of steps 1-5 is a finished asset need being pre-empted; each one changes what a file
+*would* have to store. Doing them first is what keeps the format from being a guess.
+
 ## 3. Tooling first, runtime plugins second
 
 The tree currently links glTF and Assimp importers for runtime loading. Those dependencies
@@ -118,6 +298,72 @@ the path is tooling-first, while the runtime link stays until the tool path and 
 are ready.
 
 
+### 3.1 The conversion tool: a roadmap
+
+The precedent is `ShaderGen`: a host C++ tool, a manifest of inputs, external compilers invoked
+from PATH (with `--dxc`/`--naga` path overrides), a version report on the console, a non-zero
+exit on the first failure, and outputs only under the build tree. The asset converter copies
+that shape. It differs in one way: its outputs are the durable canonical files, so a
+byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6).
+
+| Stage | Input to output | What the tool calls | What already exists to reuse | Status |
+|---|---|---|---|---|
+| Tool skeleton | manifest and output directory to an exit code | `Elv::Io::Device`, `EuphFile` | `ShaderGen/ShaderGen.cpp` as the pattern (manifest, `shellQuote`, version line, first failure stops) | Direction; no converter subproject exists |
+| Mesh | glTF/Assimp to `.lmesh` | `Asset::buildMeshes` / `buildPrimitive`, `Gfx::writeMesh` | The glTF and Assimp importers; the 66-joint asset already round-trips through `.lmesh` | Available now |
+| Material | glTF/Assimp material to `.lss` | the `LteGltfIO` material model, `writeSurfaceScripts`, `parseSurfaceScripts` for diagnostics | [`MATERIALS.md`](graphics/MATERIALS.md) §3.3 and §5 | Available now; a glTF extension with no `.lss` spelling is reported, not invented |
+| Texture, CPU-visible alpha | PNG/JPEG/TGA to canonical PNG | Euphemy decode, then `PNG::encode` | `EuphPNG.hpp` | Available now |
+| Texture, GPU surface | PNG/TGA to DDS | an external encoder, then `DDS::inspect` as the check | `EuphDDS.hpp` reads and validates | Direction; encoder choice below |
+| Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette` | The accessor reader and the seams of §2.3.1 | Blocked on §2.3.5 |
+| Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
+
+#### 3.1.1 DDS: Euphemy reads, tools write
+
+Euphemy's DDS support is a reader, and [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md)
+§5 says so deliberately: *no encoder; the tree has no BC7 or ASTC compressor and does not pretend
+to. External tools produce the files.* Three host encoders were checked on this machine
+(2026-12-23) against what `Euph::Media::Image::DDS::inspect` accepts:
+
+| Tool | Observed capability | What it is good for | Verdict |
+|---|---|---|---|
+| `magick` (ImageMagick 7) | `DDS rw+`; an 8x8 RGB gradient converts to a 184-byte legacy-header DDS with a `DXT1` FourCC and no DX10 header | A one-step PNG/TGA to BC1 conversion when nothing else is installed | Convenient, not the shipping encoder: its format choice is coarse, and it cannot express BC5, BC6H, BC7 or an sRGB flag |
+| `nvcompress` (NVIDIA Texture Tools 2.1.2) | `-bc1` to `-bc7`, `-bc1n`/`-bc1a`/`-bc3n`, `-dds10`, `-ktx`, `-srgb`, `-normal`, `-nomips`, `-mipfilter`, `-nocuda` | The shipping path: BC1-BC7, with the DX10 header for the formats the legacy header cannot name (BC6H, BC7, sRGB variants) | The encoder to call; `-srgb` and `-normal` match the format table's sRGB spellings |
+| `s2tc_compress` | `-i infile.tga -o outfile.dds -t DXT1`, `DXT3` or `DXT5`, optional `-l` for `libtxc_dxtn` | BC1/BC2/BC3 only, TGA input | Small and portable; a candidate to port into Euphemy if an in-process BC1-3 encoder is ever wanted |
+
+`nvcompress -ktx` writes **KTX1**, not KTX2, and no KTX2 writer is present in the tree or in
+that tool set; Euphemy's KTX2 support is the container reader (`inspect`/`decode`) of
+[`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) §4.
+
+What the tool does with an encoder, and what it must not do:
+
+- Invoke it by name from PATH, with a path override in the style of `ShaderGen`'s `--dxc`, quote
+  the path, report the tool version on the console, and stop on the first non-zero exit.
+- Run `DDS::inspect` over the produced file and fail the conversion if the format, mip count,
+  array/face/depth or payload size is not what the entry asked for. This is the reason the reader
+  is worth having even though it never writes.
+- Never link the encoder, never make the runtime depend on it; the converter is a host tool like
+  `ShaderGen`, and the binaries are never vendored.
+
+| Texture role | Canonical | Why |
+|---|---|---|
+| Base colour, roughness/metal, occlusion, emissive, decals | DDS, BC1/BC3/BC7, sRGB flag where the format has one | The GPU consumes the blocks directly, and the encoder picks the transfer function at compression time (`isSrgbFormat`) |
+| Normals and single/dual-channel masks | DDS, BC5/BC4, linear | The format carries the two channels without a fake third, and the encoder's normal mode matches |
+| Alpha the CPU must still read (clickable UI item, mask, colour LUT atlas) | PNG | Reading alpha from a compressed texture would need a decode path a lossless source already answers (§2.2) |
+| Anything a person edits | source stays PNG/TGA; the cooked form is DDS | Authoring inputs are not the runtime format (§1) |
+
+**Should Euphemy grow a DDS encoder?** Not now, and the three options are worth writing down:
+(a) keep the external encoder and `DDS::inspect` as the validator (current direction);
+(b) port the `s2tc` BC1/BC3 encoder into Euphemy when an in-process need appears (a
+runtime-editable texture, a host with no external tools) — bounded, DXT1/3/5 only; (c) link
+NVIDIA Texture Tools for BC6H/BC7 — heavier, and rejected. `s2tc` is the candidate for (b)
+because its encode path is small and its output is already what `EuphDDS` reads. No encoder is
+vendored in this revision.
+
+**KTX2 remains a candidate, with a concrete trigger.** No KTX2 encoder is present; the reader
+is container-only and the Basis transcoder is still absent. What would justify KTX2 is a
+shipping need that DDS + PNG cannot express (richer mip/array/cubemap metadata than DX10's,
+supercompression beyond a whole-file Zstd wrap, or a platform that consumes only KTX2); none is
+present, and the choice is not a migration of the existing texture pair.
+
 ## 4. Longer-term ecosystem direction
 
 > **Caveat.** The items below are directional and explicitly speculative. They are **to be
@@ -128,7 +374,7 @@ are ready.
 |---|---|---|
 | WasmJIT | Integrate WasmJIT into the project; Lotte and Euphemy are already dependencies of WasmJIT, so the relationship is convergence rather than a new runtime stack | Imported as the top-level `WasmJIT/` module (backend-neutral core, GNU LibJIT/SLJIT/AsmJit backends, managed tools and test harness); it is not yet wired into the Sandbox runtime |
 | Sandbox scripting | Use QuickJS as the Sandbox JavaScript runtime, with WasmJIT as the longer-term WebAssembly host | The former SpiderMonkey embedding has been replaced by QuickJS; the current TypeScript/native-ES-module sandbox is documented in [`SCRIPTING.md`](SCRIPTING.md) and `Sandbox/README.md`. WasmJIT is present as a module, and a Wasm/WasmJIT host swap is still future work |
-| Asset tooling | Build the conversion tooling described in §3; it is the preferred home for glTF/Assimp and similar source formats | Direction only; no new tooling binary in this tree |
+| Asset tooling | Build the conversion tooling described in §3; it is the preferred home for glTF/Assimp and similar source formats | Direction only; the stage-by-stage roadmap is §3.1, no new tooling binary in this tree |
 | GUI editor | A Qt-based layout editor in the spirit of Visual Basic 6's form designer: arrange controls, place elements and compose new controls without writing every layout by hand | Speculative; the existing theme/layout/control model is the foundation |
 | GUI scene/control data | A non-programmatic representation (JSON, XML or another suitable format) for where controls are placed and how they are composed, coupled to program code | Not designed; `docs/gui/DELEGATION.md` and the theme/CSS machinery are the current seams |
 | WebAssembly/JavaScript as the managed layer | Extend `docs/gui/DELEGATION.md` toward JavaScript and WebAssembly; WebAssembly and/or JavaScript could become the canonical "managed assembly" equivalent for Lotte, possibly via a Binaryen-backed WebAssembly target inspired by classical Visual Basic | Very speculative; the bounded version is first to document the delegation bridge for JS and Wasm and to find an editable control-data format |
@@ -158,21 +404,25 @@ the offline build artefacts:
 | Engine surface/material | `.lss` | Lotte `Material/LteSurfaceScript`; textual, canonical writer |
 | Shaders | HLSL/WGSL sources → SPIR-V modules | `ShaderGen` offline toolchain; embedded in `libLotte.so`; no runtime compiler |
 | Textures | PNG, JPEG, TGA, DDS, WebP, GIF decode, KTX2 container | Euphemy codecs and runtime compatibility; canonical cooked preference DDS + PNG, KTX2 candidate |
-| Future engine payloads | Animations, morphs, skeletons and other engine concepts | Model seams exist; file formats deliberately not frozen yet |
+| Binary format rules | the shape every new payload follows | [`BINARY_FORMATS.md`](BINARY_FORMATS.md); a record on a `Device`, a big-endian `DataStream`, no compression flag |
+| Future engine payloads | Animations, morphs, skeletons and other engine concepts | Model seams exist; the record fields are in §2.3, the bytes deliberately not frozen yet |
 | Scripting and UI data | TypeScript/JavaScript, JSON/XML/theme data, future Wasm | Sandbox/`Lotte::Gui` direction; no new schema in this note |
 | World/scene data | Game-owned world data, renderer runtime payloads, scene graph | No core `WorldData` format; scene graph serialization deliberately deferred in [`ASSET_STREAMING.md`](ASSET_STREAMING.md) |
 
 The arc words are **File Formats**: each new format needs an owner, a version, a conversion
 path and a concrete consumer. There is no single universal container for all of them. The
 existing archive/package and device-composition layers are the common substrate; a new format
-should add a payload definition, not a second runtime.
+should add a payload definition, not a second runtime. The byte-level rules that definition
+follows are in [`BINARY_FORMATS.md`](BINARY_FORMATS.md); §2.3 is the field list for the next
+one.
 
 ## 6. Open questions
 
 | Question | Current state |
 |---|---|
-| What are the canonical file formats for animations, morphs and skeletons? | Not named or frozen; wait for a concrete tooling path and asset need, then define them on the existing engine seams |
-| DDS + PNG or KTX2 as the canonical texture pair? | DDS + PNG preferred for now; KTX2 is a candidate, with Euphemy's KTX2 container reader already present and its Basis transcoder still absent |
+| What are the canonical file formats for animations, morphs and skeletons? | The field list is settled in §2.3.2; no extension, magic or byte layout is frozen. The remaining prerequisites are the joint-to-palette playback bridge and the open decisions of §2.3.5; the bytes follow [`BINARY_FORMATS.md`](BINARY_FORMATS.md) |
+| DDS + PNG or KTX2 as the canonical texture pair? | DDS + PNG confirmed for the first cut: PNG through Euphemy, DDS through an external encoder (`nvcompress` for BC1-BC7/DX10, `magick` for a quick BC1, `s2tc_compress` for BC1-3) validated by `DDS::inspect`. KTX2 stays a candidate: no KTX2 or Basis encoder is present, and the reader is container-only (§3.1.1) |
+| Which encoder writes the canonical DDS, and does Euphemy ever encode one? | External host tools now, chosen per format family; a port of `s2tc`'s BC1-3 encoder is the bounded in-process option if a need appears; no encoder is vendored or linked (§3.1.1) |
 | When do glTF and Assimp leave the runtime, and do plugins keep them? | Tooling-first path is preferred; runtime plugins remain a valid optional seam; no removal schedule is frozen |
 | Should a scene graph be serialisable? | Deliberately deferred; see `ASSET_STREAMING.md` and the scene-graph boundary there |
 | How far does `DELEGATION.md` extend to JavaScript/Wasm, and what control-data format accompanies a Qt editor? | Documented as a direction only; the bounded version is the JS/Wasm delegation mapping plus an editable control-data format, while the VB-like Wasm target remains speculative |
@@ -181,8 +431,11 @@ should add a payload definition, not a second runtime.
 
 ## 7. Deliberately not decided here
 
-- No new file extensions or serialized schemas for animations, morphs, skeletons or scenes.
-- No replacement of Euphemy's image codecs; PNG/JPEG/TGA/DDS/WebP/GIF/KTX2 compatibility stays.
+- No new file extensions, magic numbers or byte layouts for animations, morphs, skeletons or
+  scenes; §2.3's record fields are a study, not a schema, and freeze nothing.
+- No encoder in Euphemy and no change to its image codecs; PNG/JPEG/TGA/DDS/WebP/GIF/KTX2
+  compatibility stays, the converter calls host encoders and validates with `DDS::inspect`.
+- No converter subproject in this note; §3.1 is the roadmap for one, not an implementation.
 - No Sandbox Wasm/WasmJIT host integration, no Qt editor implementation in this note, and no
   change to the now-current QuickJS embedding; the `WasmJIT/` module itself is imported
   separately.
@@ -202,15 +455,24 @@ should add a payload definition, not a second runtime.
   `.lmesh`, `.lss` grammar and examples.
 - [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) — DDS/KTX2 containers,
   BCn/DXT formats and the per-backend coverage table.
+- [`BINARY_FORMATS.md`](BINARY_FORMATS.md) — the byte-level rules a new engine-owned payload
+  follows: device, stream, endianness, versioning, compression and tests.
 - [`graphics/SHADERS.md`](graphics/SHADERS.md),
   [`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.md) — the offline-compilation
   precedent for tooling-first transformation.
+- `ShaderGen/ShaderGen.cpp` — the host-tool precedent the converter roadmap follows (manifest,
+  external compiler on PATH, version report, non-zero on first failure).
 - [`SCRIPTING.md`](SCRIPTING.md) — the current Sandbox TypeScript/native-ES-module runtime and its
   QuickJS embedding.
 - [`gui/DELEGATION.md`](gui/DELEGATION.md) — the control/model delegation seam and its
   Wasm/QuickJS direction.
 - `Lotte/GFX/LteMeshFormat.hpp`, `Lotte/Material/LteSurfaceScript.hpp` — the existing canonical
   mesh and surface-script model.
+- `Lotte/GFX/LteSkinPalette.hpp`, `Lotte/GFX/LteMorphTarget.hpp`, `Lotte/GFX/LteMorphUpload.hpp`,
+  `Lotte/Scene/LteSceneAnimation.hpp`, `Lotte/Asset/LteAnimationMetadata.hpp` — the skeleton,
+  morph and animation seams §2.3 inventories.
+- `Lotte/Scene/LteScenePhysics.hpp` — the embedder physics seam that keeps Havok-style skeleton
+  data out of an engine payload.
 - `Euphemy/Media/Image/EuphDDS.hpp`, `EuphKTX2.hpp`, `EuphPNG.hpp` — the texture containers and
   codecs the canonical texture choices must fit.
 

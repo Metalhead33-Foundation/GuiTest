@@ -32,6 +32,7 @@ The notes that live directly in `docs/`:
 |---|---|
 | \subpage doc_asset_pipeline | Canonical engine formats, the offline asset transformation pipeline, and the longer-term Wasm/QuickJS direction |
 | \subpage doc_asset_streaming | Where the engine's responsibility for assets ends and a game's world begins |
+| \subpage doc_binary_formats | The rules a new engine-owned binary payload follows: device, stream, magic, version, compression, tests |
 | \subpage doc_documentation | The comment policy, the note tree, and the checks that keep both honest |
 | \subpage doc_procedural | Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are |
 | \subpage doc_reuse | The rule against a second copy of what the tree already has |
