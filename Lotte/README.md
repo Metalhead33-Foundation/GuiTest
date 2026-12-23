@@ -807,10 +807,20 @@ box, a combo box and a dialog will all agree on typography without knowing what 
 - [x] `LinearFrameGraph` now schedules, derives barriers from every hazard, plans transient
       aliasing, assigns passes to the graphics/compute queue and culls passes that cannot reach an
       external output. Recording to `Kld::GfxOp` remains the renderer's translation step.
-- [ ] There is no scene graph, and the culler does not assume one: `Elv::Util::cullByFrustum`
-      takes a span of volumes and finds `classify` by ADL. `Elv::Util::SpatialHash`
-      (`Elvavena/Util/Math/ElvSpatialHash.hpp`) is the uniform-grid broad-phase index over that
-      span; a BSP/sector layer remains a future specialization, not a replacement for it.
+- [x] A scene graph lives in `Scene/`: `SceneGraph`, `SceneGroup`, `SceneTransform`/
+      `SceneMatrixTransform` (double-precision TRS with `FloatingOrigin`), `SceneSwitch`,
+      `SceneLod`, `SceneLayer`, `SceneStaticMesh`/`SceneInstancedMesh`, `SceneMorphNode`,
+      `SceneCamera`, `SceneLight`, the update/bounds/cull/pick visitors, `SceneDrawList`, the
+      `SceneAnimation` track/clip manager and the `SceneRenderAdapter`/`SceneRenderCache` over
+      `ObjectUniforms` (`[scene]`, `[forwardpass][object]`, `[shadow][object]`). The culler still
+      does not assume a scene: `Elv::Util::cullByFrustum` takes a span of volumes and finds
+      `classify` by ADL, with `Elv::Util::SpatialHash` (`Elvavena/Util/Math/ElvSpatialHash.hpp`)
+      as the uniform-grid broad phase. The optional seams are interfaces only: `ScenePagedNode`/
+      `ScenePageProvider` (synchronous provider, no asynchronous residency or eviction),
+      `SceneTerrainNode` (no terrain renderer), `SceneParticleNode` (no pass binding),
+      `SceneVolumeNode` (no volume renderer), `SceneTransformManipulator` (no constraints or
+      undo). Instanced morph, a previous-weight motion-vector buffer and multi-clip
+      priority/weight animation blending are absent too.
 - [ ] `MhPipeline`-style wrappers are intentionally absent: Kaldi's `Pipeline`, binding
       layouts and `OpBind*` opcodes already cover that level, and a second wrapper would
       duplicate the HAL.
@@ -838,6 +848,33 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       already-open `Elv::Io::Device`, and `readStoredVectorImage()` /
       `writeStoredVectorImage()` are the `WODI` wrappers. The `.wodf` font face still has no
       saver wrapper.
+- [ ] **The renderer's TODO list is `docs/graphics/RENDERING_ROADMAP.md` §10.1**, not a second
+      copy here: the open rendering items (weighted-blend OIT weight scale, the unread depth
+      moment and `R16F`/`R32F` targets, single-pass emit, object-space hashed alpha, the
+      stochastic-transparency coverage probe, the moment-based OIT tier, render-pass load/store
+      and subpasses, specular multiscatter compensation, specular occlusion, logarithmic cluster
+      slices, physical light units with an EV camera, emissive exposure weight and refraction
+      mode, multi-bounce AO and SH irradiance, detail-normal blending / alpha-to-coverage /
+      skinned decals, exposure readback and a filmic curve, and the scene seams above) are rows
+      1-14 there, each with the seam and the tag that would prove it.
+- [ ] **`ShaderGen` reports bytes, not instructions**, although its own comment says the scarce
+      resource is instruction count. What is missing is a per-module statistics line - instruction
+      count from the parsed SPIR-V (or `spirv-dis`), resource/binding and input/output counts, word
+      size, and the cross-compiled size of each backend text - plus an optional diff against a
+      saved baseline, printed for review and never used as a gate: `spirv-opt`, SPIRV-Cross and
+      the driver produce the final mix, so the report is a review signal
+      (`docs/graphics/OFFLINE_SHADERS.md`).
+- [ ] **No low-level authoring-habits subsection in `docs/graphics/SHADERS.md`**: MAD-form
+      expressions, scalar/vector split, dependency trees, explicit `[branch]`, `nointerpolation`
+      on per-primitive data, conditional assignment instead of `sign`/`step`, explicit `w = 1`,
+      matrix chains merged on the CPU, fetch-near-use with short register lifetimes, and the
+      standing note that the order of a float expression is part of the CPU-reference contract.
+      An interpolation-qualifier audit belongs beside it: `nointerpolation` is only on
+      `shellLayer`/`instanceHash` and no shader uses `noperspective`.
+- [ ] **A NaN/clamp CPU-vs-shader test idea**: `saturate(NaN)` lowers to 0 or 1 depending on how
+      the target implements min/max, while the CPU references use `std::clamp`. A test on finite
+      and NaN inputs where NaN can arise (`normalize(0)`, `rsqrt(0)`, division) would pin the
+      policy rather than assume it.
 
 ## Build notes
 

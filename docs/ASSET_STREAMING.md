@@ -151,6 +151,7 @@ They are **application or tooling policy**, not engine schema:
 | Where does the reference world model live? | Sandbox or a game module; JSON schema and cell policy are game-owned |
 | How are frames scheduled between `StreamingScheduler` and `GpuAssetStreamer`? | application owns the frame loop and thread pool; render-thread batches only |
 | Should a scene graph be serialisable/deserialisable? | deliberately deferred; no core scene format or save/load API until a concrete consumer establishes layer ownership |
+| Who drives scene paging and residency? | open: the `ScenePagedNode`/`ScenePageProvider` seam is synchronous provider plumbing with no eviction, and the asynchronous half would be an `Euph::Asset::StreamingScheduler` / `Lotte::Gfx::GpuAssetStreamer` consumer (roadmap §10.1); no page table belongs in a file format |
 
 ## 7. Deliberately excluded
 

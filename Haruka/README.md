@@ -151,3 +151,9 @@ costs RAM too. `HrAudioBudget.hpp` bridges all Haruka PMR allocations to Euphemy
       could resample offline if needed.
 - [ ] GPU/Kaldi acceleration remains deferred to an optional out-of-tree module behind
       `AudioAccelerator` (study documented separately); no GPU code or Kaldi link is in Haruka.
+- [ ] The effect catalogue is complete except the pitch shifter, the frequency shifter and the
+      vocal morpher; each is optional and none is scheduled.
+- [ ] `PortAudioDevice` reports no stream latency and exposes no buffer-count hint, so a host
+      cannot read the device's reported latency to compensate its own scheduling.
+- [ ] `GeometricAcoustics` returns one `AcousticResponse` per query; a multi-band response or a
+      list of acoustic paths for a multi-band material solver is not modelled.

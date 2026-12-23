@@ -471,6 +471,8 @@ byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS
 | Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette` | The accessor reader and the seams of §2.3.1 | Blocked on §2.3.5 |
 | Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
 | Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Direction; blocked on a first voice clip and a face rig's viseme map |
+| Material attribute requirements | a material plus a mesh to a diagnostic | `.lss` slot texCoord/feature use against `MeshData::VertexLayout` | `MaterialFeature`/`TextureSlot` map and `LteVertexFormat` already describe what both sides carry | Direction; small - turns a missing `uv1` or tangent stream from a silent wrong sample into a converter diagnostic |
+| Detail-normal bake | a detail normal map (or height field) to a reoriented (RNM) pair | the converter's tangent-space normal encoder | reoriented normal mapping is an offline operation; the runtime only blends (UDN) | Direction - only once a detail-normal slot exists (roadmap §10.1) |
 
 #### 3.1.1 DDS: Euphemy reads, tools write
 

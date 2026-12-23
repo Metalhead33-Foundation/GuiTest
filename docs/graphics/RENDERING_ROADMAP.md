@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 30 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 31 — 2026-12-23). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -100,7 +100,10 @@ single-sample depth resolve and `HdrChainDescription::sceneSamples` opts the sce
 MSAA with `HdrChain::resolve` resolving before every post stage. This revision also lands
 screen-space god rays (`GodRaysPass`, `god_rays.comp.hlsl`, `HdrChain::godRays()`), the grass
 strand mask and terrain height binding, the clustering LOD simplifier, the 3D azimuth
-atmosphere sky-view LUT and the `SurfaceMaterial` bake path.
+atmosphere sky-view LUT and the `SurfaceMaterial` bake path. **Revision 31** re-opens §10.1 with
+the rendering gaps that the current design studies of the material model, transparency,
+shading-language habits, scene graph and screen-effect families recorded (planned only - no code
+moved), and records the landed scene core in §10.2.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -714,7 +717,8 @@ transparent fragments find an order.
   accumulating `colour * alpha * weight` (premultiplied, HDR), one accumulating `alpha *
   weight`; a resolve divides and composites. `WboitPass` owns the targets, the clear (accumulation
   to 0, revealage to 1), the two-pass emit stage (`setEmitPipelines`, `recordEmit`: additive
-  accumulate, then multiplicative revealage, because `OpSetBlendState` is one global state) and
+  accumulate, then multiplicative revealage, because one blend state covers every attachment and
+  the weight currently rides in `accumulation.a` rather than in the colour channels) and
   the `wboit.resolve` compute resolve. The emit shaders `wboit_accumulate.frag`/`wboit_revealage.frag`
   reuse `lambert.vert` and `pbr_shading.hlsl`; `HdrChain::wboit()` hands the pass to the caller
   whose queue run submits transparent draws (the Sandbox's `bWboit` routes its transparent list
@@ -753,7 +757,7 @@ resolved*, not about deferred itself.
 | Weighted blended OIT | yes | yes - it is a resolve over two extra targets | yes | It never asks for order; it asks for *sums*. Transparent geometry can be shaded forward into the two targets while opaque geometry stays deferred. |
 | Layered WBOIT | yes | yes | yes, at a bandwidth cost | `k` targets is a memory decision, not a pipeline decision. |
 | Depth peeling / per-pixel lists | yes | needs an A-buffer or a visibility buffer | yes, if packed to 32 bits | Depth peeling itself needs no atomics, only extra geometry passes. A linked-list A-buffer needs atomics that **do** exist in ES 3.2 (32-bit image atomics, ESSL 3.20), but no 64-bit atomics exist anywhere in ES, so index and count have to share one `uint` - which caps the list length per pixel. |
-| Stochastic transparency | yes | yes, with a multisample target and a resolve | yes | ES 3.2 has the sample variables in core (`gl_SampleID`, `gl_SamplePosition`, `gl_SampleMask`, per-sample execution), so it no longer needs `OES_sample_variables`; what it still needs is the multisample path of the `RenderTarget` seam (§3.2). |
+| Stochastic transparency | yes | yes, with a multisample target and a resolve | yes | ES 3.2 has the sample variables in core (`gl_SampleID`, `gl_SamplePosition`, `gl_SampleMask`, per-sample execution), so it no longer needs `OES_sample_variables`; the multisample `RenderTarget` seam landed in revisions 29-30, and the open piece is a forward-shader coverage probe (§10.1). |
 
 So the answer to "or does it?" is: **deferred costs us alpha-tested foliage, not OIT.** Three
 viable combinations exist, and the choice is a tier-5 measurement rather than a design
@@ -994,11 +998,20 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   feeding `selectLod`; the GPU proof is a capture comparing near/far silhouettes and shadow
   stability. Nothing here changes the current renderer: today one mesh is drawn with one
   bounds-based culling test and no LOD swap.
-- **Scene graph** - *Deferred on purpose.* [`FRAME_GRAPH.md`](FRAME_GRAPH.md) states the
-  distinction already: a frame graph is not a scene graph, and the culler takes a span of
-  volumes with an ADL `classify` rather than assuming a hierarchy. A scene graph is an
-  *application* layer (transforms, parent-child, dirty flags) - useful, well understood, and
-  not something the renderer should own before there is a renderer.
+- **Scene graph** - *Scene core landed (`Scene/`); the optional producers are seams only (§10.1).*
+  [`FRAME_GRAPH.md`](FRAME_GRAPH.md) still states the distinction: a frame graph is not a scene
+  graph, and the culler takes a span of volumes with an ADL `classify` rather than assuming a
+  hierarchy. The scene layer is therefore an *application* layer beside the renderer:
+  `SceneGraph` is a single-parent tree of `SceneNodeId`-stamped nodes (`SceneGroup`,
+  `SceneTransform`/`SceneMatrixTransform` with double-precision TRS and `FloatingOrigin`,
+  `SceneSwitch`, `SceneLod`, `SceneLayer`, `SceneStaticMesh`/`SceneInstancedMesh`,
+  `SceneMorphNode`, `SceneCamera`, `SceneLight`), with 64-bit traversal masks, explicit
+  update/bounds/cull visitors, a sorted `SceneDrawList`, ray/bounds `ScenePickVisitor`, and a
+  `SceneAnimation` track/clip manager over the existing notify/skin/morph seams. Rendering stays
+  in `SceneRenderAdapter`/`SceneRenderCache`, which drive `ForwardPass`/`ShadowPass` through the
+  `ObjectUniforms` model block (`[scene]`, `[forwardpass][object]`, `[shadow][object]`). Paging,
+  terrain, particles, volume rendering, editor manipulation, instanced morph and animation
+  priority blending are interfaces with TODO bodies, not producers - §10.1 item 14.
 - **3D picking** - *Seam placed, Sandbox hookup and selection outline landed.* `Elv::Util::Ray` and `intersect` (against `Aabb`
   and `Sphere`) live in `Elvavena/Util/Math/ElvRay.hpp`, `Camera::rayThroughPixel` already builds the
   world-space ray from a screen point, and `[ray][picking]` pins the slab test and the
@@ -1383,6 +1396,7 @@ tracing - rather than from taste.
 | Volumetric/voxel GI | Screen-space and bounded local compute work is in scope; a full voxel-GI volume is not. The 3D texture plumbing (`OpCreateTexture3D`, `OpCreateTexture3D::usage`, `StorageTexture3D`) exists on GL, GLES, Vulkan and both D3D backends and the froxel fog pass now uses it (§5.9, §5.10). | Froxel volumetrics on the existing cluster grid (§5.9); screen-space GI/probes (§5.4, §5.5). |
 | Cloth, hair strands, fluids as *simulation* | A physics engine is not part of this project, and a `PhysicsWorld` interface with no implementation would be a stub with a longer name (§1 refuses stubs). What the renderer owes a simulation is a **seam, not an API**: dynamic vertex/index buffers and SSBOs (present), instancing (tier 4), and a frame-graph pass the application owns (present). | The application plugs in its own solver and writes buffers, exactly as the procedural material library is consumed by writing pixels. |
 | Stereo/multiview VR rendering | A swapchain and projection-matrix change per backend plus per-eye culling; valuable, but it is a platform project. | The camera abstraction (§3.1) is the prerequisite, and it is already planned. |
+| Per-pixel-list A-buffers and compute sprite OIT | Shader-side 32-bit atomics exist (`InterlockedAdd` is already used by the grass compaction and the exposure histogram), but no 64-bit atomics exist on GLES 3.2, so a list head and its count must share one `uint`, and the per-pixel node pool has a worst case no forward pass can bound. | Weighted blended OIT, its layered/stochastic variant and the moment tier of §10.1 item 4. |
 
 Two entries that used to sit in this table were **withdrawn** when the ES target was corrected
 to 3.2: per-sample shading and hardware tessellation are available on all five targets, so they
@@ -1426,7 +1440,23 @@ exactly one entry below.
 
 ### 10.1 Open rendering items
 
-No open rendering items remain in this table; the closed families are in §10.2.
+| # | Item (§) | Home: seam and test tag | What is missing |
+|---|---|---|---|
+| 1 | Weighted blended OIT precision and bandwidth (§5.6) | `Material/LteTransparency.hpp` (`weightedBlendedWeight`), `GFX/LteWboitPass.*` (`wboit_accumulate.frag`, `wboit_revealage.frag`, `wboit_resolve*.comp`); `[transparency][wboit]`, `[transparency][wboit][shader]`, `[postchain][wboit]` | Three independent gaps: the depth weight hits its floor at about 10 camera units, so every farther fragment is weighted equally and the blended result is order-independent but depth-blind (a curve scaled to the scene's near/far range, fed view-space depth instead of Euclidean distance); the single-layer path allocates and writes a depth-moment attachment its resolve never reads, and revealage/moment are `RGBA16F` for one channel although every backend maps `R16F`/`R32F` (24 B/px against 10); and two emit passes per layer can be one when the weight rides in the alpha channel, because `OpSetBlendState` already carries separate `srcColor`/`dstColor` and `srcAlpha`/`dstAlpha` factors. |
+| 2 | Hashed alpha without a temporal resolve (§5.6) | `Material/LteTransparency.hpp` (`hashedAlpha`), the hashed-alpha path in `HdrChain`; `[transparency]`, `[taa]` | The hash is keyed on screen position and frame, so it is stable only under TAA. An object-space, two-scale hash needs no history and is stable on its own; `OpSetBlendState::alphaToCoverage` is the MSAA alternative and is unused. |
+| 3 | Stochastic transparency coverage probe (§5.6) | the multisampled `RenderTarget` seam (revisions 29-30), `lambert.frag.hlsl`; `[rendertarget][msaa][gfx]`, `[shader][embedded]` | The multisampled colour/depth targets and their resolves are in; nothing has yet written `SV_Coverage`/`gl_SampleMask` from a forward surface shader and read it back on the five targets. No stochastic layer exists. |
+| 4 | Moment-based OIT tier (§5.6) | above the WBOIT seams: `wboit_common.hlsl`, `GFX/LteWboitPass`, `HdrChain` | A log-transmittance moment resolve - two additive passes, no atomics, roughly 112-224 bits per pixel - is the accurate tier above weighted blending; its precision is set by the moment count and it needs its own CPU twin. |
+| 5 | Render-pass load/store and subpass metadata (§5.7) | `Kaldi/KaldiOperation.hpp` (`RenderPassDescriptor`, `AttachmentLoadOp`, `AttachmentStoreOp`), `KaldiVK/VkExecutorFrames`/`VkExecutorResources`, `LteRenderTarget::beginPass`; `[rendertarget]` | The vocabulary carries load/store intent, but the intent is inert: the Vulkan render passes are created with fixed LOAD/STORE per framebuffer, `beginPass` always stores, and there is no subpass or input-attachment dependency. A tile-based GPU cannot be told to skip a store, and the layered WBOIT emit stores the shared scene depth once per layer. |
+| 6 | Specular multiscatter energy compensation (§5.2) | `Material/LteLighting.hpp` (`integrateBrdf`), `GFX/LteEnvironment` (`BrdfLut`), `lambert.frag.hlsl`; `[shading]`, `[ibl][prefilter]` | Rough metals darken because the single-scatter lobe loses energy; the multi-bounce term scales the lobe by `1 + f0·(1/r − 1)` and needs `r` in the BRDF LUT, plus the `F0 = 1, roughness = 1` furnace assertion the existing suite pins as a known error. |
+| 7 | Specular occlusion and horizon fade (§5.4) | `GFX/LteSsao.*`/forward AO path, `lambert.frag.hlsl`; `[screenspace][ssao]` | Indirect specular is not attenuated by AO at all. A specular occlusion factor from diffuse AO, `N·V` and roughness, and a one-term horizon fade for normal-mapped reflections, remove reflection light leaks; pure math, no format change. |
+| 8 | Logarithmic cluster depth slices (§5.2) | `GFX/LteLightClusters.hpp` (`ClusterGrid`), `GFX/LteFroxelFog`, `light_cluster.comp.wgsl`; `[lighting]`, `[fog]` | Cluster slices are linear in view depth, so light ranges and fog get thin slices near the camera and fat ones far away; exponential slices derived from the projection planes concentrate cells where the ranges are, keeping each slice's depth bounds for the fog march. |
+| 9 | Physical light units and an EV camera (§5.2, §5.7) | `Material/LteLighting.hpp` (`PunctualLight`), `GFX/LteAutoExposure`, `GltfLight::intensity`; `[lighting]`, `[exposure]` | Lights are unitless ("radiance at unit distance") and exposure is target-luminance based; photometric units (lux, candela, lumen, nit) converted once at the import boundary plus an EV100 camera (`L = 2^(EV100−3)`) make rigs reusable and measurable. |
+| 10 | Emissive exposure weight and refraction mode (§5.2, §5.6) | `MaterialDescription::emissiveStrength`, `GFX/LteTransmission.*`/`transmission.comp.hlsl`; `[material][extensions]`, `[transmission]` | An emissive has no exposure weight, so it cannot hold its brightness while exposure adapts; the transmission path has no environment-only (cubemap) mode and no stated thin/solid meaning for `thickness`. |
+| 11 | Multi-bounce AO and SH irradiance (§5.4, §5.5) | the forward AO combine in `lambert.frag.hlsl`, `Material/LteProbeGrid.hpp` (`IrradianceProbeGrid::irradiance`, which ignores its normal), `GFX/LteProbeUpdate.*`; `[gi][probes]`, `[forwardpass][probes]` | Coloured multi-bounce AO (cavities pick up surface colour instead of only darkening) and L2 SH irradiance per probe with bent-normal sampling - both behind existing seams, because the irradiance query already takes a normal. |
+| 12 | Detail-normal blending, alpha-to-coverage, skinned decals (§5.1, §5.6, §5.10) | `Material/LteShading.hpp` (`shadingNormal`), `TextureSlot::Detail`, `OpSetBlendState::alphaToCoverage`, `GFX/LteDecals.*`; `[shading][normal]`, `[decals][clip]` | A detail-normal slot with reoriented (RNM) or UDN blending; alpha-to-coverage for cutout foliage on the multisampled path; decal geometry clipped to and skinning-copied from a skinned mesh. |
+| 13 | Exposure readback and a filmic curve (§5.7) | `GFX/LteAutoExposure.*` (the 1x1 state target), `GFX/LteColorGrading.*`; `[exposure]` | The adapted exposure never leaves the GPU - no readback for a HUD or an eye-adaptation readout - and the tone-curve set has no filmic Uchimura option. |
+| 14 | Scene nodes without a producer (§5.8) | `Scene/LteScene{Paging,Terrain,Particles,Volume,Manipulator}.hpp`; `[scene]` | The scene core, transforms, visitors, draw list, picking, animation and the render adapter are in (`Scene/`), but the optional nodes are seams only: paging is synchronous provider plumbing with no residency or eviction, the terrain node records no `TerrainMaterialPass` draw, the particle node has no GPU pass binding, the volume node has no volume renderer, the manipulator has no constraints or undo. Instanced morph, a previous-weight morph motion-vector buffer and animation priority/weight blending are also absent. |
+
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1437,13 +1467,17 @@ a scene-wide material-assignment policy and pre-baked `SurfaceMaterial` callback
 atlas and a terrain-conforming grass scene (§5.8); validation of the 10-bit output path on a
 10-bit device (§5.7 - the code is in: `Format::RGB10A2U`, `DeviceConfig::tenBitOutput`,
 `HalCapabilities::presentationFormat`/`supportsTenBitStorageImage`, `Vk::chooseSurfaceFormat`,
-`HdrChainDescription::outputFormat`; this machine's device is 8-bit).
+`HdrChainDescription::outputFormat`; this machine's device is 8-bit); the per-material shading
+flags nobody consumes yet (dithered emissive shadows on the VSM path, an unlit shadow receiver, a
+clear-coat base-IOR toggle, one/two-sided two-pass transparency); and a path-traced golden
+renderer for lighting validation, which is a tool and never a runtime backend.
 
 ### 10.2 Seams in place
 
 One line per closed family: the owning header and the tag that would fail if the contract changed.
 
 - **normal mapping, bump (§5.1)** - `Material/LteShading.hpp` (`shadingNormal`, `decodeNormalSample`) - `[shading][normal]`.
+- **scene graph (§5.8)** - `Scene/LteScene{Types,Node,Traversal,Picking,Animation,Render,Physics,Resource}.hpp` (`SceneGraph`, `SceneTransform`, `SceneLod`, `ScenePickVisitor`, `SceneRenderAdapter`, `SceneAnimationManager`) - `[scene]`, `[forwardpass][object]`, `[shadow][object]`.
 - **irradiance probes / GI (§5.5)** - `Material/LteProbeGrid.hpp` (`IrradianceProbeGrid`, `sampleTrilinearGrid`), `GFX/LteProbeUpdate.hpp`/`.cpp` (`ProbeUpdateSettings`, `ProbeBudget`, `updateProbeGrid`, `ProbeUpdatePass`), `Shaders/probe_update.comp.hlsl`, `ForwardPass::setProbeBuffer` / `lambert.frag.hlsl` (`sampleProbeIrradiance`) - `[gi][probes]`, `[forwardpass][probes]`.
 - **SPOM extras (§5.1)** - `Material/LteMaterialSurface.hpp` (`ParallaxSettings`, `ParallaxResult`, `parallaxOcclusion`), `Material/LteMaterialModel.hpp` (`parallax*` material options), `GFX/LteForwardPass.*` (`MaterialSurfaceUniforms::parallax`/`curvature`), `Shaders/lambert.frag.hlsl` (bounded march, discard clipping, self-shadow, `SV_Depth`) - `[extensions][parallax]`, `[forwardpass]`.
 - **lens flare look (§5.11)** - `GFX/LteLensFlare.hpp`/`.cpp` (`LensFlareLookSettings`, `flareStreakNoise`, `lensFlareLayer`, `lensFlarePixel`, `LensFlarePass`), `Shaders/lens_flare.comp.hlsl`, `Sandbox` `bLensFlare`/`scripts/gpu-lensflare.json` - `[occlusion][flare][lensflare]`.
