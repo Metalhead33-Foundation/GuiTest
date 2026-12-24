@@ -496,17 +496,17 @@ TEST_CASE("A viseme track expands against a map into a .lanim clip", "[asset][co
 	CHECK(weights.target == "face");
 	CHECK(weights.path == Lotte::Asset::ClipPath::Weights);
 	REQUIRE(weights.keys.size() == 4);
-	// The raw shapes are 0, jawOpen 0.8, mouthClose 0.3 and jawOpen 0.4; expanded and then
-	// blurred `[0.25, 0.5, 0.25]` across the keys (zero outside), so each shape reaches a
-	// quarter into the key before and after it instead of cutting in and out in one hop.
-	CHECK(weights.keys[0].weights[0] == Catch::Approx(0.2f));
+	// The raw shapes are 0, jawOpen 0.8, mouthClose 0.3 and jawOpen 0.4. The expansion adds a
+	// `[0.15, 0.70, 0.15]` shoulder to the keys beside each shape (zero outside the clip) and
+	// never lowers a key, so the peaks stay and each shape reaches 15 % into its neighbours.
+	CHECK(weights.keys[0].weights[0] == Catch::Approx(0.12f));
 	CHECK(weights.keys[0].weights[1] == Catch::Approx(0.0f));
-	CHECK(weights.keys[1].weights[0] == Catch::Approx(0.4f));
-	CHECK(weights.keys[1].weights[1] == Catch::Approx(0.075f));
-	CHECK(weights.keys[2].weights[0] == Catch::Approx(0.3f));
-	CHECK(weights.keys[2].weights[1] == Catch::Approx(0.15f));
-	CHECK(weights.keys[3].weights[0] == Catch::Approx(0.2f));
-	CHECK(weights.keys[3].weights[1] == Catch::Approx(0.075f));
+	CHECK(weights.keys[1].weights[0] == Catch::Approx(0.8f));
+	CHECK(weights.keys[1].weights[1] == Catch::Approx(0.045f));
+	CHECK(weights.keys[2].weights[0] == Catch::Approx(0.18f));
+	CHECK(weights.keys[2].weights[1] == Catch::Approx(0.3f));
+	CHECK(weights.keys[3].weights[0] == Catch::Approx(0.4f));
+	CHECK(weights.keys[3].weights[1] == Catch::Approx(0.045f));
 	CHECK(clip->duration == Catch::Approx(0.14f));
 
 	// A malformed map is a reported error with the line number, not a silent empty clip.

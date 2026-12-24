@@ -225,9 +225,10 @@ constexpr float kPeakSmoothingHz = 75.0f;
 /// barely uses have a near-zero average, and dividing by it let a noise spike win the peak.
 constexpr float kAverageFloorFraction = 0.02f;
 /// @brief The share of a Rhubarb shape that a silent frame still shows. Rhubarb's cues are held
-/// 2D cel poses; the voice-band level scales the rest, `0.35 + 0.65 * level`, so a held cue
-/// rises and falls with the syllable instead of pinning at full strength.
-constexpr float kRhubarbAmountBase = 0.35f;
+/// 2D cel poses; the voice-band level scales the rest - `base + (1 - base) * sqrt(level)` - so
+/// a held cue rises and falls with the syllable without a normal speaking volume ever sitting
+/// far below full strength (a linear level, and a lower base, made quiet phrases mumble).
+constexpr float kRhubarbAmountBase = 0.55f;
 
 /// @brief The vowel chart: `F1` decides how far the jaw opens, `F2` whether the vowel is front.
 /// @param first First formant in Hz.
@@ -867,7 +868,7 @@ Lotte::Asset::VisemeTrack analyseRhubarbCues(std::span<const RhubarbCue> cues,
 	// The voice level per key, smoothed with the same attack/release the formant paths use: a
 	// held cue then rides the syllables instead of standing at full strength from first frame to
 	// last. No samples means no level to follow, and every shape gets its full amount.
-	std::vector<float> level(keyCount, 1.0f);
+	std::vector<float> levelValue(keyCount, 1.0f);
 	const std::size_t size = spectralFrameSize(options, sampleRate);
 	if (!monoSamples.empty() && sampleRate > 0.0 && size != 0) {
 		const std::size_t hop = std::max<std::size_t>(1, static_cast<std::size_t>(
@@ -878,7 +879,7 @@ Lotte::Asset::VisemeTrack analyseRhubarbCues(std::span<const RhubarbCue> cues,
 		for (std::size_t index = 0; index < keyCount; ++index) {
 			const float target = normalised[index];
 			smoothed += (target - smoothed) * (target > smoothed ? options.attack : options.release);
-			level[index] = smoothed;
+			levelValue[index] = smoothed;
 		}
 	}
 
@@ -892,7 +893,8 @@ Lotte::Asset::VisemeTrack analyseRhubarbCues(std::span<const RhubarbCue> cues,
 		key.time = static_cast<float>(time);
 		const bool inside = cue < cues.size() && cues[cue].start <= time && time < cues[cue].end;
 		key.viseme = inside ? cues[cue].shape : std::string(RestViseme);
-		const float amount = kRhubarbAmountBase + (1.0f - kRhubarbAmountBase) * level[index];
+		const float level = std::sqrt(std::clamp(levelValue[index], 0.0f, 1.0f));
+		const float amount = kRhubarbAmountBase + (1.0f - kRhubarbAmountBase) * level;
 		key.amount = inside && key.viseme != RestViseme ? std::clamp(amount, 0.0f, 1.0f) : 0.0f;
 		track.keys.push_back(std::move(key));
 	}

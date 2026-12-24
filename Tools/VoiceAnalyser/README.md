@@ -123,11 +123,13 @@ is `X`, and the track's vocabulary is `A`..`H`, `X`.
 A key's **amount** is not flat. Rhubarb's cues are held 2D cel poses - full strength from a
 cue's first frame to its last, then a cut - so the amount is scaled by the same
 `attack`/`release`-smoothed voice-band level the formant paths use:
-`0.35 + 0.65 * level`, 0 for `X`. A consonant between two vowels then dips instead of popping
-at 100 %, and the jaw rides the syllables. (`expandVisemeTrack` adds the other half of that:
-the expanded weights are blurred `[0.25, 0.5, 0.25]` across three keys, zero outside the clip,
-so one shape reaches a quarter into the key before and after it instead of cutting in and out
-in a single 40 ms hop. That applies to every track, spectral and LPC included.) With no audio
+`0.55 + 0.45 * sqrt(level)`, 0 for `X`. A consonant between two vowels then dips instead of
+popping at 100 %, and the jaw rides the syllables, while a normal speaking volume stays near
+full strength - a lower base and a linear level read as mumbling. (`expandVisemeTrack` adds
+the other half of that: the expanded weights get a `[0.15, 0.70, 0.15]` shoulder in the keys
+beside each shape, zero outside the clip, and the shoulder never lowers a key - a one-key
+vowel keeps its full height and a lip closure is touched by 15 % of its neighbours. That
+applies to every track, spectral and LPC included.) With no audio
 to follow - `analyseRhubarbCues` called with no samples - the amount is 1.
 
 `--dialog <file>` passes the line's words to rhubarb as `-d`: PocketSphinx knows its dictionary

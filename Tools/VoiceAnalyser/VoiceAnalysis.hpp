@@ -233,8 +233,9 @@ struct RhubarbCue {
  *
  * Rhubarb's cues are *held* 2D cel poses: a cue is at full strength from its first frame to its
  * last. A key's amount is therefore scaled by the same `attack`/`release`-smoothed voice-band
- * level the formant paths use - `0.35 + 0.65 * level`, so a consonant between two vowels dips
- * instead of popping to 100 % (a quiet frame stays near 0.35). Without samples the amount is 1.
+ * level the formant paths use - `0.55 + 0.45 * sqrt(level)`, so a consonant between two vowels
+ * dips instead of popping to 100 % while a normal speaking volume still sits near full strength
+ * (a low base and a linear level made quiet phrases mumble). Without samples the amount is 1.
  */
 [[nodiscard]] Lotte::Asset::VisemeTrack analyseRhubarbCues(std::span<const RhubarbCue> cues,
 		std::span<const float> monoSamples, double sampleRate, double durationSeconds,

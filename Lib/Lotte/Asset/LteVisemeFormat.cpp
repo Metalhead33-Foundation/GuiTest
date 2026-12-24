@@ -1,4 +1,5 @@
 #include <Lotte/Asset/LteVisemeFormat.hpp>
+#include <algorithm>
 #include <cmath>
 #include <unordered_set>
 #include <utility>
@@ -191,12 +192,15 @@ ClipRecord expandVisemeTrack(const VisemeTrack& track, const VisemeMap& map,
 	if (weights.keys.back().time > clip.duration)
 		clip.duration = weights.keys.back().time;
 
-	// A `.lvis` key names one viseme, so expanded a shape is at full strength inside its cue and
-	// zero outside it: the weight would jump from 1 to 0 in a single hop. A `[0.25, 0.5, 0.25]`
-	// blur across keys (keys outside the clip count as zero, so a clip still starts and ends at
-	// rest) turns that cut into a triangle about three hops wide - adjacent shapes overlap the
-	// way a jaw and a lip actually move, and the Rhubarb cues, which are held 2D poses by
-	// design, stop snapping between frames.
+	// A `.lvis` key names one viseme: expanded, a shape is at full strength inside its cue and
+	// zero outside it, so the weight would cut in and out in a single 40 ms hop. A light
+	// `[0.15, 0.70, 0.15]` blur across keys (zero outside the clip, so a clip still starts and
+	// ends at rest) gives every shape a shoulder in the key before and after it - and the blur
+	// only wins where the original value was lower, so a local maximum keeps its own height:
+	// a one-key vowel is not flattened to half strength and a lip closure is reached by 15 % of
+	// its neighbours rather than 25 %.
+	constexpr float kNeighbour = 0.15f;
+	constexpr float kCentre = 1.0f - 2.0f * kNeighbour;
 	constexpr std::size_t kBlurKeys = 3;
 	if (weights.keys.size() >= kBlurKeys) {
 		std::vector<std::vector<float>> source;
@@ -208,8 +212,9 @@ ClipRecord expandVisemeTrack(const VisemeTrack& track, const VisemeMap& map,
 			const std::vector<float>& previous = index > 0 ? source[index - 1] : zero;
 			const std::vector<float>& next = index + 1 < source.size() ? source[index + 1] : zero;
 			for (std::size_t target = 0; target < source[index].size(); ++target) {
-				weights.keys[index].weights[target] = 0.25f * previous[target]
-					+ 0.5f * source[index][target] + 0.25f * next[target];
+				const float blurred = kCentre * source[index][target]
+					+ kNeighbour * (previous[target] + next[target]);
+				weights.keys[index].weights[target] = std::max(source[index][target], blurred);
 			}
 		}
 	}

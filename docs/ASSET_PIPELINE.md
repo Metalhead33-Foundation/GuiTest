@@ -2,12 +2,22 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 20 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 21 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
+
+Revision 21 gives the punch back: revision 20's smoothing turned out too muted (a quiet-phrase
+mumble). The cue amount now uses `0.55 + 0.45 * sqrt(level)` instead of `0.35 + 0.65 * level`,
+so ordinary speech sits near full strength and only trailing syllables dip, and the weight
+shoulder changed from a symmetric `[0.25, 0.5, 0.25]` blur to `[0.15, 0.70, 0.15]` applied only
+where it *raises* a key: a local maximum keeps its own height (a one-key vowel is no longer
+halved) and a lip closure is reached by 15 % of its neighbours instead of 25 %. Rebuilt Dorn
+clips (measured on the baked weights): `jawOpen` max 0.738, mean 0.189 (was 0.700 / 0.151) and
+812 keys above 0.2 (was 691); the per-key step is mean 0.048 / p95 0.24 / max 0.62 - peaks
+reach full height again, which is the point.
 
 Revision 20 smooths the Rhubarb path, which read as held 2D poses that cut from shape to shape.
 Three things: **the cue amount now follows the voice** - `analyseRhubarbCues` takes the audio

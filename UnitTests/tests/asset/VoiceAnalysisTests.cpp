@@ -279,9 +279,9 @@ TEST_CASE("Rhubarb's JSON export becomes a viseme track on the key grid", "[voic
 	CHECK(track.keys[16].viseme == "X");     // 0.66 s
 	CHECK(track.keys.back().viseme == "X");  // 0.70 s
 
-	// With the line's audio in hand a cue's amount follows the voice level - `0.35 + 0.65 *
-	// level` - instead of standing at 1 for the whole cue. A steady tone takes the smoothed
-	// level up towards 1; the rest pose stays at 0 either way.
+	// With the line's audio in hand a cue's amount follows the voice level - `0.55 + 0.45 *
+	// sqrt(level)` - instead of standing at 1 for the whole cue. A steady tone takes the
+	// smoothed level up towards 1; the rest pose stays at 0 either way.
 	std::vector<float> tone(static_cast<std::size_t>(0.72 * 8000.0));
 	for (std::size_t index = 0; index < tone.size(); ++index)
 		tone[index] = 0.5f * std::sin(6.2831853f * 600.0f * static_cast<float>(index) / 8000.0f);
