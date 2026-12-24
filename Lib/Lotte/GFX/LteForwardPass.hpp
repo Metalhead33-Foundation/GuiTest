@@ -346,6 +346,15 @@ struct PunctualLightBlock {
 	glm::uvec4 clusterGrid { 0u, 0u, 0u, 0u };
 	/// @brief Target extent (x/y), per-cell capacity (z), y-down flip (w).
 	glm::fvec4 clusterViewport { 0.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief Depth-slice distribution: `x` near plane, `y` far plane, `z` logarithmic flag.
+	 *
+	 * `z > 0.5` makes the fragment shader map its depth the way
+	 * `ClusterSliceDistribution::Logarithmic` does (`z * ln(view / near) / ln(far / near)`);
+	 * anything else keeps the linear-in-unit-depth slices. Must agree with the grid the cluster
+	 * lists were built for - the producer is the same code that filled `clusterGrid`.
+	 */
+	glm::fvec4 clusterSliceDepth { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 /**

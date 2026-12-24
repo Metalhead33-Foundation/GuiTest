@@ -6,6 +6,7 @@
  * convention, the inclusive end index, the ring-buffer overwrite when a cluster is full, and a
  * volume that crosses the eye plane. Each test below fails if one of them comes back.
  */
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -135,6 +136,71 @@ TEST_CASE("cluster lights: the depth convention decides which slices a box cover
 	clip.minimum.z = -4.0f;
 	clip.maximum.z = -3.0f;
 	REQUIRE(Lotte::Gfx::clusterRangeFor(grid, clip).empty());
+}
+
+TEST_CASE("cluster lights: logarithmic slices follow log view distance", "[lotte][clusters][lighting]")
+{
+	// Two Z slices over [-1, 1] depth with the projection planes near 1, far 100. The logarithmic
+	// distribution puts the slice boundaries at `n (f/n)^(k/z)`: the geometric mean 10 between the
+	// planes, so slice 0 covers [1, 10] and slice 1 [10, 100] - an equal ratio per slice.
+	ClusterGrid grid;
+	grid.x = 2;
+	grid.y = 2;
+	grid.z = 2;
+	grid.depthRange = ClipDepthRange::MinusOneToOne;
+	grid.nearPlane = 1.0f;
+	grid.farPlane = 100.0f;
+
+	// Linear (the default) ignores the planes; its slice boundary at half depth is the inverse
+	// projection depth, 200/101, which is the "thin near, fat far" behaviour.
+	REQUIRE(Lotte::Gfx::clusterSliceViewDepth(grid, 1.0f) == Catch::Approx(200.0f / 101.0f).margin(1e-4f));
+
+	grid.slices = Lotte::Gfx::ClusterSliceDistribution::Logarithmic;
+	REQUIRE(Lotte::Gfx::clusterViewDepth(grid, 0.5f) == Catch::Approx(200.0f / 101.0f).margin(1e-4f));
+	REQUIRE(Lotte::Gfx::clusterSliceViewDepth(grid, 0.0f) == Catch::Approx(1.0f).margin(1e-6f));
+	REQUIRE(Lotte::Gfx::clusterSliceViewDepth(grid, 1.0f) == Catch::Approx(10.0f).margin(1e-4f));
+	REQUIRE(Lotte::Gfx::clusterSliceViewDepth(grid, 2.0f) == Catch::Approx(100.0f).margin(1e-3f));
+	// Every slice is the same factor thicker than the one before it.
+	const float firstThickness = Lotte::Gfx::clusterSliceViewDepth(grid, 1.0f)
+		- Lotte::Gfx::clusterSliceViewDepth(grid, 0.0f);
+	const float secondThickness = Lotte::Gfx::clusterSliceViewDepth(grid, 2.0f)
+		- Lotte::Gfx::clusterSliceViewDepth(grid, 1.0f);
+	REQUIRE(secondThickness > firstThickness);
+
+	// The clip-space ends land exactly on slice coordinates 0 and 2, and halfway in unit depth
+	// lands at `z * ln(viewDepth / near) / ln(far / near)`.
+	REQUIRE(Lotte::Gfx::clusterSliceCoordinate(grid, -1.0f) == Catch::Approx(0.0f).margin(1e-6f));
+	REQUIRE(Lotte::Gfx::clusterSliceCoordinate(grid, 1.0f) == Catch::Approx(2.0f).margin(1e-5f));
+	REQUIRE(Lotte::Gfx::clusterSliceCoordinate(grid, 0.0f)
+			== Catch::Approx(2.0f * std::log((200.0f / 101.0f)) / std::log(100.0f)).margin(1e-4f));
+
+	// A box spanning view depths 2..9 is slice 0 of the logarithmic distribution; the linear
+	// mapping, whose first slice already ends at 1.98, puts the same box in its fat second slice.
+	const auto clipForViewDepth = [&grid](float viewDepth) {
+		const float unit = grid.farPlane * (1.0f - grid.nearPlane / viewDepth)
+			/ (grid.farPlane - grid.nearPlane);
+		return unit * 2.0f - 1.0f; // minus-one-to-one clip depth
+	};
+	Lotte::Gfx::ClipBounds clip;
+	clip.minimum = glm::vec3(-1.0f, -1.0f, clipForViewDepth(2.0f));
+	clip.maximum = glm::vec3(1.0f, 1.0f, clipForViewDepth(9.0f));
+	Lotte::Gfx::ClusterRange range = Lotte::Gfx::clusterRangeFor(grid, clip);
+	REQUIRE(range.zBegin == 0u);
+	REQUIRE(range.zEnd == 1u);
+	grid.slices = Lotte::Gfx::ClusterSliceDistribution::Linear;
+	range = Lotte::Gfx::clusterRangeFor(grid, clip);
+	REQUIRE(range.zBegin == 1u);
+	REQUIRE(range.zEnd == 2u);
+
+	// A logarithmic grid without usable planes falls back to the linear mapping.
+	ClusterGrid planeless;
+	planeless.z = 4;
+	planeless.slices = Lotte::Gfx::ClusterSliceDistribution::Logarithmic;
+	planeless.nearPlane = 0.0f;
+	planeless.farPlane = 100.0f;
+	REQUIRE(Lotte::Gfx::clusterSliceCoordinate(planeless, 0.25f)
+			== Catch::Approx(((0.25f * 0.5f + 0.5f)) * 4.0f).margin(1e-5f));
+	REQUIRE(Lotte::Gfx::clusterSliceViewDepth(planeless, 1.0f) == Catch::Approx(0.0f));
 }
 
 TEST_CASE("cluster lights: a volume crossing the eye plane covers the whole grid", "[lotte][clusters]")

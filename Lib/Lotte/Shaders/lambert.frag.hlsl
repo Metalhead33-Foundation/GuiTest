@@ -36,7 +36,26 @@
     // Cluster selection: mode in w (0 = bounded array, 1 = CPU map, 2 = GPU list).
     uint4 clusterGrid;                  // x/y/z grid, w mode
     float4 clusterViewport;             // x/y target pixel extent, z capacity, w y-down flip
+    float4 clusterSliceDepth;           // x near plane, y far plane, z logarithmic flag
 };
+
+// Depth-slice coordinate of a unit clip depth, mirroring `Gfx::clusterSliceCoordinate`: linear in
+// unit depth, or `z * ln(viewDepth / near) / ln(far / near)` when `sliceDepth.z > 0.5` - the
+// logarithmic distribution that concentrates slices where the light ranges are.
+float clusterSliceCoordinate(uint4 grid, float4 sliceDepth, float unitDepth) {
+    if (sliceDepth.z > 0.5 && sliceDepth.x > 0.0 && sliceDepth.y > sliceDepth.x) {
+        const float near = sliceDepth.x;
+        const float far = sliceDepth.y;
+        const float logRatio = log(far / near);
+        if (logRatio > 1e-6) {
+            // Inverts the perspective depth term: u = f (1 - n/z) / (f - n).
+            const float denominator = max(far - unitDepth * (far - near), 1e-6);
+            const float viewDepth = near * far / denominator;
+            return float(grid.z) * log(max(viewDepth / near, 1e-6)) / logRatio;
+        }
+    }
+    return unitDepth * float(grid.z);
+}
 
 // The directional shadow map (`Gfx::DirectionalShadowMap`): one depth texture and its sampler.
 // `shadowParameters.x == 0` means no map is bound, and the lookup below returns full visibility
@@ -751,8 +770,11 @@ FragmentOutput main(VsOutput input) {
             ? clusterViewport.y - input.position.y : input.position.y;
         const uint2 cell = min(uint2(float2(input.position.x, fragY) / clusterViewport.xy
                                      * float2(grid)), grid - 1u);
-        const uint depthCell = min(uint(saturate(input.position.z) * float(clusterGrid.z)),
-                                   clusterGrid.z - 1u);
+        // The slice coordinate follows the grid's distribution (linear in unit depth or
+        // logarithmic in view depth); the cluster lists were built with the same mapping.
+        const float sliceCoordinate = clusterSliceCoordinate(clusterGrid, clusterSliceDepth,
+                                                             saturate(input.position.z));
+        const uint depthCell = min(uint(sliceCoordinate), clusterGrid.z - 1u);
         cluster = (depthCell * grid.y + cell.y) * grid.x + cell.x;
         if (clusterBufferMode) {
             lightCount = min(clusterCountBuffer[cluster], capacity);

@@ -27,8 +27,9 @@ struct ClusterSettings {
     grid: vec4<u32>,          // x, y, z, maxLightsPerCluster
     lightCount: u32,
     depthZeroToOne: u32,      // 1 for zero-to-one depth (D3D family), 0 for minus-one-to-one
+    logarithmicSlices: u32,   // 1 for the log-view-depth distribution, 0 for linear in unit depth
     padding0: u32,
-    padding1: u32,
+    slicePlanes: vec4<f32>,   // x near plane, y far plane, z/w unused
 };
 
 struct ClipBounds {
@@ -52,6 +53,36 @@ fn clipDepthToUnit(value: f32) -> f32 {
         return value;
     }
     return clipToUnit(value);
+}
+
+// View distance behind a unit clip depth: inverts the perspective depth term
+// `u = f (1 - n/z) / (f - n)` the same way the CPU reference's `clusterViewDepth` does.
+fn viewDepthFor(unitDepth: f32) -> f32 {
+    let near = settings.slicePlanes.x;
+    let far = settings.slicePlanes.y;
+    let clamped = clamp(unitDepth, 0.0, 1.0);
+    let denominator = far - clamped * (far - near);
+    if (!(denominator > 1.0e-6)) {
+        return far;
+    }
+    return near * far / denominator;
+}
+
+// Depth-slice coordinate, mirroring `Gfx::clusterSliceCoordinate`: linear in unit clip depth, or
+// uniform in log view distance (`z * ln(viewDepth / near) / ln(far / near)`) when the grid asked
+// for logarithmic slices and its planes are usable.
+fn clipDepthToSlice(value: f32) -> f32 {
+    let unitDepth = clipDepthToUnit(value);
+    let near = settings.slicePlanes.x;
+    let far = settings.slicePlanes.y;
+    if (settings.logarithmicSlices != 0u && near > 0.0 && far > near) {
+        let logRatio = log(far / near);
+        if (logRatio > 1.0e-6) {
+            let viewDepth = viewDepthFor(unitDepth);
+            return f32(settings.grid.z) * log(viewDepth / near) / logRatio;
+        }
+    }
+    return unitDepth * f32(settings.grid.z);
 }
 
 fn clampIndex(value: f32, limit: u32) -> u32 {
@@ -123,8 +154,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let xEnd = clipToUnit(clip.maximum.x) * f32(settings.grid.x);
         let yBegin = clipToUnit(clip.minimum.y) * f32(settings.grid.y);
         let yEnd = clipToUnit(clip.maximum.y) * f32(settings.grid.y);
-        let zBegin = clipDepthToUnit(clip.minimum.z) * f32(settings.grid.z);
-        let zEnd = clipDepthToUnit(clip.maximum.z) * f32(settings.grid.z);
+        let zBegin = clipDepthToSlice(clip.minimum.z);
+        let zEnd = clipDepthToSlice(clip.maximum.z);
         rangeBegin = vec3<u32>(clampIndex(floor(xBegin), settings.grid.x),
                                clampIndex(floor(yBegin), settings.grid.y),
                                clampIndex(floor(zBegin), settings.grid.z));

@@ -2838,6 +2838,7 @@ void GltfSceneView::buildClusterMap()
 	// pipeline could not be created.
 	lights_.clusterGrid = glm::uvec4(0u);
 	lights_.clusterViewport = glm::fvec4(0.0f);
+	lights_.clusterSliceDepth = glm::fvec4(0.0f);
 	if (lights_.count.x == 0) {
 		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
 			pass.setClusterTexture(0);
@@ -2852,6 +2853,12 @@ void GltfSceneView::buildClusterMap()
 	grid.y = 8;
 	grid.z = 24;
 	grid.depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
+	// Logarithmic depth slices: the projection's planes drive the distribution, so the slices sit
+	// where the light ranges and the near field are instead of clustering on the near plane.
+	grid.slices = Lotte::Gfx::ClusterSliceDistribution::Logarithmic;
+	grid.nearPlane = nearPlane_;
+	grid.farPlane = farPlane_;
+	lights_.clusterSliceDepth = glm::fvec4(nearPlane_, farPlane_, 1.0f, 0.0f);
 	std::vector<Lotte::Gfx::LightBounds> bounds;
 	bounds.reserve(lights_.count.x);
 	for (std::uint32_t light = 0; light < lights_.count.x; ++light) {
@@ -2880,6 +2887,8 @@ void GltfSceneView::buildClusterMap()
 		settings.grid = glm::uvec4(grid.x, grid.y, grid.z, clusterPass_.capacity());
 		settings.lightCount = lights_.count.x;
 		settings.depthZeroToOne = 1;
+		settings.logarithmicSlices = 1;
+		settings.slicePlanes = glm::fvec4(grid.nearPlane, grid.farPlane, 0.0f, 0.0f);
 		clusterPass_.record(context_->resources().commands(), settings, boxes);
 		lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 2u);
 		lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),

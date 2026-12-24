@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 34 — 2026-12-24). **Documentation only.** It plans the feature
+Status: roadmap note (revision 35 — 2026-12-24). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -123,7 +123,14 @@ default subpass chain; GL/GLES switch `glDrawBuffers`, D3D11/D3D12 switch
 subpass reading an earlier subpass's attachment as a texture) stays out of reach of the
 HLSL authoring path; the layered WBOIT emit, the row's original motivation, moves to the
 WBOIT bandwidth row, because one pass over all layers needs 3 colour attachments per
-layer and exceeds the guaranteed attachment count.
+layer and exceeds the guaranteed attachment count. **Revision 35** lands logarithmic cluster
+depth slices: `ClusterGrid::slices` (`ClusterSliceDistribution::Linear` default and
+`Logarithmic` with `nearPlane`/`farPlane`) plus `clusterSliceCoordinate`,
+`clusterSliceViewDepth` and `clusterViewDepth` (`GFX/LteLightClusters.hpp`/`.cpp`, where
+`clusterRangeFor` now maps Z through the slice coordinate), the WGSL compute twin
+(`ClusterComputeSettings::logarithmicSlices`/`slicePlanes`, `clipDepthToSlice`), the forward
+shader's `clusterSliceDepth` block and `clusterSliceCoordinate`, and the Sandbox grid; the fog's
+own slice march stays open on the same §10.1 row.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -1485,7 +1492,7 @@ exactly one entry below.
 | 3 | Stochastic transparency coverage probe (§5.6) | the multisampled `RenderTarget` seam (revisions 29-30), `lambert.frag.hlsl`; `[rendertarget][msaa][gfx]`, `[shader][embedded]` | The multisampled colour/depth targets and their resolves are in; nothing has yet written `SV_Coverage`/`gl_SampleMask` from a forward surface shader and read it back on the five targets. No stochastic layer exists. |
 | 4 | Moment-based OIT tier (§5.6) | above the WBOIT seams: `wboit_common.hlsl`, `GFX/LteWboitPass`, `HdrChain` | A log-transmittance moment resolve - two additive passes, no atomics, roughly 112-224 bits per pixel - is the accurate tier above weighted blending; its precision is set by the moment count and it needs its own CPU twin. |
 | 5 | Specular occlusion and horizon fade (§5.4) | `GFX/LteSsao.*`/forward AO path, `lambert.frag.hlsl`; `[screenspace][ssao]` | Indirect specular is not attenuated by AO at all. A specular occlusion factor from diffuse AO, `N·V` and roughness, and a one-term horizon fade for normal-mapped reflections, remove reflection light leaks; pure math, no format change. |
-| 6 | Logarithmic cluster depth slices (§5.2) | `GFX/LteLightClusters.hpp` (`ClusterGrid`), `GFX/LteFroxelFog`, `light_cluster.comp.wgsl`; `[lighting]`, `[fog]` | Cluster slices are linear in view depth, so light ranges and fog get thin slices near the camera and fat ones far away; exponential slices derived from the projection planes concentrate cells where the ranges are, keeping each slice's depth bounds for the fog march. |
+| 6 | Logarithmic depth slices: the fog march (§5.2) | `GFX/LteFroxelFog.*` (`buildFroxelVolume`, `integrateFroxelVolume`, the fog constants block), `Shaders/fog.comp.hlsl`, `Shaders/fog_fill.comp.hlsl`; `[fog]` | **Cluster slices landed** (revision 35): `ClusterGrid::slices`/`nearPlane`/`farPlane` select `ClusterSliceDistribution::Logarithmic`, `clusterSliceCoordinate`/`clusterSliceViewDepth`/`clusterViewDepth` own the mapping, the WGSL compute shader (`ClusterComputeSettings::logarithmicSlices`/`slicePlanes`), the forward shader (`clusterSliceDepth`) and the Sandbox grid follow it. **Still missing: the fog march** - `buildFroxelVolume` and `integrateFroxelVolume` (and `fog_fill.comp`/`fog.comp`) still divide `maxDistance` linearly into slices and the fog constants carry no near/far or slice-mode fields; they should read the same grid distribution and take each slice's bounds from `clusterSliceViewDepth`. |
 | 7 | Physical light units and an EV camera (§5.2, §5.7) | `Material/LteLighting.hpp` (`PunctualLight`), `GFX/LteAutoExposure`, `GltfLight::intensity`; `[lighting]`, `[exposure]` | Lights are unitless ("radiance at unit distance") and exposure is target-luminance based; photometric units (lux, candela, lumen, nit) converted once at the import boundary plus an EV100 camera (`L = 2^(EV100−3)`) make rigs reusable and measurable. |
 | 8 | Refraction mode and thickness semantics (§5.6) | `GFX/LteTransmission.*`/`transmission.comp.hlsl`, `MaterialDescription` transmission/volume fields; `[transmission]` | The transmission path has no environment-only (cubemap) mode and no stated thin/solid meaning for `thickness`; a material cannot ask for the cheap tier. |
 | 9 | Multi-bounce AO and SH irradiance (§5.4, §5.5) | the forward AO combine in `lambert.frag.hlsl`, `Material/LteProbeGrid.hpp` (`IrradianceProbeGrid::irradiance`, which ignores its normal), `GFX/LteProbeUpdate.*`; `[gi][probes]`, `[forwardpass][probes]` | Coloured multi-bounce AO (cavities pick up surface colour instead of only darkening) and L2 SH irradiance per probe with bent-normal sampling - both behind existing seams, because the irradiance query already takes a normal. |
