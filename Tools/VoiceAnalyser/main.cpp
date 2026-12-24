@@ -9,9 +9,9 @@
  * ```
  *
  * The tool prints what it wrote and exits non-zero on the first failure - the same contract
- * `Tools/ShaderGen` and `Tools/AssetConverter` follow, so a build rule can call it. It is the
- * amplitude path: it moves the mouth with the voice's envelope; the spectral path and speech
- * timings write the same `.lvis` record later.
+ * `Tools/ShaderGen` and `Tools/AssetConverter` follow, so a build rule can call it. Two paths
+ * write the same `.lvis` record: the spectral one (default) reads the formants and emits six
+ * visemes, the amplitude one moves the mouth with the envelope alone (`--mode amplitude`).
  */
 #include "VoiceAnalysis.hpp"
 #include <Lotte/Asset/LteVisemeFormat.hpp>

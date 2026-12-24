@@ -2,12 +2,22 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 13 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 14 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
+
+Revision 14 fixes the vowel chart the demos exposed. `F1` leads the chart (`F1 >= 580 Hz` is
+`AA`, then the mid and low bands pick `E` or `O` by `F2`) because it is the jaw: testing `F2`
+first read a baritone's open vowels as `E` - a wide, tight-lipped pull instead of a dropped jaw.
+The clip's long-term average has a floor (2 % of its mean) and the log of the frame/average
+ratio is smoothed over 75 Hz before the peaks are read, so a noise spike where the voice has
+little energy cannot win the peak search; a vowel replaces the held one only after two
+consecutive frames, and a lip closure keeps the held vowel for five frames so a syllable's
+onset cannot latch a transitional reading. The male head's `.lvmap`s give `AA` a full `jawOpen`
+and `E` no smile.
 
 Revision 13 adds the **spectral path** to `Tools/VoiceAnalyser` (now the default): per-key FFT,
 the power spectrum smoothed over 150 Hz, each frame's envelope divided by the clip's long-term
@@ -646,7 +656,7 @@ three ARKit heads in hand, the pair is no longer a field study:
 |---|---|---|
 | `.lvis` record | `Lib/Lotte/Asset/LteVisemeFormat.hpp/.cpp` | `VisemeTrack`/`VisemeKey`, `LVIS` magic, frozen layout, `readVisemeTrack`/`writeVisemeTrack`, and `expandVisemeTrack` |
 | `.lvmap` record | `Lib/Lotte/Asset/LteVisemeMap.hpp/.cpp` | `VisemeMap`/`VisemeBinding`/`VisemeWeight`, `parseVisemeMap`/`writeVisemeMap` (text, `#` comments, `Material::ScriptDiagnostic` with a line) |
-| Analyser | `Tools/VoiceAnalyser` | two paths on one 40 ms key grid: **spectral** (default) - per-key FFT, the envelope smoothed over 150 Hz and divided by the clip's long-term average, `F1`/`F2` peaks against a vowel chart -> `sil`, `M`, `AA`, `E`, `O`, `U`, with the level measured in the voice band (350..5000 Hz); and **amplitude** - RMS against the peak -> `sil`, `M`, `AA`. libsndfile decodes MP3/WAV/OGG |
+| Analyser | `Tools/VoiceAnalyser` | two paths on one 40 ms key grid: **spectral** (default) - per-key FFT, the envelope smoothed over 150 Hz and divided by the clip's long-term average, `F1`/`F2` peaks against a vowel chart (`F1` leads) -> `sil`, `M`, `AA`, `E`, `O`, `U`, with the level measured in the voice band (350..5000 Hz); and **amplitude** - RMS against the peak -> `sil`, `M`, `AA`. libsndfile decodes MP3/WAV/OGG |
 | Expansion | `AssetConverter expand-visemes` | track + map + `.lmorph` -> a `Weights` `ClipRecord` written as `.lanim` (`ClipPath::Weights`, the path `SceneAnimationPath::MorphWeights` samples) |
 
 The two demos are in the Sandbox (`Doll Head Demo` and `MetaHuman Lip-Sync Demo`; captures

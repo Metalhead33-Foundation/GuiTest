@@ -15,15 +15,17 @@ amounts - written as a canonical `.lvis` record. A face's
 
 | Mode | What it reads | Vocabulary |
 |---|---|---|
-| `spectral` (default) | the **formants**: Hann-windowed FFT per 40 ms key (`Elv::Util::fft1D`), spectrum smoothed over 150 Hz, each frame's envelope divided by the clip's long-term average (that removes the voice's fixed tilt) and two peaks picked - `F1` in 250..1000 Hz, `F2` above it to 2800 Hz | `sil`, `M`, `AA`, `E`, `O`, `U` |
+| `spectral` (default) | the **formants**: Hann-windowed FFT per 40 ms key (`Elv::Util::fft1D`), spectrum smoothed over 150 Hz, each frame's envelope divided by the clip's long-term average (that removes the voice's fixed tilt, with a floor at 2 % of the average's mean), the log-ratio smoothed over 75 Hz, and two peaks picked - `F1` in 250..1000 Hz, `F2` above it to 2800 Hz | `sil`, `M`, `AA`, `E`, `O`, `U` |
 | `amplitude` | the **envelope**: RMS per 40 ms window against the clip's peak, with an attack/release smoother | `sil`, `M`, `AA` |
 
 Both paths share the key grid (one key per 40 ms, centred on its hop), the gate (`floor`
 silent, `floor..closedBand` the closed viseme `M`) and the smoothing weights, so the two can be
 compared key for key. The level is measured in the voice band only (350..5000 Hz), so a
 bass-heavy music bed under a pause does not open the mouth the way it does in the amplitude
-path. The vowel chart thresholds are documented in `VoiceAnalysis.hpp`: `F2 >= 1700` is `E`,
-`F1 >= 600` is `AA`, `F1 >= 420` or `F2 >= 1000` is `O`, otherwise `U`.
+path. The vowel chart thresholds are documented in `VoiceAnalysis.hpp`: `F1 >= 580` is `AA`,
+`F1 >= 470` is `E` when `F2 >= 1700` else `O`, `F1 >= 370` is `E` when `F2 >= 1500` else `O`,
+otherwise `E` when `F2 >= 1500` else `U`. `F1` leads because it is the jaw; a vowel replaces the
+held one only after two consecutive frames, and a closure keeps the held vowel for five frames.
 
 Still not a phoneme recogniser: it reads two formant frequencies, so `I` lands in `E`, `U` is
 rare, and a consonant closure is the level dipping rather than a stop. Speech-synthesis or

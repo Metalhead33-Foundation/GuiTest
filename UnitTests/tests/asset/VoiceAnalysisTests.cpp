@@ -157,6 +157,36 @@ samples, 16000.0, 0.8, "vowels", "vowels.wav");
 	CHECK(VoiceAnalysis::analyseSpectrum(samples, 16000.0, 0.8, "odd", "", odd).keys.empty());
 }
 
+TEST_CASE("The spectral path reads a baritone's open vowel as open, not front", "[voice][asset]")
+{
+	// `F1` is the jaw and leads the chart: a deep voice's open vowel can still have an `F2` as
+	// high as a front vowel's (F1 700, F2 1800). A chart that tests `F2` first calls that `E` -
+	// a wide, tight-lipped pull - instead of a dropped jaw. A mid-open back vowel (F1 520,
+	// F2 1250) stays jaw-open (`AA` or `O`, never `E`) and a closed front one (F1 330,
+	// F2 1950) is `E`.
+	const auto analyse = [](double first, double second) {
+		std::vector<float> samples(static_cast<std::size_t>(0.2 * 16000.0), 0.0f);
+		const std::vector<float> tone = vowel(first, second, 0.3);
+		samples.insert(samples.end(), tone.begin(), tone.end());
+		return VoiceAnalysis::analyseSpectrum(samples, 16000.0, 0.5, "vowel", "vowel.wav");
+	};
+	// Keys 8..11 are the steady part of the vowel (0.32-0.48 s), clear of both edges.
+	const auto countKeys = [](const Lotte::Asset::VisemeTrack& track, const char* viseme) {
+		std::size_t count = 0;
+		for (std::size_t index = 8; index <= 11 && index < track.keys.size(); ++index)
+			count += track.keys[index].viseme == viseme ? 1u : 0u;
+		return count;
+	};
+	const Lotte::Asset::VisemeTrack open = analyse(700.0, 1800.0);
+	REQUIRE(open.keys.size() == 13);
+	CHECK(countKeys(open, "AA") >= 3);
+	const Lotte::Asset::VisemeTrack mid = analyse(520.0, 1250.0);
+	CHECK(countKeys(mid, "AA") + countKeys(mid, "O") >= 3);
+	CHECK(countKeys(mid, "E") == 0);
+	const Lotte::Asset::VisemeTrack front = analyse(330.0, 1950.0);
+	CHECK(countKeys(front, "E") >= 3);
+}
+
 TEST_CASE("The spectral path keeps the mouth closed under a bass-only bed", "[voice][asset]")
 {
 	// 0.3 s vowel (/a/), then 0.3 s of a low hum: 110 + 220 + 330 Hz, the band a music bed's

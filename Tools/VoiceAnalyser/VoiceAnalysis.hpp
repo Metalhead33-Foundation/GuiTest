@@ -122,19 +122,26 @@ struct DecodedAudio {
  * normalised to a sum of one and divided by the clip's long-term average envelope - the
  * division is what removes the voice's and the microphone's fixed spectral tilt - and then two
  * peaks are picked: `F1` as the strongest point of the 250..1000 Hz range and `F2` as the
- * strongest point above `F1 + 200 Hz` up to 2800 Hz.
+ * strongest point above `F1 + 200 Hz` up to 2800 Hz. The average has a floor (2 % of its mean)
+ * so a bin the voice barely uses cannot win through a noise spike, and the *logarithm* of the
+ * ratio is smoothed over 75 Hz before the peaks are read, so a single-bin spike is averaged
+ * away while a formant, which is a broad bump in log-ratio, is not.
  *
  * | Formant reading | Viseme |
  * |---|---|
- * | `F2 >= 1700 Hz` | `E` (front vowel: `E`, `I`) |
- * | `F1 >= 600 Hz` | `AA` (open) |
- * | `F1 >= 420 Hz` or `F2 >= 1000 Hz` | `O` (mid-open back) |
- * | otherwise | `U` (close back) |
+ * | `F1 >= 580 Hz` | `AA` (open - the jaw drops, whatever the tongue does) |
+ * | `F1 >= 470 Hz` | `E` if `F2 >= 1700 Hz`, else `O` |
+ * | `F1 >= 370 Hz` | `E` if `F2 >= 1500 Hz`, else `O` |
+ * | otherwise | `E` if `F2 >= 1500 Hz`, else `U` |
  *
- * A frame between `floor` and `closedBand` is @ref ClosedViseme (`M`), as in the amplitude
- * path. The level and the two formant frequencies are smoothed with `attack` / `release`
- * before the class is picked (the formants only while the frame is voiced), so a class does
- * not flicker between neighbouring frames.
+ * `F1` leads because it is the jaw: a deep voice's open vowel can have an `F2` as high as a
+ * front vowel's, and letting `F2` decide first turned open vowels into `E`'s wide, tight-lipped
+ * pull. The open boundary is 580 Hz rather than the ~750 Hz of an average male `/a/` for the
+ * same reason. A frame between `floor` and `closedBand` is @ref ClosedViseme (`M`), as in the
+ * amplitude path. The level is smoothed with `attack` / `release`; the formants are read per
+ * frame and a vowel replaces the held one only after holding for two consecutive frames. A
+ * closure keeps the held vowel for five frames (200 ms), so the onset of the next syllable -
+ * whose first frame is a transitional formant reading - cannot latch onto `E`.
  *
  * This is still a coarse classifier: it reads two formant *frequencies*, not phonemes, and a
  * consonant closure comes out as the level dipping rather than as a stop. It is §2.4's second
