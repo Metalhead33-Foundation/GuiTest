@@ -16,9 +16,11 @@
 #include <Lotte/Scene/LteSceneNode.hpp>
 #include <Lotte/Scene/LteScenePicking.hpp>
 #include <Lotte/Scene/LteSceneRender.hpp>
+#include <Lotte/Scene/LteSceneSkin.hpp>
 #include <Lotte/Scene/LteSceneTraversal.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Elvavena/Util/Math/ElvRay.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <memory>
@@ -327,6 +329,62 @@ TEST_CASE("Scene animation tracks drive transforms and visibility", "[scene][ani
 	const std::vector<Asset::FiredNotify> events = manager.advanceNotifies(0.0, 0.6);
 	REQUIRE(events.size() == 1u);
 	CHECK(events.front().name == "footstep");
+}
+
+TEST_CASE("SceneSkinNode composes the joint palette from animated joint world transforms",
+	"[scene][skin]")
+{
+	SceneGraph graph;
+	// The skin node is added before the joints and is visited before them: a skin must not
+	// depend on where its joints sit in the traversal, or the palette would lag one frame.
+	auto skin = std::make_shared<SceneSkinNode>("skin");
+	REQUIRE(graph.addChild(skin));
+	auto parent = std::make_shared<SceneTransform>("joint");
+	REQUIRE(graph.addChild(parent));
+	auto child = std::make_shared<SceneTransform>("child");
+	child->setPosition(glm::dvec3(0.0, 2.0, 0.0));
+	REQUIRE(parent->addChild(child));
+
+	skin->setJoints({ parent, child });
+	skin->setInverseBindMatrices({ glm::mat4(1.0f),
+		glm::inverse(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.0f, 0.0f))) });
+	REQUIRE(skin->jointCount() == 2u);
+	REQUIRE(skin->palette().jointCount() == 2u);
+	const std::uint64_t setRevision = skin->revision();
+
+	// The clip moves the parent by four units: both palette entries follow, because the child's
+	// world transform composes through it and its own bind matrix cancels the 2-unit offset.
+	SceneAnimation animation;
+	animation.loop = false;
+	SceneAnimationTrack track;
+	track.target = parent->id();
+	track.path = SceneAnimationPath::Translation;
+	track.keys = { { 0.0, glm::dvec4(0.0, 0.0, 0.0, 0.0) },
+		{ 1.0, glm::dvec4(0.0, 4.0, 0.0, 0.0) } };
+	animation.tracks.push_back(track);
+	SceneAnimationManager manager;
+	manager.add(std::make_shared<SceneAnimation>(animation));
+	SceneUpdateContext context;
+	context.simulationTime = 1.0;
+	manager.update(graph, context);
+	updateScene(graph, context);
+	CHECK(skin->palette().matrices()[0][3].y == Catch::Approx(4.0f));
+	CHECK(skin->palette().matrices()[1][3].y == Catch::Approx(4.0f));
+	const std::uint64_t poseRevision = skin->revision();
+	CHECK(poseRevision != setRevision);
+
+	// Nothing moved: the palette is not recomposed and the revision stays put.
+	updateScene(graph, context);
+	CHECK(skin->revision() == poseRevision);
+
+	// A skin with no bind matrices binds identity (glTF's absent accessor), and a null joint
+	// stays at identity too.
+	auto bare = std::make_shared<SceneSkinNode>("bare");
+	REQUIRE(graph.addChild(bare));
+	bare->setJoints({ parent, nullptr });
+	bare->update(SceneUpdateContext {});
+	CHECK(bare->palette().matrices()[0][3].y == Catch::Approx(4.0f));
+	CHECK(bare->palette().matrices()[1] == glm::mat4(1.0f));
 }
 
 namespace {

@@ -874,8 +874,8 @@ sampler count) and the channel table (`GltfAnimationClip`: target node, translat
 scale path, interpolation mode, input/output accessor indices). The keyframe bytes stay in the
 asset buffers, because external `.bin` payloads are attached after JSON import. The Sandbox
 reads those accessors, loops node TRS clips and `KHR_animation_pointer` `baseColorFactor`
-channels, and uploads updated baked vertex ranges; skin keyframes are still
-deferred, so the plan below keeps the boundary honest:
+channels, and uploads updated baked vertex ranges; a clipped joint node also drives the skin
+palette (the last bullet below), so the plan below keeps the boundary honest:
 
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
   skinning is not a feature this engine will carry: it buys nothing a rigid palette does not,
@@ -922,11 +922,19 @@ deferred, so the plan below keeps the boundary honest:
   `UploadedSkinPalette` records the SSBO (and `texels()` produces the `RGBA32F` image the
   fallback needs), `Shaders/lambert_skinned.vert.hlsl` blends four influences from the SSBO, and
   `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
-  calls `recordUpdate()` before every draw. The Sandbox plays node TRS and material base-colour
-  pointer clips by refreshing baked world-space vertex ranges (`UploadedMesh::recordVertexUpdate`)
-  and the material surface; morph weights now have the `UploadedMorphTargets`/morph vertex path
-  above, while a skin-keyframe playback layer and a texture-fallback shader variant remain the
-  next pieces. This is a pipeline variant decision, not a missing mesh path.
+  calls `recordUpdate()` before every draw. **The playback bridge** is `Scene::SceneSkinNode`
+  (`Scene/LteSceneSkin.hpp`): it holds the skin's joints in `JOINTS_0` order and its bind
+  matrices (`Asset::readInverseBindMatrices`), and recomposes the palette whenever an animated
+  joint's world transform moved - the clip that drives the joint nodes is the same
+  `SceneAnimationManager` path every other TRS clip uses, so there is no skin-keyframe layer.
+  The Sandbox plays node TRS and material base-colour pointer clips by refreshing baked
+  world-space vertex ranges (`UploadedMesh::recordVertexUpdate`) and the material surface, and a
+  skinned primitive is re-baked through that palette the frame a joint moved (`RiggedFigure`,
+  `Fox` and `RecursiveSkeletons` animate that way). Morph weights have the
+  `UploadedMorphTargets`/morph vertex path above. What is still open is the *GPU* skinned draw
+  for the full material path - the skinned vertex modules interpolate position, normal and
+  colour only, no UV or tangent, so they serve an untextured material - and the texture-fallback
+  shader variant for the palette. That is a pipeline variant decision, not a missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those

@@ -429,6 +429,17 @@ it with `DISPLAY` unset so `--headless` starts its own Xvfb, and compare the thr
 variant. The frames are `/tmp/morph-out/morph-01.png`, `morph-02.png`, `morph-03.png` for
 `--out /tmp/morph-out`.
 
+**Rigged glTF models animate.** A primitive whose glTF node carries a `skin` is skinned from
+that skin's `Scene::SceneSkinNode` (`Lib/Lotte/Scene/LteSceneSkin.hpp`): the node composes
+`jointWorld * inverseBind` per joint whenever an animated joint moved, and the view re-bakes the
+affected world-space vertex ranges through that palette. The clip that drives the joints is the
+ordinary `SceneAnimationManager` TRS path, so there is no separate skin-keyframe layer, and the
+mesh node's own transform is not applied (glTF's rule for a skinned mesh). The capture is
+[`headless/rigged_figure.json`](headless/rigged_figure.json) (`[Game] sScene=RiggedFigure`):
+three frames 40 ticks apart must differ in pose - in the bind pose the silhouette is static and
+the three frames agree to within the film grain. `Fox` (24 joints, animated and textured) and
+`RecursiveSkeletons` (84 nested skins, 924 nodes) go through the same path.
+
 ### How it is built
 
 | Need | Existing type used |
@@ -473,7 +484,7 @@ three files and the test has no other consequence.
 ```sh
 cd build/Desktop-Debug/Sandbox
 rm -f overwrite/config.ini                 # start from the default 640x480 window
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka:../KaldiGL:../Kaldi \
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka:../Lib/KaldiGL:../Lib/Kaldi \
     ../Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
 ```
 
@@ -565,7 +576,7 @@ written.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --audio-devices
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --audio-devices
 ```
 
 `Hrk::PortAudioDevice` does not trust `Pa_GetDefaultOutputDevice()`. A default answer can be a
@@ -604,7 +615,7 @@ opening a window, a GPU or the graph.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --theme
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --theme
 ```
 
 This path needs no window, no GPU and no audio device, which is what makes it usable from a
@@ -670,9 +681,9 @@ name tables instead of a string map. The rules are recorded in
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons /tmp/icon_out
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons /tmp/icon_out
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
 ```
 
 The icon port's smoke test, and the same kind of terminal-only path as `--theme`: it reads

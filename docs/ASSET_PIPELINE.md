@@ -2,19 +2,19 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 5 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 6 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
-pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 5
-compares three independent reviews of the §2.3 and §2.4 studies: §2.3.6 records the record names,
-magics and draft layouts they proposed (`.lskel`, `.lskin`, `.lmorph`, `.lanim`, `.lvis`, plus
-the text `.lvmap`), the §2.3.5 decisions they close and the three they leave open; §2.4's
-provenance row is corrected against [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6. No draft is read
-by code and no extension here is frozen. It opens no implementation by itself. The speculative
-items in §4 are **to be interpreted in spirit, rather than letter**; the current contracts stay
-in the headers and the module pages.
+pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 6
+records the joint-to-palette playback bridge that landed as `Scene::SceneSkinNode`
+(`Lib/Lotte/Scene/LteSceneSkin.hpp`): a rigged glTF model now animates, so §2.3.1 and §2.3.5
+read differently while §2.3.6's names, magics and layouts stay drafts - no extension here is
+read by code. Three independent reviews of the §2.3 and §2.4 studies are compared in §2.3.6;
+§2.4's provenance row follows [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6. It opens no
+implementation by itself: the current contracts stay in the headers and the module pages, and
+the speculative items in §4 are **to be interpreted in spirit, rather than letter**.
 
 ## 1. The pipeline in one page
 
@@ -135,7 +135,7 @@ what a file would have to carry, and which of those pieces do not exist yet to d
 | Joint palette | `GFX/LteSkinPalette.hpp` (`SkinPalette`, `UploadedSkinPalette`) | `jointWorld * inverseBind` per joint; an SSBO; an `RGBA32F` four-texel fallback image; the dual-quaternion shape noted | The texture-fallback shader variant is not written; the dual-quaternion path is opt-in, not implemented |
 | Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Asset/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to `[0, 1]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step; glTF target *names* (`extras.targetNames`) are not extracted |
 | Clip import | `Asset/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | No baked sampler table; `SceneAnimation` has no `CubicSpline` (the Sandbox plays the key value and drops tangents); `Weights` channels are resolved per primitive |
-| Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **No joint/skin playback**: nothing composes an animated joint transform into a `SkinPalette`. The Sandbox animates node TRS, morph weights and material pointer clips only |
+| Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **Joint playback is bridged, not drawn on the GPU**: `Scene/LteSceneSkin.hpp` (`SceneSkinNode`) composes `jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes skinned vertices through that palette, so glTF rigs animate there (`RiggedFigure`, `Fox`, `RecursiveSkeletons`). What is missing is the skinned GPU draw for the full material path (the skinned vertex modules carry no UV/tangent) and the palette's texture-fallback shader variant |
 | Notifies | `Asset/LteAnimationMetadata.hpp` (`AnimationNotify`, `AnimationClipMetadata`, `advanceAnimationNotifies`) | Named events at normalised time, half-open intervals, loop wrap | The clip's loop policy is playback state (`SceneAnimation::loop`), not metadata |
 | Anchors | `Asset/LteAnimationMetadata.hpp` (`MeshTag`: name, position, forward, up; `findMeshTag`, `meshTagTransform`) | Named attachment frames on a mesh | Not on a joint; no name lookup that spans a skeleton and a mesh |
 
@@ -327,7 +327,7 @@ Separate the layers; they move at very different speeds.
 | Layer | What it is | Volatility | Why |
 |---|---|---|---|
 | The runtime contract | Four influences per vertex, one `u8` joint index per influence (256 joints per skin), a `mat4` palette (or four `RGBA32F` texels), per-vertex morph deltas plus a weight vector, a clip sampled at a time in seconds, named notifies, named anchors, a master skeleton shared by per-mesh skins | **Low** | It is the industry-default hard-skin and blend-shape morphology, exercised by glTF 2.0 and by the shaders already in the tree. The master/skin split is not a new idea either: glTF's `skin.joints` is the per-mesh subset of a shared node tree. A dual-quaternion gather changes the shader and not the fields; a fifth influence is a channel change, not a redesign |
-| The serialised schema | The records of §2.3.2: the master skeleton and per-skin records, index spaces, name tables, per-primitive vs per-mesh morph scope, keyframe packing | **Medium, and currently unexercised** | The joint-animation playback bridge and the baked sampler table are not written; until they exist, the packing of a clip and the scope of a weight vector are guesses |
+| The serialised schema | The records of §2.3.2: the master skeleton and per-skin records, index spaces, name tables, per-primitive vs per-mesh morph scope, keyframe packing | **Medium, and currently unexercised** | The joint-to-palette bridge now exists (`Scene::SceneSkinNode`), but no file is written or read as one of these records and the baked sampler table is not written; until they exist, the packing of a clip and the scope of a weight vector are guesses |
 | Authoring and content features | IK, constraints, retargeting, blend masks, additive layers, facial drivers, cloth and physics-driven bones | **High** | Each is a DCC or a game feature; shipping one in the file freezes one tool's model. The answer is bake at the tool, solve at runtime |
 | Conventions carried as data | Bone names, anchor names, rest-pose conventions, source units | **High, but data** | XPMSSE's node list changes with the mod, not with the file format; a name table is designed for exactly this |
 
@@ -340,8 +340,10 @@ already models — or, as a variant, a wider channel plus a shader variant), cub
 tangents kept in the clip (Hermite sampling — the reviews of §2.3.6 bake them instead, so that
 variant narrows to a converter tolerance), and shared morph weights across a mesh's primitives.
 
-What is *not* settled is the one thing the bytes would encode: the bridge from an animated joint
-transform to a `SkinPalette`. That is why the bytes wait.
+What is *not* settled is what the bytes would encode: the record that carries a master skeleton
+and a skin. The bridge that consumes one - an animated joint transform per frame composing a
+`SkinPalette` - now exists (`Scene::SceneSkinNode`, §2.3.1), so the reason the bytes wait is the
+missing writer and reader, not the missing playback.
 
 #### 2.3.5 Verdict and the prerequisites for freezing bytes
 
@@ -350,11 +352,13 @@ influences, `SkinPalette`/`UploadedSkinPalette` and the skinned forward and shad
 a rigged character end to end, and the real 66-joint asset already goes through the importer and
 a `.lmesh` round trip. The 256-joint ceiling is per skin, not per character: a master skeleton
 of several hundred bones is fine as long as each mesh's skin stays under the channel's budget
-(§2.3.2), and for a human-scale target it already is. What is not written is the **playback
-bridge** — reading an animated joint's transform and composing the palette each frame — plus the
-palette's texture-fallback shader variant and the optional dual-quaternion path. For a game
-that poses a rig procedurally or through gameplay code, the palette is enough today; for a game
-that plays skeletal animation clips, the bridge is the missing piece.
+(§2.3.2), and for a human-scale target it already is. The **playback bridge** is written at the
+scene seam: `Scene::SceneSkinNode` (`Lib/Lotte/Scene/LteSceneSkin.hpp`) composes
+`jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes
+skinned vertices through that palette. What is still open is the *draw* side: the skinned vertex
+modules carry no UV or tangent, so a GPU skinned draw serves an untextured material only, and the
+palette's texture-fallback shader variant and the optional dual-quaternion path are not written
+either.
 
 **For faces:** the morph path is complete as data and as a shader path (deltas, `MorphUniforms`,
 the morph pipeline variants, `SceneMorphNode`, `MorphWeights` tracks). The gaps are the weight
@@ -364,9 +368,11 @@ not extract.
 
 **So: do not freeze the bytes yet, and do freeze the field list.** The order of work is:
 
-1. Playback bridge: animated joint transform to `SkinPalette` to skinned draw, with the texture
-   fallback variant decided (not merely noted). **Still the blocker**: all three reviews of
-   §2.3.6 put it first, and none of their drafts can be tested until it exists.
+1. Playback bridge: animated joint transform to `SkinPalette` to a skinned draw, with the texture
+   fallback variant decided (not merely noted). **Landed 2026-12-24 at the scene seam**:
+   `Scene::SceneSkinNode` composes the palette and the Sandbox bakes through it, so the three
+   reviews' drafts of §2.3.6 can now be tested against a real rig. What is still open is the GPU
+   skinned draw for a textured material (UV/tangent) and the texture-fallback variant.
 2. Master/skin record ownership — settled in §2.3.2 and unchanged by the reviews: the master
    skeleton owns names, hierarchy, rest pose and anchors; a skin is its own record owning the
    ordered local joint list (an array of master joint names, position = index) and the per-joint
@@ -386,10 +392,10 @@ not extract.
    [`BINARY_FORMATS.md`](BINARY_FORMATS.md), with the tool roadmap of §3.1 as the conversion
    path — and with the drafts of §2.3.6 as the shapes to test against first.
 
-Steps 3 (the baking half), 4 and 6 were open decisions and are answered by the reviews, step 1
-is still the blocker, and the shared-weight shape of step 3 is still open. None of steps 1-6 is
-a finished asset need being pre-empted; each one changes what a file *would* have to store. Doing
-them first is what keeps the format from being a guess.
+Steps 3 (the baking half), 4 and 6 were open decisions and are answered by the reviews, step 1's
+bridge has landed at the scene seam, and the shared-weight shape of step 3 is still open. None of
+steps 1-6 is a finished asset need being pre-empted; each one changes what a file *would* have to
+store. Doing them first is what keeps the format from being a guess.
 
 #### 2.3.6 Drafts: the names, magics and layouts three reviews proposed
 
@@ -412,9 +418,9 @@ because a person hand-tunes it ([`BINARY_FORMATS.md`](BINARY_FORMATS.md) §1, `.
 | Record | Extension | Magic | Runtime owner | Could freeze |
 |---|---|---|---|---|
 | Morph set | `.lmorph` | `LMRF` | `MorphTargetSet` / `UploadedMorphTargets` (§2.3.1) | **First** — the morph playback path already exists |
-| Master skeleton | `.lskel` | `LSKL` | a new CPU skeleton record under `Lib/Lotte/Asset`; feeds the playback bridge | With the joint-to-palette bridge |
+| Master skeleton | `.lskel` | `LSKL` | a new CPU skeleton record under `Lib/Lotte/Asset`; feeds the playback bridge | The bridge now exists (`Scene::SceneSkinNode`); it blocks on a writer and a reader, not on playback |
 | Skin | `.lskin` | `LSKN` | `SkinPalette` / `UploadedSkinPalette` | Together with `.lskel` |
-| Animation clip | `.lanim` | `LANM` | `SceneAnimation` (`Lib/Lotte/Scene/LteSceneAnimation.hpp`) | After the bridge |
+| Animation clip | `.lanim` | `LANM` | `SceneAnimation` (`Lib/Lotte/Scene/LteSceneAnimation.hpp`) | After `.lskel`/`.lskin`: a clip names master joints |
 | Viseme track | `.lvis` | `LVIS` | expands to a `MorphWeights` track (§2.4) | With the first voice line |
 | Viseme map | `.lvmap` | text | the expansion of §2.4 | With the first voice line |
 
@@ -618,7 +624,7 @@ byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS
 | Material | glTF/Assimp material to `.lss` | the `LteGltfIO` material model, `writeSurfaceScripts`, `parseSurfaceScripts` for diagnostics | [`MATERIALS.md`](graphics/MATERIALS.md) §3.3 and §5 | Implemented: `Tools/AssetConverter` writes the table through the `toMaterial` inverse and reports, never invents, a property `.lss` cannot spell |
 | Texture, CPU-visible alpha | PNG/JPEG/TGA to canonical PNG | Euphemy decode, then `PNG::encode` | `EuphPNG.hpp` | Available now |
 | Texture, GPU surface | PNG/TGA to DDS | an external encoder, then `DDS::inspect` as the check | `EuphDDS.hpp` reads and validates | Direction; encoder choice below |
-| Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette` | The accessor reader and the seams of §2.3.1 | Blocked on §2.3.5 (the bridge); the drafts of §2.3.6 are the shapes to test against |
+| Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette`, `readInverseBindMatrices` | The accessor reader, the seams of §2.3.1 and the `SceneSkinNode` bridge | Direction; the bridge exists and the drafts of §2.3.6 are the shapes to test against, but no record is frozen yet |
 | Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
 | Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Direction; blocked on a first voice clip and a face rig's viseme map; drafts in §2.3.6 (`.lvis` binary, `.lvmap` text) |
 | Material attribute requirements | a material plus a mesh to a diagnostic | `.lss` slot texCoord/feature use against `MeshData::VertexLayout` | `MaterialFeature`/`TextureSlot` map and `LteVertexFormat` already describe what both sides carry | Direction; small - turns a missing `uv1` or tangent stream from a silent wrong sample into a converter diagnostic |
@@ -828,7 +834,7 @@ one.
 | Question | Current state |
 |---|---|
 | What are the canonical font and vector formats, and who produces them? | Locked: **`.wodf`** for font faces (canonical input: various font formats) and **`.wodi`** for standalone vector graphics (canonical input: SVG), both written by the canonical **FontPacker** tool under `extern/FontPacker` and read by Lotte (§2, §3.1.2) |
-| What are the canonical file formats for animations, morphs and skeletons? | The field list is settled in §2.3.2 and three reviews' drafts are in §2.3.6 (`.lmorph` `LMRF`, `.lskel` `LSKL`, `.lskin` `LSKN`, `.lanim` `LANM`); no extension, magic or byte layout is frozen. The reviews close the baking of cubic tangents, the weight range, anchors and parent order (§2.3.5); the joint-to-palette playback bridge is still the blocker, and the morph-set scope, sparse-or-dense deltas and inverse-bind width are the open drafts |
+| What are the canonical file formats for animations, morphs and skeletons? | The field list is settled in §2.3.2 and three reviews' drafts are in §2.3.6 (`.lmorph` `LMRF`, `.lskel` `LSKL`, `.lskin` `LSKN`, `.lanim` `LANM`); no extension, magic or byte layout is frozen. The reviews close the baking of cubic tangents, the weight range, anchors and parent order (§2.3.5), and the joint-to-palette playback bridge landed as `Scene::SceneSkinNode` (a glTF rig animates in the Sandbox); what remains is a writer and a reader for the records, the morph-set scope, sparse-or-dense deltas, the inverse-bind width, and the skinned GPU draw for a textured material |
 | Who owns a skin: the master skeleton, the mesh, or a separate record? | The master skeleton owns the names and hierarchy; a skin is its own record owning the ordered local joint list (an array of master joint names) and the per-joint inverse bind matrices; the mesh keeps only `JOINTS_0`/`WEIGHTS_0`; the draw pairs mesh and skin. The standards agree — glTF `skins` + `node.skin`, USD `SkelBindingAPI`, Unreal's shared `Skeleton` with per-mesh `SkeletalMesh` weights — and the rejected shapes are listed in §2.3.2 |
 | DDS + PNG or KTX2 as the canonical texture pair? | DDS + PNG confirmed for the first cut: PNG through Euphemy, DDS through an external encoder (`nvcompress` for BC1-BC7/DX10, `magick` for a quick BC1, `s2tc_compress` for BC1-3) validated by `DDS::inspect`. KTX2 stays a candidate: no KTX2 or Basis encoder is present, and the reader is container-only (§3.1.1) |
 | Which encoder writes the canonical DDS, and does Euphemy ever encode one? | External host tools now, chosen per format family; a port of `s2tc`'s BC1-3 encoder is the bounded in-process option if a need appears; no encoder is vendored or linked (§3.1.1) |
@@ -897,6 +903,9 @@ one.
 - `Lib/Lotte/GFX/LteSkinPalette.hpp`, `Lib/Lotte/GFX/LteMorphTarget.hpp`, `Lib/Lotte/GFX/LteMorphUpload.hpp`,
   `Lib/Lotte/Scene/LteSceneAnimation.hpp`, `Lib/Lotte/Asset/LteAnimationMetadata.hpp` — the skeleton,
   morph and animation seams §2.3 inventories.
+- `Lib/Lotte/Scene/LteSceneSkin.hpp` — the joint-to-palette playback bridge (`SceneSkinNode`): the
+  joints in `JOINTS_0` order, their inverse bind matrices and the `jointWorld * inverseBind`
+  composition, recomposed whenever an animated joint moved.
 - `Lib/Lotte/Scene/LteScenePhysics.hpp` — the embedder physics seam that keeps Havok-style skeleton
   data out of an engine payload.
 - `Lib/Lotte/Material/LteProbeGrid.hpp` — `IrradianceProbeGrid`, the renderer payload that

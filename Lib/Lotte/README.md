@@ -245,7 +245,7 @@ context.endFrame();
 |---|---|
 | `GFX/LteMeshData.hpp` / `.cpp` | `MeshData`: the CPU mesh the whole pipeline speaks - an interleaved vertex blob plus the `VertexLayout` that describes it, an index buffer, submeshes, optional `MeshPatch` topology and `batchSubmeshesByMaterial` batching. `pushVertex`/`setVertexChannel` write floats into whatever the layout says (`F2x16`, `UN8x4`, ...), so no importer writes packing code; `readAttribute`/`writeAttribute`/`toHalfFloat` are the conversion core |
 | `GFX/LteMeshFormat.hpp` / `.cpp` | The `.lmesh` binary: magic, version, name, stride, channel list, vertex blob, big-endian indices, submeshes; the layout is rebuilt on read and compared against the stride. Compression and encryption are *device* composition (`ZstdCompressor`, `CryptoProxyDevice`), not format flags |
-| `Asset/LteGltfMesh.hpp` / `.cpp` | **Opt-in with the importer (`GLTF=1`).** Accessors to `MeshData`: attribute semantics become channels, `GltfMeshOptions` picks each channel's storage, one mesh per primitive. Needs `importGltfFile()` (the bytes overload cannot resolve a sidecar `.bin`) |
+| `Asset/LteGltfMesh.hpp` / `.cpp` | **Opt-in with the importer (`GLTF=1`).** Accessors to `MeshData`: attribute semantics become channels, `GltfMeshOptions` picks each channel's storage, one mesh per primitive. Also the skin data readers: `readInverseBindMatrices()` (the bind matrices as `mat4`s, identities when the document omits the accessor) and `buildSkinPalette()` (a one-shot `SkinPalette` from joint world transforms and those matrices). Needs `importGltfFile()` (the bytes overload cannot resolve a sidecar `.bin`) |
 | `Asset/LteAssimpMesh.hpp` / `.cpp` | `aiMesh` to `MeshData`: positions/normals/tangents/bitangents/8 UV sets/4 colour sets, per-bone `mWeights` inverted into per-vertex influences with a four-influence cap and renormalisation, and quads fan-triangulated. The only mesh file that includes an Assimp header |
 | `GFX/LteMeshUpload.hpp` / `.cpp` | The last hop: `uploadMesh()` records the vertex and index buffer creations from a `MeshData` (payloads point at its bytes, so it outlives the commands), `UploadedMesh::view()` borrows the layout, `drawRangesOf()` turns submeshes into `MeshDrawRange`s |
 | `GFX/LteSkinPalette.hpp` / `.cpp` | The joint palette: `jointWorld * inverseBind` per joint, `UploadedSkinPalette` recording the SSBO (one `mat4` per joint), and `texels()` producing the `RGBA32F` fallback image (four texels per matrix; two for a dual quaternion) |
@@ -267,6 +267,7 @@ context.endFrame();
 | `Scene/LteSceneParticles.hpp` / `.cpp` | Deferred particle seam: `SceneParticleNode` wraps `Gfx::ParticlePool`/`ParticleSettings` and runs the existing CPU update (`ParticlesPass` binding TODO) |
 | `Scene/LteSceneManipulator.hpp` / `.cpp` | Deferred editor seam: `SceneManipulator`/`SceneTransformManipulator`/`SceneManipulatorDelta` (minimal transform gesture; ray projection/constraints/undo TODO) |
 | `Scene/LteSceneVolume.hpp` / `.cpp` | Deferred volume seam: `SceneVolumeSettings`/`SceneVolumeNode` (bounds/settings only; volume renderer TODO) |
+| `Scene/LteSceneSkin.hpp` / `.cpp` | The joint-to-palette playback bridge: `SceneSkinNode` holds a skin's joints in `JOINTS_0` order and its inverse bind matrices, and composes `jointWorld * inverseBind` into a `Gfx::SkinPalette` whenever an animated joint's world transform moved (`revision()` tells a consumer whether to re-skin). Order-independent inside a traversal: `update()` refreshes the joints it names |
 | `Scene/LteScenePhysics.hpp`, `Scene/LteSceneTypes.hpp`, `Scene/LteSceneResource.hpp` | Embedder `ScenePhysics` bridge, node/mask/update/pick vocabulary, shared mesh/material resources |
 
 ### `Gui/` and `GFX/` - geometry and draw vocabulary
@@ -576,8 +577,13 @@ box, a combo box and a dialog will all agree on typography without knowing what 
 - [x] glTF animations, skins and instancing are **partially implemented**: the importer
       records the summaries, joint lists, `GltfNode::instanced` and the morph targets/weights;
       hard skinning ships as `GFX/LteSkinPalette` (SSBO) plus the `lambert_skinned.vert` module and
-      `Gfx::ForwardPass`'s palette binding/`record()` overload. `GltfMeshOptions` still carries
-      instancing and animation keyframe playback as the next pieces, not a second mesh path.
+      `Gfx::ForwardPass`'s palette binding/`record()` overload; the joint-to-palette playback
+      bridge is `Scene/LteSceneSkin` (`SceneSkinNode`), so a clip that drives joint nodes poses a
+      skin. Still open: the skinned GPU draw for a textured material (the skinned vertex modules
+      interpolate no UV or tangent) and the palette's texture-fallback shader variant; the
+      Sandbox therefore bakes skinned vertices through the palette on the CPU. `GltfMeshOptions`
+      still carries instancing and animation keyframe playback as the next pieces, not a second
+      mesh path.
 - [x] Morph (blend-shape) targets have **both the CPU seam and a shader path**: glTF's
       `primitives[].targets[]` and the weight vectors are recorded by the importer,
       `GFX/LteMorphTarget` owns the per-vertex deltas plus the CPU weighted sum, and

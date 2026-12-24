@@ -25,6 +25,11 @@
  *    affected ranges are refreshed when an animated transform changes. Morph targets are read
  *    from the primitive accessors into `Gfx::MorphTargetSet`, uploaded through
  *    `UploadedMorphTargets`, and drawn by the morph-capable forward/shadow shader variants.
+ * 4a. A primitive whose glTF node carries a `skin` is skinned from that skin's
+ *    `Scene::SceneSkinNode`: the node composes `jointWorld * inverseBind` per joint whenever an
+ *    animated joint moved, and the affected ranges are re-baked through the palette (the mesh
+ *    node's own transform is not applied, as glTF requires). The skin's joints are the same
+ *    `SceneTransform` nodes the clip already animates, so no second animation path exists.
  * 5. Completed textures go through `GpuAssetStreamer`; geometry goes through `uploadMesh` because
  *    a mesh is a vertex/index pair plus a layout, not one opaque buffer.
  */
@@ -45,6 +50,7 @@
 #include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/Scene/LteSceneAnimation.hpp>
+#include <Lotte/Scene/LteSceneSkin.hpp>
 #include <Lotte/Scene/LteSceneNode.hpp>
 #include <Lotte/Scene/LteSceneTraversal.hpp>
 #include <Lotte/GFX/LteProbeUpdate.hpp>
@@ -285,6 +291,7 @@ private:
 	struct MaterialTextures;
 	struct MaterialDraw;
 	struct BuildUnit;
+	struct SkinRuntime;
 	struct MaterialAnimationRuntime;
 	/**
 	 * @brief Applies one forward-pass setting to the world-space pass and, when instancing is on,
@@ -455,7 +462,9 @@ private:
 	Lotte::Scene::SceneGraph sceneGraph_;
 	std::vector<NodeRecord> sceneNodes_;
 	std::vector<std::uint32_t> sceneRoots_;
-	std::vector<BuildUnit> buildUnits_;
+		std::vector<BuildUnit> buildUnits_;
+	/// @brief One entry per glTF skin: the scene node that composes its palette each frame.
+	std::vector<SkinRuntime> skins_;
 	/// @brief Imported node/morph keyframe clips; the scene animation manager drives them.
 	Lotte::Scene::SceneAnimationManager animationManager_;
 	double animationTime_ = 0.0;
@@ -500,6 +509,8 @@ private:
 	void initializeAnimations();
 	void updateAnimations(float deltaSeconds);
 	void rebuildUnitVertices(Source& source, MaterialDraw& draw, BuildUnit& unit);
+	/// @brief Palette of the skin @p unit is bound to, or null for a static primitive.
+	[[nodiscard]] const Lotte::Gfx::SkinPalette* skinPaletteFor(const BuildUnit& unit) const noexcept;
 	void pumpGpu();
 	void uploadGeometry();
 	void updateProgress();

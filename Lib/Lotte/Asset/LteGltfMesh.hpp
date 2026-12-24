@@ -118,6 +118,23 @@ MH_LOTTE_API std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset,
 													std::string* error = nullptr);
 
 /**
+ * @brief Reads a skin's inverse bind matrices as `mat4`s, one per joint, in joint order.
+ * @param asset Imported document; must have its buffer bytes (@ref GltfAsset::hasBuffers).
+ * @param skinIndex Index into @ref GltfAsset::skins.
+ * @param output Receives one matrix per joint; identities when the document omits the accessor.
+ * @param error Optional sink for a one-sentence reason on failure.
+ * @return True when every matrix was read.
+ *
+ * This is the data half of [`LteSkinPalette.hpp`](../GFX/LteSkinPalette.hpp)'s palette: the
+ * bind matrices are what a scene-side skin record carries (`Scene::SceneSkinNode`), what a
+ * future `.lskin` draft would store, and what @ref buildSkinPalette composes with a joint's
+ * world transform. A document that omits `inverseBindMatrices` is legal - the bind pose is the
+ * node's own - and produces identities.
+ */
+MH_LOTTE_API bool readInverseBindMatrices(const GltfAsset& asset, std::uint32_t skinIndex,
+									   std::vector<glm::mat4>& output, std::string* error = nullptr);
+
+/**
  * @brief Builds a skin's joint palette from its inverse bind matrices.
  * @param asset Imported document.
  * @param skinIndex Index into @ref GltfAsset::skins.
@@ -127,7 +144,9 @@ MH_LOTTE_API std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset,
  * @return True when the palette was filled.
  *
  * A skin whose document omits `inverseBindMatrices` (legal: the bind pose is the node's own)
- * produces the world transforms unchanged, which is what the specification means. The
+ * produces the world transforms unchanged, which is what the specification means. The bind
+ * matrices themselves come from @ref readInverseBindMatrices, which is also what a scene-side
+ * skin record reads them through. The
  * matrices are `mat4`, the first of the two palette representations
  * ([`LteSkinPalette.hpp`](../GFX/LteSkinPalette.hpp)); a dual-quaternion palette would be a
  * conversion of this same array.

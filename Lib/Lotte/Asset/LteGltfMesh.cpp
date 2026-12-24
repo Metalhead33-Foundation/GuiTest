@@ -449,68 +449,81 @@ std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset, const GltfMeshOpt
 	return meshes;
 }
 
+bool readInverseBindMatrices(const GltfAsset& asset, std::uint32_t skinIndex,
+ std::vector<glm::mat4>& output, std::string* error)
+{
+const auto fail = [error](std::string message) {
+if (error)
+*error = std::move(message);
+return false;
+};
+if (skinIndex >= asset.skins.size())
+return fail("the skin index is out of range");
+const GltfSkin& skin = asset.skins[skinIndex];
+const std::size_t joints = skin.joints.size();
+output.assign(joints, glm::mat4(1.0f));
+if (skin.inverseBindMatrices == Material::NoIndex)
+return true;
+if (skin.inverseBindMatrices >= asset.accessors.size())
+return fail("the skin names an inverse bind accessor that does not exist");
+const GltfAccessor& bindMatrices = asset.accessors[skin.inverseBindMatrices];
+if (bindMatrices.shape != AccessorShape::Mat4)
+return fail("the inverse bind accessor is not a matrix accessor");
+if (bindMatrices.count < joints)
+return fail("the inverse bind accessor has fewer matrices than the skin has joints");
+
+std::string problem;
+for (std::size_t joint = 0; joint < joints; ++joint) {
+const Gfx::MeshByte* source = elementPointer(asset, bindMatrices,
+ static_cast<std::uint32_t>(joint),
+ problem);
+if (!source) {
+if (error)
+*error = std::move(problem);
+return false;
+}
+// One column at a time: the accessor's sixteen components are four Vec4 reads,
+		// which is the shape a Kaldi PrimitiveType can express.
+		GltfAccessor columnAccessor = bindMatrices;
+		columnAccessor.shape = AccessorShape::Vec4;
+		const Kld::PrimitiveType columnType = accessorType(columnAccessor);
+		const std::uint32_t columnBytes = componentSize(bindMatrices.component) * 4;
+		float column[4] {};
+		for (std::uint32_t index = 0; index < 4; ++index) {
+			if (Gfx::readAttribute(source + index * columnBytes, columnType, column) != 4)
+				return fail("an inverse bind matrix could not be read");
+			for (std::uint32_t row = 0; row < 4; ++row)
+				output[joint][static_cast<glm::length_t>(index)]
+							 [static_cast<glm::length_t>(row)] = column[row];
+		}
+	}
+	return true;
+}
+
 bool buildSkinPalette(const GltfAsset& asset, std::uint32_t skinIndex,
 					  std::span<const glm::mat4> jointWorldTransforms,
 					  Gfx::SkinPalette& palette, std::string* error)
 {
-	const auto fail = [error](std::string message) {
+	if (skinIndex >= asset.skins.size()) {
 		if (error)
-			*error = std::move(message);
+			*error = "the skin index is out of range";
 		return false;
-	};
-	if (skinIndex >= asset.skins.size())
-		return fail("the skin index is out of range");
-	const GltfSkin& skin = asset.skins[skinIndex];
-	const std::size_t joints = skin.joints.size();
-	if (jointWorldTransforms.size() < joints)
-		return fail("fewer joint transforms were supplied than the skin has joints");
-
-	const GltfAccessor* bindMatrices = nullptr;
-	if (skin.inverseBindMatrices != Material::NoIndex) {
-		if (skin.inverseBindMatrices >= asset.accessors.size())
-			return fail("the skin names an inverse bind accessor that does not exist");
-		bindMatrices = &asset.accessors[skin.inverseBindMatrices];
-		if (bindMatrices->shape != AccessorShape::Mat4)
-			return fail("the inverse bind accessor is not a matrix accessor");
-		if (bindMatrices->count < joints)
-			return fail("the inverse bind accessor has fewer matrices than the skin has joints");
 	}
-
+	const std::size_t joints = asset.skins[skinIndex].joints.size();
+	if (jointWorldTransforms.size() < joints) {
+		if (error)
+			*error = "fewer joint transforms were supplied than the skin has joints";
+		return false;
+	}
+	std::vector<glm::mat4> inverseBinds;
+	if (!readInverseBindMatrices(asset, skinIndex, inverseBinds, error))
+		return false;
 	palette.resize(static_cast<std::uint32_t>(joints));
-	std::string problem;
-	for (std::size_t joint = 0; joint < joints; ++joint) {
-		glm::mat4 inverseBind(1.0f);
-		if (bindMatrices) {
-			const Gfx::MeshByte* source = elementPointer(asset, *bindMatrices,
-														 static_cast<std::uint32_t>(joint),
-														 problem);
-			if (!source) {
-				if (error)
-					*error = std::move(problem);
-				return false;
-			}
-			// One column at a time: the accessor's sixteen components are four Vec4 reads,
-			// which is the shape a Kaldi PrimitiveType can express.
-			GltfAccessor columnAccessor = *bindMatrices;
-			columnAccessor.shape = AccessorShape::Vec4;
-			const Kld::PrimitiveType columnType = accessorType(columnAccessor);
-			const std::uint32_t columnBytes = componentSize(bindMatrices->component) * 4;
-			float column[4] {};
-			for (std::uint32_t index = 0; index < 4; ++index) {
-				if (Gfx::readAttribute(source + index * columnBytes, columnType, column) != 4)
-					return fail("an inverse bind matrix could not be read");
-				for (std::uint32_t row = 0; row < 4; ++row)
-					inverseBind[static_cast<glm::length_t>(index)]
-							   [static_cast<glm::length_t>(row)] = column[row];
-			}
-		}
+	for (std::size_t joint = 0; joint < joints; ++joint)
 		palette.setJoint(static_cast<std::uint32_t>(joint), jointWorldTransforms[joint],
-						 inverseBind);
-	}
+						 inverseBinds[joint]);
 	return true;
 }
 
 } // namespace Asset
 } // namespace Lotte
-
-
