@@ -10,6 +10,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/Material/LteLighting.hpp>
 #include <Lotte/Material/LteLtc.hpp>
 #include <Lotte/Material/LteMaterialSurface.hpp>
@@ -323,6 +324,80 @@ TEST_CASE("A spot light is full inside its cone and empty outside", "[lighting]"
 	// A point light has no cone at all.
 	PunctualLight point;
 	CHECK(spotConeFactor(point, glm::vec3(1.0f, 0.0f, 0.0f)) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("Photometric units convert once and land in the renderer's nit scale",
+		"[lighting][punctual]")
+{
+	// A cone of half angle pi is the whole sphere, pi/2 a hemisphere; the formula is 2*pi*(1-cos).
+	CHECK(coneSolidAngle(kPi) == Catch::Approx(4.0f * kPi));
+	CHECK(coneSolidAngle(kPi * 0.5f) == Catch::Approx(2.0f * kPi));
+	CHECK(coneSolidAngle(0.0f) == Catch::Approx(0.0f));
+	CHECK(coneSolidAngle(-1.0f) == Catch::Approx(0.0f));
+
+	// 1000 lm from a bare bulb is 1000/(4*pi) cd; the same flux squeezed into a narrow cone is
+	// far more intense - that is the whole reason lumen needs the solid angle.
+	const float bulbCandela = 1000.0f / (4.0f * kPi);
+	CHECK(lumenToCandela(1000.0f, 4.0f * kPi) == Catch::Approx(bulbCandela));
+	const float narrowCandela = 1000.0f / coneSolidAngle(0.2f);
+	CHECK(narrowCandela > 10.0f * bulbCandela);
+	CHECK(lumenToCandela(1000.0f, 0.0f) == 0.0f);
+
+	// Lux, candela, nit and the historical unitless radiance are the renderer's own numbers.
+	for (const PhotometricUnit unit : { PhotometricUnit::Lux, PhotometricUnit::Candela,
+			PhotometricUnit::Nit, PhotometricUnit::Radiance }) {
+		CHECK(photometricIntensity(3.5f, unit, 1.0f) == Catch::Approx(3.5f));
+	}
+	CHECK(photometricIntensity(1000.0f, PhotometricUnit::Lumen, 4.0f * kPi)
+		== Catch::Approx(bulbCandela));
+
+	// A light authored in lumens lights a surface exactly as its candela equivalent does.
+	PunctualLight base;
+	base.position = glm::vec3(0.0f, 10.0f, 0.0f);
+	base.range = 0.0f; // no cut-off, so the falloff is exactly 1/d^2
+	base.colour = glm::vec3(1.0f);
+	const glm::vec3 surface(0.0f, 8.0f, 0.0f); // two metres below the light
+	PunctualLight candelas = base;
+	candelas.unit = PhotometricUnit::Candela;
+	candelas.intensity = bulbCandela;
+	PunctualLight lumens = base;
+	lumens.unit = PhotometricUnit::Lumen;
+	lumens.intensity = 1000.0f;
+	CHECK(lightIntensity(lumens) == Catch::Approx(lightIntensity(candelas)));
+	const IncidentLight fromLumens = incidentLight(lumens, surface);
+	const IncidentLight fromCandelas = incidentLight(candelas, surface);
+	CHECK(fromLumens.radiance.x == Catch::Approx(fromCandelas.radiance.x));
+	CHECK(fromLumens.radiance.x == Catch::Approx(bulbCandela * 0.25f));
+	// The default unit is the historical one: intensity 1 stays 1.
+	PunctualLight plain;
+	CHECK(plain.unit == PhotometricUnit::Radiance);
+	CHECK(lightIntensity(plain) == Catch::Approx(1.0f));
+
+	// A spot divides by its own cone, not by the sphere.
+	PunctualLight spot = base;
+	spot.kind = LightKind::Spot;
+	spot.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	spot.innerConeRadians = 0.1f;
+	spot.outerConeRadians = 0.2f;
+	spot.unit = PhotometricUnit::Lumen;
+	spot.intensity = 1000.0f;
+	CHECK(lightIntensity(spot) == Catch::Approx(narrowCandela));
+	CHECK(incidentLight(spot, surface).radiance.x == Catch::Approx(narrowCandela * 0.25f));
+}
+
+TEST_CASE("KHR_lights_punctual intensity is already photometric and names its unit", "[lighting][gltf]")
+{
+	Lotte::Asset::GltfLight light;
+	light.kind = Lotte::Asset::GltfLightKind::Directional;
+	CHECK(light.photometricUnit() == PhotometricUnit::Lux);
+	light.kind = Lotte::Asset::GltfLightKind::Point;
+	CHECK(light.photometricUnit() == PhotometricUnit::Candela);
+	light.kind = Lotte::Asset::GltfLightKind::Spot;
+	CHECK(light.photometricUnit() == PhotometricUnit::Candela);
+	// Lux and candela pass through the boundary 1:1: the document's number is the renderer's.
+	light.intensity = 500.0f;
+	CHECK(photometricIntensity(light.intensity, light.photometricUnit(), 4.0f * kPi)
+		== Catch::Approx(500.0f));
 }
 
 TEST_CASE("A rectangle's solid angle grows with its area and shrinks with distance",

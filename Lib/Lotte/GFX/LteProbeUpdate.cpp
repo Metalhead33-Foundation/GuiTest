@@ -24,7 +24,7 @@ ProbeLightBlock packProbeLight(const Lotte::Material::PunctualLight& light) noex
 {
 	ProbeLightBlock block;
 	block.positionRange = glm::fvec4(light.position, light.range);
-	block.colourIntensity = glm::fvec4(light.colour, light.intensity);
+	block.colourIntensity = glm::fvec4(light.colour, Lotte::Material::lightIntensity(light));
 	const float length = glm::length(light.direction);
 	const glm::vec3 direction = length > 1e-6f ? light.direction / length
 		: glm::vec3(0.0f, -1.0f, 0.0f);

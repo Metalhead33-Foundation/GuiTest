@@ -11,6 +11,13 @@
  * camera-model `78/(q*S1)*(S2/K)` factors are replaced by one `targetLuminance`/`exposureScale`
  * pair in @ref Lotte::Gfx::exposureForLuminance.
  *
+ * The same curve is metered in EV100 (§5.2): @ref Lotte::Gfx::ev100Luminance is `2^(EV100 - 3)`
+ * (ISO 100, `K = 12.5`), @ref Lotte::Gfx::ev100ForLuminance inverts it and
+ * @ref Lotte::Gfx::exposureForEv100 is the multiplier a camera set to that EV applies. The two
+ * agree exactly - `exposureForEv100(ev100ForLuminance(L)) == exposureForLuminance(L)` - so the
+ * scene's luminance is in physical units (one renderer radiance unit is one nit, see
+ * `Material/LteLighting.hpp`) and the readback exposes the metered EV100 too.
+ *
  * The chain contract: @ref Lotte::Gfx::AutoExposurePass::record measures the final pre-bloom HDR
  * colour and writes a 1x1 `RGBA32F` image whose `r` is the adapted luminance and whose `g` is the
  * derived exposure; `ColorGradingPass` multiplies `GradeSettings::exposure` by that derived
@@ -52,10 +59,14 @@ namespace Gfx {
 struct ExposureSettings {
 	/// @brief Enables the stage inside `HdrChain`; a standalone pass always records.
 	bool enabled = false;
-	/// @brief Bottom of the histogram's log2 luminance range.
-	float minLogLuminance = -8.0f;
-	/// @brief Top of the histogram's log2 luminance range.
-	float maxLogLuminance = 4.0f;
+	/// @brief Bottom of the histogram's log2 luminance range: EV100 -4 (`2^-7` nit) by default.
+	float minLogLuminance = -7.0f;
+	/// @brief Top of the histogram's log2 luminance range: EV100 18 (`2^15` nit) by default.
+	///
+	/// With one radiance unit per nit (`Material/LteLighting.hpp`) the default range covers a
+	/// moonlit interior up to a sunlit white surface; use @ref Lotte::Gfx::ev100HistogramRange to
+	/// choose a range in EV instead of in log2 luminance.
+	float maxLogLuminance = 15.0f;
 	/// @brief Histogram bins; clamped to `[32, 256]` and rounded down to a power of two.
 	std::uint32_t bins = 256;
 	/// @brief Adaptation time constant in seconds; clamped to a small positive value.
@@ -196,6 +207,49 @@ struct ExposureHistogramShape {
 		const ExposureSettings& settings) noexcept;
 
 /**
+ * @brief The scene luminance (nits, cd/m²) an EV100 meter reads: `2^(EV100 - 3)`.
+ *
+ * ISO 100 reflected-light metering with the ISO 2720 constant `K = 12.5`:
+ * `EV100 = log2(L * 100 / K) = log2(L) + 3`, inverted. It is the luminance a camera set to that
+ * EV value exposes to middle grey, and the number @ref exposureForEv100 maps.
+ */
+[[nodiscard]] MH_LOTTE_API float ev100Luminance(float ev100) noexcept;
+
+/**
+ * @brief The EV100 that meters @p luminance: `log2(luminance) + 3`.
+ * @return `0` for a non-finite or non-positive luminance (the "no reading" value).
+ */
+[[nodiscard]] MH_LOTTE_API float ev100ForLuminance(float luminance) noexcept;
+
+/**
+ * @brief The exposure multiplier a camera set to @p ev100 applies.
+ * @param ev100 The exposure value (ISO 100); `exposureScale` is the linear form of compensation.
+ * @param settings Target middle grey and the manual scale.
+ * @return `exposureForLuminance(ev100Luminance(ev100), settings)`, i.e.
+ *         `exposureScale * targetLuminance / 2^(ev100 - 3)`.
+ *
+ * The fixed-EV camera and the adaptive one are the same curve: for any measured luminance
+ * `exposureForEv100(ev100ForLuminance(L), settings) == exposureForLuminance(L, settings)`, which
+ * is the identity the adapt dispatch already computes. A manual-EV camera is therefore
+ * `GradeSettings::exposure = exposureForEv100(ev100, settings)` with auto exposure off, and a
+ * `+1`-stop exposure compensation is `ev100 - 1` (or `exposureScale * 2`).
+ */
+[[nodiscard]] MH_LOTTE_API float exposureForEv100(float ev100,
+		const ExposureSettings& settings) noexcept;
+
+/**
+ * @brief Sets the histogram's log2 luminance range from an EV100 range.
+ * @param settings The settings to modify.
+ * @param minEv100 EV100 of the darkest bin; @param maxEv100 EV100 of the brightest bin.
+ * @return The width of the range in stops (`maxEv100 - minEv100`).
+ *
+ * `ev100Luminance(ev) = 2^(ev - 3)`, so the bin range in log2 luminance is `ev - 3`: the default
+ * `[-7, 15]` is EV100 `[-4, 18]`. A photometric scene should say its range in EV, not in nits.
+ */
+[[nodiscard]] MH_LOTTE_API float ev100HistogramRange(ExposureSettings& settings, float minEv100,
+		float maxEv100) noexcept;
+
+/**
  * @brief The 1x1 state an exposure readback delivers: `r` adapted luminance, `g` derived exposure.
  *
  * The twin of the channel contract @ref AutoExposurePass::exposureImage documents, without the
@@ -204,6 +258,8 @@ struct ExposureHistogramShape {
 struct ExposureState {
 	float luminance = 0.0f; ///< The adapted luminance the adapt dispatch wrote to `r`.
 	float exposure = 1.0f;  ///< The derived exposure multiplier it wrote to `g`.
+	/// @brief The EV100 @ref luminance meters (`ev100ForLuminance`), the number an EV camera HUD shows.
+	float ev100 = 0.0f;
 	bool valid = false;     ///< False when the readback was empty or short, or held a non-finite value.
 };
 

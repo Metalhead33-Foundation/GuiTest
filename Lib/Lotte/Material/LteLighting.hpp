@@ -36,6 +36,7 @@
  * | the extension F0 | `MaterialSample::dielectricF0` | another F0 parameter |
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  * | vectors and reflection | `glm` | a hand-rolled vector type |
+ * | photometric units (§5.2) | `PhotometricUnit`, `coneSolidAngle`, `lumenToCandela`, `photometricIntensity`, `lightIntensity` | a lumen/lux conversion in every importer |
  *
  * The *cluster grid* (`GFX/LteLightClusters.hpp`) decides which of these lights a cell has to
  * consider; this header only says what a light contributes once it is in the list.
@@ -59,6 +60,38 @@ enum class LightKind : std::uint8_t {
 };
 
 /**
+ * @brief The photometric unit a light's intensity is authored in (§5.2).
+ *
+ * @section lte_lighting_units The unit convention
+ *
+ * One renderer radiance unit is **one nit** (cd/m²): the value a shader multiplies through
+ * `albedo / pi` and the value `Elv::Util::rec709Luminance` reads from the HDR image are the same
+ * number, which is what lets `GFX/LteAutoExposure`'s EV100 helpers meter a photometric rig. With
+ * that convention three of the five units convert with factor 1 and only lumen needs the emitter's
+ * solid angle:
+ *
+ * | Unit | Meaning | Renderer intensity |
+ * |---|---|---|
+ * | `Radiance` | radiance at unit distance, unitless (the historical `PunctualLight` meaning) | `value` |
+ * | `Lux` | illuminance, directional lights (lm/m²) | `value` - a white Lambertian reads `value / pi` nits |
+ * | `Candela` | luminous intensity, point and spot lights (lm/sr) | `value` - the irradiance at 1 m is `value` lux |
+ * | `Lumen` | luminous flux, point and spot lights (lm) | `value / solidAngle`: `4*pi` for a point, `coneSolidAngle(outerConeRadians)` for a spot |
+ * | `Nit` | luminance of an emitter (cd/m²) | `value` |
+ *
+ * Convert **once**, where the value enters the renderer (a glTF light, a `.lss` light record, a
+ * hand-built rig): `photometricIntensity` for a bare number, `lightIntensity` for a
+ * @ref PunctualLight. Nothing downstream of that converts again, and the shader sees the same
+ * number the CPU reference does.
+ */
+enum class PhotometricUnit : std::uint8_t {
+	Radiance, ///< Unitless radiance at unit distance; the historical meaning.
+	Lux,      ///< Illuminance (lm/m2), directional lights.
+	Candela,  ///< Luminous intensity (lm/sr), point and spot lights.
+	Lumen,    ///< Luminous flux (lm), point and spot lights; divided by the emitter's solid angle.
+	Nit       ///< Luminance (cd/m2), emitters.
+};
+
+/**
  * @brief One point or spot light, in the units the attenuation below expects.
  *
  * `range` is a *cut-off*, not a physical falloff: the light's contribution is windowed to zero at
@@ -77,6 +110,10 @@ struct PunctualLight {
 	glm::vec3 colour { 1.0f, 1.0f, 1.0f };
 	/// @brief Multiplier on @ref colour; the light's "intensity" knob.
 	float intensity = 1.0f;
+	/// @brief The unit @ref intensity is authored in; `PhotometricUnit::Radiance` (unitless) by
+	///        default, so a light built before units existed keeps its meaning. Read it through
+	///        @ref lightIntensity, not raw, once a caller may author photometric values.
+	PhotometricUnit unit = PhotometricUnit::Radiance;
 	/// @brief Distance at which the light is cut off; `0` disables the cut-off.
 	float range = 10.0f;
 	/// @brief Angle at which a spot reaches full intensity, in radians.
@@ -84,6 +121,59 @@ struct PunctualLight {
 	/// @brief Angle at which a spot reaches zero, in radians.
 	float outerConeRadians = 0.5f;
 };
+
+/**
+ * @brief Solid angle of a cone with half angle @p halfAngleRadians, in steradians.
+ * @return `2 * pi * (1 - cos(theta))`, clamped to `[0, pi]`; `4 * pi` at a half angle of `pi`.
+ */
+[[nodiscard]] inline float coneSolidAngle(float halfAngleRadians) noexcept
+{
+	const float clamped = std::clamp(halfAngleRadians, 0.0f, kPi);
+	return 2.0f * kPi * (1.0f - std::cos(clamped));
+}
+
+/**
+ * @brief Luminous intensity (candela) of @p lumens emitted into @p solidAngle steradians.
+ * @return `lumens / solidAngle`; `0` when the solid angle is not positive.
+ */
+[[nodiscard]] inline float lumenToCandela(float lumens, float solidAngle) noexcept
+{
+	return solidAngle > 1e-6f ? lumens / solidAngle : 0.0f;
+}
+
+/**
+ * @brief The renderer's intensity for a photometric @p value, converted once at the boundary.
+ * @param value The authored number.
+ * @param unit The unit it is in.
+ * @param solidAngle Steradians the emitter covers; read only for `PhotometricUnit::Lumen`
+ *        (`4 * pi` for a point light, `coneSolidAngle(outerConeRadians)` for a spot).
+ * @return `value` for every unit but lumen, `lumenToCandela(value, solidAngle)` for lumen.
+ *
+ * The table in @ref PhotometricUnit is why the other four are the identity: the renderer's
+ * radiance unit is one nit, so lux (at normal incidence), candela (at one metre) and nit are
+ * the numbers the shader already multiplies by.
+ */
+[[nodiscard]] inline float photometricIntensity(float value, PhotometricUnit unit,
+		float solidAngle) noexcept
+{
+	return unit == PhotometricUnit::Lumen ? lumenToCandela(value, solidAngle) : value;
+}
+
+/**
+ * @brief The renderer-space intensity of @p light: @ref PunctualLight::intensity in its unit.
+ * @param light The light; its kind and outer cone give a lumen value its solid angle.
+ * @return `photometricIntensity(light.intensity, light.unit, solidAngle)`, where the solid angle
+ *         is `coneSolidAngle(light.outerConeRadians)` for a spot and `4 * pi` for a point.
+ *
+ * @ref incidentLight, @ref shadePunctual and the probe packer read this, so a light authored in
+ * lumens lights the scene exactly as the same luminous intensity in candela would.
+ */
+[[nodiscard]] inline float lightIntensity(const PunctualLight& light) noexcept
+{
+	const float solidAngle = light.kind == LightKind::Spot
+		? coneSolidAngle(light.outerConeRadians) : 4.0f * kPi;
+	return photometricIntensity(light.intensity, light.unit, solidAngle);
+}
 
 /** @brief What one light sends towards one surface point. */
 struct IncidentLight {
@@ -163,7 +253,9 @@ struct IncidentLight {
 	result.direction = offset / distance;
 	const float attenuation = rangeAttenuation(distance, light.range);
 	const float cone = spotConeFactor(light, -result.direction);
-	result.radiance = light.colour * (light.intensity * attenuation * cone);
+	// The authored intensity in the renderer's units: a lumen value divides by the emitter's
+	// solid angle here and nowhere else.
+	result.radiance = light.colour * (lightIntensity(light) * attenuation * cone);
 	return result;
 }
 

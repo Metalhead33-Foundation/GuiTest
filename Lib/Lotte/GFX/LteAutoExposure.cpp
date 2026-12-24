@@ -143,6 +143,33 @@ float exposureForLuminance(float luminance, const ExposureSettings& settings) no
 	return scale * target / std::max(luminance, 1e-6f);
 }
 
+float ev100Luminance(float ev100) noexcept
+{
+	// The clamp keeps `exp2` inside the float range for absurd EV values; +-100 EV is already far
+	// beyond any scene (EV 100 is 10^25 nits).
+	return std::exp2(std::clamp(ev100, -100.0f, 100.0f) - 3.0f);
+}
+
+float ev100ForLuminance(float luminance) noexcept
+{
+	if (!std::isfinite(luminance) || luminance <= 0.0f) {
+		return 0.0f;
+	}
+	return std::log2(luminance) + 3.0f;
+}
+
+float exposureForEv100(float ev100, const ExposureSettings& settings) noexcept
+{
+	return exposureForLuminance(ev100Luminance(ev100), settings);
+}
+
+float ev100HistogramRange(ExposureSettings& settings, float minEv100, float maxEv100) noexcept
+{
+	settings.minLogLuminance = minEv100 - 3.0f;
+	settings.maxLogLuminance = maxEv100 - 3.0f;
+	return settings.maxLogLuminance - settings.minLogLuminance;
+}
+
 ExposureState decodeExposureReadback(const void* data, std::uint32_t size) noexcept
 {
 	ExposureState state;
@@ -155,6 +182,7 @@ ExposureState decodeExposureReadback(const void* data, std::uint32_t size) noexc
 	}
 	state.luminance = values[0];
 	state.exposure = values[1];
+	state.ev100 = ev100ForLuminance(values[0]);
 	state.valid = true;
 	return state;
 }
