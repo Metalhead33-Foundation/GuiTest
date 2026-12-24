@@ -187,6 +187,123 @@ TEST_CASE("The spectral path reads a baritone's open vowel as open, not front", 
 	CHECK(countKeys(front, "E") >= 3);
 }
 
+TEST_CASE("The LPC path reads the same vowels as the spectral one", "[voice][asset]")
+{
+	// The same two synthesised vowels the spectral test uses: /a/-like (F1 750, F2 1150) then
+	// /e/-like (F1 400, F2 2200). The LPC path fits an all-pole model to each 25 ms frame and
+	// takes the first two resonances of its envelope, so it has to land on the same visemes on
+	// the same key grid as the spectral path.
+	std::vector<float> samples(static_cast<std::size_t>(0.2 * 16000.0), 0.0f);
+	const std::vector<float> open = vowel(750.0, 1150.0, 0.3);
+	const std::vector<float> front = vowel(400.0, 2200.0, 0.3);
+	samples.insert(samples.end(), open.begin(), open.end());
+	samples.insert(samples.end(), front.begin(), front.end());
+	const Lotte::Asset::VisemeTrack track
+		= VoiceAnalysis::analyseLpc(samples, 16000.0, 0.8, "vowels", "vowels.wav");
+	const Lotte::Asset::VisemeTrack spectral
+		= VoiceAnalysis::analyseSpectrum(samples, 16000.0, 0.8, "vowels", "vowels.wav");
+	REQUIRE(track.vocabulary == VoiceAnalysis::spectralVocabulary());
+	REQUIRE(track.keys.size() == 20);
+	// The same grid as the spectral path: a key per 40 ms, the same times.
+	REQUIRE(spectral.keys.size() == track.keys.size());
+	for (std::size_t index = 0; index < track.keys.size(); ++index) {
+		CHECK(track.keys[index].time == Catch::Approx(spectral.keys[index].time));
+		CHECK(track.keys[index].amount >= 0.0f);
+		CHECK(track.keys[index].amount <= 1.0f);
+	}
+	// Keys 0-3 are the lead-in, keys 8-11 the open vowel, keys 15-18 the front one.
+	for (std::size_t index = 0; index < 4; ++index)
+		CHECK(track.keys[index].viseme == "sil");
+	std::size_t openCount = 0;
+	for (std::size_t index = 8; index <= 11; ++index)
+		openCount += track.keys[index].viseme == "AA" ? 1u : 0u;
+	CHECK(openCount >= 3);
+	std::size_t frontCount = 0;
+	for (std::size_t index = 15; index <= 18; ++index)
+		frontCount += track.keys[index].viseme == "E" ? 1u : 0u;
+	CHECK(frontCount >= 3);
+
+	// A baritone's open vowel (F1 700 with an F2 as high as a front vowel's): open, not front.
+	std::vector<float> baritone(static_cast<std::size_t>(0.2 * 16000.0), 0.0f);
+	const std::vector<float> low = vowel(700.0, 1800.0, 0.3);
+	baritone.insert(baritone.end(), low.begin(), low.end());
+	const Lotte::Asset::VisemeTrack deep
+		= VoiceAnalysis::analyseLpc(baritone, 16000.0, 0.5, "deep", "deep.wav");
+	REQUIRE(deep.keys.size() == 13);
+	std::size_t deepCount = 0;
+	for (std::size_t index = 8; index <= 11; ++index)
+		deepCount += deep.keys[index].viseme == "AA" ? 1u : 0u;
+	CHECK(deepCount >= 3);
+
+	// Degenerate input is an empty track, not a crash.
+	CHECK(VoiceAnalysis::analyseLpc({}, 16000.0, 0.0, "empty", "").keys.empty());
+}
+
+TEST_CASE("Rhubarb's JSON export becomes a viseme track on the key grid", "[voice][asset]")
+{
+	// The shape of `rhubarb -f json` (JsonExporter.cpp): a metadata block and mouthCues.
+	const std::string json = R"({
+  "metadata": {
+    "soundFile": "/home/legacy/voices/line.wav",
+    "duration": 0.72
+  },
+  "mouthCues": [
+    { "start": 0.00, "end": 0.20, "value": "X" },
+    { "start": 0.20, "end": 0.44, "value": "D" },
+    { "start": 0.44, "end": 0.60, "value": "A" },
+    { "start": 0.60, "end": 0.72, "value": "X" }
+  ]
+}
+)";
+	std::vector<VoiceAnalysis::RhubarbCue> cues;
+	double duration = 0.0;
+	std::string error;
+	REQUIRE(VoiceAnalysis::parseRhubarbJson(json, cues, duration, error));
+	REQUIRE(cues.size() == 4);
+	CHECK(cues[1].start == Catch::Approx(0.20));
+	CHECK(cues[1].end == Catch::Approx(0.44));
+	CHECK(cues[1].shape == "D");
+	CHECK(duration == Catch::Approx(0.72));
+
+	const Lotte::Asset::VisemeTrack track
+		= VoiceAnalysis::analyseRhubarbCues(cues, duration, "line", "line.wav");
+	CHECK(track.vocabulary == VoiceAnalysis::rhubarbVocabulary());
+	CHECK(track.vocabulary.size() == 9);
+	CHECK(track.vocabulary[8] == "X");
+	REQUIRE(track.keys.size() == 18); // 0.72 s on the 40 ms grid
+	CHECK(track.keys[1].viseme == "X");      // 0.06 s
+	CHECK(track.keys[1].amount == Catch::Approx(0.0f));
+	CHECK(track.keys[7].viseme == "D");      // 0.30 s
+	CHECK(track.keys[7].amount == Catch::Approx(1.0f));
+	CHECK(track.keys[12].viseme == "A");     // 0.50 s
+	CHECK(track.keys[16].viseme == "X");     // 0.66 s
+	CHECK(track.keys.back().viseme == "X");  // 0.70 s
+
+	// A JSON that is not a Rhubarb export says so instead of writing an empty track.
+	std::string reason;
+	CHECK_FALSE(VoiceAnalysis::parseRhubarbJson("{\n  \"metadata\": {}\n}", cues, duration, reason));
+	CHECK(reason.find("mouthCues") != std::string::npos);
+	CHECK_FALSE(VoiceAnalysis::parseRhubarbJson("not json", cues, duration, reason));
+	CHECK_FALSE(VoiceAnalysis::parseRhubarbJson("{ \"mouthCues\": [] }", cues, duration, reason));
+
+	// A 16-bit mono WAVE written for the external tool parses back to the same length.
+	const std::filesystem::path wav = std::filesystem::temp_directory_path() / "voiceanalyser-test.wav";
+	std::vector<float> samples(1600, 0.25f);
+	REQUIRE(VoiceAnalysis::writeWav(wav, samples, 8000.0, error));
+	VoiceAnalysis::DecodedAudio decoded;
+	REQUIRE(VoiceAnalysis::decodeToMono(wav, decoded, error));
+	CHECK(decoded.sampleRate == Catch::Approx(8000.0));
+	CHECK(decoded.samples.size() == samples.size());
+	CHECK(decoded.samples[100] == Catch::Approx(0.25f).margin(0.001f));
+	// A rhubarb that does not exist is a reported failure that points at PATH, not a crash.
+	std::string exportText;
+	std::string failure;
+	CHECK_FALSE(VoiceAnalysis::runRhubarb("voiceanalyser-no-such-rhubarb", wav, exportText, failure));
+	CHECK(failure.find("PATH") != std::string::npos);
+	std::error_code ignored;
+	std::filesystem::remove(wav, ignored);
+}
+
 TEST_CASE("The spectral path keeps the mouth closed under a bass-only bed", "[voice][asset]")
 {
 	// 0.3 s vowel (/a/), then 0.3 s of a low hum: 110 + 220 + 330 Hz, the band a music bed's

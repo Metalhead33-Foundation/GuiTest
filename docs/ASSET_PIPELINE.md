@@ -2,12 +2,48 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 16 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 19 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
+
+Revision 19 puts the Rhubarb clips into the demo itself. The MetaHuman Lip-Sync Demo's two
+`Weights` clips are now `dorn_line_rhubarb.lvis` (analysed from the scene's mp3 with `--mode
+rhubarb --name dorn_line`) expanded through `head_rhubarb.lvmap` and `teeth_rhubarb.lvmap`:
+`A 183 B 1016 C 382 D 79 E 257 F 190 G 46 H 74 X 244` over 2471 keys, head weights `jawOpen`
+0.75 on the `D`/`C`/`B` keys, `mouthShrugLower` 0.35 on the 183 `A` keys, `mouthPucker` 0.6 on
+`F`, `mouthFunnel` 0.5 on `E`/`F`. The six-viseme track and maps stay beside them; either pair
+expands into the same clip names. One pipeline fix came with it: rhubarb is **non-deterministic
+when it runs one worker per core** (two runs on the same line differed), and a `.lvis` is a
+canonical file, so `runRhubarb` now passes `--threads 1` - 105 s for the 99 s line instead of
+32 s, for a byte-identical record.
+
+Revision 18 vendors Rhubarb Lip Sync: `extern/rhubarb-lip-sync` is a git submodule (MIT, like
+`extern/FontPacker`; its PocketSphinx, sphinxbase and flite come bundled in its own tree, so no
+system speech library is needed), built out-of-tree into `build/rhubarb` with
+`cmake -S extern/rhubarb-lip-sync/rhubarb -B build/rhubarb && make -C build/rhubarb rhubarb` -
+about a minute, Boost headers and CMake 3.24+ only - and passed to the analyser with
+`--rhubarb build/rhubarb/rhubarb`. Rhubarb 1.14.0 built and ran here: the Dorn line came out
+as `A 190 B 969 C 419 D 89 E 238 F 201 G 46 H 77 X 242` over 2471 keys, and both clips
+expanded through the new `head_rhubarb.lvmap`/`teeth_rhubarb.lvmap` (2471 keys, 51 weights).
+Section 3.2's table now carries the row the policy already allowed: a permissive tool, a
+subprocess, never linked into an engine library.
+
+Revision 17 does the two analyser steps it listed. **LPC formants** (`--mode lpc`): the signal is
+resampled to twice the formant ceiling (10 kHz at the default 5000 Hz), pre-emphasised at
++6 dB/oct from 50 Hz, a Gaussian 25 ms frame is autocorrelated and solved with Levinson-Durbin
+at order `2 x 7`, and `F1`/`F2` are the first two local maxima of `1 / abs(A)^2` - the same key
+grid, gate, vowel chart and hysteresis as the spectral path, a different reading: on the Dorn
+line `F1` comes out around 480 Hz where the spectral picker reads 670 Hz (the picker is biased
+up), so the same chart puts more keys in `O` and fewer in `AA`. A frame with no local maximum in
+250..1000 Hz has no `F1` to read and keeps the held vowel. **Rhubarb Lip Sync** (`--mode
+rhubarb`): called from `PATH` as `rhubarb -q -f json -o <temp.json> <temp.wav>` (a 16-bit mono
+WAVE `writeWav` writes for it from whatever libsndfile decoded; `--rhubarb-json` reads an export
+without running the tool), its `mouthCues` resampled onto the 40 ms grid, vocabulary `A`..`H` and
+`X`. Rhubarb is not linked into any engine library (§3.2); the tool's only new
+dependency is `nlohmann_json` for the export - revision 18 vendors Rhubarb as a submodule.
 
 Revision 16 writes the follow-on work into the tree rather than only into the working notes:
 this section records what the two head demos leave unused (the eye shapes and head motion, and
@@ -666,26 +702,25 @@ future converter (§3.1):
   the same records; the manual path (write the phonemes, read the timings) costs the most and
   gives the best result per line.
 
-**Status: implemented (amplitude path), frozen at `major = 1`.** With a first voice line and
+**Status: implemented (four paths), frozen at `major = 1`.** With a first voice line and
 three ARKit heads in hand, the pair is no longer a field study:
 
 | Stage | Where | What it does |
 |---|---|---|
 | `.lvis` record | `Lib/Lotte/Asset/LteVisemeFormat.hpp/.cpp` | `VisemeTrack`/`VisemeKey`, `LVIS` magic, frozen layout, `readVisemeTrack`/`writeVisemeTrack`, and `expandVisemeTrack` |
 | `.lvmap` record | `Lib/Lotte/Asset/LteVisemeMap.hpp/.cpp` | `VisemeMap`/`VisemeBinding`/`VisemeWeight`, `parseVisemeMap`/`writeVisemeMap` (text, `#` comments, `Material::ScriptDiagnostic` with a line) |
-| Analyser | `Tools/VoiceAnalyser` | two paths on one 40 ms key grid: **spectral** (default) - per-key FFT, the envelope smoothed over 150 Hz and divided by the clip's long-term average, `F1`/`F2` peaks against a vowel chart (`F1` leads) -> `sil`, `M`, `AA`, `E`, `O`, `U`, with the level measured in the voice band (350..5000 Hz); and **amplitude** - RMS against the peak -> `sil`, `M`, `AA`. libsndfile decodes MP3/WAV/OGG |
+| Analyser | `Tools/VoiceAnalyser` | four paths on one 40 ms key grid: **spectral** (default) - per-key FFT, the envelope smoothed over 150 Hz and divided by the clip's long-term average, `F1`/`F2` peaks against a vowel chart (`F1` leads) -> `sil`, `M`, `AA`, `E`, `O`, `U`, with the level measured in the voice band (350..5000 Hz); **lpc** - the same chart and gates on `F1`/`F2` taken from the resonances of an LPC all-pole model (resampled to 2x the ceiling, +6 dB/oct pre-emphasis, Levinson-Durbin); **amplitude** - RMS against the peak -> `sil`, `M`, `AA`; **rhubarb** - Rhubarb Lip Sync as an external tool (§3.2), its mouth cues resampled onto the grid -> `A`..`H`, `X`. libsndfile decodes MP3/WAV/OGG |
 | Expansion | `AssetConverter expand-visemes` | track + map + `.lmorph` -> a `Weights` `ClipRecord` written as `.lanim` (`ClipPath::Weights`, the path `SceneAnimationPath::MorphWeights` samples) |
 
 The two demos are in the Sandbox (`Doll Head Demo` and `MetaHuman Lip-Sync Demo`; captures
 in `Sandbox/headless/head_doll.json` and `head_lipsync.json`), with the converted assets in
 `/home/legacy/blenda/converted` and the voice started by `SceneDescription::voice` on the
-scene's first playing frame. Both analyser paths are in; what is *not* done is speech-
-synthesis or forced-alignment timings, which would write the same `.lvis` record with exact
-visemes. Two polish steps stay on the analyser page's TODO list: **LPC formant extraction**
-(Burg / Levinson-Durbin with the Praat settings - resample to 2x the ceiling, +6 dB/oct
-pre-emphasis from 50 Hz, order `2 x formants`) in place of the FFT peak-picker, and
-**Rhubarb Lip Sync** run as an external tool under §3.2, whose consonant shapes (`BMP`,
-`FV`, `L`, `TH`) would extend the vocabulary past the six vowels and closures. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
+scene's first playing frame. All four analyser paths are in (revision 17); what is *not* done is
+speech-synthesis or forced-alignment timings, which would write the same `.lvis` record with
+exact visemes, and a `--chart` for a voice whose `F1` does not sit where a male one's does -
+the six-viseme thresholds are one male-voiced chart, and `lpc`'s `F1` is a resonance while the
+spectral picker's is biased high, so the two put the same line in different proportions of
+`AA` and `O`. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
 mesh (a head, its teeth, its eyes) and one expanded clip per map. What the two demos do not
 use yet is the rest of the rig: the head's `eyeBlink*` shapes and the eye meshes' `eyeLook*`
 are idle, and the head node carries no motion - an idle face would be more `Weights` clips on
@@ -843,6 +878,7 @@ chooses — including GPL-2.0-or-later, GPL-3.0 or LGPL — and may therefore li
 | Engine libraries and runtime (`Elvavena`, `Euphemy`, `Haruka`, `Kaldi` and its backends, `Lotte`, `Sepha`) | Apache-2.0 (root `LICENSE`) | **No** | Shipped in the runtime; a GPL/AGPL/LGPL dependency is refused |
 | `UnitTests`, `Sandbox`, `ShaderGen` today | Apache-2.0 (root `LICENSE`) | **No** while they link the engine libraries | Same build and same licence as the libraries |
 | Vendored `extern/FontPacker` (canonical `.wodf`/`.wodi` tool) | MIT (`extern/FontPacker/LICENSE`) | Not needed; tooling only | Built out-of-tree under `build/`, never linked into an engine library; its outputs are data files |
+| Vendored `extern/rhubarb-lip-sync` (the `--mode rhubarb` analyser) | MIT (`extern/rhubarb-lip-sync/LICENSE.md`), its bundled PocketSphinx/sphinxbase/flite permissive too | Not needed; tooling only | A git submodule built out-of-tree under `build/rhubarb`, run as a subprocess by `Tools/VoiceAnalyser`, never linked; not shipped with the runtime |
 | A future converter, analyser or editor tool | Anything: its own `LICENSE` in its own directory or package | **Yes** — for example FFTW linked into a GPL speech analyser | Process boundary: the engine invokes it, or never talks to it at all; it produces and consumes engine file formats and is not linked with the runtime |
 | External binaries the pipeline calls (`dxc`, `naga`, `magick`, `nvcompress`, `s2tc_compress`, a GPL FFT tool) | Their own | Not applicable — never linked, only run | The engine and the converter run them as subprocesses |
 

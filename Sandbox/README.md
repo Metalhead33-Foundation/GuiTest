@@ -456,16 +456,23 @@ in `/home/legacy/blenda` (mounted at `/`) and `/home/legacy/voices/SavedVoices` 
 | Scene | Document | What moves |
 |---|---|---|
 | **Doll Head Demo** | `/doll_ramen_arkit_facial_rig_test.glb` as-is | five of the seven meshes carry 419 unnamed morph targets and the `.glb`'s own 17.5 s `weights` clip; `SceneMorphNode` + `lambert_morph.vert` play it |
-| **MetaHuman Lip-Sync Demo** | `/converted/male/male_head.gltf` (+ `.bin`) | the head (51 ARKit targets: `jawOpen`, `mouthUpperUp*`, ...), its teeth (5) and its eyes (4): two `weights` clips that `AssetConverter expand-visemes` expanded, and the Dorn voice line the clips were analysed from. This FBX's `mouthClose` target duplicates `jawOpen` and its `mouthLowerDown*`/`mouthPress*` are near-empty, so the `.lvmap`s drive the jaw through `jawOpen`, the upper lip through `mouthUpperUp*` and the closed viseme through `mouthShrugLower`/`mouthRollLower` |
+| **MetaHuman Lip-Sync Demo** | `/converted/male/male_head.gltf` (+ `.bin`) | the head (51 ARKit targets: `jawOpen`, `mouthUpperUp*`, ...), its teeth (5) and its eyes (4): two `weights` clips that `AssetConverter expand-visemes` expanded from a `--mode rhubarb` track, and the Dorn voice line the clips were analysed from. This FBX's `mouthClose` target duplicates `jawOpen` and its `mouthLowerDown*`/`mouthPress*` are near-empty, so the `.lvmap`s drive the jaw through `jawOpen`, the upper lip through `mouthUpperUp*` and the closed viseme (`A` in the Rhubarb map, `M` in the six-viseme one) through `mouthShrugLower`/`mouthRollLower` |
 
-The male document is the tooling's output, not a hand edit:
+The male document is the tooling's output, not a hand edit (the clips in it are the **Rhubarb**
+ones - `Tools/VoiceAnalyser --mode rhubarb`, its `A`..`H`/`X` shapes bound by
+`head_rhubarb.lvmap`/`teeth_rhubarb.lvmap`):
 
 ```sh
 AssetConverter to-canonical /home/legacy/blenda/metaHumanHead_52shapekeys_01.fbx     /home/legacy/blenda/converted/male                  # .lmesh, .lss, .lmorph (Assimp)
-VoiceAnalyser "/home/legacy/voices/.../Dorn ... _m2.mp3"     /home/legacy/blenda/converted/voices/dorn_line.lvis  # .lvis, amplitude path
-AssetConverter expand-visemes converted/voices/dorn_head_lip.lanim     --track converted/voices/dorn_line.lvis --map converted/male/head.lvmap     --morph converted/male/metaHumanHead_52shapekeys_01_0.lmorph
+VoiceAnalyser "/home/legacy/voices/.../Dorn ... _m2.mp3"     /home/legacy/blenda/converted/voices/dorn_line_rhubarb.lvis  --mode rhubarb --name dorn_line --rhubarb build/rhubarb/rhubarb
+AssetConverter expand-visemes converted/voices/dorn_head_lip.lanim     --track converted/voices/dorn_line_rhubarb.lvis --map converted/male/head_rhubarb.lvmap     --morph converted/male/metaHumanHead_52shapekeys_01_0.lmorph
 AssetConverter to-gltf converted/male/male_head.gltf <4 .lmesh>     --materials ...lss --morph <4 .lmorph> --clip <the two .lanim is>
 ```
+
+The six-viseme spectral track (`dorn_line.lvis`, the default `--mode`) and its maps
+(`head.lvmap`, `teeth.lvmap`) are kept beside them; either pair expands into the same clip
+names, so switching the demo back is the two `expand-visemes` lines with the other `--track`
+and `--map`.
 
 `SceneDescription::voice` starts the sound on the same frame the scene becomes `Playing`, so the
 mouth and the line are in step; a missing file is logged and stays silent. The rig has more

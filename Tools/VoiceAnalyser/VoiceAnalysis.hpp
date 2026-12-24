@@ -2,18 +2,21 @@
 #define VOICEANALYSIS_HPP
 /**
  * @file VoiceAnalysis.hpp
- * @brief The amplitude-path lip-sync analyser: decoded audio to a `VisemeTrack`.
+ * @brief The lip-sync analysers: decoded audio to a `VisemeTrack`.
  *
- * This is the first analyser of [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §2.4's
- * "the analyser is a tool" paragraph, and deliberately the cheap path: average absolute
- * amplitude in short windows, normalised against the clip's own peak, a few amplitude bands
- * mapped to mouth-openness visemes. No FFT, no phoneme classification - it moves the mouth in
- * time with the voice, which is what a first pass needs. The spectral path and speech-synth
- * timings write the same record later.
+ * Four analysers of [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §2.4's "the analyser
+ * is a tool" paragraph, all writing the same `.lvis` record on the same 40 ms key grid:
+ *
+ * | Path | Reads | Vocabulary |
+ * |---|---|---|
+ * |  | the envelope (RMS per window) | `sil`, `M`, `AA` |
+ * |  | formants from an FFT spectral envelope | `sil`, `M`, `AA`, `E`, `O`, `U` |
+ * |  | formants from an LPC all-pole model | `sil`, `M`, `AA`, `E`, `O`, `U` |
+ * |  | Rhubarb Lip Sync's mouth cues, run as an external tool | `A`..`H`, `X` |
  *
  * The tool half (`main.cpp`) is a thin wrapper: decode the file, analyse, write `.lvis` through
  * `Lotte::Asset::writeVisemeTrack`. The analysis is a pure function of the samples, so the
- * `[voice]` tests run it on a synthetic envelope.
+ * `[voice]` tests run it on synthetic signals.
  */
 #include <Lotte/Asset/LteVisemeFormat.hpp>
 #include <cstddef>
@@ -37,6 +40,8 @@ inline constexpr const char* RoundViseme = "O";
 inline constexpr const char* BackViseme = "U";
 /// @brief The viseme for a window under the floor; its amount is always 0.
 inline constexpr const char* SilenceViseme = "sil";
+/// @brief The rest shape of a Rhubarb track (an idle face); its amount is always 0.
+inline constexpr const char* RestViseme = "X";
 
 /// @brief The analyser's thresholds and timing.
 struct AnalysisOptions {
@@ -59,6 +64,18 @@ struct AnalysisOptions {
 	/// @brief Spectral-envelope half width in Hz; the formant peaks are read from the smoothed
 	///        power spectrum, so harmonics blur into one peak per formant.
 	float formantSmoothing = 150.0f;
+	/// @brief LPC formant ceiling in Hz; the analysis resamples to twice this rate (Praat uses
+	///        5000 for an adult male voice, 5500 for an adult female one).
+	float lpcCeilingHz = 5000.0f;
+	/// @brief The LPC analysis window's effective length in seconds (Praat's default is 25 ms).
+	float lpcWindowSeconds = 0.025f;
+	/// @brief Formants the LPC model is fitted for; the all-pole model's order is twice this.
+	///        Seven, not Praat's five: at a 5 kHz ceiling the extra poles keep the lowest
+	///        resonance out of the low-frequency clutter, and a frame whose envelope has no
+	///        peak in the `F1` range is a frame the chart must not guess at.
+	std::uint32_t lpcFormants = 7;
+	/// @brief Corner of the +6 dB/oct pre-emphasis, in Hz (Praat's default is 50 Hz).
+	float lpcPreEmphasisHz = 50.0f;
 };
 
 /// @brief Decoded audio: mono samples at the file's own sample rate.
@@ -150,6 +167,96 @@ struct DecodedAudio {
 [[nodiscard]] Lotte::Asset::VisemeTrack analyseSpectrum(std::span<const float> monoSamples,
 		double sampleRate, double durationSeconds, const std::string& trackName,
 		const std::string& audioAsset, const AnalysisOptions& options = {});
+
+/**
+ * @brief Analyses a mono signal's formants by linear prediction (the LPC path).
+ * @param monoSamples Samples in `[-1, 1]`.
+ * @param sampleRate Frames per second.
+ * @param durationSeconds Length of the clip; the track's `duration`.
+ * @param trackName Identity of the track (the `.lvis` `trackName`).
+ * @param audioAsset Name of the audio the track was analysed from.
+ * @param options Thresholds, key grid and the `lpc*` model settings.
+ * @return The track: the same vocabulary and key grid as @ref analyseSpectrum, so the two can
+ *         be compared key for key (only the formant reading differs).
+ *
+ * The same level, gate, vowel chart and hysteresis as @ref analyseSpectrum; what differs is
+ * where `F1` and `F2` come from. Instead of peaks of a long-term-normalised spectrum, each key
+ * is modelled the way Praat's *To Formant (burg)* does it: the signal is resampled to twice the
+ * formant ceiling (`lpcCeilingHz`), pre-emphasised with a +6 dB/oct high pass from
+ * `lpcPreEmphasisHz` so the source tilt does not dominate, a Gaussian-windowed `lpcWindowSeconds`
+ * frame is autocorrelated, the all-pole model of order `2 x lpcFormants` is solved with
+ * Levinson-Durbin, and `F1`/`F2` are the first two local maxima of the envelope `1 / |A|^2`
+ * (the strongest point of the range when the envelope has no maximum there).
+ */
+[[nodiscard]] Lotte::Asset::VisemeTrack analyseLpc(std::span<const float> monoSamples,
+		double sampleRate, double durationSeconds, const std::string& trackName,
+		const std::string& audioAsset, const AnalysisOptions& options = {});
+
+/// @brief One mouth cue of a Rhubarb Lip Sync JSON export: a shape held over `[start, end)`.
+struct RhubarbCue {
+	double start = 0.0; ///< Seconds, inclusive.
+	double end = 0.0;   ///< Seconds, exclusive.
+	std::string shape;  ///< `A`..`H` for a mouth, `X` for a rest pose.
+};
+
+/// @brief The viseme vocabulary a Rhubarb track carries, in declaration order.
+/// @return `A`..`H`, `X`.
+[[nodiscard]] std::vector<std::string> rhubarbVocabulary();
+
+/**
+ * @brief Parses a Rhubarb Lip Sync JSON export (`rhubarb -f json`) into its mouth cues.
+ * @param text The export's text, as the tool wrote it.
+ * @param cues Receives the cues in file order.
+ * @param duration Receives `metadata.duration`.
+ * @param error Receives a one-sentence reason when @p text is not a Rhubarb export.
+ * @return True when at least one cue was read.
+ */
+[[nodiscard]] bool parseRhubarbJson(const std::string& text, std::vector<RhubarbCue>& cues,
+		double& duration, std::string& error);
+
+/**
+ * @brief Resamples Rhubarb Lip Sync's mouth cues onto the analyser's key grid.
+ * @param cues Cues in time order, as @ref parseRhubarbJson returns them.
+ * @param durationSeconds Length of the clip; the track's `duration`.
+ * @param trackName Identity of the track (the `.lvis` `trackName`).
+ * @param audioAsset Name of the audio the cues were produced for.
+ * @param options Only the key grid (`windowSeconds`) is used.
+ * @return The track: vocabulary `A`..`H`, `X`; one key per hop, the viseme being the shape held
+ *         at the key's time, the amount 1 for a shape and 0 for the rest pose `X`.
+ *
+ * Rhubarb hands out variable-length cues (a syllable each); the pipeline wants the same fixed
+ * grid as every other analyser (`expandVisemeTrack` writes one weight vector per key and the
+ * sampler interpolates between keys), so a cue is sampled at the key times that fall inside it.
+ * A key outside every cue is `X`.
+ */
+[[nodiscard]] Lotte::Asset::VisemeTrack analyseRhubarbCues(std::span<const RhubarbCue> cues,
+		double durationSeconds, const std::string& trackName, const std::string& audioAsset,
+		const AnalysisOptions& options = {});
+
+/**
+ * @brief Runs Rhubarb Lip Sync on a WAVE file and returns its JSON export.
+ * @param executable The `rhubarb` binary; a bare name is looked up on `PATH`.
+ * @param soundFile A WAVE file (`rhubarb` reads WAVE only - use @ref writeWav for the rest).
+ * @param jsonText Receives the export's text.
+ * @param error Receives a one-sentence reason when the tool could not run or failed.
+ * @return True when the tool exited zero and wrote a non-empty export.
+ *
+ * The tool is invoked as `rhubarb -o <temp.json> -f json -q <soundFile>`: an external binary on
+ * the tool side of [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §3.2, never linked.
+ */
+[[nodiscard]] bool runRhubarb(const std::filesystem::path& executable,
+		const std::filesystem::path& soundFile, std::string& jsonText, std::string& error);
+
+/**
+ * @brief Writes mono samples as a 16-bit PCM WAVE file.
+ * @param path File to write.
+ * @param monoSamples Samples in `[-1, 1]`; clamped to that range.
+ * @param sampleRate Frames per second.
+ * @param error Receives a one-sentence reason when the write fails.
+ * @return True when the file was written and closed.
+ */
+[[nodiscard]] bool writeWav(const std::filesystem::path& path,
+		std::span<const float> monoSamples, double sampleRate, std::string& error);
 
 } // namespace VoiceAnalysis
 
