@@ -181,18 +181,21 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	description.externalDepth = sharedDepth;
 	description.mipLevels = 1;
 	description.sampleable = true;
-	// Accumulation clears to transparent black in both attachments (weighted colour/weight and
-	// the weighted depth moment); revealage clears to 1 ("nothing in front").
-	description.extraColorFormats = { Kld::TextureFormat::RGBA16F };
+	// One target per layer: attachment 0 (`RGBA16F`) clears to `(0, 0, 0, 1)` - no weighted colour
+	// and a revealage of `1`, "nothing in front"; attachment 1 (`R16F`) is the weight sum every
+	// layer divides by, and attachment 2 (`R16F`) is the weighted depth moment only the layered
+	// resolve reads, so a single-layer pass allocates neither the moment nor a revealage target.
+	description.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
+	description.extraColorFormats = { Kld::TextureFormat::R16F };
 	description.extraClearColors = { glm::fvec4(0.0f) };
-	description.clearColor = glm::fvec4(0.0f);
+	if (layers > 1) {
+		description.extraColorFormats.push_back(Kld::TextureFormat::R16F);
+		description.extraClearColors.push_back(glm::fvec4(0.0f));
+	}
 	for (std::uint8_t layer = 0; layer < layers; ++layer)
 		pass.accumulation_.push_back(RenderTarget::create(factory, description));
 	description.extraColorFormats.clear();
 	description.extraClearColors.clear();
-	description.clearColor = glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f);
-	for (std::uint8_t layer = 0; layer < layers; ++layer)
-		pass.revealage_.push_back(RenderTarget::create(factory, description));
 	description.depth = false;
 	description.externalDepth = 0;
 	description.clearColor = glm::fvec4(0.0f);
@@ -210,21 +213,15 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	return pass;
 }
 
-void WboitPass::setEmitPipelines(const Pipeline& accumulatePipeline,
-		const Pipeline& revealagePipeline)
+void WboitPass::setEmitPipeline(const Pipeline& accumulatePipeline)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("WboitPass: the pass is invalid");
-	if (accumulatePipeline.shaderBinaries().empty() || revealagePipeline.shaderBinaries().empty())
+	if (accumulatePipeline.shaderBinaries().empty())
 		throw std::invalid_argument("WboitPass: the emit pipeline has no shader binary");
-	emitAccumulatePipeline_ = accumulatePipeline;
-	emitRevealagePipeline_ = revealagePipeline;
-	std::shared_ptr<EmitLayout> accumulateLayout;
-	std::shared_ptr<EmitLayout> revealageLayout;
-	emitAccumulateHandle_ = createEmitPipeline(*factory_, "LotteWboitAccumulate",
-		emitAccumulatePipeline_, accumulateLayout);
-	emitRevealageHandle_ = createEmitPipeline(*factory_, "LotteWboitRevealage",
-		emitRevealagePipeline_, revealageLayout);
+	emitPipeline_ = accumulatePipeline;
+	std::shared_ptr<EmitLayout> layout;
+	emitHandle_ = createEmitPipeline(*factory_, "LotteWboitAccumulate", emitPipeline_, layout);
 	emitSampler_ = factory_->createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR,
 		Kld::SamplerWrapping::REPEAT);
 	if (!emitWhiteFallback_) {
@@ -232,6 +229,14 @@ void WboitPass::setEmitPipelines(const Pipeline& accumulatePipeline,
 		emitWhiteFallback_.emplace(
 			factory_->createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1, white.data()));
 	}
+}
+
+void WboitPass::setWeightRange(const Material::WboitWeightRange& range,
+		const glm::vec3& viewDirection) noexcept
+{
+	weightRange_ = range;
+	const float length = glm::length(viewDirection);
+	viewDirection_ = length > 1e-6f ? viewDirection / length : glm::vec3(0.0f, 0.0f, -1.0f);
 }
 
 void WboitPass::recordClear()
@@ -245,9 +250,6 @@ void WboitPass::recordClear()
 	for (const RenderTarget& accumulation : accumulation_) {
 		RenderPassScope pass = accumulation.beginPass(commands, options);
 	}
-	for (const RenderTarget& revealage : revealage_) {
-		RenderPassScope pass = revealage.beginPass(commands, options);
-	}
 }
 
 void WboitPass::record(Kld::HandleId background)
@@ -255,8 +257,8 @@ void WboitPass::record(Kld::HandleId background)
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("WboitPass: the pass is invalid");
 	if (layerCount_ <= 1) {
-		recordSingle(background, accumulation_.front().colorImage().id(),
-			revealage_.front().colorImage().id());
+		recordSingle(background, accumulation_.front().colorImage(0).id(),
+			accumulation_.front().colorImage(1).id());
 		return;
 	}
 	CommandBuffer& commands = factory_->commands();
@@ -264,9 +266,10 @@ void WboitPass::record(Kld::HandleId background)
 		{ .opBindComputePipeline = { layeredPipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 0, background, Kld::TextureBindingType::Texture2D } } });
-	// Three bindings per layer: accumulation attachment 0 (weighted colour/weight), attachment 1
-	// (depth moment) and revealage. Slots beyond `layerCount_` repeat layer 0's targets so every
-	// declared descriptor is valid; the shader only reads the active layers.
+	// Three bindings per layer: attachment 0 (weighted colour, revealage in `a`), attachment 1 (the
+	// weight sum) and attachment 2 (the weighted depth moment). Slots beyond `layerCount_` repeat
+	// layer 0's targets so every declared descriptor is valid; the shader only reads the active
+	// layers.
 	for (std::uint32_t layer = 0; layer < Material::kWboitMaxLayers; ++layer) {
 		const std::size_t index = layer < accumulation_.size() ? layer : 0;
 		const std::uint32_t slot = 1u + layer * 3u;
@@ -277,7 +280,7 @@ void WboitPass::record(Kld::HandleId background)
 			{ .opBindTexture = { slot + 1u, accumulation_[index].colorImage(1).id(),
 				Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindTexture,
-			{ .opBindTexture = { slot + 2u, revealage_[index].colorImage().id(),
+			{ .opBindTexture = { slot + 2u, accumulation_[index].colorImage(2).id(),
 				Kld::TextureBindingType::Texture2D } } });
 	}
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
@@ -314,6 +317,9 @@ void WboitPass::recordEmit(const FrameUniforms& frame, std::span<const WboitEmit
 	for (std::uint8_t layer = 0; layer < layerCount_; ++layer) {
 		auto payload = std::make_shared<EmitInfo>();
 		payload->layerInfo = glm::fvec4(float(layerCount_), float(layer), float(layerSeed_), 0.0f);
+		payload->weightRange =
+			glm::fvec4(weightRange_.nearPlane, weightRange_.farPlane, 0.0f, 0.0f);
+		payload->viewDirection = glm::fvec4(viewDirection_, 0.0f);
 		emitInfoBuffers_.push_back(factory_->createBuffer(
 			static_cast<std::uint32_t>(sizeof(EmitInfo)), Kld::BUFFER_USAGE_UNIFORM,
 			payload.get(), payload));
@@ -327,12 +333,11 @@ void WboitPass::recordEmit(const FrameUniforms& frame, std::span<const WboitEmit
 			Kld::BUFFER_USAGE_UNIFORM, payload.get(), payload));
 	}
 	for (std::uint8_t layer = 0; layer < layerCount_; ++layer) {
-		recordEmitPass(accumulation_[layer], true, layer, draws, emitSurfaceBuffers_);
-		recordEmitPass(revealage_[layer], false, layer, draws, emitSurfaceBuffers_);
+		recordEmitPass(accumulation_[layer], layer, draws, emitSurfaceBuffers_);
 	}
 }
 
-void WboitPass::recordEmitPass(const RenderTarget& target, bool accumulate, std::size_t emitInfo,
+void WboitPass::recordEmitPass(const RenderTarget& target, std::size_t emitInfo,
 		std::span<const WboitEmitDraw> draws, std::span<const Buffer> surfaceBuffers)
 {
 	CommandBuffer& commands = factory_->commands();
@@ -356,25 +361,21 @@ void WboitPass::recordEmitPass(const RenderTarget& target, bool accumulate, std:
 	depth.stencilTestEnabled = false;
 	commands.push({ Kld::Opcode::SetDepthStencilState,
 		{ .opSetDepthStencilState = depth } });
+	// One state covers both halves of WBOIT: the colour channels add (`rgb += colour * weight`, and
+	// attachment 1 / attachment 2 with them) while the alpha channel multiplies by
+	// `1 - coverage` - the fragment's coverage rides in `a`, so attachment 0's alpha accumulates the
+	// revealage product. That is what lets one pass write every target.
 	Kld::OpSetBlendState blend {};
 	blend.enabled = true;
 	blend.colorOp = Kld::BlendOp::Add;
 	blend.alphaOp = Kld::BlendOp::Add;
 	blend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
-	if (accumulate) {
-		blend.srcColor = Kld::BlendFactor::One;
-		blend.dstColor = Kld::BlendFactor::One;
-		blend.srcAlpha = Kld::BlendFactor::One;
-		blend.dstAlpha = Kld::BlendFactor::One;
-	} else {
-		blend.srcColor = Kld::BlendFactor::Zero;
-		blend.dstColor = Kld::BlendFactor::OneMinusSrcAlpha;
-		blend.srcAlpha = Kld::BlendFactor::Zero;
-		blend.dstAlpha = Kld::BlendFactor::OneMinusSrcAlpha;
-	}
+	blend.srcColor = Kld::BlendFactor::One;
+	blend.dstColor = Kld::BlendFactor::One;
+	blend.srcAlpha = Kld::BlendFactor::Zero;
+	blend.dstAlpha = Kld::BlendFactor::OneMinusSrcAlpha;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blend } });
-	commands.push({ Kld::Opcode::BindPipeline,
-		{ .opBindPipeline = { (accumulate ? emitAccumulateHandle_ : emitRevealageHandle_).id() } } });
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { emitHandle_.id() } } });
 	commands.push({ Kld::Opcode::BindSampler,
 		{ .opBindSampler = { 0, emitSampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
@@ -421,15 +422,15 @@ void WboitPass::recordEmitPass(const RenderTarget& target, bool accumulate, std:
 }
 
 void WboitPass::record(Kld::HandleId background, Kld::HandleId accumulation,
-		Kld::HandleId revealage)
+		Kld::HandleId weight)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("WboitPass: the pass is invalid");
-	recordSingle(background, accumulation, revealage);
+	recordSingle(background, accumulation, weight);
 }
 
 void WboitPass::recordSingle(Kld::HandleId background, Kld::HandleId accumulation,
-		Kld::HandleId revealage)
+		Kld::HandleId weight)
 {
 	CommandBuffer& commands = factory_->commands();
 	commands.push({ Kld::Opcode::BindComputePipeline,
@@ -439,7 +440,7 @@ void WboitPass::recordSingle(Kld::HandleId background, Kld::HandleId accumulatio
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 1, accumulation, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 2, revealage, Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 2, weight, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,

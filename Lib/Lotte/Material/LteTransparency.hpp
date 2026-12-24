@@ -162,6 +162,20 @@ struct WeightedBlendedBuffer {
 	float revealage = 1.0f;
 };
 
+/**
+ * @brief The view-depth range a WBOIT weight is normalised over (§5.6).
+ *
+ * `nearPlane` is the view distance the curve treats as "at the camera" and `farPlane` the one
+ * where it reaches @ref kWboitWeightFloor - normally the camera's own planes. Normalising over
+ * the scene span is what makes the weight scale-invariant: the un-normalised `scale / d^3` curve
+ * hit its floor at about ten world units, so in any larger scene every fragment past ten units
+ * weighed the same and the blend went depth-blind.
+ */
+struct WboitWeightRange {
+	float nearPlane = 0.0f;  ///< View distance of the near end of the curve.
+	float farPlane = 100.0f; ///< View distance where the weight reaches the floor.
+};
+
 /// @brief Default WBOIT weight scale: the numerator of the depth-shaped weight.
 inline constexpr float kWboitWeightScale = 10.0f;
 /// @brief Epsilon keeping the depth-shaped weight finite at zero distance.
@@ -170,24 +184,40 @@ inline constexpr float kWboitWeightEpsilon = 1e-5f;
 inline constexpr float kWboitWeightFloor = 1e-2f;
 /// @brief Upper clamp on the shaped weight, so a near fragment cannot wash the sum out.
 inline constexpr float kWboitWeightCeiling = 3.0e3f;
+/**
+ * @brief Spans at which the shaped weight reaches @ref kWboitWeightFloor -
+ *        `cbrt(kWboitWeightScale / kWboitWeightFloor) = 10`.
+ *
+ * The normalised curve multiplies the span fraction by this so that the floor lands exactly on
+ * `farPlane`; the ceiling band is then the nearest `cbrt(scale / ceiling) / 10 = 1.5%` of the
+ * span instead of a fixed ten world units.
+ */
+inline constexpr float kWboitWeightFloorSpan = 10.0f;
 
 /**
  * @brief The depth-shaped WBOIT weight, before coverage is folded in.
- * @param depth View-space depth or camera distance; larger is farther. The emit shader feeds
- *        the Euclidean camera distance (`length(cameraPosition - worldPosition)`), which has the
- *        same ordering and keeps the same twin; the formula only needs a positive distance.
+ * @param depth View-space depth: the axial distance `dot(cameraPosition - worldPosition,
+ *        forward)`. The emit shader feeds the same quantity (`wboitViewDepth` in
+ *        `Lotte/Shaders/wboit_common.hlsl`), not the Euclidean camera distance - a fragment at
+ *        the edge of a wide view is farther from the eye but no deeper than the one in front.
+ * @param range View-depth range the curve is normalised over; the camera's near/far planes.
  * @param weightScale Tuning knob for the depth weight; the default follows the paper's shape.
- * @return `clamp(weightScale / (epsilon + depth^3), floor, ceiling)`.
+ * @return `clamp(weightScale / (epsilon + (floorSpan * t)^3), floor, ceiling)` with
+ *         `t = max(depth - near, 0) / (far - near)`.
  *
  * This is the half of @ref accumulateWeightedBlended both the CPU reference and the emit shaders
  * (`Lotte/Shaders/wboit_common.hlsl`, `wboitWeight`) own: a depth-shaped ramp that keeps a near
- * surface from being washed out by a far one, with clamps so neither extreme diverges. The named
- * constants are what `[transparency][wboit][shader]` checks the embedded fragments against.
+ * surface from being washed out by a far one, with clamps so neither extreme diverges. At
+ * `t = 0` the weight is @ref kWboitWeightCeiling, at `t = 1` it is @ref kWboitWeightFloor, and
+ * the floor is only reached again beyond the far plane (`t = 10` spans). The named constants are
+ * what `[transparency][wboit][shader]` checks the embedded fragments against.
  */
-[[nodiscard]] inline float weightedBlendedWeight(float depth,
+[[nodiscard]] inline float weightedBlendedWeight(float depth, const WboitWeightRange& range = {},
 												 float weightScale = kWboitWeightScale) noexcept
 {
-	const float distance = std::max(depth, 0.0f);
+	const float span = std::max(range.farPlane - range.nearPlane, 1e-4f);
+	const float t = std::max(depth - range.nearPlane, 0.0f) / span;
+	const float distance = kWboitWeightFloorSpan * t;
 	const float shaped = weightScale / (kWboitWeightEpsilon + distance * distance * distance);
 	return std::clamp(shaped, kWboitWeightFloor, kWboitWeightCeiling);
 }
@@ -197,12 +227,17 @@ inline constexpr float kWboitWeightCeiling = 3.0e3f;
  * @param buffer The pixel's buffer.
  * @param colour Linear colour of the fragment.
  * @param alpha Its opacity, `[0, 1]`.
- * @param depth View-space depth or camera distance; fed to the weight so nearby surfaces
- *        dominate.
+ * @param depth View-space depth; fed to the weight so nearby surfaces dominate.
+ * @param range View-depth range the weight is normalised over.
  * @param weightScale Tuning knob for the depth weight; the default follows the paper's shape.
+ *
+ * The GPU packing of the same numbers is attachment 0 = `rgb` premultiplied weighted colour with
+ * the revealage in `a`, attachment 1 (`R16F`) = the weight sum `accumulation.a`; the emit stage
+ * writes both in one pass (see `WboitPass`).
  */
 inline void accumulateWeightedBlended(WeightedBlendedBuffer& buffer, const glm::fvec3& colour,
 									  float alpha, float depth,
+									  const WboitWeightRange& range = {},
 									  float weightScale = kWboitWeightScale) noexcept
 {
 	const float coverage = Elv::Util::clamp01(alpha);
@@ -211,7 +246,7 @@ inline void accumulateWeightedBlended(WeightedBlendedBuffer& buffer, const glm::
 	}
 	// The paper's weight: a depth-shaped ramp that keeps a near surface from being washed out by a
 	// far one, plus a floor so a barely visible fragment still contributes its revealage.
-	const float weight = coverage * weightedBlendedWeight(depth, weightScale);
+	const float weight = coverage * weightedBlendedWeight(depth, range, weightScale);
 	buffer.accumulation += glm::fvec4(colour * coverage * weight, coverage * weight);
 	buffer.revealage *= (1.0f - coverage);
 }
@@ -291,7 +326,8 @@ inline constexpr std::uint32_t kWboitMaxLayers = 3u;
  * is the order fidelity the single-bucket version lacks. `depthMoment[layer]` is the sum of
  * `weight * distance` (the same weight mass that lands in `accumulation.a`), so the layer's
  * mean depth is `depthMoment / accumulation.a`; the emit shaders write the same moment into
- * attachment 1 of the accumulation target with the same additive blend.
+ * attachment 2 (`R16F`) of the layer's target with the same additive blend, next to the weight
+ * sum in attachment 1.
  */
 struct LayeredWeightedBlendedBuffer {
 	/// @brief One weighted bucket per layer.
@@ -305,13 +341,15 @@ struct LayeredWeightedBlendedBuffer {
  * @param buffer The pixel's layered buffer.
  * @param colour Linear colour of the fragment.
  * @param alpha Its opacity, `[0, 1]`.
- * @param depth View-space depth or camera distance.
+ * @param depth View-space depth.
  * @param layer Layer index, `0..kWboitMaxLayers-1`; ignored when out of range.
+ * @param range View-depth range the weight is normalised over.
  * @param weightScale Tuning knob for the depth weight.
  */
 inline void accumulateLayeredWeightedBlended(LayeredWeightedBlendedBuffer& buffer,
 											 const glm::fvec3& colour, float alpha, float depth,
 											 std::uint32_t layer,
+											 const WboitWeightRange& range = {},
 											 float weightScale = kWboitWeightScale) noexcept
 {
 	if (layer >= kWboitMaxLayers) {
@@ -322,7 +360,7 @@ inline void accumulateLayeredWeightedBlended(LayeredWeightedBlendedBuffer& buffe
 		return;
 	}
 	const float distance = std::max(depth, 0.0f);
-	const float weight = coverage * weightedBlendedWeight(distance, weightScale);
+	const float weight = coverage * weightedBlendedWeight(distance, range, weightScale);
 	const float contribution = coverage * weight;
 	buffer.layers[layer].accumulation += glm::fvec4(colour * contribution, contribution);
 	buffer.layers[layer].revealage *= (1.0f - coverage);
@@ -334,19 +372,21 @@ inline void accumulateLayeredWeightedBlended(LayeredWeightedBlendedBuffer& buffe
  * @param buffer The pixel's layered buffer.
  * @param colour Linear colour of the fragment.
  * @param alpha Its opacity, `[0, 1]`.
- * @param depth View-space depth or camera distance.
+ * @param depth View-space depth.
  * @param screenPosition Pixel coordinate of the fragment.
  * @param frame Frame index.
  * @param layerCount Number of layers in use.
+ * @param range View-depth range the weight is normalised over.
  * @param weightScale Tuning knob for the depth weight.
  */
 inline void scatterWeightedBlended(LayeredWeightedBlendedBuffer& buffer, const glm::fvec3& colour,
 								   float alpha, float depth, const glm::fvec2& screenPosition,
 								   std::uint32_t frame, std::uint32_t layerCount,
+								   const WboitWeightRange& range = {},
 								   float weightScale = kWboitWeightScale) noexcept
 {
 	const std::uint32_t layer = wboitLayerIndex(screenPosition, frame, layerCount);
-	accumulateLayeredWeightedBlended(buffer, colour, alpha, depth, layer, weightScale);
+	accumulateLayeredWeightedBlended(buffer, colour, alpha, depth, layer, range, weightScale);
 }
 
 /**

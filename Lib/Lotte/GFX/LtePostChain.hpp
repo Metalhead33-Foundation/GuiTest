@@ -851,15 +851,10 @@ public:
 	[[nodiscard]] WboitPass& wboit() noexcept { return wboit_; }
 	[[nodiscard]] const WboitPass& wboit() const noexcept { return wboit_; }
 
-	/** @brief The WBOIT accumulation target when enabled; invalid otherwise. */
-	[[nodiscard]] const RenderTarget& wboitAccumulationTarget() const noexcept
+	/** @brief The WBOIT layer target of @p layer when enabled; invalid otherwise. */
+	[[nodiscard]] const RenderTarget& wboitAccumulationTarget(std::uint8_t layer = 0) const noexcept
 	{
-		return wboit_.accumulationTarget();
-	}
-	/** @brief The WBOIT revealage target when enabled; invalid otherwise. */
-	[[nodiscard]] const RenderTarget& wboitRevealageTarget() const noexcept
-	{
-		return wboit_.revealageTarget();
+		return wboit_.accumulationTarget(layer);
 	}
 
 	/** @brief The selection-outline pass, for a caller that fills its mask before @ref resolve. */

@@ -64,9 +64,10 @@ The consequences that matter when authoring a shader:
   `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
   `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),
   `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`, `transmission.resolve`, `ssr.comp`,
-  `wboit_accumulate.frag`/`wboit_revealage.frag` (the two-pass-per-layer WBOIT emit stage, sharing
-  `wboit_common.hlsl` and `lambert.vert`; the accumulate fragment is an MRT writer whose
-  attachment 1 carries the weighted depth moment), `wboit_resolve_layered.comp` (up to three
+  `wboit_accumulate.frag` and `wboit_accumulate_layered.frag` (the one-pass-per-layer WBOIT emit
+  stage, sharing `wboit_common.hlsl` and `lambert.vert`; both are MRT writers - attachment 0 is the
+  weighted colour with the coverage in `a`, attachment 1 the weight sum, and the layered variant
+  adds attachment 2, the weighted depth moment), `wboit_resolve_layered.comp` (up to three
   stochastic layers sorted by mean depth), `outline.comp` (the selection-outline mask edge
   composite),
   `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:

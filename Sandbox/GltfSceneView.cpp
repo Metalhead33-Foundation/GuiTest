@@ -3015,9 +3015,10 @@ void GltfSceneView::installWboitEmit()
 {
 	if (!wboit_ || !hdr_ || !hdr_->wboit().isValid())
 		return;
-	// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the two
-	// fragment variants (`wboit_accumulate.frag`, `wboit_revealage.frag`) over the same vertex
-	// layout as the forward pipeline.
+	// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the
+	// accumulate fragment over the same vertex layout as the forward pipeline: the single-layer
+	// variant writes two attachments (colour/revealage and the weight sum), the layered one a third
+	// for the depth moment.
 	const Lotte::Gfx::VertexLayout layout = sceneLayout();
 	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
 	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
@@ -3028,9 +3029,8 @@ void GltfSceneView::installWboitEmit()
 			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
 			layout.stride());
 	};
-	hdr_->wboit().setEmitPipelines(
-		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_accumulate.frag")),
-		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_revealage.frag")));
+	hdr_->wboit().setEmitPipeline(wboitPipeline(Lotte::Gfx::embeddedShader(
+		hdr_->wboit().layerCount() > 1 ? "wboit_accumulate_layered.frag" : "wboit_accumulate.frag")));
 }
 
 void GltfSceneView::installOutlineMask()
@@ -3798,10 +3798,13 @@ void GltfSceneView::render()
 		// Advance the stochastic layer seed per frame; with more than one layer the noise pattern
 		// changes every frame and a temporal resolve averages the layers to full coverage.
 		hdr_->wboit().setLayerSeed(animFrame_);
+		// The depth weight is normalised over the camera's own view-depth range, so the weight curve
+		// scales with the scene instead of hitting its floor ten world units out.
+		hdr_->wboit().setWeightRange(Lotte::Material::WboitWeightRange { nearPlane_, farPlane_ },
+			camera_->forward());
 		// The caller's queue run: the transparent list goes through the emit stage (which clears
-		// both targets and records the additive accumulate and multiplicative revealage passes),
-		// and nothing is blended into the scene target here. The emit stage has no depth test, so
-		// the list is still the frustum-culled, depth-sorted one collected above.
+		// each layer's target and draws it once with the additive-colour / multiplicative-alpha
+		// blend state), and nothing is blended into the scene target here.
 		std::vector<Lotte::Gfx::WboitEmitDraw> emits;
 		emits.reserve(transparentRefs.size());
 		const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
@@ -3845,7 +3848,7 @@ void GltfSceneView::render()
 			}
 			emits.push_back(emit);
 		}
-		// Empty still records the two clears, so a frame with no transparent geometry cannot keep
+		// Empty still records the clear, so a frame with no transparent geometry cannot keep
 		// last frame's accumulation or revealage.
 		hdr_->wboit().recordEmit(frame_, emits);
 	} else {

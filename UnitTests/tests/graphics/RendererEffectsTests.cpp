@@ -128,15 +128,23 @@ TEST_CASE("WBOIT accumulation is order independent and composites over the scene
 }
 
 TEST_CASE("The WBOIT pass records three texture bindings and a resolve draw",
-		  "[transparency][wboit]")
+  "[transparency][wboit]")
 {
 	CommandBuffer commands;
 	Lotte::Gfx::ResourceFactory factory(commands);
 	CHECK_THROWS(Lotte::Gfx::WboitPass::create(factory, 0, 16));
 	Lotte::Gfx::WboitPass pass = Lotte::Gfx::WboitPass::create(factory, 16, 16);
 	REQUIRE(pass.isValid());
-	CHECK(pass.accumulationTarget().isValid());
-	CHECK(pass.revealageTarget().isValid());
+	// One layer owns one target: RGBA16F (weighted colour, revealage in `a`) plus the R16F weight
+	// sum - ten bytes per pixel, with no depth-moment attachment and no separate revealage target.
+	const RenderTarget& layer = pass.accumulationTarget();
+	CHECK(layer.isValid());
+	CHECK(layer.colorAttachmentCount() == 2);
+	CHECK(layer.description().colorFormat == Kld::TextureFormat::RGBA16F);
+	REQUIRE(layer.description().extraColorFormats.size() == 1u);
+	CHECK(layer.description().extraColorFormats[0] == Kld::TextureFormat::R16F);
+	CHECK(layer.description().clearColor == glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f));
+	CHECK(layer.description().extraClearColors[0] == glm::fvec4(0.0f));
 	pass.record(1234);
 	const std::vector<Kld::GfxOp> ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 3u);
@@ -148,16 +156,15 @@ TEST_CASE("The WBOIT pass records three texture bindings and a resolve draw",
 	CHECK_THROWS(empty.record(1));
 }
 
-TEST_CASE("The WBOIT emit stage clears, accumulates and multiplies revealage",
-		  "[transparency][wboit]")
+TEST_CASE("The WBOIT emit stage writes both halves in one pass",
+  "[transparency][wboit]")
 {
 	CommandBuffer commands;
 	Lotte::Gfx::ResourceFactory factory(commands);
 	Lotte::Gfx::WboitPass pass = Lotte::Gfx::WboitPass::create(factory, 16, 16);
 	REQUIRE(pass.isValid());
-	// The two targets clear to "nothing accumulated" and "nothing in front".
-	CHECK(pass.accumulationTarget().description().clearColor == glm::fvec4(0.0f));
-	CHECK(pass.revealageTarget().description().clearColor == glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f));
+	// The layer target clears to "nothing accumulated" and "nothing in front".
+	CHECK(pass.accumulationTarget().description().clearColor == glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f));
 
 	const VertexLayout layout = VertexLayoutBuilder {}
 		.with(VertexChannel::Position)
@@ -167,24 +174,21 @@ TEST_CASE("The WBOIT emit stage clears, accumulates and multiplies revealage",
 		.with(VertexChannel::TexCoord0)
 		.with(VertexChannel::TexCoord1)
 		.build();
-	// The emit stage refuses to record before its pipelines exist.
+	// The emit stage refuses to record before its pipeline exists.
 	CHECK_FALSE(pass.hasEmit());
 	CHECK_THROWS(pass.recordEmit(Lotte::Gfx::FrameUniforms {}, {}));
-	CHECK_THROWS(pass.setEmitPipelines(Pipeline(), wboitEmitPipeline("wboit_revealage.frag",
-		layout)));
-	pass.setEmitPipelines(wboitEmitPipeline("wboit_accumulate.frag", layout),
-		wboitEmitPipeline("wboit_revealage.frag", layout));
+	CHECK_THROWS(pass.setEmitPipeline(Pipeline()));
+	pass.setEmitPipeline(wboitEmitPipeline("wboit_accumulate.frag", layout));
 	CHECK(pass.hasEmit());
 
-	// A clear alone opens and closes one pass per target.
+	// A clear alone opens and closes one pass.
 	pass.recordClear();
 	const std::vector<Kld::GfxOp> cleared = writeOps(commands);
-	CHECK(countOps(cleared, Kld::Opcode::BeginRenderPass) == 2u);
-	CHECK(countOps(cleared, Kld::Opcode::EndRenderPass) == 2u);
+	CHECK(countOps(cleared, Kld::Opcode::BeginRenderPass) == 1u);
+	CHECK(countOps(cleared, Kld::Opcode::EndRenderPass) == 1u);
 	CHECK(countOps(cleared, Kld::Opcode::DrawIndexedTriangles) == 0u);
 
-	// One transparent triangle: each pass binds the mesh, both maps and the two blocks, and
-	// draws once; the blend states are additive accumulation and multiplicative revealage.
+	// One transparent triangle: one pass, one draw, one blend state for both halves.
 	MeshView mesh;
 	mesh.vertexBuffer = 1001;
 	mesh.indexBuffer = 1002;
@@ -196,20 +200,22 @@ TEST_CASE("The WBOIT emit stage clears, accumulates and multiplies revealage",
 	draw.range = MeshDrawRange { 0, 3, 0, 1 };
 	draw.surface.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 0.5f);
 	draw.cull = Kld::CullMode::Back;
+	pass.setWeightRange(Lotte::Material::WboitWeightRange { 1.0f, 50.0f },
+glm::fvec3(0.0f, 0.0f, -1.0f));
 	pass.recordEmit(Lotte::Gfx::FrameUniforms {}, std::span<const Lotte::Gfx::WboitEmitDraw>(
 		&draw, 1));
 	const std::vector<Kld::GfxOp> ops = writeOps(commands);
-	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 4u);
-	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 4u);
-	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::SetBlendState) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::SetDepthStencilState) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::SetRasterizerState) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::SetViewport) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 4u);
-	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 6u);
-	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::SetBlendState) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::SetDepthStencilState) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::SetRasterizerState) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::SetViewport) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
 	std::vector<Kld::OpSetBlendState> blends;
 	std::vector<Kld::OpSetDepthStencilState> depths;
 	for (const Kld::GfxOp& op : ops) {
@@ -220,199 +226,212 @@ TEST_CASE("The WBOIT emit stage clears, accumulates and multiplies revealage",
 			depths.push_back(op.opt.opSetDepthStencilState);
 		}
 	}
-	REQUIRE(blends.size() == 2u);
-	// Without a shared depth image the emit passes keep depth testing off.
-	REQUIRE(depths.size() == 2u);
+	REQUIRE(blends.size() == 1u);
+	// Without a shared depth image the emit pass keeps depth testing off.
+	REQUIRE(depths.size() == 1u);
 	CHECK_FALSE(depths[0].depthTestEnabled);
 	CHECK_FALSE(depths[0].depthWriteEnabled);
-	CHECK_FALSE(depths[1].depthTestEnabled);
-	// Accumulate: One/One. Revealage: Zero/OneMinusSrcAlpha.
-	CHECK(blends[0].enabled);
-	CHECK(blends[0].srcColor == Kld::BlendFactor::One);
-	CHECK(blends[0].dstColor == Kld::BlendFactor::One);
-	CHECK(blends[0].srcAlpha == Kld::BlendFactor::One);
-	CHECK(blends[0].dstAlpha == Kld::BlendFactor::One);
-	CHECK(blends[1].srcColor == Kld::BlendFactor::Zero);
-	CHECK(blends[1].dstColor == Kld::BlendFactor::OneMinusSrcAlpha);
-	CHECK(blends[1].srcAlpha == Kld::BlendFactor::Zero);
-	CHECK(blends[1].dstAlpha == Kld::BlendFactor::OneMinusSrcAlpha);
+	// One state for both halves: the colour channels add (the weighted colour and the weight sum),
+	// the alpha channel multiplies the fragment's coverage into the revealage product.
+CHECK(blends[0].enabled);
+CHECK(blends[0].srcColor == Kld::BlendFactor::One);
+CHECK(blends[0].dstColor == Kld::BlendFactor::One);
+CHECK(blends[0].srcAlpha == Kld::BlendFactor::Zero);
+CHECK(blends[0].dstAlpha == Kld::BlendFactor::OneMinusSrcAlpha);
 
-	// An empty frame still clears both targets and records no draw.
-	pass.recordEmit(Lotte::Gfx::FrameUniforms {}, {});
-	const std::vector<Kld::GfxOp> emptyOps = writeOps(commands);
-	CHECK(countOps(emptyOps, Kld::Opcode::BeginRenderPass) == 6u);
-	CHECK(countOps(emptyOps, Kld::Opcode::DrawIndexedTriangles) == 2u);
+// The emit info block (48 bytes, slot 2) carries the layer info, the weight range and the view
+// direction the weight is normalised over.
+glm::fvec4 info[3] {};
+bool foundInfo = false;
+for (const Kld::GfxOp& op : ops) {
+if (op.opcode == Kld::Opcode::CreateBufferObject
+&& op.opt.opCreateBufferObject.size == 48u
+&& op.opt.opCreateBufferObject.data != nullptr) {
+const glm::fvec4* payload =
+static_cast<const glm::fvec4*>(op.opt.opCreateBufferObject.data);
+info[0] = payload[0];
+info[1] = payload[1];
+info[2] = payload[2];
+foundInfo = true;
+}
+}
+REQUIRE(foundInfo);
+CHECK(info[0].x == Catch::Approx(1.0f));
+CHECK(info[1].x == Catch::Approx(1.0f));
+CHECK(info[1].y == Catch::Approx(50.0f));
+CHECK(info[2].z == Catch::Approx(-1.0f));
+
+// An empty frame still clears the layer target and records no draw.
+pass.recordEmit(Lotte::Gfx::FrameUniforms {}, {});
+const std::vector<Kld::GfxOp> emptyOps = writeOps(commands);
+CHECK(countOps(emptyOps, Kld::Opcode::BeginRenderPass) == 3u);
+CHECK(countOps(emptyOps, Kld::Opcode::DrawIndexedTriangles) == 1u);
 }
 
 TEST_CASE("The WBOIT emit stage tests against a shared scene depth", "[transparency][wboit]")
 {
-	CommandBuffer commands;
-	Lotte::Gfx::ResourceFactory factory(commands);
-	const Kld::HandleId sharedDepth = 7777;
-	Lotte::Gfx::WboitPass pass =
-		Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 1, sharedDepth);
-	REQUIRE(pass.isValid());
-	// The depth is attached, not owned: the target enables it and keeps no image of its own.
-	CHECK(pass.accumulationTarget().description().depth);
-	CHECK(pass.accumulationTarget().description().externalDepth == sharedDepth);
-	CHECK(pass.accumulationTarget().depthImage().id() == 0);
-	CHECK(pass.revealageTarget().description().depth);
-	CHECK(pass.revealageTarget().description().externalDepth == sharedDepth);
-	CHECK(pass.revealageTarget().depthImage().id() == 0);
+CommandBuffer commands;
+Lotte::Gfx::ResourceFactory factory(commands);
+const Kld::HandleId sharedDepth = 7777;
+Lotte::Gfx::WboitPass pass =
+Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 1, sharedDepth);
+REQUIRE(pass.isValid());
+// The depth is attached, not owned: the target enables it and keeps no image of its own.
+CHECK(pass.accumulationTarget().description().depth);
+CHECK(pass.accumulationTarget().description().externalDepth == sharedDepth);
+CHECK(pass.accumulationTarget().depthImage().id() == 0);
 
-	const VertexLayout layout = VertexLayoutBuilder {}
-		.with(VertexChannel::Position)
-		.with(VertexChannel::Normal)
-		.with(VertexChannel::Tangent)
-		.with(VertexChannel::Colour0)
-		.with(VertexChannel::TexCoord0)
-		.with(VertexChannel::TexCoord1)
-		.build();
-	pass.setEmitPipelines(wboitEmitPipeline("wboit_accumulate.frag", layout),
-		wboitEmitPipeline("wboit_revealage.frag", layout));
-	pass.recordClear();
-	MeshView mesh;
-	mesh.vertexBuffer = 1001;
-	mesh.indexBuffer = 1002;
-	mesh.layout = &layout.descriptor();
-	mesh.vertexCount = 3;
-	mesh.indexCount = 3;
-	Lotte::Gfx::WboitEmitDraw draw;
-	draw.mesh = mesh;
-	draw.range = MeshDrawRange { 0, 3, 0, 1 };
-	draw.surface.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 0.5f);
-	pass.recordEmit(Lotte::Gfx::FrameUniforms {},
-		std::span<const Lotte::Gfx::WboitEmitDraw>(&draw, 1));
+const VertexLayout layout = VertexLayoutBuilder {}
+.with(VertexChannel::Position)
+.with(VertexChannel::Normal)
+.with(VertexChannel::Tangent)
+.with(VertexChannel::Colour0)
+.with(VertexChannel::TexCoord0)
+.with(VertexChannel::TexCoord1)
+.build();
+pass.setEmitPipeline(wboitEmitPipeline("wboit_accumulate.frag", layout));
+pass.recordClear();
+MeshView mesh;
+mesh.vertexBuffer = 1001;
+mesh.indexBuffer = 1002;
+mesh.layout = &layout.descriptor();
+mesh.vertexCount = 3;
+mesh.indexCount = 3;
+Lotte::Gfx::WboitEmitDraw draw;
+draw.mesh = mesh;
+draw.range = MeshDrawRange { 0, 3, 0, 1 };
+draw.surface.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 0.5f);
+pass.recordEmit(Lotte::Gfx::FrameUniforms {},
+std::span<const Lotte::Gfx::WboitEmitDraw>(&draw, 1));
 
-	const std::vector<Kld::GfxOp> ops = writeOps(commands);
-	std::vector<Kld::OpSetDepthStencilState> depths;
-	std::vector<const Kld::RenderPassDescriptor*> passes;
-	for (const Kld::GfxOp& op : ops) {
-		if (op.opcode == Kld::Opcode::SetDepthStencilState) {
-			depths.push_back(op.opt.opSetDepthStencilState);
-		}
-		if (op.opcode == Kld::Opcode::BeginRenderPass) {
-			passes.push_back(op.opt.opBeginRenderPass.descriptor);
-		}
-	}
-	REQUIRE(depths.size() == 2u);
-	for (const Kld::OpSetDepthStencilState& depth : depths) {
-		CHECK(depth.depthTestEnabled);
-		CHECK_FALSE(depth.depthWriteEnabled);
-		CHECK(depth.depthCompare == Kld::CompareOp::LessOrEqual);
-	}
-	// The clear and the emit passes all load the shared depth - none clears it.
-	REQUIRE(passes.size() == 4u);
-	for (const Kld::RenderPassDescriptor* descriptor : passes) {
-		REQUIRE(descriptor != nullptr);
-		CHECK(descriptor->depthStencilAttachment.enabled);
-		CHECK(descriptor->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Load);
-	}
+const std::vector<Kld::GfxOp> ops = writeOps(commands);
+std::vector<Kld::OpSetDepthStencilState> depths;
+std::vector<const Kld::RenderPassDescriptor*> passes;
+for (const Kld::GfxOp& op : ops) {
+if (op.opcode == Kld::Opcode::SetDepthStencilState) {
+depths.push_back(op.opt.opSetDepthStencilState);
+}
+if (op.opcode == Kld::Opcode::BeginRenderPass) {
+passes.push_back(op.opt.opBeginRenderPass.descriptor);
+}
+}
+REQUIRE(depths.size() == 1u);
+CHECK(depths[0].depthTestEnabled);
+CHECK_FALSE(depths[0].depthWriteEnabled);
+CHECK(depths[0].depthCompare == Kld::CompareOp::LessOrEqual);
+// The clear and the emit pass both load the shared depth - neither clears it.
+REQUIRE(passes.size() == 2u);
+for (const Kld::RenderPassDescriptor* descriptor : passes) {
+REQUIRE(descriptor != nullptr);
+CHECK(descriptor->depthStencilAttachment.enabled);
+CHECK(descriptor->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Load);
+}
 }
 
-TEST_CASE("Layered WBOIT records two passes per layer and a layered resolve",
-		  "[transparency][wboit]")
+TEST_CASE("Layered WBOIT records one pass per layer and a layered resolve",
+  "[transparency][wboit]")
 {
-	CommandBuffer commands;
-	Lotte::Gfx::ResourceFactory factory(commands);
-	CHECK_THROWS(Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 0));
-	CHECK_THROWS(Lotte::Gfx::WboitPass::create(factory, 16, 16, {},
-		Lotte::Material::kWboitMaxLayers + 1));
-	Lotte::Gfx::WboitPass pass = Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 2);
-	REQUIRE(pass.isValid());
-	CHECK(pass.layerCount() == 2u);
-	pass.setLayerSeed(7);
-	CHECK(pass.layerSeed() == 7u);
-	// Each layer's accumulation target carries the depth-moment attachment; the layers are
-	// distinct targets.
-	CHECK(pass.accumulationTarget(0).colorAttachmentCount() == 2);
-	CHECK(pass.accumulationTarget(1).colorAttachmentCount() == 2);
-	CHECK(pass.accumulationTarget(0).colorImage(0).id()
-		!= pass.accumulationTarget(1).colorImage(0).id());
-	CHECK(pass.accumulationTarget(0).colorImage(1).id()
-		!= pass.accumulationTarget(1).colorImage(1).id());
-	CHECK(pass.revealageTarget(0).colorImage().id()
-		!= pass.revealageTarget(1).colorImage().id());
+CommandBuffer commands;
+Lotte::Gfx::ResourceFactory factory(commands);
+CHECK_THROWS(Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 0));
+CHECK_THROWS(Lotte::Gfx::WboitPass::create(factory, 16, 16, {},
+Lotte::Material::kWboitMaxLayers + 1));
+Lotte::Gfx::WboitPass pass = Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 2);
+REQUIRE(pass.isValid());
+CHECK(pass.layerCount() == 2u);
+pass.setLayerSeed(7);
+CHECK(pass.layerSeed() == 7u);
+// A layered pass allocates the depth moment too: three attachments per layer (RGBA16F plus two
+// R16F), and the layers are distinct targets.
+CHECK(pass.accumulationTarget(0).colorAttachmentCount() == 3);
+CHECK(pass.accumulationTarget(1).colorAttachmentCount() == 3);
+CHECK(pass.accumulationTarget(0).description().extraColorFormats.size() == 2u);
+CHECK(pass.accumulationTarget(0).description().extraColorFormats[1] == Kld::TextureFormat::R16F);
+CHECK(pass.accumulationTarget(0).colorImage(0).id()
+!= pass.accumulationTarget(1).colorImage(0).id());
+CHECK(pass.accumulationTarget(0).colorImage(1).id()
+!= pass.accumulationTarget(1).colorImage(1).id());
+CHECK(pass.accumulationTarget(0).colorImage(2).id()
+!= pass.accumulationTarget(1).colorImage(2).id());
 
-	const VertexLayout layout = VertexLayoutBuilder {}
-		.with(VertexChannel::Position)
-		.with(VertexChannel::Normal)
-		.with(VertexChannel::Tangent)
-		.with(VertexChannel::Colour0)
-		.with(VertexChannel::TexCoord0)
-		.with(VertexChannel::TexCoord1)
-		.build();
-	pass.setEmitPipelines(wboitEmitPipeline("wboit_accumulate.frag", layout),
-		wboitEmitPipeline("wboit_revealage.frag", layout));
+const VertexLayout layout = VertexLayoutBuilder {}
+.with(VertexChannel::Position)
+.with(VertexChannel::Normal)
+.with(VertexChannel::Tangent)
+.with(VertexChannel::Colour0)
+.with(VertexChannel::TexCoord0)
+.with(VertexChannel::TexCoord1)
+.build();
+pass.setEmitPipeline(wboitEmitPipeline("wboit_accumulate_layered.frag", layout));
 
-	// A clear opens one accumulation and one revealage pass per layer.
-	pass.recordClear();
-	const std::vector<Kld::GfxOp> cleared = writeOps(commands);
-	CHECK(countOps(cleared, Kld::Opcode::BeginRenderPass) == 4u);
+// A clear opens one pass per layer.
+pass.recordClear();
+const std::vector<Kld::GfxOp> cleared = writeOps(commands);
+CHECK(countOps(cleared, Kld::Opcode::BeginRenderPass) == 2u);
 
-	MeshView mesh;
-	mesh.vertexBuffer = 1001;
-	mesh.indexBuffer = 1002;
-	mesh.layout = &layout.descriptor();
-	mesh.vertexCount = 3;
-	mesh.indexCount = 3;
-	Lotte::Gfx::WboitEmitDraw draw;
-	draw.mesh = mesh;
-	draw.range = MeshDrawRange { 0, 3, 0, 1 };
-	draw.surface.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 0.5f);
-	pass.recordEmit(Lotte::Gfx::FrameUniforms {},
-		std::span<const Lotte::Gfx::WboitEmitDraw>(&draw, 1));
-	const std::vector<Kld::GfxOp> ops = writeOps(commands);
-	// Four more passes: accumulate + revealage for each of the two layers.
-	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 8u);
-	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 8u);
-	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 4u);
-	CHECK(countOps(ops, Kld::Opcode::SetBlendState) == 4u);
-	CHECK(countOps(ops, Kld::Opcode::SetDepthStencilState) == 4u);
-	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 4u);
-	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 8u);
-	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 12u);
-	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 4u);
+MeshView mesh;
+mesh.vertexBuffer = 1001;
+mesh.indexBuffer = 1002;
+mesh.layout = &layout.descriptor();
+mesh.vertexCount = 3;
+mesh.indexCount = 3;
+Lotte::Gfx::WboitEmitDraw draw;
+draw.mesh = mesh;
+draw.range = MeshDrawRange { 0, 3, 0, 1 };
+draw.surface.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 0.5f);
+pass.recordEmit(Lotte::Gfx::FrameUniforms {},
+std::span<const Lotte::Gfx::WboitEmitDraw>(&draw, 1));
+const std::vector<Kld::GfxOp> ops = writeOps(commands);
+// Two more passes: one emit pass per layer.
+CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 4u);
+CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 4u);
+CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 2u);
+CHECK(countOps(ops, Kld::Opcode::SetBlendState) == 2u);
+CHECK(countOps(ops, Kld::Opcode::SetDepthStencilState) == 2u);
+CHECK(countOps(ops, Kld::Opcode::BindSampler) == 2u);
+CHECK(countOps(ops, Kld::Opcode::BindTexture) == 4u);
+CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 6u);
+CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 2u);
 
-	// The per-layer emit info blocks carry (layerCount, currentLayer, seed) on slot 2.
-	std::vector<glm::fvec4> infos;
-	for (const Kld::GfxOp& op : ops) {
-		if (op.opcode != Kld::Opcode::BindUniformBuffer || op.opt.opBindUniformBuffer.slot != 2)
-			continue;
-		const Kld::HandleId buffer = op.opt.opBindUniformBuffer.buffer;
-		for (const Kld::GfxOp& create : ops) {
-			if (create.opcode == Kld::Opcode::CreateBufferObject
-				&& create.opt.opCreateBufferObject.id == buffer
-				&& create.opt.opCreateBufferObject.size == 16u
-				&& create.opt.opCreateBufferObject.data != nullptr) {
-				infos.push_back(*static_cast<const glm::fvec4*>(
-					create.opt.opCreateBufferObject.data));
-			}
-		}
-	}
-	REQUIRE(infos.size() == 4u);
-	// Two passes per layer; the first pair is layer 0 and the second pair layer 1.
-	for (std::size_t index = 0; index < infos.size(); ++index) {
-		CHECK(infos[index].x == Catch::Approx(2.0f));
-		CHECK(infos[index].y == Catch::Approx(float(index / 2u)));
-		CHECK(infos[index].z == Catch::Approx(7.0f));
-	}
+// One emit info block per layer carries (layerCount, currentLayer, seed) on slot 2.
+std::vector<glm::fvec4> infos;
+for (const Kld::GfxOp& op : ops) {
+if (op.opcode != Kld::Opcode::BindUniformBuffer || op.opt.opBindUniformBuffer.slot != 2)
+continue;
+const Kld::HandleId buffer = op.opt.opBindUniformBuffer.buffer;
+for (const Kld::GfxOp& create : ops) {
+if (create.opcode == Kld::Opcode::CreateBufferObject
+&& create.opt.opCreateBufferObject.id == buffer
+&& create.opt.opCreateBufferObject.size == 48u
+&& create.opt.opCreateBufferObject.data != nullptr) {
+infos.push_back(*static_cast<const glm::fvec4*>(
+create.opt.opCreateBufferObject.data));
+}
+}
+}
+REQUIRE(infos.size() == 2u);
+// One pass per layer; the first is layer 0 and the second layer 1.
+for (std::size_t index = 0; index < infos.size(); ++index) {
+CHECK(infos[index].x == Catch::Approx(2.0f));
+CHECK(infos[index].y == Catch::Approx(float(index)));
+CHECK(infos[index].z == Catch::Approx(7.0f));
+}
 
-	// The layered resolve binds the background plus three textures per layer.
-	const std::size_t beforeTextures = countOps(ops, Kld::Opcode::BindTexture);
-	const std::size_t beforeSamplers = countOps(ops, Kld::Opcode::BindSampler);
-	const std::size_t beforeUniforms = countOps(ops, Kld::Opcode::BindUniformBuffer);
-	const std::size_t beforeDispatch = countOps(ops, Kld::Opcode::DispatchCompute);
-	const std::size_t beforeBarrier = countOps(ops, Kld::Opcode::ImageBarrier);
-	pass.record(4321);
-	const std::vector<Kld::GfxOp> resolved = writeOps(commands);
-	CHECK(countOps(resolved, Kld::Opcode::BindTexture) - beforeTextures
-		== 1u + 3u * Lotte::Material::kWboitMaxLayers);
-	CHECK(countOps(resolved, Kld::Opcode::BindSampler) == beforeSamplers + 1u);
-	CHECK(countOps(resolved, Kld::Opcode::BindUniformBuffer) == beforeUniforms + 1u);
-	CHECK(countOps(resolved, Kld::Opcode::DispatchCompute) - beforeDispatch == 1u);
-	CHECK(countOps(resolved, Kld::Opcode::ImageBarrier) - beforeBarrier == 1u);
-	CHECK(countOps(resolved, Kld::Opcode::BindStorageImage) == 1u);
+// The layered resolve binds the background plus three textures per layer.
+const std::size_t beforeTextures = countOps(ops, Kld::Opcode::BindTexture);
+const std::size_t beforeSamplers = countOps(ops, Kld::Opcode::BindSampler);
+const std::size_t beforeUniforms = countOps(ops, Kld::Opcode::BindUniformBuffer);
+const std::size_t beforeDispatch = countOps(ops, Kld::Opcode::DispatchCompute);
+const std::size_t beforeBarrier = countOps(ops, Kld::Opcode::ImageBarrier);
+pass.record(4321);
+const std::vector<Kld::GfxOp> resolved = writeOps(commands);
+CHECK(countOps(resolved, Kld::Opcode::BindTexture) - beforeTextures
+== 1u + 3u * Lotte::Material::kWboitMaxLayers);
+CHECK(countOps(resolved, Kld::Opcode::BindSampler) == beforeSamplers + 1u);
+CHECK(countOps(resolved, Kld::Opcode::BindUniformBuffer) == beforeUniforms + 1u);
+CHECK(countOps(resolved, Kld::Opcode::DispatchCompute) - beforeDispatch == 1u);
+CHECK(countOps(resolved, Kld::Opcode::ImageBarrier) - beforeBarrier == 1u);
+CHECK(countOps(resolved, Kld::Opcode::BindStorageImage) == 1u);
 }
 
 TEST_CASE("The outline pass records the mask and composites over the scene", "[outline][pass]")

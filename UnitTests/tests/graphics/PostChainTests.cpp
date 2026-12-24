@@ -771,9 +771,9 @@ TEST_CASE("The HDR chain shares its scene depth with the WBOIT emit targets",
 	HdrChain chain = HdrChain::create(factory, description);
 	REQUIRE(chain.isValid());
 	CHECK(chain.wboit().layerCount() == 2u);
-	CHECK(chain.wboitAccumulationTarget().description().externalDepth
+	CHECK(chain.wboitAccumulationTarget(0).description().externalDepth
 		== chain.sceneTarget().depthImage().id());
-	CHECK(chain.wboitRevealageTarget().description().externalDepth
+	CHECK(chain.wboitAccumulationTarget(1).description().externalDepth
 		== chain.sceneTarget().depthImage().id());
 	// An out-of-range layer count is refused rather than silently clamped.
 	HdrChainDescription bad = description;

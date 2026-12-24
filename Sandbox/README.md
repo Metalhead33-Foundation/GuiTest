@@ -987,7 +987,8 @@ opened directly by the font loader.
   `Sandbox/headless/icon_compute.json`.
 - `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
   depth-of-field stages in `HdrChainDescription`. With `bWboit` on, the view installs the emit
-  pipelines (`wboit_accumulate.frag`/`wboit_revealage.frag` over `lambert.vert`) and routes the
+  pipeline (`wboit_accumulate.frag`, or `wboit_accumulate_layered.frag` past one layer, over
+  `lambert.vert`, with the depth weight normalised over the camera's own view-depth range) and routes the
   transparent queue through `WboitPass::recordEmit` instead of blending those draws into the scene
   target; the emit targets share the scene depth, so fragments behind opaque geometry are rejected,
   and the chain's resolve then composites the result. `uWboitLayers` (1..3, default 1) selects the

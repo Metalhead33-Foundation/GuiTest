@@ -607,6 +607,41 @@ TEST_CASE("Weighted blended OIT does not depend on the order", "[transparency]")
 	CHECK(none.revealage == Catch::Approx(1.0f));
 }
 
+TEST_CASE("The WBOIT weight is normalised over the view-depth range", "[transparency][wboit]")
+{
+// The un-normalised curve reached its floor at about ten world units, so every farther fragment
+// weighed the same; the normalised one puts the floor on the far plane and keeps the ordering
+// over the whole scene span.
+const WboitWeightRange range { 0.0f, 100.0f };
+CHECK(weightedBlendedWeight(0.0f, range) == Catch::Approx(kWboitWeightCeiling));
+CHECK(weightedBlendedWeight(1.0f, range) == Catch::Approx(kWboitWeightCeiling));
+CHECK(weightedBlendedWeight(10.0f, range) == Catch::Approx(10.0f).margin(1e-3f));
+CHECK(weightedBlendedWeight(50.0f, range) == Catch::Approx(0.08f).margin(1e-4f));
+CHECK(weightedBlendedWeight(100.0f, range) == Catch::Approx(kWboitWeightFloor));
+CHECK(weightedBlendedWeight(150.0f, range) == Catch::Approx(kWboitWeightFloor));
+float previous = weightedBlendedWeight(0.0f, range);
+for (float depth = 1.0f; depth <= 120.0f; depth += 1.0f) {
+const float weight = weightedBlendedWeight(depth, range);
+CHECK(weight <= previous);
+previous = weight;
+}
+// The near plane shifts the curve: a scene that starts at 10 puts the floor on 110.
+const WboitWeightRange shifted { 10.0f, 110.0f };
+CHECK(weightedBlendedWeight(10.0f, shifted) == Catch::Approx(kWboitWeightCeiling));
+CHECK(weightedBlendedWeight(110.0f, shifted) == Catch::Approx(kWboitWeightFloor));
+CHECK(weightedBlendedWeight(60.0f, shifted)
+== Catch::Approx(weightedBlendedWeight(50.0f, range)));
+// A degenerate span is clamped by the ceiling rather than dividing by zero.
+CHECK(weightedBlendedWeight(3.0f, WboitWeightRange { 3.0f, 3.0f })
+== Catch::Approx(kWboitWeightCeiling));
+// The accumulation folds the range into the buffer: two identical view depths give the same sum.
+WeightedBlendedBuffer first;
+WeightedBlendedBuffer second;
+accumulateWeightedBlended(first, glm::fvec3(1.0f), 0.5f, 25.0f, range);
+accumulateWeightedBlended(second, glm::fvec3(1.0f), 0.5f, 25.0f, range);
+CHECK(first.accumulation == second.accumulation);
+}
+
 TEST_CASE("Layered weighted blended OIT sorts layers by mean depth", "[transparency][wboit]")
 {
 	const glm::vec3 background(0.1f, 0.2f, 0.3f);
