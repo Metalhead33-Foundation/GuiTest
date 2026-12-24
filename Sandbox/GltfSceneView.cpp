@@ -450,6 +450,26 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 	waterViewer.waterViewer = true;
 	scenes.push_back(std::move(waterViewer));
 
+	// The two head demos of docs/ASSET_PIPELINE.md §2.4. Both documents come from the
+	// tooling: the female head is the Sketchfab `.glb` as-is (419 unnamed morph targets and its
+	// own 17.5 s weights clip), the male head is `/converted/male/male_head.gltf`, written by
+	// `AssetConverter to-gltf` from the converted records plus the `.lanim` clips that
+	// `AssetConverter expand-visemes` expanded out of `Tools/VoiceAnalyser`'s `.lvis` track and
+	// the face's `.lvmap` map. The voice is the line the clips were analysed from.
+	SceneDescription dollHead;
+	dollHead.name = "Doll Head Demo";
+	dollHead.sources.push_back(SceneSource{ "Doll Head", "/",
+		"/doll_ramen_arkit_facial_rig_test.glb", {} });
+	scenes.push_back(std::move(dollHead));
+
+	SceneDescription lipSync;
+	lipSync.name = "MetaHuman Lip-Sync Demo";
+	lipSync.sources.push_back(SceneSource{ "MetaHuman Head", "/converted/male/",
+		"/converted/male/male_head.gltf", { "/converted/male/male_head.bin" } });
+	lipSync.voice = "/voices/Dorn_Il-Khan/"
+					"ElevenLabs_2024-03-24T16 08 11_Dorn Il-Khan_ivc_s45_sb85_se48_b_m2.mp3";
+	scenes.push_back(std::move(lipSync));
+
 	std::string base = root;
 	while (base.size() > 1u && base.back() == '/')
 		base.pop_back();

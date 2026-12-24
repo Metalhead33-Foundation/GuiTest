@@ -116,10 +116,11 @@ screen.
 `Game > sScene` stores the scene chosen from the picker. The list comes from `System.scenes()`:
 `GltfSceneView::discoverScenes` puts **Sponza Demo** first, then the built-in **Water Viewer**
 (`SceneDescription::waterViewer`: no glTF sources at all - just the FFT ocean and the 100-unit
-water grid, with the water stage forced on and its own camera floating above the surface), and
-then every mounted `glTF-Sample-Assets/Models` directory that has a `.gltf` under `glTF/` (or
-directly in the model folder), parsing each document's buffer list so multi-buffer and data-URI
-models load as well as single-buffer ones. `Continue Game` starts disabled and becomes enabled
+water grid, with the water stage forced on and its own camera floating above the surface), then
+the two built-in head demos **Doll Head Demo** and **MetaHuman Lip-Sync Demo** (see *The head
+demos* below), and then every mounted `glTF-Sample-Assets/Models` directory that has a `.gltf`
+under `glTF/` (or directly in the model folder), parsing each document's buffer list so
+multi-buffer and data-URI models load as well as single-buffer ones. `Continue Game` starts disabled and becomes enabled
 only after New Game actually creates a scene; Esc pauses the running scene instead of destroying
 it, the menu comes back with Continue enabled, and Esc again or Continue resumes it. `New Game`
 from the paused menu replaces the parked scene with the newly selected one.
@@ -444,6 +445,34 @@ The view bakes the skin on the CPU (`Gfx::ForwardPass::createSkinned`'s texture 
 dual-quaternion variants exist for the GPU skinned draw, but its vertex modules carry no UV or
 tangent yet - `docs/graphics/MATERIALS.md` §7), so the palette it reads is the same
 `SceneSkinNode::palette()` a GPU draw would upload.
+
+### The head demos
+
+Two faces that move, both built from the lip-sync tooling of
+[`docs/ASSET_PIPELINE.md`](../docs/ASSET_PIPELINE.md) §2.4. Their assets live outside the tree,
+in `/home/legacy/blenda` (mounted at `/`) and `/home/legacy/voices/SavedVoices` (mounted at
+`/voices`); the converted records are in `/home/legacy/blenda/converted`.
+
+| Scene | Document | What moves |
+|---|---|---|
+| **Doll Head Demo** | `/doll_ramen_arkit_facial_rig_test.glb` as-is | five of the seven meshes carry 419 unnamed morph targets and the `.glb`'s own 17.5 s `weights` clip; `SceneMorphNode` + `lambert_morph.vert` play it |
+| **MetaHuman Lip-Sync Demo** | `/converted/male/male_head.gltf` (+ `.bin`) | the head (51 ARKit targets: `jawOpen`, `mouthClose`, ...), its teeth (5) and its eyes (4): two `weights` clips that `AssetConverter expand-visemes` expanded, and the Dorn voice line the clips were analysed from |
+
+The male document is the tooling's output, not a hand edit:
+
+```sh
+AssetConverter to-canonical /home/legacy/blenda/metaHumanHead_52shapekeys_01.fbx     /home/legacy/blenda/converted/male                  # .lmesh, .lss, .lmorph (Assimp)
+VoiceAnalyser "/home/legacy/voices/.../Dorn ... _m2.mp3"     /home/legacy/blenda/converted/voices/dorn_line.lvis  # .lvis, amplitude path
+AssetConverter expand-visemes converted/voices/dorn_head_lip.lanim     --track converted/voices/dorn_line.lvis --map converted/male/head.lvmap     --morph converted/male/metaHumanHead_52shapekeys_01_0.lmorph
+AssetConverter to-gltf converted/male/male_head.gltf <4 .lmesh>     --materials ...lss --morph <4 .lmorph> --clip <the two .lanim is>
+```
+
+`SceneDescription::voice` starts the sound on the same frame the scene becomes `Playing`, so the
+mouth and the line are in step; a missing file is logged and stays silent. The captures are
+[`headless/head_doll.json`](headless/head_doll.json) and
+[`headless/head_lipsync.json`](headless/head_lipsync.json) (window 640x480, `[Game] sScene=` the
+demo's name, `--fixed-dt 0.0166667`): three frames 60 ticks apart must differ, because the
+`MorphWeights` tracks move the face every frame.
 
 ### How it is built
 

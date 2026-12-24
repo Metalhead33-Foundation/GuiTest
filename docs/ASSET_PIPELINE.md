@@ -2,12 +2,13 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 11 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 12 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 9 records that all four records are frozen **and written**:
+
 Revision 11 implements the lip-sync pair and tests it on real heads and voice lines:
 `.lvis` is frozen at `major = 1` and written by `Tools/VoiceAnalyser` (the amplitude path,
 libsndfile decode through `Euph::Media::Audio::SoundFile`), `.lvmap` is parsed and written
@@ -632,8 +633,11 @@ three ARKit heads in hand, the pair is no longer a field study:
 | Analyser | `Tools/VoiceAnalyser` | the amplitude path: RMS per 40 ms window against the clip's peak, three bands (`sil`, `M`, `AA`) with attack/release smoothing; libsndfile decodes MP3/WAV/OGG |
 | Expansion | `AssetConverter expand-visemes` | track + map + `.lmorph` -> a `Weights` `ClipRecord` written as `.lanim` (`ClipPath::Weights`, the path `SceneAnimationPath::MorphWeights` samples) |
 
-What is *not* done is the spectral path and speech-timing input: they write the same `.lvis`
-record later. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
+The two demos are in the Sandbox (`Doll Head Demo` and `MetaHuman Lip-Sync Demo`; captures
+in `Sandbox/headless/head_doll.json` and `head_lipsync.json`), with the converted assets in
+`/home/legacy/blenda/converted` and the voice started by `SceneDescription::voice` on the
+scene's first playing frame. What is *not* done is the spectral path and speech-timing
+input: they write the same `.lvis` record later. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
 mesh (a head, its teeth, its eyes) and one expanded clip per map.
 
 ## 3. Tooling first, runtime plugins second

@@ -125,6 +125,13 @@ public:
 		 *        and the 64 x 64 water grid (`bWater` is forced on for this entry).
 		 */
 		bool waterViewer = false;
+		/**
+		 * @brief Virtual path of a voice the demo speaks once it is playing, or empty.
+		 *
+		 * The lip-sync demo's morph-weight clips start from the scene's first frame; the voice
+		 * starts at the same moment, so the mouth and the sound line up.
+		 */
+		std::string voice;
 	};
 
 	/**

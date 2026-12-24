@@ -128,6 +128,7 @@ int main(int argc, char *argv[])
 			{ "/home/legacy/blenda/SBS - Planet Surface Skyboxes - Cubemap/Cubemap", "/skybox/planet" },
 			{ "/home/legacy/blenda/SBS - Seamless Sky Backgrounds - 512x512/512x512", "/skybox/seamless" },
 			{ "/home/legacy/zene/GameMusic/Unreal Tournament/mod",   "/music" },
+			{ "/home/legacy/voices/SavedVoices",                    "/voices" },
 		};
 		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
 
