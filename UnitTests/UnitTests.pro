@@ -603,6 +603,7 @@ SOURCES += \
     tests/graphics/OcclusionTests.cpp \
     tests/platform/PlatformWrappersTests.cpp \
     tests/graphics/procedural/ProceduralAtlasTests.cpp \
+    tests/graphics/procedural/AtlasPackingTests.cpp \
     tests/graphics/procedural/ProceduralIconTests.cpp \
     tests/graphics/shaders/EmbeddedShaderTests.cpp \
     tests/graphics/ShadingTests.cpp \

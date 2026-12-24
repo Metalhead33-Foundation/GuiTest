@@ -192,6 +192,27 @@ The lesson generalises: when the "duplicate" is *almost* the original, the diffe
 worth keeping, and the fix is to make the difference a parameter of the owner rather than a second
 function in a second header.
 
+### 5.4 The atlas packer (extended, not forked)
+
+The GUI atlas had its layout rule in `LteShelfPack.hpp` and the renderer was about to need the
+same question answered at run time ("where does this glyph go, and where does the freed space
+come back from?"). The tempting shape was a second packer next to the first - a `RectPacker`
+beside `ShelfPack`, with its own scoring constants and its own guillotine split.
+
+What was done instead, in the order §1 asks for:
+
+| Written | Already existed |
+|---|---|
+| a placement record with x/y/width/height per request | `ShelfPlacement` (`LteShelfPack.hpp`) |
+| a "best fit" score ladder | the survey's rule names, now owned by `LteRectPacking.hpp` as `RectPackHeuristic` |
+| a guillotine split decision | `rectPackSplitIsHorizontal()`, called by both the offline packer and the runtime allocator |
+| a second shelf loop | the shelf family of `packRectangles()`; `shelfPack()` is now its next-fit configuration |
+
+`LteAtlasAllocator.hpp` adds only what a static packer cannot have (the free operation, the
+dynamic policies, the mip/uv rules). It reuses the scoring and split arithmetic through the two
+functions `LteRectPacking.hpp` exports for that purpose, which is why "best area fit" has one
+implementation and not two.
+
 ## 6. What this rule is not
 
 It is not a ban on new abstractions, and it is not "always prefer the general type". A
