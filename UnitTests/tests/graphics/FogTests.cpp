@@ -8,6 +8,7 @@
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/LteKld.hpp>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 using namespace Lotte::Gfx;
@@ -89,6 +90,49 @@ TEST_CASE("The CPU froxel volume stores per-cell transmittance and integrates", 
 	CHECK(empty.sampleTransmittance(glm::fvec3(0.5f)) == Catch::Approx(1.0f));
 	CHECK(empty.sampleInscatter(glm::fvec3(0.5f)) == glm::fvec3(0.0f));
 	CHECK(integrateFroxelVolume(scene, viewDirection, 10.0f, uv, empty, settings) == scene);
+}
+
+TEST_CASE("Logarithmic fog slices follow the cluster grid's boundaries", "[fog][gfx]")
+{
+	// Slices over [near 1, far 100] in four steps: the boundaries are 1, 100^(1/4), 10, 100^(3/4),
+	// 100, so each slab is thicker than the one before it and the march still integrates the same
+	// homogeneous fog - the thicknesses are the cluster grid's (`clusterSliceViewDepth`).
+	FogSettings settings;
+	settings.density = 0.05f;
+	settings.maxDistance = 200.0f; // longer than far: the march clamps to the slice planes
+	settings.anisotropy = 0.0f;
+	settings.scattering = glm::fvec3(1.0f);
+	settings.lightDirection = glm::fvec3(0.0f, 0.0f, -1.0f);
+	settings.lightColour = glm::fvec3(1.0f);
+	settings.slices = ClusterSliceDistribution::Logarithmic;
+	settings.nearPlane = 1.0f;
+	settings.farPlane = 100.0f;
+	const FroxelVolume volume = buildFroxelVolume(2, 2, 4, settings);
+	REQUIRE(volume.depth == 4);
+	REQUIRE(volume.slices == ClusterSliceDistribution::Logarithmic);
+	const auto boundary = [](float slice) { return std::pow(100.0f, slice / 4.0f); };
+	for (std::uint32_t slice = 0; slice < 4; ++slice) {
+		const float thickness = boundary(float(slice + 1)) - boundary(float(slice));
+		const float expected = std::exp(-settings.density * thickness);
+		CHECK(volume.transmittance[std::size_t(slice) * 4u] == Catch::Approx(expected).margin(1e-5f));
+	}
+	// Slab 0 is the thinnest, so its transmittance is the highest.
+	CHECK(volume.transmittance[0] > volume.transmittance[4]);
+
+	const glm::fvec3 scene(0.25f);
+	const glm::fvec3 viewDirection(0.0f, 0.0f, -1.0f);
+	const glm::fvec2 uv(0.5f, 0.5f);
+	// The whole ladder integrated equals the homogeneous segment over [near, far].
+	const glm::fvec3 atFar = integrateFroxelVolume(scene, viewDirection, 100.0f, uv, volume, settings);
+	const glm::fvec3 analyticFar = integrateFogSegment(scene, viewDirection, 99.0f, settings);
+	CHECK(glm::length(atFar - analyticFar) < 2e-3f);
+	// Distance 10 is the ladder's midpoint (coordinate 2): the first two slabs integrate fully.
+	const glm::fvec3 atMiddle = integrateFroxelVolume(scene, viewDirection, 10.0f, uv, volume, settings);
+	const glm::fvec3 analyticMiddle = integrateFogSegment(scene, viewDirection, 9.0f, settings);
+	CHECK(glm::length(atMiddle - analyticMiddle) < 2e-3f);
+	// A ray shorter than the near plane integrates no slices at all.
+	const glm::fvec3 inside = integrateFroxelVolume(scene, viewDirection, 0.5f, uv, volume, settings);
+	CHECK(inside == scene);
 }
 
 TEST_CASE("The HDR chain orders fog before TAA and bloom", "[fog][postchain][lotte]")

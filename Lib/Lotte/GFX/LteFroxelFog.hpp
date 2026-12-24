@@ -43,6 +43,19 @@ struct FogSettings {
 	glm::fvec3 scattering { 0.7f, 0.8f, 0.9f }; ///< Scattering colour.
 	glm::fvec3 lightDirection { 0.0f, -1.0f, 0.0f }; ///< Direction towards the light.
 	glm::fvec3 lightColour { 1.0f };       ///< Incoming directional radiance.
+	/**
+	 * @brief Slice distribution along the view ray; @ref ClusterSliceDistribution::Linear (the
+	 *        default) divides `maxDistance` evenly and keeps the historical behaviour.
+	 *
+	 * @ref ClusterSliceDistribution::Logarithmic spaces the slices between @ref nearPlane and
+	 * @ref farPlane as `n (f/n)^(k/z)` - the same distribution and the same planes as a
+	 * `ClusterGrid` with logarithmic slices, so the fog's slabs and the cluster cells line up.
+	 */
+	ClusterSliceDistribution slices = ClusterSliceDistribution::Linear;
+	/// @brief View distance of the first slice boundary, for logarithmic slices.
+	float nearPlane = 0.0f;
+	/// @brief View distance of the last slice boundary, for logarithmic slices.
+	float farPlane = 0.0f;
 };
 
 /// @brief Henyey-Greenstein phase function; returns `1 / (4*pi)` at `g = 0`.
@@ -75,6 +88,12 @@ struct FroxelVolume {
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
 	std::uint32_t depth = 0;
+	/// @brief Slice distribution the volume was built with; @ref integrateFroxelVolume follows it.
+	ClusterSliceDistribution slices = ClusterSliceDistribution::Linear;
+	/// @brief View distance of the first slice boundary, for logarithmic slices.
+	float nearPlane = 0.0f;
+	/// @brief View distance of the last slice boundary, for logarithmic slices.
+	float farPlane = 0.0f;
 	std::vector<float> transmittance;
 	std::vector<glm::fvec3> inscatter;
 
@@ -87,10 +106,13 @@ struct FroxelVolume {
 /**
  * @brief Builds a per-cell homogeneous froxel grid from @p settings (CPU reference).
  *
- * Each depth slice is one segment of thickness `maxDistance / depth`; its transmittance is
- * `exp(-density * cellThickness)` and its phase-free in-scatter is
- * `scattering * lightColour * (1 - transmittance)`. The view-dependent phase stays in
- * @ref integrateFroxelVolume and the composite.
+ * Each depth slice is one segment. A linear slice's thickness is `maxDistance / depth`; a
+ * logarithmic slice `k`'s is the gap between its two boundaries, `n (f/n)^((k+1)/depth) - n
+ * (f/n)^(k/depth)` (`clusterSliceViewDepth` on the same planes), so the far slabs grow with
+ * distance. A slice's transmittance is `exp(-density * thickness)` and its phase-free in-scatter
+ * is `scattering * lightColour * (1 - transmittance)`. The view-dependent phase stays in
+ * @ref integrateFroxelVolume and the composite. The distribution is recorded on the volume so
+ * the march uses the same one.
  */
 [[nodiscard]] MH_LOTTE_API FroxelVolume buildFroxelVolume(std::uint32_t width,
 		std::uint32_t height, std::uint32_t depth, const FogSettings& settings);
@@ -169,9 +191,11 @@ private:
 		glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 0.0f };
 		/// x/y/z froxel grid, w reserved.
 		glm::uvec4 froxelGrid { 0u };
+		/// x near plane, y far plane, z logarithmic flag, w reserved (`FogSettings::slices`).
+		glm::fvec4 sliceDepth { 0.0f, 0.0f, 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 176,
-				  "fog uniforms must stay a 176-byte std140 block");
+	static_assert(sizeof(Uniforms) == 192,
+				  "fog uniforms must stay a 192-byte std140 block");
 
 	ResourceFactory* factory_ = nullptr;
 	ClusterGrid grid_ {};
