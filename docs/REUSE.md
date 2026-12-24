@@ -393,6 +393,8 @@ failure this section exists to catch.
 | [`EuphMemoryDevice.hpp`](../Lib/Euphemy/Io/EuphMemoryDevice.hpp) | `MemoryDevice` | where is the writable, growable in-memory byte sink? |
 | [`EuphMemoryMapped.hpp`](../Lib/Euphemy/Io/EuphMemoryMapped.hpp) | `MemoryMapped` | how do I map a region and address it as bytes? |
 | [`EuphNullDevice.hpp`](../Lib/Euphemy/Io/EuphNullDevice.hpp) | `NullDevice` | how do I discard writes or read zeroes on purpose? |
+| [`EuphPackageArchive.hpp`](../Lib/Euphemy/Io/EuphPackageArchive.hpp) | `PackageArchiveWriter`, `PackageArchiveReader`, `PackageArchiveEntryDevice`, `PackageArchiveSource`, `PackageArchiveDeviceSource`, `PackageArchiveEntry`, `PackageArchiveStatus` | how do I write or read an `.epak` container (Zstd chunks, `VersionedArchive` manifest, TOC)? |
+| [`EuphPackageArchivePhysFs.hpp`](../Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp) | `registerPackageArchiveArchiver`, `unregisterPackageArchiveArchiver` | how do I mount an `.epak` through PhysicsFS? |
 | [`EuphPlatformDependentFileBase.hpp`](../Lib/Euphemy/Io/EuphPlatformDependentFileBase.hpp) | `PlatformDependentFileBase`, `PlatformDependentFileHandleBase`, `TemporaryFileCreationMode` | where is the shared POSIX/Win32 file-handle plumbing? |
 | [`EuphPmrMemoryDevice.hpp`](../Lib/Euphemy/Io/EuphPmrMemoryDevice.hpp) | `PmrMemoryDevice` | how do I back a memory device with a `pmr` resource? |
 | [`EuphRandomDevice.hpp`](../Lib/Euphemy/Io/EuphRandomDevice.hpp) | `RandomDevice`, `RandomSource` | where do I read cryptographically random bytes? |

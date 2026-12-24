@@ -104,7 +104,8 @@ runtime link stays until the plugin seam is ready (§3).
 - **Lip-sync:** `expand-visemes` turns a `.lvis` track (from `Tools/VoiceAnalyser`) and a
   `.lvmap` map into an ordinary `.lanim` weights clip against a `.lmorph`; a viseme the map
   does not name contributes zeros and is not an error, and a target name the morph set does
-  not have is skipped silently.
+  not have is skipped silently. It is the cook-time route: the Sandbox lip-sync demo expands
+  the same track at load time (`GltfSceneView::initializeVisemeClips`) and ships no `.lanim`.
 - **A canonical scene binding:** which mesh uses which material, skin and morph record is still
   the host's (glTF's `node.skin`); `to-gltf` binds every skinned mesh to the first skin and
   says so in its report. §2.3.2 leaves that record open.

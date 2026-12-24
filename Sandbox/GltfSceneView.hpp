@@ -114,6 +114,13 @@ public:
 	};
 	/** @brief One selectable scene: Sponza (two sources) or one glTF-Sample-Assets model. */
 	struct SceneDescription {
+		/** @brief A viseme track expanded at load time against the face maps it names. */
+		struct VisemeSource {
+			/** @brief Virtual path of the `.lvis` track (`Asset/LteVisemeFormat.hpp`). */
+			std::string track;
+			/** @brief Virtual paths of the `.lvmap` maps, one per mesh (`Asset/LteVisemeMap.hpp`). */
+			std::vector<std::string> maps;
+		};
 		/** @brief Name shown in the scene selector. */
 		std::string name;
 		/** @brief Documents to load together. */
@@ -140,6 +147,15 @@ public:
 		 * for it, so the host (this entry) decides.
 		 */
 		bool loopAnimations = true;
+		/**
+		 * @brief Viseme tracks the runtime expands into morph-weight animation itself.
+		 *
+		 * No `expand-visemes` stage and no `.lanim` here: the track and the face's maps are
+		 * read beside the document and `expandVisemeTrack` runs at load time, against each
+		 * mesh's own morph target set, so a game that ships thousands of voiced lines pays
+		 * for one `.lvis` and one map per rig rather than one clip per line per rig.
+		 */
+		std::vector<VisemeSource> visemes;
 	};
 
 	/**
@@ -456,6 +472,8 @@ private:
 	bool waterViewer_ = false;
 	/// @brief Whether the clips loop; false for a demo whose voice plays once.
 	bool loopAnimations_ = true;
+	/// @brief Viseme tracks expanded when the geometry is ready (`SceneDescription::visemes`).
+	std::vector<SceneDescription::VisemeSource> visemeSources_;
 	float moveSpeed_ = 16.0f;
 	float nearPlane_ = 0.1f;
 	float farPlane_ = 16384.0f;
@@ -524,6 +542,8 @@ private:
 	void queueTextures();
 	void buildOneUnit();
 	void initializeAnimations();
+	/// @brief Expands every declared viseme track into `MorphWeights` clips (`visemeSources_`).
+	void initializeVisemeClips();
 	void updateAnimations(float deltaSeconds);
 	void rebuildUnitVertices(Source& source, MaterialDraw& draw, BuildUnit& unit);
 	/// @brief Palette of the skin @p unit is bound to, or null for a static primitive.

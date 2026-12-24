@@ -1,5 +1,5 @@
 {
-    "//": "MetaHuman Lip-Sync Demo: set [Game] sScene=MetaHuman Lip-Sync Demo in overwrite/config.ini. Click New Game, wait for the scene, capture three frames 60 ticks apart and quit. The head's morph weights are driven by the .lanim clips that AssetConverter expand-visemes wrote from Tools/VoiceAnalyser's .lvis track and head.lvmap (mouth opens and closes with the voice); the voice line itself starts on the scene's first frame. Run as: env -u DISPLAY LD_LIBRARY_PATH=... ./Sandbox --headless --fixed-dt 0.0166667 --steps ../../../Sandbox/headless/head_lipsync.json --out /tmp/head-lipsync",
+    "//": "MetaHuman Lip-Sync Demo: set [Game] sScene=MetaHuman Lip-Sync Demo in overwrite/config.ini. Click New Game, wait for the scene, capture three frames 60 ticks apart and quit. The head's morph weights come from the .lvis track expanded at load time against head_rhubarb.lvmap/teeth_rhubarb.lvmap (GltfSceneView::initializeVisemeClips); the voice line itself starts on the scene's first frame. Run as: env -u DISPLAY LD_LIBRARY_PATH=... ./Sandbox --headless --fixed-dt 0.0166667 --steps ../../../Sandbox/headless/head_lipsync.json --out /tmp/head-lipsync",
     "steps": [
         {
             "wait": 10

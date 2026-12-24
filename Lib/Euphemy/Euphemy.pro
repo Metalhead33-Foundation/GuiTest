@@ -41,6 +41,8 @@ SOURCES += \
  Io/EuphStdfileWrapper.cpp \
  Io/EuphTempFile.cpp \
  Io/EuphZlib.cpp \
+ Io/EuphPackageArchive.cpp \
+ Io/EuphPackageArchivePhysFs.cpp \
  Io/EuphZstd.cpp \
  Io/PhysFS.cpp \
  Localization/EuphLocalization.cpp \
@@ -104,6 +106,8 @@ HEADERS += \
  Io/EuphStdfileWrapper.hpp \
  Io/EuphTempFile.hpp \
  Io/EuphZlib.hpp \
+ Io/EuphPackageArchive.hpp \
+ Io/EuphPackageArchivePhysFs.hpp \
  Io/EuphZstd.hpp \
  Io/PhysFS.hpp \
  Localization/EuphLocalization.hpp \

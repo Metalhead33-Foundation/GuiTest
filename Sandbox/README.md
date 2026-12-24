@@ -456,23 +456,31 @@ in `/home/legacy/blenda` (mounted at `/`) and `/home/legacy/voices/SavedVoices` 
 | Scene | Document | What moves |
 |---|---|---|
 | **Doll Head Demo** | `/doll_ramen_arkit_facial_rig_test.glb` as-is | five of the seven meshes carry 419 unnamed morph targets and the `.glb`'s own 17.5 s `weights` clip; `SceneMorphNode` + `lambert_morph.vert` play it |
-| **MetaHuman Lip-Sync Demo** | `/converted/male/male_head.gltf` (+ `.bin`) | the head (51 ARKit targets: `jawOpen`, `mouthUpperUp*`, ...), its teeth (5) and its eyes (4): two `weights` clips that `AssetConverter expand-visemes` expanded from a `--mode rhubarb` track, and the Dorn voice line the clips were analysed from. This FBX's `mouthClose` target duplicates `jawOpen` and its `mouthLowerDown*`/`mouthPress*` are near-empty, so the `.lvmap`s drive the jaw through `jawOpen`, the upper lip through `mouthUpperUp*` and the closed viseme (`A` in the Rhubarb map, `M` in the six-viseme one) through `mouthShrugLower`/`mouthRollLower` |
+| **MetaHuman Lip-Sync Demo** | `/converted/male/male_head.gltf` (+ `.bin`) | the head (51 ARKit targets: `jawOpen`, `mouthUpperUp*`, ...), its teeth (5) and its eyes (4): a `--mode rhubarb` `.lvis` track expanded **at load time** against the face's `.lvmap` maps (see below), and the Dorn voice line the track was analysed from. This FBX's `mouthClose` target duplicates `jawOpen` and its `mouthLowerDown*`/`mouthPress*` are near-empty, so the `.lvmap`s drive the jaw through `jawOpen`, the upper lip through `mouthUpperUp*` and the closed viseme (`A` in the Rhubarb map, `M` in the six-viseme one) through `mouthShrugLower`/`mouthRollLower` |
 
-The male document is the tooling's output, not a hand edit (the clips in it are the **Rhubarb**
-ones - `Tools/VoiceAnalyser --mode rhubarb`, its `A`..`H`/`X` shapes bound by
+**The lip-sync is expanded by the runtime, not cooked into a clip.** `SceneDescription::visemes`
+names one `.lvis` track and the `.lvmap` of each face mesh; `GltfSceneView::initializeVisemeClips`
+reads them beside the document and calls `Lotte::Asset::expandVisemeTrack` against each mesh's own
+`MorphTargetSet`, then hands the resulting `MorphWeights` keys to `SceneAnimationManager` exactly
+as the glTF channel branch does. The document therefore carries **no** lip-sync animation, and a
+game with a hundred thousand voiced lines ships one track and one map per rig instead of one
+`.lanim` per line per rig. `AssetConverter expand-visemes` still exists for a cook-time pipeline
+that wants a baked `.lanim`; the two produce the same keys (a capture of the demo before and
+after the switch is pixel-identical).
+
+The male document is the tooling's output, not a hand edit (the track is the **Rhubarb** one -
+`Tools/VoiceAnalyser --mode rhubarb`, its `A`..`H`/`X` shapes bound by
 `head_rhubarb.lvmap`/`teeth_rhubarb.lvmap`):
 
 ```sh
 AssetConverter to-canonical /home/legacy/blenda/metaHumanHead_52shapekeys_01.fbx     /home/legacy/blenda/converted/male                  # .lmesh, .lss, .lmorph (Assimp)
 VoiceAnalyser "/home/legacy/voices/.../Dorn ... _m2.mp3"     /home/legacy/blenda/converted/voices/dorn_line_rhubarb.lvis  --mode rhubarb --name dorn_line --rhubarb build/rhubarb/rhubarb
-AssetConverter expand-visemes converted/voices/dorn_head_lip.lanim     --track converted/voices/dorn_line_rhubarb.lvis --map converted/male/head_rhubarb.lvmap     --morph converted/male/metaHumanHead_52shapekeys_01_0.lmorph
-AssetConverter to-gltf converted/male/male_head.gltf <4 .lmesh>     --materials ...lss --morph <4 .lmorph> --clip <the two .lanim is>
+AssetConverter to-gltf converted/male/male_head.gltf <4 .lmesh>     --materials ...lss --morph <4 .lmorph>            # no --clip: the lip-sync is the runtime's
 ```
 
 The six-viseme spectral track (`dorn_line.lvis`, the default `--mode`) and its maps
-(`head.lvmap`, `teeth.lvmap`) are kept beside them; either pair expands into the same clip
-names, so switching the demo back is the two `expand-visemes` lines with the other `--track`
-and `--map`.
+(`head.lvmap`, `teeth.lvmap`) are kept beside them; switching the demo to them is the
+`SceneDescription::visemes` entry with the other `--track` and `--map` (no reconversion).
 
 `SceneDescription::voice` starts the sound on the same frame the scene becomes `Playing`, so the
 mouth and the line are in step; a missing file is logged and stays silent. The rig has more

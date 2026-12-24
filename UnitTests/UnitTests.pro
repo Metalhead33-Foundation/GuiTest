@@ -40,6 +40,9 @@ LIBS += -L$$OUT_PWD/../Lib/Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
+# `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
+# of `Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp`), and Euphemy keeps its own copy private.
+LIBS += -lphysfs
 LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: the suite pins the abstract contract, the null window, the
 # factory's native-else-null fallback, and - when a server is reachable - a real window's
@@ -603,6 +606,7 @@ SOURCES += \
     tests/net/NetTransportTests.cpp \
     tests/euphemy/NeuronProgramTests.cpp \
     tests/euphemy/NoiseTests.cpp \
+    tests/euphemy/PackageArchiveTests.cpp \
     tests/graphics/OcclusionTests.cpp \
     tests/platform/PlatformWrappersTests.cpp \
     tests/graphics/procedural/ProceduralAtlasTests.cpp \

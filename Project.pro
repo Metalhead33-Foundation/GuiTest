@@ -11,10 +11,11 @@ TEMPLATE = subdirs
 # root. The subdir *names* are kept flat (`Elvavena`, not `Lib/Elvavena`) because every
 # `depends` and qmake variable below is keyed by the name; `.subdir` is what carries the
 # path.
-SUBDIRS = ShaderGen Elvavena Euphemy Lotte Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm AssetConverter VoiceAnalyser UnitTests Sandbox WasmJIT
+SUBDIRS = ShaderGen Elvavena Euphemy Lotte Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm AssetConverter AssetPacker VoiceAnalyser UnitTests Sandbox WasmJIT
 
 ShaderGen.subdir = Tools/ShaderGen
 AssetConverter.subdir = Tools/AssetConverter
+AssetPacker.subdir = Tools/AssetPacker
 Elvavena.subdir = Lib/Elvavena
 Euphemy.subdir = Lib/Euphemy
 Lotte.subdir = Lib/Lotte
@@ -38,6 +39,8 @@ Euphemy.depends = Elvavena
 Lotte.depends = ShaderGen Elvavena Euphemy Kaldi
 # The converter links the built Lotte (shared model types, the glTF and Assimp bridges).
 AssetConverter.depends = Lotte
+# The packer writes `.epak` containers, so it links Euphemy (libzstd).
+AssetPacker.depends = Euphemy
 VoiceAnalyser.subdir = Tools/VoiceAnalyser
 VoiceAnalyser.depends = Lotte Euphemy
 Haruka.depends = Elvavena Euphemy
