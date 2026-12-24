@@ -355,19 +355,11 @@ bool importGltf(const fs::path& source, const fs::path& outputDirectory, Convers
 		}
 		report.lines.push_back("wrote " + file.string() + " (" + meshes[index].name() + ")");
 	}
-	if (asset.hasSkins())
-		report.lines.push_back("skins were not converted: there is no canonical skeleton format yet");
-	if (asset.hasAnimations())
-		report.lines.push_back("animations were not converted: there is no canonical clip format yet");
-	bool morphs = false;
-	for (const Lotte::Asset::GltfMesh& mesh : asset.meshes) {
-		for (const Lotte::Asset::GltfPrimitive& primitive : mesh.primitives)
-			morphs = morphs || !primitive.targets.empty();
-	}
-	if (morphs)
-		report.lines.push_back("morph targets were not converted: there is no canonical "
-							   "morph-track format yet");
-	return true;
+	// The four records of docs/ASSET_PIPELINE.md §2.3, built from the same document the meshes
+	// came from, so a `.lskin`'s joint list is the name form of the `JOINTS_0` values in the
+	// `.lmesh` files beside it.
+	const ConvertedRecords records = gltfRecords(asset, meshes, report);
+	return writeRecords(outputDirectory, stem, records, report);
 }
 
 /// @brief Converts one Assimp-readable file.
@@ -396,6 +388,8 @@ bool importAssimp(const fs::path& source, const fs::path& outputDirectory,
 	if (!writeScripts(outputDirectory / (stem + ".lss"), scripts, report))
 		return false;
 
+	std::vector<Lotte::Gfx::MeshData> meshes;
+	meshes.reserve(scene->mNumMeshes);
 	for (unsigned index = 0; index < scene->mNumMeshes; ++index) {
 		const aiMesh* sourceMesh = scene->mMeshes[index];
 		Lotte::Gfx::MeshData mesh
@@ -409,8 +403,10 @@ bool importAssimp(const fs::path& source, const fs::path& outputDirectory,
 			return false;
 		}
 		report.lines.push_back("wrote " + file.string() + " (" + name + ")");
+		meshes.push_back(std::move(mesh));
 	}
-	return true;
+	const ConvertedRecords records = assimpRecords(*scene, meshes, report);
+	return writeRecords(outputDirectory, stem, records, report);
 }
 
 } // namespace

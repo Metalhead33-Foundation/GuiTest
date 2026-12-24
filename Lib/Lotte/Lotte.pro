@@ -54,6 +54,11 @@ SOURCES += \
     Asset/LteAssimpMaterial.cpp \
     Asset/LteAssimpMesh.cpp \
     Asset/LteAnimationMetadata.cpp \
+    Asset/LteClipFormat.cpp \
+    Asset/LteMorphFormat.cpp \
+    Asset/LteRecordFormat.cpp \
+    Asset/LteSkeletonFormat.cpp \
+    Asset/LteSkinFormat.cpp \
     Scene/LteSceneNode.cpp \
     Scene/LteSceneTraversal.cpp \
     Scene/LteScenePicking.cpp \
@@ -248,6 +253,11 @@ HEADERS += \
     Asset/LteAssimpMaterial.hpp \
     Asset/LteAssimpMesh.hpp \
     Asset/LteAnimationMetadata.hpp \
+    Asset/LteClipFormat.hpp \
+    Asset/LteMorphFormat.hpp \
+    Asset/LteRecordFormat.hpp \
+    Asset/LteSkeletonFormat.hpp \
+    Asset/LteSkinFormat.hpp \
     Scene/LteSceneTypes.hpp \
     Scene/LteScenePhysics.hpp \
     Scene/LteSceneResource.hpp \

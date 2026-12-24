@@ -118,6 +118,21 @@ MH_LOTTE_API std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset,
 													std::string* error = nullptr);
 
 /**
+ * @brief Reads one accessor as a flat float array, every component in document order.
+ * @param asset Imported document; must have its buffer bytes (@ref GltfAsset::hasBuffers).
+ * @param accessorIndex Index into @ref GltfAsset::accessors.
+ * @param output Receives `count * components` floats; cleared first.
+ * @param error Optional sink for a one-sentence reason on failure.
+ * @return True when every element was read and converted to float.
+ *
+ * This is the reader an animation clip needs: a keyframe input or output accessor is a flat
+ * float array whose element count and width come from the accessor itself. A normalized integer
+ * component decodes to its float value, exactly as a vertex attribute does.
+ */
+MH_LOTTE_API bool readFloatAccessor(const GltfAsset& asset, std::uint32_t accessorIndex,
+								      std::vector<float>& output, std::string* error = nullptr);
+
+/**
  * @brief Reads a skin's inverse bind matrices as `mat4`s, one per joint, in joint order.
  * @param asset Imported document; must have its buffer bytes (@ref GltfAsset::hasBuffers).
  * @param skinIndex Index into @ref GltfAsset::skins.

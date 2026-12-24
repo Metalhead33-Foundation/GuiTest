@@ -2,14 +2,20 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 7 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 9 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
-pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 7
-records the palette's last two pieces: the `RGBA32F` texture-fallback vertex modules and the
-dual-quaternion payload, beside the joint-to-palette bridge `Scene::SceneSkinNode`
+pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 9 records that all four records are frozen **and written**:
+`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp` and
+`Asset/LteClipFormat.hpp` carry the readers and writers, `Tools/AssetConverter` converts them in
+both directions (glTF and Assimp), and the `.lmorph` questions of revision 8 are answered -
+dense, per primitive, a per-target weight range and an FNV-1a base hash. Revision 8
+recorded the freeze state of §2.3.5: `.lskel`, `.lskin` and `.lanim` are frozen at `major = 1`
+(append-only minors) and `.lmorph` waits on two layout choices and the weight-range clamp.
+Revision 7 recorded the palette's last two pieces - the `RGBA32F` texture-fallback vertex modules
+and the dual-quaternion payload - beside the joint-to-palette bridge `Scene::SceneSkinNode`
 (`Lib/Lotte/Scene/LteSceneSkin.hpp`) that lets a rigged glTF model animate in the Sandbox.
 §2.3.1 and §2.3.5 read differently for it, while §2.3.6's names, magics and layouts stay drafts
 - no extension here is read by code. Three independent reviews of the §2.3 and §2.4 studies are compared in §2.3.6;
@@ -121,7 +127,8 @@ morph set and an animation clip must contain, and whether that content is stable
 freeze. This section answers at the level of **records and fields**; the byte-level rules are in
 [`BINARY_FORMATS.md`](BINARY_FORMATS.md), to be applied when the field list below is backed by a
 working playback path. §2.3.6 records the names, magics and draft layouts three reviews proposed
-for these records — drafts to test against, which freeze nothing.
+for these records — drafts to test against; §2.3.5's freeze state holds three of them at
+`major = 1` and leaves `.lmorph` waiting on two layout choices.
 
 #### 2.3.1 What the engine already has
 
@@ -136,7 +143,7 @@ what a file would have to carry, and which of those pieces do not exist yet to d
 | Joint palette | `GFX/LteSkinPalette.hpp` (`SkinPalette`, `UploadedSkinPalette`, `UploadedSkinPaletteTexture`, `DualQuaternion`) | `jointWorld * inverseBind` per joint as a matrix or a dual quaternion; an SSBO; an `RGBA32F` fallback image (four texels a matrix, two a dual quaternion) | Both payload forms and both bindings exist and have their vertex modules (`lambert_skinned[_dq][_tex].vert`, `shadow_skinned[_dq][_tex].vert`); the dual-quaternion path is the opt-in form, the SSBO the default binding for both |
 | Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Asset/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to `[0, 1]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step; glTF target *names* (`extras.targetNames`) are not extracted |
 | Clip import | `Asset/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | No baked sampler table; `SceneAnimation` has no `CubicSpline` (the Sandbox plays the key value and drops tangents); `Weights` channels are resolved per primitive |
-| Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **Joint playback is bridged, not drawn on the GPU**: `Scene/LteSceneSkin.hpp` (`SceneSkinNode`) composes `jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes skinned vertices through that palette, so glTF rigs animate there (`RiggedFigure`, `Fox`, `RecursiveSkeletons`). What is missing is the skinned GPU draw for the full material path (the skinned vertex modules carry no UV/tangent) and the palette's texture-fallback shader variant |
+| Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **Joint playback is bridged, not drawn on the GPU**: `Scene/LteSceneSkin.hpp` (`SceneSkinNode`) composes `jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes skinned vertices through that palette, so glTF rigs animate there (`RiggedFigure`, `Fox`, `RecursiveSkeletons`). What is missing is the skinned GPU draw for the full material path: the skinned vertex modules carry no UV/tangent. The palette itself is complete - matrix or dual-quaternion payload, SSBO or `RGBA32F` texture |
 | Notifies | `Asset/LteAnimationMetadata.hpp` (`AnimationNotify`, `AnimationClipMetadata`, `advanceAnimationNotifies`) | Named events at normalised time, half-open intervals, loop wrap | The clip's loop policy is playback state (`SceneAnimation::loop`), not metadata |
 | Anchors | `Asset/LteAnimationMetadata.hpp` (`MeshTag`: name, position, forward, up; `findMeshTag`, `meshTagTransform`) | Named attachment frames on a mesh | Not on a joint; no name lookup that spans a skeleton and a mesh |
 
@@ -256,12 +263,12 @@ name-to-master-index lookup is derived at load; validation is "resolve every nam
 | Field | Why it is required |
 |---|---|
 | Base vertex count (and which mesh/primitive it belongs to) | Every non-empty delta array has exactly `vertexCount()` entries; the order is the base mesh's order |
-| A hash of the base vertex order | Re-cooking a mesh can reorder its vertices while keeping the count; a hash of the base order beside the count is what a reader compares against the mesh the set is bound to (§2.3.6). The hash function is not chosen yet |
+| A hash of the base vertex order | Re-cooking a mesh can reorder its vertices while keeping the count; the hash is `morphBaseHash` (`Asset/LteMorphFormat.hpp`): FNV-1a 32 over the base positions as big-endian IEEE-754 f32 bits, x, y, z per vertex, so no vertex format can change it |
 | Target count and order | The weight vector's order; `MorphUniforms::info` carries the count to the shader |
 | Per target: name | The face-slider vocabulary (a jaw, an eye, a smile). glTF carries it in `extras.targetNames`; the importer does not extract it today, so a tool has to read it or the name is lost |
 | Per target: position, normal and tangent deltas | `MorphTarget`'s three arrays; an empty array means "this target does not move that channel". The reviews of §2.3.6 write either a dense array (one delta per base vertex, which is exactly `MorphTarget`'s shape) or sparse `(vertexIndex, delta)` pairs expanded at load |
 | Default weights | glTF `mesh.weights`, with per-node weights overriding them |
-| Weight range | `MorphTargetSet::setWeight` clamps to `[0, 1]`; glTF does not. The record and the runtime must agree — either the cook normalises or the clamp is relaxed; today the clamp is the runtime's word. The reviews of §2.3.6 propose a per-target `min`/`max` in the record and relaxing the clamp, because a negative corrective shape is a legitimate glTF weight; the header's clamp is unchanged so far |
+| Weight range | `MorphTarget::minWeight`/`maxWeight` carry a per-target range and `MorphTargetSet::setWeight` clamps to it - glTF puts no range on a weight and a negative corrective shape is legitimate, so the record and the runtime agree on the target's range rather than `[0, 1]`. `buildMorphTargetSet` derives the range from the default weight, so an imported weight is never clamped away |
 | Shared-weight scope | glTF's weights are per mesh, while `buildMorphTargetSet` is per primitive and each `MorphTargetSet` owns its own vector. A multi-primitive face needs one shared weight list or a host that keeps the sets in step. The reviews split on where that list lives: one record per face owning the vector, or one record per primitive with the host keying the shared vector by target name (§2.3.6) |
 
 **Animation clip.** A clip is a set of channels sampled over time; `SceneAnimation` is the
@@ -341,10 +348,10 @@ already models — or, as a variant, a wider channel plus a shader variant), cub
 tangents kept in the clip (Hermite sampling — the reviews of §2.3.6 bake them instead, so that
 variant narrows to a converter tolerance), and shared morph weights across a mesh's primitives.
 
-What is *not* settled is what the bytes would encode: the record that carries a master skeleton
-and a skin. The bridge that consumes one - an animated joint transform per frame composing a
-`SkinPalette` - now exists (`Scene::SceneSkinNode`, §2.3.1), so the reason the bytes wait is the
-missing writer and reader, not the missing playback.
+What is settled is what the bytes encode: the field list of a master skeleton, a skin and a clip,
+and the freeze state of §2.3.5. The bridge that consumes them - an animated joint transform per
+frame composing a `SkinPalette` - exists (`Scene::SceneSkinNode`, §2.3.1), so the reason the bytes
+wait is the missing writer and reader, not the missing playback.
 
 #### 2.3.5 Verdict and the prerequisites for freezing bytes
 
@@ -367,13 +374,14 @@ range (`[0, 1]` clamp against glTF's unbounded weights — the reviews of §2.3.
 shared weight vector across primitives (still open), and target *names*, which the importer does
 not extract.
 
-**So: do not freeze the bytes yet, and do freeze the field list.** The order of work is:
+**So: freeze the field list, and the bytes of three records with it.** The order of work was:
 
 1. Playback bridge: animated joint transform to `SkinPalette` to a skinned draw, with the texture
    fallback variant decided (not merely noted). **Landed 2026-12-24 at the scene seam**:
    `Scene::SceneSkinNode` composes the palette and the Sandbox bakes through it, so the three
-   reviews' drafts of §2.3.6 can now be tested against a real rig. What is still open is the GPU
-   skinned draw for a textured material (UV/tangent) and the texture-fallback variant.
+   reviews' drafts of §2.3.6 can now be tested against a real rig. The palette's texture-fallback
+   and dual-quaternion variants landed with it (2026-12-24); what is still open is the GPU skinned
+   draw for a textured material (UV/tangent).
 2. Master/skin record ownership — settled in §2.3.2 and unchanged by the reviews: the master
    skeleton owns names, hierarchy, rest pose and anchors; a skin is its own record owning the
    ordered local joint list (an array of master joint names, position = index) and the per-joint
@@ -393,10 +401,25 @@ not extract.
    [`BINARY_FORMATS.md`](BINARY_FORMATS.md), with the tool roadmap of §3.1 as the conversion
    path — and with the drafts of §2.3.6 as the shapes to test against first.
 
-Steps 3 (the baking half), 4 and 6 were open decisions and are answered by the reviews, step 1's
-bridge has landed at the scene seam, and the shared-weight shape of step 3 is still open. None of
-steps 1-6 is a finished asset need being pre-empted; each one changes what a file *would* have to
-store. Doing them first is what keeps the format from being a guess.
+Steps 1, 3 (the baking half), 4 and 6 are answered or landed; the shared-weight shape of step 3
+and the target names of step 5 are the only open points left, and both bear on `.lmorph` alone.
+
+**Freeze state (2026-12-24).** Three of the four records can be written to `major = 1, minor = 0`
+under [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6's fourth shape - append-only fields, and a
+reader that stops at its own last field - without guessing:
+
+| Record | Freeze? | What is settled, and what still moves |
+|---|---|---|
+| `.lskel` | **Frozen** | The field list of §2.3.6 is closed and every field already exists: `GltfNode`'s `name`, parent links and TRS, `GltfSkin::skeleton`, and `MeshTag`'s `(name, position, forward, up)` anchor shape. What is left is converter rules, not fields: an absent or duplicate node name fails or is minted deterministically, joints are a subset of nodes (73 nodes, 66 joints), and a transform above the root joint is baked or kept, never dropped |
+| `.lskin` | **Frozen**, inverse binds as `f32[12]` (3x4 affine rows) | The index space (`GltfSkin::joints`; position = the `JOINTS_0` value), the per-joint inverse binds, 'absent means identity' (`inverseBindCount == 0`, `readInverseBindMatrices`' rule) and the 256-joint **validation** bound are pinned by code. Twelve floats are exact for an affine bind matrix and the palette expands to `mat4` at load; `f32[16]` is the other layout, not another meaning. The record names master joints, so a reordered master does not invalidate a skin |
+| `.lanim` | **Frozen**, `Step` and `Linear` only | The runtime sampler is already exactly this pair: `SceneAnimationTrack::sample` holds for `Step`, lerps `Translation`/`Scale`, slerps `Rotation`, and `sampleWeights` interpolates the full vector. So the record carries no tangents: `CubicSpline` is baked at the converter, and anything but `0 = Step`, `1 = Linear` is `BadLayout`. Time is `f32` seconds; a `path` selects the namespace (`Translation`/`Rotation`/`Scale` a master joint, `Weights` a morph set, `Visibility` a mesh); notifies are `AnimationNotify`'s shape in normalised time |
+| `.lmorph` | **Frozen**, dense and per primitive | The two open choices are decided the way the runtime already works: one record per primitive (what `buildMorphTargetSet` builds) and dense deltas (`(target * vertexCount + vertex) * 3`, what `UploadedMorphTargets` uploads). `MorphTarget::minWeight`/`maxWeight` carry the range and `MorphTargetSet::setWeight` clamps to it, so a negative corrective shape survives; `buildMorphTargetSet` derives the range from the default weight. `baseHash` is `morphBaseHash`: FNV-1a 32 over the base positions as big-endian f32 bits, x, y, z per vertex. Target names come from `extras.targetNames` (the glTF importer collects them with the parser extras callback); a source that omits them gets deterministic `target_<n>` names |
+
+No record stores a palette, a payload form or a binding. `.lskin` writes inverse bind matrices;
+the matrix-or-dual-quaternion and SSBO-or-texture choices are the runtime's
+(`GFX/LteSkinPalette.hpp`), so a dual-quaternion palette or the `RGBA32F` fallback never bumps a
+version. Neither does a wider joint channel: 256 is a validation bound of the vertex format, not
+a field of the skin.
 
 #### 2.3.6 Drafts: the names, magics and layouts three reviews proposed
 
@@ -409,7 +432,8 @@ vertex order; a clip that targets the master by name; lip-sync expanded to an or
 `MorphWeights` clip with no new sampler. They disagree on three points, which stay open below.
 
 What follows is the **draft** they converge on: drafts to test against, not a schema. §2.3.5's
-preconditions still stand, no code reads any of these suffixes, and the byte frame is
+preconditions stand, the readers and writers live next to the owners (`Asset/LteSkeletonFormat.hpp`,
+`Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`), and the byte frame is
 [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §2 and §6 (the `major` + `minor` shape its §6 now spells
 out was written for exactly this kind of positional record).
 
@@ -486,21 +510,21 @@ at all, and each of the three changes how the record is read, so they change the
 
 | Point | One draft | Another draft | State |
 |---|---|---|---|
-| Morph set per face or per primitive | one `.lmorph` per face: one target list and one weight vector, with a `part` per primitive sharing it (its own vertex count and base hash) | one `.lmorph` per primitive, exactly `buildMorphTargetSet`'s shape; the shared weight vector is host state keyed by target name | **Open.** Two of three wrote per-primitive, which is what the runtime does today; the per-face shape puts the vector in the file and needs the part list |
-| Sparse or dense deltas | `(vertexIndex, delta)` pairs — a face target moves few vertices, and the reader expands them into the dense `MorphTargetSet` | one delta per base vertex per channel — exactly `MorphTarget`'s arrays, no expansion rule to get wrong | **Open.** Two of three wrote dense; sparse is smaller and pins more rules |
-| Inverse bind matrix width | `f32[12]`, affine 3x4 row order, 48 bytes a joint | `f32[16]`, 4x4, 64 bytes | **Open**; the palette uploads a `mat4`, so a 3x4 expands at load |
+| Morph set per face or per primitive | one `.lmorph` per face: one target list and one weight vector, with a `part` per primitive sharing it (its own vertex count and base hash) | one `.lmorph` per primitive, exactly `buildMorphTargetSet`'s shape; the shared weight vector is host state keyed by target name | **Open**, deciding `.lmorph`'s shape: two of three wrote per-primitive, which is what `buildMorphTargetSet` does today; the per-face shape puts the vector in the file and needs the part list. §2.3.5's freeze state takes per-primitive for major 1 so the record can freeze |
+| Sparse or dense deltas | `(vertexIndex, delta)` pairs — a face target moves few vertices, and the reader expands them into the dense `MorphTargetSet` | one delta per base vertex per channel — exactly `MorphTarget`'s arrays, no expansion rule to get wrong | **Open**, deciding `.lmorph`'s shape: two of three wrote dense; sparse is smaller and pins more rules. §2.3.5's freeze state takes dense - it is `MorphTarget`'s array and `UploadedMorphTargets`' texel order |
+| Inverse bind matrix width | `f32[12]`, affine 3x4 row order, 48 bytes a joint | `f32[16]`, 4x4, 64 bytes | **Closed** by §2.3.5's freeze state: `f32[12]`, affine 3x4 row order, expanded to the palette's `mat4` at load |
 
 **What the reviews close.** Against §2.3.5's list:
 
 | §2.3.5 question | The reviews' answer | Where it stands |
 |---|---|---|
 | Cubic tangents kept or baked | Bake `CubicSpline` to linear keys in the converter within an error tolerance; the runtime sampler stays `Step`/`Linear`; no ×3 tangent payload | **Closed** — the Hermite variant of §2.3.4 is dropped, the tolerance is a converter setting (§3.1) |
-| Weight range | A per-target `min`/`max` in the record, clamped to those; relax `MorphTargetSet::setWeight`'s `[0, 1]` instead of normalising at cook | **Drafted**; the header's clamp is unchanged, so record and clamp have to move together |
+| Weight range | A per-target `min`/`max` in the record, clamped to those; relax `MorphTargetSet::setWeight`'s `[0, 1]` instead of normalising at cook | **Landed**: `MorphTarget::minWeight`/`maxWeight` + `setWeight` clamp to the target's range, `buildMorphTargetSet` derives it from the default weight |
 | Anchors | Anything that animates is a joint (possibly in no skin); an anchor is a fixed frame — name, parent joint, `position`/`forward`/`up`, the `MeshTag` shape | **Closed** |
 | Parent order | Parents before children, and a parent index at or past a joint's own position is a layout error, so a pose composes in one linear pass | **Closed** (all three agree) |
 | Clip targets on meshes | The `path` picks the namespace, above | **Closed**; §2.3.2's clip table is corrected |
 | Morph tracks by position | A weights channel names its morph set and its targets, never an implicit index into an unnamed vector | **Closed**; §2.3.2's clip table is corrected |
-| Stale morphs after a re-cook | A `baseHash` beside `vertexCount`: re-cooking a mesh can reorder vertices while keeping the count | **Proposed**; the hash is not chosen |
+| Stale morphs after a re-cook | A `baseHash` beside `vertexCount`: re-cooking a mesh can reorder vertices while keeping the count | **Landed**: `morphBaseHash` (FNV-1a 32 over the base positions) is the function |
 | glTF names missing or duplicated | glTF node names are neither required nor unique; the converter fails, or mints deterministic names, and never writes an empty or duplicate name into a joint table | **Proposed** for `Tools/AssetConverter` |
 | Transform above the root joint | An armature's transform (a 0.01 armature scale is the usual case) and any intermediate non-joint node is baked or kept; dropping one silently is a converter bug | **Proposed** for the same stage |
 | Which mesh uses which material, skin and morph set | A model binding as tagged fields in the existing package/archive layer, with no transforms | **Open** — it touches [`ASSET_STREAMING.md`](ASSET_STREAMING.md)'s scene boundary |
@@ -512,11 +536,16 @@ textual `.lgui` is floated for the GUI control data of §4. None of the three is
 none should be read as a decision; they are recorded so the next study does not start from
 nothing.
 
-**Nothing in this section is frozen.** The drafts are what §2.3.5 step 7 tests against once
-step 1 exists; an extension enters [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §8's checklist —
-starting with §1's four preconditions — and the §2 table of this note only with a writer, a
-reader and a test, and `Tools/AssetConverter`'s module page (\ref mod_assetconverter) gains
-the stage then.
+**All four records are frozen at a major and written.** §2.3.5's freeze state declares
+`.lskel`, `.lskin` (inverse binds as `f32[12]`), `.lmorph` (dense, per primitive, per-target
+weight range) and `.lanim` (`Step`/`Linear` only) at `major = 1, minor = 0`; only
+`.lvis`/`.lvmap` wait for the first voice line. The layouts above are the ones the readers and
+writers implement (`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`,
+`Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`), each with the shared header/version/limit
+frame of `Asset/LteRecordFormat.hpp`; `Tools/AssetConverter` writes them from glTF and Assimp
+and reads them back into both. Every new record still enters
+[`BINARY_FORMATS.md`](BINARY_FORMATS.md) §8's checklist — starting with §1's four preconditions —
+and the §2 table of this note only with a writer, a reader and a test.
 
 ### 2.4 Lip-sync and speech tracks: the analysis result as an asset
 

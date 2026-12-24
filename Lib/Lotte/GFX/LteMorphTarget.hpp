@@ -27,6 +27,7 @@
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace Lotte {
@@ -40,6 +41,18 @@ struct MorphTarget {
 	std::vector<glm::fvec3> normals;
 	/// @brief Tangent deltas; empty when the target does not change tangents.
 	std::vector<glm::fvec3> tangents;
+	/// @brief Target name (`jawOpen`, `blinkLeft`); empty when the source has none.
+	///
+	/// The name is the face-slider vocabulary: a clip that animates weights addresses the
+	/// targets by name (`Asset/LteMorphFormat.hpp`), and glTF carries it in `extras.targetNames`.
+	std::string name;
+	/// @brief Smallest weight @ref MorphTargetSet::setWeight accepts for this target.
+	///
+	/// glTF places no range on a morph weight, and a corrective shape legitimately uses a
+	/// negative one; the range is per target so a target can say what it was authored for.
+	float minWeight = 0.0f;
+	/// @brief Largest weight @ref MorphTargetSet::setWeight accepts for this target.
+	float maxWeight = 1.0f;
 };
 
 /**
@@ -61,10 +74,14 @@ public:
 
 	/**
 	 * @brief Adds a target and one weight for it.
-	 * @param target Deltas; every non-empty array must have @ref vertexCount() entries.
-	 * @return False when a delta array has the wrong length; the set is unchanged then.
+	 * @param target Deltas, name and weight range; every non-empty delta array must have
+	 *        @ref vertexCount() entries and @ref MorphTarget::minWeight must not exceed
+	 *        @ref MorphTarget::maxWeight.
+	 * @param weight Initial weight, clamped into the target's own range.
+	 * @return False when a delta array has the wrong length or the range is empty; the set is
+	 *         unchanged then.
 	 */
-	bool addTarget(MorphTarget target);
+	bool addTarget(MorphTarget target, float weight = 0.0f);
 	/** @brief Number of targets. */
 	[[nodiscard]] std::uint32_t targetCount() const noexcept
 	{
@@ -73,7 +90,15 @@ public:
 	/** @brief The targets, in weight order. */
 	[[nodiscard]] std::span<const MorphTarget> targets() const noexcept { return targets_; }
 
-	/** @brief Sets one weight, clamped to `[0, 1]`; out-of-range indices are ignored. */
+	/**
+	 * @brief Sets one weight, clamped to that target's `[minWeight, maxWeight]`.
+	 * @param target Target index; ignored when out of range.
+	 * @param weight Requested weight.
+	 *
+	 * The range is the target's, not `[0, 1]`: a morph target's authored range may be wider
+	 * (a negative corrective shape, a weight above one), and the record of
+	 * `Asset/LteMorphFormat.hpp` stores it.
+	 */
 	void setWeight(std::uint32_t target, float weight) noexcept;
 	/** @brief One weight, or zero when the index is out of range. */
 	[[nodiscard]] float weight(std::uint32_t target) const noexcept;

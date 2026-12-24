@@ -5,7 +5,7 @@
 namespace Lotte {
 namespace Gfx {
 
-bool MorphTargetSet::addTarget(MorphTarget target)
+bool MorphTargetSet::addTarget(MorphTarget target, float weight)
 {
 	const auto valid = [this](const std::vector<glm::fvec3>& deltas) {
 		return deltas.empty() || deltas.size() == vertexCount_;
@@ -13,8 +13,11 @@ bool MorphTargetSet::addTarget(MorphTarget target)
 	if (!valid(target.positions) || !valid(target.normals) || !valid(target.tangents)) {
 		return false;
 	}
+	if (target.minWeight > target.maxWeight) {
+		return false;
+	}
 	targets_.push_back(std::move(target));
-	weights_.push_back(0.0f);
+	weights_.push_back(std::clamp(weight, targets_.back().minWeight, targets_.back().maxWeight));
 	return true;
 }
 
@@ -23,7 +26,7 @@ void MorphTargetSet::setWeight(std::uint32_t target, float weight) noexcept
 	if (target >= weights_.size()) {
 		return;
 	}
-	weights_[target] = std::clamp(weight, 0.0f, 1.0f);
+	weights_[target] = std::clamp(weight, targets_[target].minWeight, targets_[target].maxWeight);
 }
 
 float MorphTargetSet::weight(std::uint32_t target) const noexcept

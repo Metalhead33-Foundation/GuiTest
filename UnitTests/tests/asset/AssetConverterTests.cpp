@@ -13,6 +13,7 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -188,4 +189,199 @@ TEST_CASE("The converter exports through Assimp", "[asset][converter]")
 	REQUIRE(AssetConvert::toAssimp({ meshPath }, materialPath, output, "obj", report));
 	REQUIRE(fs::is_regular_file(output));
 	CHECK(fs::file_size(output) > 0);
+}
+
+TEST_CASE("A rigged, morphed, animated character round-trips through the four records",
+		  "[asset][converter][record]")
+{
+	const fs::path directory = scratch("mhlib-asset-converter-records");
+
+	// One skinned mesh: two joints, one morph target, one clip.
+	Lotte::Gfx::MeshData mesh { Lotte::Gfx::VertexLayoutBuilder {}
+									.with(VertexChannel::Position)
+									.with(VertexChannel::Normal)
+									.with(VertexChannel::Joints0)
+									.with(VertexChannel::Weights0)
+									.build() };
+	mesh.setName("body");
+	const float positions[3][3] { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } };
+	const float normals[3][3] { { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f } };
+	for (int vertex = 0; vertex < 3; ++vertex) {
+		const std::uint32_t index = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Position, positions[vertex]));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Normal, normals[vertex]));
+		const float joints[4] { vertex == 2 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+		const float weights[4] { 1.0f, 0.0f, 0.0f, 0.0f };
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Joints0, joints));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Weights0, weights));
+	}
+	mesh.openSubmesh(0);
+	const std::uint32_t indices[3] { 0, 1, 2 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	std::string error;
+	const fs::path meshPath = directory / "body.lmesh";
+	REQUIRE(AssetConvert::saveMesh(meshPath, mesh, error));
+
+	Lotte::Asset::SkeletonRecord skeleton;
+	skeleton.name = "rig";
+	skeleton.rootJoint = 0;
+	Lotte::Asset::SkeletonJoint root;
+	root.name = "root";
+	Lotte::Asset::SkeletonJoint tip;
+	tip.name = "tip";
+	tip.parent = 0;
+	tip.restTranslation = glm::vec3(0.0f, 1.0f, 0.0f);
+	skeleton.joints = { root, tip };
+	Lotte::Asset::SkinRecord skin;
+	skin.name = "bodySkin";
+	skin.skeleton = "rig";
+	skin.joints = { "root", "tip" };
+	skin.inverseBindMatrices = {
+		glm::mat4(1.0f),
+		glm::inverse(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)))
+	};
+	Lotte::Asset::MorphRecord morph;
+	morph.name = "body";
+	morph.meshName = "body";
+	morph.baseHash = Lotte::Asset::morphBaseHash(mesh);
+	morph.set.setVertexCount(3);
+	Lotte::Gfx::MorphTarget jaw;
+	jaw.name = "jawOpen";
+	jaw.positions = { glm::fvec3(0.0f), glm::fvec3(0.0f, -0.25f, 0.0f), glm::fvec3(0.0f) };
+	morph.set.addTarget(jaw, 0.5f);
+	Lotte::Asset::ClipRecord clip;
+	clip.name = "wave";
+	clip.duration = 1.0f;
+	Lotte::Asset::ClipTrack rotation;
+	rotation.target = "tip";
+	rotation.path = Lotte::Asset::ClipPath::Rotation;
+	Lotte::Asset::ClipKey first;
+	first.time = 0.0f;
+	first.value = { 0.0f, 0.0f, 0.0f, 1.0f };
+	Lotte::Asset::ClipKey second;
+	second.time = 1.0f;
+	second.value = { 0.0f, 0.0f, 0.70710678f, 0.70710678f };
+	rotation.keys = { first, second };
+	clip.tracks.push_back(rotation);
+	Lotte::Asset::ClipTrack weights;
+	weights.target = "body";
+	weights.path = Lotte::Asset::ClipPath::Weights;
+	Lotte::Asset::ClipKey closed;
+	closed.time = 0.0f;
+	closed.weights = { 0.0f };
+	Lotte::Asset::ClipKey open;
+	open.time = 1.0f;
+	open.weights = { 1.0f };
+	weights.keys = { closed, open };
+	clip.tracks.push_back(weights);
+
+	const fs::path skeletonPath = directory / "rig.lskel";
+	const fs::path skinPath = directory / "rig_skin0.lskin";
+	const fs::path morphPath = directory / "body.lmorph";
+	const fs::path clipPath = directory / "rig_clip0.lanim";
+	REQUIRE(AssetConvert::saveSkeleton(skeletonPath, skeleton, error));
+	REQUIRE(AssetConvert::saveSkin(skinPath, skin, error));
+	REQUIRE(AssetConvert::saveMorph(morphPath, morph, error));
+	REQUIRE(AssetConvert::saveClip(clipPath, clip, error));
+
+	// Export to glTF and re-import it: joint nodes, the skin, the morph target (with its
+	// `extras.targetNames` name) and the animation all come back.
+	const fs::path gltfPath = directory / "character.gltf";
+	AssetConvert::CanonicalAssets assets;
+	assets.meshes = { meshPath };
+	assets.skeleton = skeletonPath;
+	assets.skins = { skinPath };
+	assets.morphs = { morphPath };
+	assets.clips = { clipPath };
+	ConversionReport exportReport;
+	REQUIRE(AssetConvert::toGltf(assets, gltfPath, exportReport));
+	const Lotte::Asset::GltfImportResult imported = Lotte::Asset::importGltfFile(gltfPath);
+	REQUIRE(imported.ok());
+	REQUIRE(imported.asset.skins.size() == 1);
+	CHECK(imported.asset.skins[0].joints.size() == 2);
+	CHECK(imported.asset.skins[0].inverseBindMatrices != Lotte::Material::NoIndex);
+	REQUIRE(imported.asset.meshes.size() == 1);
+	REQUIRE(imported.asset.meshes[0].primitives.size() == 1);
+	REQUIRE(imported.asset.meshes[0].primitives[0].targets.size() == 1);
+	CHECK(imported.asset.meshes[0].primitives[0].targets[0].name == "jawOpen");
+	REQUIRE(imported.asset.animationClips.size() == 1);
+	CHECK(imported.asset.animationClips[0].channels.size() == 2);
+
+	// And back to canonical: the four records carry the same facts.
+	const fs::path back = directory / "back";
+	ConversionReport importReport;
+	REQUIRE(AssetConvert::toCanonical(gltfPath, back, importReport));
+	const std::optional<Lotte::Asset::SkeletonRecord> backSkeleton
+		= AssetConvert::loadSkeleton(back / "character.lskel", error);
+	REQUIRE(backSkeleton.has_value());
+	CHECK(backSkeleton->findJoint("root") >= 0);
+	CHECK(backSkeleton->findJoint("tip") >= 0);
+	CHECK(backSkeleton->joints.size() == 2);
+	const std::optional<Lotte::Asset::SkinRecord> backSkin
+		= AssetConvert::loadSkin(back / "character_skin0.lskin", error);
+	REQUIRE(backSkin.has_value());
+	CHECK(backSkin->joints == std::vector<std::string> { "root", "tip" });
+	REQUIRE(backSkin->inverseBindMatrices.size() == 2);
+	CHECK(backSkin->inverseBind(1)[3].y == Catch::Approx(-1.0f).margin(1e-4f));
+	const std::optional<Lotte::Asset::MorphRecord> backMorph
+		= AssetConvert::loadMorph(back / "character_0.lmorph", error);
+	REQUIRE(backMorph.has_value());
+	REQUIRE(backMorph->set.targetCount() == 1);
+	CHECK(backMorph->set.targets()[0].name == "jawOpen");
+	CHECK(backMorph->set.weight(0) == Catch::Approx(0.5f));
+	CHECK(backMorph->baseHash != 0);
+	const std::optional<Lotte::Asset::ClipRecord> backClip
+		= AssetConvert::loadClip(back / "character_clip0.lanim", error);
+	REQUIRE(backClip.has_value());
+	REQUIRE(backClip->tracks.size() == 2);
+	bool sawRotation = false;
+	bool sawWeights = false;
+	for (const Lotte::Asset::ClipTrack& track : backClip->tracks) {
+		sawRotation = sawRotation
+			|| (track.path == Lotte::Asset::ClipPath::Rotation && track.target == "tip");
+		sawWeights = sawWeights
+			|| (track.path == Lotte::Asset::ClipPath::Weights
+				&& track.target == backMorph->name);
+	}
+	CHECK(sawRotation);
+	CHECK(sawWeights);
+
+	// The Assimp direction carries the node tree, the bones and the joint clip; its weight
+	// tracks and the morph targets have no Assimp spelling and are reported, not guessed. The
+	// gltf2 exporter is the one this Assimp build can write a skinned, animated scene with.
+	const fs::path assimpPath = directory / "assimp_character.gltf";
+	ConversionReport assimpReport;
+	const bool assimpOk = AssetConvert::toAssimp(assets, assimpPath, "gltf2", assimpReport);
+	INFO("assimp export error: " << assimpReport.error);
+	REQUIRE(assimpOk);
+	REQUIRE(fs::is_regular_file(assimpPath));
+	const Lotte::Asset::GltfImportResult fromAssimp
+		= Lotte::Asset::importGltfFile(assimpPath);
+	REQUIRE(fromAssimp.ok());
+	REQUIRE(fromAssimp.asset.skins.size() == 1);
+	CHECK(fromAssimp.asset.skins[0].joints.size() == 2);
+	REQUIRE_FALSE(fromAssimp.asset.animationClips.empty());
+
+	// And the Assimp *import* half: an `.assbin` takes the Assimp path through `to-canonical`.
+	const fs::path assbinPath = directory / "character.assbin";
+	ConversionReport assbinReport;
+	REQUIRE(AssetConvert::toAssimp(assets, assbinPath, "assbin", assbinReport));
+	const fs::path assbinBack = directory / "assbin_back";
+	ConversionReport assbinBackReport;
+	REQUIRE(AssetConvert::toCanonical(assbinPath, assbinBack, assbinBackReport));
+	const std::optional<Lotte::Asset::SkeletonRecord> assbinSkeleton
+		= AssetConvert::loadSkeleton(assbinBack / "character.lskel", error);
+	REQUIRE(assbinSkeleton.has_value());
+	CHECK(assbinSkeleton->findJoint("root") >= 0);
+	CHECK(assbinSkeleton->findJoint("tip") >= 0);
+	const std::optional<Lotte::Asset::SkinRecord> assbinSkin
+		= AssetConvert::loadSkin(assbinBack / "character_skin0.lskin", error);
+	REQUIRE(assbinSkin.has_value());
+	CHECK(assbinSkin->joints.size() == 2);
+	REQUIRE(assbinSkin->inverseBindMatrices.size() == 2);
+	const std::optional<Lotte::Asset::ClipRecord> assbinClip
+		= AssetConvert::loadClip(assbinBack / "character_clip0.lanim", error);
+	REQUIRE(assbinClip.has_value());
+	REQUIRE_FALSE(assbinClip->tracks.empty());
 }

@@ -107,6 +107,7 @@ INCLUDEPATH += $$PWD/../Tools/AssetConverter
 SOURCES += ../Tools/AssetConverter/AssetConvert.cpp
 SOURCES += ../Tools/AssetConverter/GltfWrite.cpp
 SOURCES += ../Tools/AssetConverter/AssimpExport.cpp
+SOURCES += ../Tools/AssetConverter/RecordConvert.cpp
 
 SOURCES += ../Lib/KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -463,6 +464,7 @@ DEFINES += UNITTESTS_SOURCE_ROOT=\\\"$$PWD/..\\\"
 
 SOURCES += \
     tests/asset/AssetConverterTests.cpp \
+    tests/asset/RecordFormatTests.cpp \
     tests/asset/AssetRuntimeTests.cpp \
     tests/asset/AssimpMaterialTests.cpp \
     tests/asset/AssimpMeshTests.cpp \

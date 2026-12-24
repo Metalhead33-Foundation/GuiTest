@@ -14,6 +14,7 @@
 #include "AssetConvert.hpp"
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -160,6 +161,10 @@ const char* attributeType(std::size_t components)
 		return "VEC3";
 	case 4:
 		return "VEC4";
+	case 9:
+		return "MAT3";
+	case 16:
+		return "MAT4";
 	default:
 		return "SCALAR";
 	}
@@ -170,13 +175,15 @@ const char* attributeType(std::size_t components)
 /// @param values Floats, `components` per element.
 /// @param components Components per element.
 /// @param bounds Whether to write `min` / `max` (glTF requires it for `POSITION`).
+/// @param target glTF buffer-view target (34962 array buffer), or 0 for an animation or skin
+///        accessor.
 /// @return The accessor index.
 int addFloatAccessor(GltfDocument& document, const std::vector<float>& values,
-					 std::size_t components, bool bounds)
+					 std::size_t components, bool bounds, int target = 34962)
 {
 	const auto bytes = std::span<const std::byte>(reinterpret_cast<const std::byte*>(values.data()),
 												  values.size() * sizeof(float));
-	const int view = addBufferView(document, bytes, 34962);
+	const int view = addBufferView(document, bytes, target);
 	const std::size_t count = components == 0 ? 0 : values.size() / components;
 	json accessor = { { "bufferView", view },
 					  { "componentType", 5126 },
@@ -515,14 +522,42 @@ std::vector<float> channelValues(const Lotte::Gfx::MeshData& mesh,
 	return values;
 }
 
+/// @brief Appends a normalized or raw unsigned-byte vector accessor (`JOINTS_0`, `WEIGHTS_0`).
+/// @param document Document to extend.
+/// @param values Floats, four per element; each is rounded and clamped into a byte.
+/// @param normalized Whether the accessor declares `normalized: true`.
+/// @return The accessor index.
+int addByteAccessor(GltfDocument& document, const std::vector<float>& values, bool normalized)
+{
+	std::vector<std::uint8_t> bytes(values.size(), 0u);
+	for (std::size_t index = 0; index < values.size(); ++index) {
+		const float scaled = normalized ? values[index] * 255.0f : values[index];
+		const float clamped = std::clamp(scaled, 0.0f, 255.0f);
+		bytes[index] = static_cast<std::uint8_t>(std::lround(clamped));
+	}
+	const auto span = std::span<const std::byte>(reinterpret_cast<const std::byte*>(bytes.data()),
+												 bytes.size());
+	const int view = addBufferView(document, span, 34962);
+	json accessor = { { "bufferView", view },
+					  { "componentType", 5121 },
+					  { "count", bytes.size() / 4 },
+					  { "type", "VEC4" } };
+	if (normalized)
+		accessor["normalized"] = true;
+	document.accessors.push_back(accessor);
+	return static_cast<int>(document.accessors.size()) - 1;
+}
+
 /// @brief Writes one mesh: its attribute accessors and one primitive per submesh.
 /// @param document Document to extend.
 /// @param mesh Mesh to write.
 /// @param materialCount Size of the material table, for the range check.
 /// @param report Receives notes about dropped channels and out-of-range materials.
+/// @param morph Morph record bound to this mesh, or null.
+/// @param skinned Whether the mesh's joints/weights are written as glTF attributes.
 /// @return The glTF `mesh` object.
 json meshJson(GltfDocument& document, const Lotte::Gfx::MeshData& mesh, std::size_t materialCount,
-			  ConversionReport& report)
+			  ConversionReport& report, const Lotte::Asset::MorphRecord* morph, bool skinned)
 {
 	using Lotte::Gfx::VertexChannel;
 	const std::string label = "'" + mesh.name() + "'";
@@ -544,15 +579,31 @@ json meshJson(GltfDocument& document, const Lotte::Gfx::MeshData& mesh, std::siz
 	if (!hasPosition)
 		report.lines.push_back(label + " has no POSITION channel: written without vertices");
 	bool skinning = false;
-	for (VertexChannel skipped : { VertexChannel::Joints0, VertexChannel::Weights0,
+	for (VertexChannel channel : { VertexChannel::Joints0, VertexChannel::Weights0,
 								   VertexChannel::Joints1, VertexChannel::Weights1 }) {
 		bool present = false;
-		channelValues(mesh, skipped, 1, present);
+		channelValues(mesh, channel, 1, present);
 		skinning = skinning || present;
 	}
-	if (skinning)
-		report.lines.push_back(label + ": skinning channels were not written (no canonical "
-									   "skeleton format yet)");
+	if (skinned) {
+		// A skinned export writes the two channels the `.lskin` indexes: `JOINTS_0` as raw
+		// unsigned bytes (the joint index into the skin's list) and `WEIGHTS_0` normalised.
+		bool present = false;
+		const std::vector<float> joints
+			= channelValues(mesh, VertexChannel::Joints0, 4, present);
+		if (present)
+			attributes["JOINTS_0"] = addByteAccessor(document, joints, false);
+		const std::vector<float> weights
+			= channelValues(mesh, VertexChannel::Weights0, 4, present);
+		if (present)
+			attributes["WEIGHTS_0"] = addByteAccessor(document, weights, true);
+		if (!present)
+			report.lines.push_back(label + ": no WEIGHTS_0 channel; the mesh is bound to the skin "
+										   "without vertex weights");
+	} else if (skinning) {
+		report.lines.push_back(label + ": skinning channels were not written (no .lskin "
+									   "was given)");
+	}
 
 	json primitives = json::array();
 	const auto addPrimitive = [&](const std::vector<std::uint32_t>& indices,
@@ -593,36 +644,284 @@ json meshJson(GltfDocument& document, const Lotte::Gfx::MeshData& mesh, std::siz
 		}
 	}
 	out["primitives"] = primitives;
+	if (morph != nullptr && morph->set.targetCount() != 0) {
+		// glTF's morph targets: `mesh.weights` for the defaults, one `targets` object per
+		// primitive, and the names in `extras.targetNames` - the one place glTF can keep them.
+		const Lotte::Gfx::MorphTargetSet& set = morph->set;
+		json weights = json::array();
+		for (const float weight : set.weights())
+			weights.push_back(weight);
+		json targets = json::array();
+		json names = json::array();
+		for (const Lotte::Gfx::MorphTarget& target : set.targets()) {
+			json entry = json::object();
+			const auto addDeltas = [&](const char* semantic, const std::vector<glm::fvec3>& deltas) {
+				if (deltas.empty())
+					return;
+				std::vector<float> values;
+				values.reserve(deltas.size() * 3);
+				for (const glm::fvec3& delta : deltas) {
+					values.push_back(delta.x);
+					values.push_back(delta.y);
+					values.push_back(delta.z);
+				}
+				entry[semantic] = addFloatAccessor(document, values, 3, false);
+			};
+			addDeltas("POSITION", target.positions);
+			addDeltas("NORMAL", target.normals);
+			addDeltas("TANGENT", target.tangents);
+			targets.push_back(entry);
+			names.push_back(target.name);
+		}
+		if (!targets.empty()) {
+			out["weights"] = weights;
+			out["extras"] = { { "targetNames", names } };
+			for (json& primitive : out["primitives"])
+				primitive["targets"] = targets;
+		}
+	}
 	return out;
 }
 
 } // namespace
 
-bool toGltf(const std::vector<fs::path>& meshes, const fs::path& materials, const fs::path& output,
-			ConversionReport& report)
+bool toGltf(const CanonicalAssets& assets, const fs::path& output, ConversionReport& report)
 {
 	std::vector<LoadedMaterial> materialList;
-	if (!loadMaterials(materials, materialList, report))
+	if (!loadMaterials(assets.materials, materialList, report))
 		return false;
+
+	// The records first: a read failure must not leave half a document on disk.
+	Lotte::Asset::SkeletonRecord skeleton;
+	if (!assets.skeleton.empty()) {
+		std::string error;
+		std::optional<Lotte::Asset::SkeletonRecord> loaded = loadSkeleton(assets.skeleton, error);
+		if (!loaded.has_value()) {
+			report.error = error;
+			return false;
+		}
+		skeleton = std::move(*loaded);
+	}
+	std::vector<Lotte::Asset::SkinRecord> skins;
+	for (const fs::path& path : assets.skins) {
+		std::string error;
+		std::optional<Lotte::Asset::SkinRecord> loaded = loadSkin(path, error);
+		if (!loaded.has_value()) {
+			report.error = error;
+			return false;
+		}
+		skins.push_back(std::move(*loaded));
+	}
+	std::vector<std::optional<Lotte::Asset::MorphRecord>> morphs(assets.meshes.size());
+	for (std::size_t index = 0; index < assets.morphs.size() && index < morphs.size(); ++index) {
+		if (assets.morphs[index].empty())
+			continue;
+		std::string error;
+		std::optional<Lotte::Asset::MorphRecord> loaded = loadMorph(assets.morphs[index], error);
+		if (!loaded.has_value()) {
+			report.error = error;
+			return false;
+		}
+		morphs[index] = std::move(*loaded);
+	}
+	std::vector<Lotte::Asset::ClipRecord> clips;
+	for (const fs::path& path : assets.clips) {
+		std::string error;
+		std::optional<Lotte::Asset::ClipRecord> loaded = loadClip(path, error);
+		if (!loaded.has_value()) {
+			report.error = error;
+			return false;
+		}
+		clips.push_back(std::move(*loaded));
+	}
 
 	GltfDocument document;
 	for (const LoadedMaterial& material : materialList)
 		document.materials.push_back(materialJson(document, material, report));
 
-	std::vector<std::string> names;
-	for (const fs::path& path : meshes) {
+	// The node list: skeleton joints first, so a skin's `joints` are indices into it.
+	json nodes = json::array();
+	std::vector<int> jointNode(skeleton.joints.size(), -1);
+	std::map<std::string, int> jointByName;
+	for (std::size_t index = 0; index < skeleton.joints.size(); ++index) {
+		const Lotte::Asset::SkeletonJoint& joint = skeleton.joints[index];
+		json node = { { "name", joint.name } };
+		if (joint.restTranslation != glm::vec3(0.0f)) {
+			node["translation"] = { joint.restTranslation.x, joint.restTranslation.y,
+									joint.restTranslation.z };
+		}
+		if (joint.restRotation.w != 1.0f || joint.restRotation.x != 0.0f
+			|| joint.restRotation.y != 0.0f || joint.restRotation.z != 0.0f) {
+			node["rotation"] = { joint.restRotation.x, joint.restRotation.y,
+								 joint.restRotation.z, joint.restRotation.w };
+		}
+		if (joint.restScale != glm::vec3(1.0f))
+			node["scale"] = { joint.restScale.x, joint.restScale.y, joint.restScale.z };
+		nodes.push_back(node);
+		jointNode[index] = static_cast<int>(index);
+		jointByName.emplace(joint.name, static_cast<int>(index));
+	}
+	std::vector<int> skeletonRoots;
+	for (std::size_t index = 0; index < skeleton.joints.size(); ++index) {
+		std::vector<int> children;
+		for (std::size_t child = 0; child < skeleton.joints.size(); ++child) {
+			if (skeleton.joints[child].parent == static_cast<std::int32_t>(index))
+				children.push_back(jointNode[child]);
+		}
+		if (!children.empty())
+			nodes[index]["children"] = children;
+		if (skeleton.joints[index].parent < 0)
+			skeletonRoots.push_back(jointNode[index]);
+	}
+
+	json skinsJson = json::array();
+	for (const Lotte::Asset::SkinRecord& skin : skins) {
+		json joints = json::array();
+		bool resolved = true;
+		for (const std::string& joint : skin.joints) {
+			const auto found = jointByName.find(joint);
+			if (found == jointByName.end()) {
+				resolved = false;
+				break;
+			}
+			joints.push_back(found->second);
+		}
+		if (!resolved) {
+			report.lines.push_back("skin '" + skin.name + "': a joint name does not resolve in "
+				"skeleton '" + skin.skeleton + "'; the skin was skipped");
+			continue;
+		}
+		json entry = { { "name", skin.name }, { "joints", joints } };
+		if (!skin.inverseBindMatrices.empty()) {
+			std::vector<float> values;
+			values.reserve(skin.inverseBindMatrices.size() * 16);
+			for (const glm::mat4& matrix : skin.inverseBindMatrices) {
+				for (glm::length_t column = 0; column < 4; ++column) {
+					for (glm::length_t row = 0; row < 4; ++row)
+						values.push_back(matrix[column][row]);
+				}
+			}
+			entry["inverseBindMatrices"] = addFloatAccessor(document, values, 16, false, 0);
+		}
+		if (skeleton.rootJoint >= 0
+			&& static_cast<std::size_t>(skeleton.rootJoint) < jointNode.size()) {
+			entry["skeleton"] = jointNode[static_cast<std::size_t>(skeleton.rootJoint)];
+		}
+		skinsJson.push_back(entry);
+	}
+	if (!skins.empty() && skinsJson.empty())
+		report.lines.push_back("every skin was skipped: the mesh nodes carry no skin");
+	const bool bindSkins = !skinsJson.empty();
+
+	std::vector<std::string> meshNames;
+	std::vector<int> meshNode(assets.meshes.size(), -1);
+	for (std::size_t index = 0; index < assets.meshes.size(); ++index) {
 		std::string error;
-		const std::optional<Lotte::Gfx::MeshData> mesh = loadMesh(path, error);
+		std::optional<Lotte::Gfx::MeshData> mesh = loadMesh(assets.meshes[index], error);
 		if (!mesh.has_value()) {
 			report.error = error;
 			return false;
 		}
-		document.meshes.push_back(meshJson(document, *mesh, materialList.size(), report));
-		names.push_back(mesh->name().empty() ? path.stem().string() : mesh->name());
+		const Lotte::Asset::MorphRecord* morph
+			= morphs[index].has_value() ? &*morphs[index] : nullptr;
+		document.meshes.push_back(
+			meshJson(document, *mesh, materialList.size(), report, morph, bindSkins));
+		const std::string name
+			= mesh->name().empty() ? assets.meshes[index].stem().string() : mesh->name();
+		meshNames.push_back(name);
+		json node = { { "name", name }, { "mesh", static_cast<int>(index) } };
+		if (bindSkins)
+			node["skin"] = 0;
+		nodes.push_back(node);
+		meshNode[index] = static_cast<int>(nodes.size()) - 1;
 	}
 	if (document.meshes.empty()) {
 		report.error = "no input mesh was given";
 		return false;
+	}
+
+	json animations = json::array();
+	for (const Lotte::Asset::ClipRecord& clip : clips) {
+		json samplers = json::array();
+		json channels = json::array();
+		for (const Lotte::Asset::ClipTrack& track : clip.tracks) {
+			const char* path = nullptr;
+			std::size_t components = 0;
+			bool weights = false;
+			switch (track.path) {
+			case Lotte::Asset::ClipPath::Translation:
+				path = "translation";
+				components = 3;
+				break;
+			case Lotte::Asset::ClipPath::Rotation:
+				path = "rotation";
+				components = 4;
+				break;
+			case Lotte::Asset::ClipPath::Scale:
+				path = "scale";
+				components = 3;
+				break;
+			case Lotte::Asset::ClipPath::Weights:
+				path = "weights";
+				weights = true;
+				break;
+			case Lotte::Asset::ClipPath::Visibility:
+			default:
+				report.lines.push_back("clip '" + clip.name + "': track '" + track.target
+					+ "' has a path glTF cannot carry (dropped)");
+				continue;
+			}
+			int node = -1;
+			if (weights) {
+				for (std::size_t index = 0; index < morphs.size(); ++index) {
+					if (morphs[index].has_value() && morphs[index]->name == track.target) {
+						node = meshNode[index];
+						break;
+					}
+				}
+			} else {
+				const auto found = jointByName.find(track.target);
+				if (found != jointByName.end())
+					node = jointNode[static_cast<std::size_t>(found->second)];
+			}
+			if (node < 0) {
+				report.lines.push_back("clip '" + clip.name + "': track target '" + track.target
+					+ "' does not resolve in the exported nodes (dropped)");
+				continue;
+			}
+			std::vector<float> times;
+			std::vector<float> values;
+			times.reserve(track.keys.size());
+			for (const Lotte::Asset::ClipKey& key : track.keys) {
+				times.push_back(key.time);
+				if (weights) {
+					for (const float weight : key.weights)
+						values.push_back(weight);
+				} else {
+					for (std::size_t lane = 0; lane < components; ++lane)
+						values.push_back(key.value[lane]);
+				}
+			}
+			if (values.empty())
+				continue;
+			const int input = addFloatAccessor(document, times, 1, false, 0);
+			const int output
+				= addFloatAccessor(document, values, weights ? 1 : components, false, 0);
+			samplers.push_back({ { "input", input },
+								 { "output", output },
+								 { "interpolation",
+								   track.interpolation == Lotte::Asset::ClipInterpolation::Step
+									   ? "STEP" : "LINEAR" } });
+			channels.push_back({ { "sampler", static_cast<int>(samplers.size()) - 1 },
+								 { "target", { { "node", node }, { "path", path } } } });
+		}
+		if (channels.empty()) {
+			report.lines.push_back("clip '" + clip.name
+				+ "' has no track glTF can carry (dropped)");
+			continue;
+		}
+		animations.push_back(
+			{ { "name", clip.name }, { "samplers", samplers }, { "channels", channels } });
 	}
 
 	alignBuffer(document);
@@ -641,15 +940,18 @@ bool toGltf(const std::vector<fs::path>& meshes, const fs::path& materials, cons
 		root["extensionsUsed"] = used;
 	}
 	root["scene"] = 0;
-	json nodes = json::array();
-	json roots = json::array();
-	for (std::size_t index = 0; index < document.meshes.size(); ++index) {
-		nodes.push_back({ { "name", names[index] }, { "mesh", index } });
-		roots.push_back(index);
+	std::vector<int> sceneRoots = skeletonRoots;
+	for (const int node : meshNode) {
+		if (node >= 0)
+			sceneRoots.push_back(node);
 	}
 	root["nodes"] = nodes;
-	root["scenes"] = json::array({ json { { "nodes", roots } } });
+	root["scenes"] = json::array({ json { { "nodes", sceneRoots } } });
 	root["meshes"] = document.meshes;
+	if (!skinsJson.empty())
+		root["skins"] = skinsJson;
+	if (!animations.empty())
+		root["animations"] = animations;
 	if (!document.materials.empty())
 		root["materials"] = document.materials;
 	if (!document.textures.empty())
@@ -673,11 +975,23 @@ bool toGltf(const std::vector<fs::path>& meshes, const fs::path& materials, cons
 		report.error = "cannot write '" + output.string() + "'";
 		return false;
 	}
-	report.lines.push_back("wrote " + output.string() + " (" + std::to_string(document.meshes.size())
-						   + " mesh(es), " + std::to_string(document.materials.size())
-						   + " material(s))");
+	report.lines.push_back("wrote " + output.string() + " ("
+		+ std::to_string(document.meshes.size()) + " mesh(es), "
+		+ std::to_string(document.materials.size()) + " material(s), "
+		+ std::to_string(skeleton.joints.size()) + " joint(s), "
+		+ std::to_string(skinsJson.size()) + " skin(s), "
+		+ std::to_string(animations.size()) + " animation(s))");
 	report.lines.push_back("wrote " + binPath.string());
 	return true;
+}
+
+bool toGltf(const std::vector<fs::path>& meshes, const fs::path& materials, const fs::path& output,
+			ConversionReport& report)
+{
+	CanonicalAssets assets;
+	assets.meshes = meshes;
+	assets.materials = materials;
+	return toGltf(assets, output, report);
 }
 
 } // namespace AssetConvert

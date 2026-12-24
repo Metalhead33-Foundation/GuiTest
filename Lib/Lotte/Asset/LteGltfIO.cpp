@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <utility>
 #include <variant>
@@ -815,12 +816,58 @@ GltfSkin convertSkin(const fastgltf::Skin& source)
 }
 
 /**
+ * @brief Records one object's `extras` text while fastgltf parses the document.
+ * @param extras The object's `extras` JSON, as the document spelled it.
+ * @param objectIndex Index of the object within its category.
+ * @param objectType The object's category.
+ * @param userPointer The `std::map<std::size_t, std::string>` the import fills.
+ *
+ * Only meshes are collected: `mesh.extras.targetNames` is the one extras field the engine
+ * reads (the morph target names, see @ref GltfMorphTarget::name).
+ */
+void collectMeshExtras(std::string_view extras, std::size_t objectIndex,
+					   fastgltf::Category objectType, void* userPointer)
+{
+	if (objectType != fastgltf::Category::Meshes || userPointer == nullptr)
+		return;
+	static_cast<std::map<std::size_t, std::string>*>(userPointer)->operator[](objectIndex)
+		= std::string(extras);
+}
+
+/**
+ * @brief Reads `targetNames` out of a mesh's `extras` JSON.
+ * @param extras The `extras` text the parser callback received.
+ * @return The names, in target order; empty when the object carries none or is malformed.
+ *
+ * Every glTF exporter spells a morph target's name the same way: `mesh.extras.targetNames`,
+ * the array parallel to the mesh's targets. fastgltf does not decode `extras`, so the
+ * importer parses this one array with the JSON reader it already links.
+ */
+std::vector<std::string> targetNamesFromExtras(std::string_view extras)
+{
+	std::vector<std::string> names;
+	const nlohmann::json parsed = nlohmann::json::parse(extras, nullptr, false);
+	if (parsed.is_discarded() || !parsed.is_object())
+		return names;
+	const auto found = parsed.find("targetNames");
+	if (found == parsed.end() || !found->is_array())
+		return names;
+	for (const nlohmann::json& entry : *found) {
+		if (entry.is_string())
+			names.push_back(entry.get<std::string>());
+	}
+	return names;
+}
+
+/**
  * @brief Converts a parsed fastgltf document into Lotte's asset.
  * @param source Parsed document.
  * @param nameHint Asset name to prefer when the document has none.
+ * @param meshExtras Mesh index to the `extras` text the parser callback collected.
  * @return The converted asset.
  */
-GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
+GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint,
+				     const std::map<std::size_t, std::string>& meshExtras)
 {
 	GltfAsset asset;
 	asset.generator = source.assetInfo.generator;
@@ -891,8 +938,16 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 		converted.weights.reserve(mesh.weights.size());
 		for (const fastgltf::num weight : mesh.weights)
 			converted.weights.push_back(static_cast<float>(weight));
-		for (const fastgltf::Primitive& primitive : mesh.primitives)
+		const auto extras = meshExtras.find(asset.meshes.size());
+		const std::vector<std::string> targetNames = extras != meshExtras.end()
+			? targetNamesFromExtras(extras->second) : std::vector<std::string> {};
+		for (const fastgltf::Primitive& primitive : mesh.primitives) {
 			converted.primitives.push_back(convertPrimitive(primitive));
+			GltfPrimitive& target = converted.primitives.back();
+			for (std::size_t index = 0;
+				 index < target.targets.size() && index < targetNames.size(); ++index)
+				target.targets[index].name = targetNames[index];
+		}
 		asset.meshes.push_back(std::move(converted));
 	}
 	for (const fastgltf::Camera& camera : source.cameras)
@@ -1164,7 +1219,12 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 		result.message = fastgltf::getErrorMessage(data.error());
 		return result;
 	}
+	// `mesh.extras.targetNames` is the only morph-target name glTF has; fastgltf leaves
+	// `extras` to the callback, whose user pointer is the map the import fills.
+	std::map<std::size_t, std::string> meshExtras;
 	fastgltf::Parser parser(kExtensions);
+	parser.setUserPointer(&meshExtras);
+	parser.setExtrasParseCallback(&collectMeshExtras);
 	auto document = parser.loadGltf(*data, directory, options, fastgltf::Category::All);
 	if (!document) {
 		result.status = GltfImportStatus::ParseError;
@@ -1173,7 +1233,7 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 	}
 	const std::vector<std::string> rawExtensionsUsed = result.asset.extensionsUsed;
 	const std::vector<std::string> rawExtensionsRequired = result.asset.extensionsRequired;
-	result.asset = buildAsset(*document, nameHint);
+	result.asset = buildAsset(*document, nameHint, meshExtras);
 	if (!rawExtensionsUsed.empty())
 		result.asset.extensionsUsed = rawExtensionsUsed;
 	if (!rawExtensionsRequired.empty())

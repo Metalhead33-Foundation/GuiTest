@@ -38,6 +38,10 @@
  *       permitted case of the licence policy (`docs/ASSET_PIPELINE.md` §3.2): a
  *       permissively licensed tool may link the Apache-2.0 engine libraries.
  */
+#include <Lotte/Asset/LteClipFormat.hpp>
+#include <Lotte/Asset/LteMorphFormat.hpp>
+#include <Lotte/Asset/LteSkeletonFormat.hpp>
+#include <Lotte/Asset/LteSkinFormat.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
@@ -47,6 +51,14 @@
 #include <span>
 #include <string>
 #include <vector>
+
+struct aiScene;
+
+namespace Lotte {
+namespace Asset {
+struct GltfAsset;
+} // namespace Asset
+} // namespace Lotte
 
 namespace AssetConvert {
 
@@ -60,6 +72,98 @@ struct ConversionReport {
 	/// @brief True when no error was recorded.
 	[[nodiscard]] bool ok() const noexcept { return error.empty(); }
 };
+
+/// @brief The canonical files of one character, by record kind.
+///
+/// Every member is optional except the meshes: the four records of
+/// [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §2.3 exist only when the source had
+/// the data they carry. `morphs` is index-aligned with `meshes` (an empty path is a primitive
+/// with no morph targets), so `.lmorph` pairs with `.lmesh` by position.
+struct CanonicalAssets {
+	std::vector<std::filesystem::path> meshes; ///< `.lmesh`, in mesh order.
+	std::filesystem::path materials;           ///< `.lss`, or empty.
+	std::filesystem::path skeleton;            ///< `.lskel`, or empty.
+	std::vector<std::filesystem::path> skins;  ///< `.lskin`.
+	std::vector<std::filesystem::path> morphs; ///< `.lmorph`, index-aligned with `meshes`.
+	std::vector<std::filesystem::path> clips;  ///< `.lanim`.
+};
+
+/**
+ * @brief The records a source file carries, before they are written.
+ *
+ * `morphs` is index-aligned with the built meshes: an empty entry is a primitive without morph
+ * targets. That is the same order the `.lmesh` files are written in, so a `.lmorph` pairs with
+ * its `.lmesh` by index.
+ */
+struct ConvertedRecords {
+	/// @brief The master skeleton, when the source has a skin.
+	std::optional<Lotte::Asset::SkeletonRecord> skeleton;
+	/// @brief One skin per joint-index space.
+	std::vector<Lotte::Asset::SkinRecord> skins;
+	/// @brief Morph records, index-aligned with the built meshes.
+	std::vector<std::optional<Lotte::Asset::MorphRecord>> morphs;
+	/// @brief One clip per animation.
+	std::vector<Lotte::Asset::ClipRecord> clips;
+};
+
+/**
+ * @brief Builds the four records of a glTF 2.0 document.
+ * @param asset Imported document with its buffer bytes.
+ * @param meshes Built meshes, in @ref Lotte::Asset::buildMeshes order.
+ * @param report Receives a line for every dropped or minted name.
+ * @return The records; empty members when the document has nothing of that kind.
+ */
+ConvertedRecords gltfRecords(const Lotte::Asset::GltfAsset& asset,
+							 const std::vector<Lotte::Gfx::MeshData>& meshes,
+							 ConversionReport& report);
+
+/**
+ * @brief Builds the four records of an Assimp scene.
+ * @param scene Parsed scene.
+ * @param meshes Built meshes, one per `aiMesh`, in scene order.
+ * @param report Receives a line for every lossy decision.
+ * @return The records; Assimp sources give a skeleton, skins, morph targets and node
+ *         translation/rotation/scale clips.
+ */
+ConvertedRecords assimpRecords(const aiScene& scene,
+							   const std::vector<Lotte::Gfx::MeshData>& meshes,
+							   ConversionReport& report);
+
+/// @brief Reads one `.lskel` file through the runtime reader.
+std::optional<Lotte::Asset::SkeletonRecord> loadSkeleton(const std::filesystem::path& path,
+		std::string& error);
+/// @brief Writes one `.lskel` file through the runtime writer.
+bool saveSkeleton(const std::filesystem::path& path, const Lotte::Asset::SkeletonRecord& record,
+		std::string& error);
+/// @brief Reads one `.lskin` file through the runtime reader.
+std::optional<Lotte::Asset::SkinRecord> loadSkin(const std::filesystem::path& path,
+		std::string& error);
+/// @brief Writes one `.lskin` file through the runtime writer.
+bool saveSkin(const std::filesystem::path& path, const Lotte::Asset::SkinRecord& record,
+		std::string& error);
+/// @brief Reads one `.lmorph` file through the runtime reader.
+std::optional<Lotte::Asset::MorphRecord> loadMorph(const std::filesystem::path& path,
+		std::string& error);
+/// @brief Writes one `.lmorph` file through the runtime writer.
+bool saveMorph(const std::filesystem::path& path, const Lotte::Asset::MorphRecord& record,
+		std::string& error);
+/// @brief Reads one `.lanim` file through the runtime reader.
+std::optional<Lotte::Asset::ClipRecord> loadClip(const std::filesystem::path& path,
+		std::string& error);
+/// @brief Writes one `.lanim` file through the runtime writer.
+bool saveClip(const std::filesystem::path& path, const Lotte::Asset::ClipRecord& record,
+		std::string& error);
+
+/**
+ * @brief Writes the four records of a conversion into @p directory.
+ * @param directory Output directory.
+ * @param stem Output name stem.
+ * @param records Records to write.
+ * @param report Receives a "wrote" line per file.
+ * @return False on a write failure (the report's error says which file).
+ */
+bool writeRecords(const std::filesystem::path& directory, const std::string& stem,
+				  const ConvertedRecords& records, ConversionReport& report);
 
 /**
  * @brief The authored surface script a material description came from.
@@ -112,6 +216,36 @@ bool toGltf(const std::vector<std::filesystem::path>& meshes,
  */
 bool toAssimp(const std::vector<std::filesystem::path>& meshes,
 			  const std::filesystem::path& materials, const std::filesystem::path& output,
+			  const std::string& formatId, ConversionReport& report);
+
+/**
+ * @brief Writes every canonical file in @p assets as one glTF 2.0 document.
+ * @param assets Meshes, material table and the optional four records.
+ * @param output `.gltf` file to write; the buffer lands next to it as `<stem>.bin`.
+ * @param report Receives the written file names and every lossy decision.
+ * @return True on success.
+ *
+ * A skeleton becomes the joint node tree, a skin its `skin` object (binding every mesh that
+ * carries `JOINTS_0`/`WEIGHTS_0`), a morph record its mesh's `targets` and
+ * `extras.targetNames`, and a clip an `animation`. What glTF cannot carry - a `Visibility`
+ * track - is reported.
+ */
+bool toGltf(const CanonicalAssets& assets, const std::filesystem::path& output,
+			ConversionReport& report);
+
+/**
+ * @brief Exports every canonical file in @p assets through Assimp's exporters.
+ * @param assets Meshes, material table and the optional four records.
+ * @param output File to write.
+ * @param formatId Assimp export format id (`collada`, `gltf2`, ...).
+ * @param report Receives the written file name and every lossy decision.
+ * @return True on success.
+ *
+ * A skeleton becomes the node hierarchy and the mesh `aiBone`s, a skin their offsets, a clip
+ * an `aiAnimation`, and a morph record the mesh's `aiAnimMesh` targets. Notes and visibility
+ * tracks have no Assimp spelling and are reported.
+ */
+bool toAssimp(const CanonicalAssets& assets, const std::filesystem::path& output,
 			  const std::string& formatId, ConversionReport& report);
 
 /**

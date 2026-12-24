@@ -406,10 +406,15 @@ bool buildMorphTargetSet(const GltfAsset& asset, std::uint32_t meshIndex,
 				destination->emplace_back(scratch[0], scratch[1], scratch[2]);
 			}
 		}
-		if (!output.addTarget(std::move(target)))
+		const float defaultWeight
+			= targetIndex < mesh.weights.size() ? mesh.weights[targetIndex] : 0.0f;
+		target.name = source.name;
+		// glTF puts no range on a morph weight; the derived range covers `[0, 1]` and the
+		// authored default, so the source's weight is never clamped away on import.
+		target.minWeight = std::min(0.0f, defaultWeight);
+		target.maxWeight = std::max(1.0f, defaultWeight);
+		if (!output.addTarget(std::move(target), defaultWeight))
 			return fail("a morph target's deltas do not match the base vertex count");
-		if (targetIndex < mesh.weights.size())
-			output.setWeight(static_cast<std::uint32_t>(targetIndex), mesh.weights[targetIndex]);
 	}
 	return true;
 }
@@ -447,6 +452,39 @@ std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset, const GltfMeshOpt
 			meshes.push_back(std::move(mesh));
 	}
 	return meshes;
+}
+
+bool readFloatAccessor(const GltfAsset& asset, std::uint32_t accessorIndex,
+							  std::vector<float>& output, std::string* error)
+{
+	output.clear();
+	const auto fail = [error](std::string message) {
+		if (error)
+			*error = std::move(message);
+		return false;
+	};
+	if (accessorIndex >= asset.accessors.size())
+		return fail("the accessor index is out of range");
+	if (!asset.hasBuffers())
+		return fail("the asset's buffer bytes were not retained; nothing can be read");
+	const GltfAccessor& accessor = asset.accessors[accessorIndex];
+	const std::uint32_t width = shapeWidth(accessor.shape);
+	if (width == 0 || width > 16u)
+		return fail("the accessor's shape cannot be read as floats");
+	output.resize(static_cast<std::size_t>(accessor.count) * width);
+	float scratch[16] {};
+	std::span<float> scratchSpan(scratch, 16);
+	std::string problem;
+	for (std::uint32_t element = 0; element < accessor.count; ++element) {
+		const Gfx::MeshByte* source = elementPointer(asset, accessor, element, problem);
+		if (!source)
+			return fail(problem);
+		if (Gfx::readAttribute(source, accessorType(accessor), scratchSpan) != width)
+			return fail("the accessor could not be decoded as floats");
+		for (std::uint32_t lane = 0; lane < width; ++lane)
+			output[static_cast<std::size_t>(element) * width + lane] = scratch[lane];
+	}
+	return true;
 }
 
 bool readInverseBindMatrices(const GltfAsset& asset, std::uint32_t skinIndex,

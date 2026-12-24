@@ -31,9 +31,14 @@ void usage(std::ostream& out)
 {
 	out << "usage: AssetConverter <command> [options]\n"
 		   "  to-canonical <source> <output-directory>          glTF/GLB or Assimp file -> "
-		   "<stem>.lss + <stem>_<n>.lmesh\n"
+		   "<stem>.lss, <stem>_<n>.lmesh, <stem>.lskel, <stem>_skin<i>.lskin,\n"
+		   "                                                    <stem>_<n>.lmorph, "
+		   "<stem>_clip<i>.lanim\n"
 		   "  to-gltf <output.gltf> <mesh.lmesh>... [--materials <file.lss>]\n"
+		   "        [--skeleton <f.lskel>] [--skin <f.lskin>]... [--morph <f.lmorph>]... "
+		   "[--clip <f.lanim>]...\n"
 		   "  to-assimp <output> --format <id> <mesh.lmesh>... [--materials <file.lss>]\n"
+		   "        [--skeleton <f.lskel>] [--skin <f.lskin>]... [--clip <f.lanim>]...\n"
 		   "  --version\n";
 }
 
@@ -66,6 +71,10 @@ int main(int argc, char** argv)
 	const std::string command = arguments.front();
 	std::vector<fs::path> inputs;
 	fs::path materials;
+	fs::path skeleton;
+	std::vector<fs::path> skins;
+	std::vector<fs::path> morphs;
+	std::vector<fs::path> clips;
 	std::string format = "obj";
 	std::vector<std::string> positional;
 	for (std::size_t index = 1; index < arguments.size(); ++index) {
@@ -74,6 +83,14 @@ int main(int argc, char** argv)
 			materials = arguments[++index];
 		} else if (argument == "--format" && index + 1 < arguments.size()) {
 			format = arguments[++index];
+		} else if (argument == "--skeleton" && index + 1 < arguments.size()) {
+			skeleton = arguments[++index];
+		} else if (argument == "--skin" && index + 1 < arguments.size()) {
+			skins.emplace_back(arguments[++index]);
+		} else if (argument == "--morph" && index + 1 < arguments.size()) {
+			morphs.emplace_back(arguments[++index]);
+		} else if (argument == "--clip" && index + 1 < arguments.size()) {
+			clips.emplace_back(arguments[++index]);
 		} else if (argument.rfind("--", 0) == 0) {
 			std::cerr << "AssetConverter: unknown option '" << argument << "'\n";
 			return 1;
@@ -101,10 +118,17 @@ int main(int argc, char** argv)
 		const fs::path output = positional.front();
 		for (std::size_t index = 1; index < positional.size(); ++index)
 			inputs.emplace_back(positional[index]);
+		AssetConvert::CanonicalAssets assets;
+		assets.meshes = inputs;
+		assets.materials = materials;
+		assets.skeleton = skeleton;
+		assets.skins = skins;
+		assets.morphs = morphs;
+		assets.clips = clips;
 		AssetConvert::ConversionReport report;
 		const bool ok = command == "to-gltf"
-							? AssetConvert::toGltf(inputs, materials, output, report)
-							: AssetConvert::toAssimp(inputs, materials, output, format, report);
+							? AssetConvert::toGltf(assets, output, report)
+							: AssetConvert::toAssimp(assets, output, format, report);
 		return printReport(report) && ok ? 0 : 1;
 	}
 

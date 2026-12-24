@@ -20,7 +20,8 @@ SOURCES += \
     main.cpp \
     AssetConvert.cpp \
     GltfWrite.cpp \
-    AssimpExport.cpp
+    AssimpExport.cpp \
+    RecordConvert.cpp
 
 HEADERS += \
     AssetConvert.hpp

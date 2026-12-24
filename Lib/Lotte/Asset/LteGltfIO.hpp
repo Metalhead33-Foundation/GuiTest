@@ -218,6 +218,12 @@ enum class PrimitiveTopology : std::uint8_t {
 struct GltfMorphTarget {
 	/// @brief Delta streams (`POSITION`, `NORMAL`, `TANGENT`) and their accessors.
 	std::vector<VertexStream> attributes;
+	/// @brief Target name: `mesh.extras.targetNames[i]`, empty when the document has none.
+	///
+	/// glTF has no place for the name in the target itself; the convention every exporter uses
+	/// is the `targetNames` array on the mesh's `extras`. fastgltf does not decode `extras`, so
+	/// the importer reads this one with the parser's extras callback.
+	std::string name;
 };
 
 /** @brief One drawable part of a mesh. */
