@@ -57,6 +57,7 @@
 #include "D3D12Util.hpp"
 #include <Kaldi/KaldiOperation.hpp>
 #include <Kaldi/KldHal.hpp>
+#include <Kaldi/KldRenderPassPlan.hpp>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -436,6 +437,15 @@ private:
 	Kld::HalStatus presentSwapchain(const Kld::OpPresentSwapchain&);
 	Kld::HalStatus beginRenderPass(const Kld::OpBeginRenderPass&);
 	Kld::HalStatus endRenderPass(const Kld::OpEndRenderPass&);
+	Kld::HalStatus nextSubpass(const Kld::OpNextSubpass&);
+	/**
+	 * @brief Binds the active subpass's colour targets (and depth, when it uses it).
+	 *
+	 * Direct3D 12 has no subpasses in the shape this backend records, so one is emulated by
+	 * switching `OMSetRenderTargets` to the subpass's colour attachments; a subpass with
+	 * `usesDepthStencil == false` gets a null depth handle.
+	 */
+	Kld::HalStatus applySubpassRenderTargets();
 
 	// ── Helpers ──────────────────────────────────────────────────────────
 	Kld::HalStatus fail(Kld::HalStatusCode code, std::string message);
@@ -600,6 +610,8 @@ private:
 
 	Kld::HandleId boundPipeline_ = 0;
 	Kld::HandleId boundFramebuffer_ = Kld::DefaultFramebuffer;
+	/** @brief The open pass's subpass list; empty for the implicit single subpass. */
+	Kld::RenderPassPlan passPlan_;
 	std::vector<VertexBindingState> vertexBindings_;
 	IndexBindingState indexBinding_;
 	D3D12_VIEWPORT viewport_ {};

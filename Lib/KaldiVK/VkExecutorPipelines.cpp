@@ -186,6 +186,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 			    "the render pass has no registered attachment formats");
 	}
 	const VkPassInfo& pass = passFound->second;
+	if (state.subpass >= pass.subpassCount) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the pipeline's subpass index is outside the render pass");
+	}
 	std::vector<VkShaderModule> modules(object.spirv.size(), VK_NULL_HANDLE);
 	std::vector<VkPipelineShaderStageCreateInfo> stages;
 	const auto cleanup = [&] {
@@ -352,7 +356,7 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	}
 	info.layout = object.layout;
 	info.renderPass = renderPass;
-	info.subpass = 0;
+	info.subpass = state.subpass;
 	const VkResult result = vkCreateGraphicsPipelines(context_.device(), VK_NULL_HANDLE, 1, &info,
 							  nullptr, &pipeline);
 	cleanup();
@@ -447,6 +451,7 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 			    "a patch has at most 32 control points");
 	}
 	object.patchControlPoints = op.patchControlPoints;
+	object.subpass = op.subpass;
 	Kld::HalStatus status = createPipelineLayout(object, op.bindingLayout);
 	if (!status.ok()) {
 		if (object.layout != VK_NULL_HANDLE) {
@@ -1182,6 +1187,7 @@ Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool line
 	}
 	VkPipelineState state = currentPipelineState(lines);
 	state.patches = patches;
+	state.subpass = object->subpass;
 	const VkPassInfo* pass = currentPassInfo();
 	state.hasDepth = pass != nullptr && pass->hasDepth;
 	// Pipelines are cached and created against the framebuffer's base pass: a load/store

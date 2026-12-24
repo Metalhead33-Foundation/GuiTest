@@ -635,4 +635,16 @@ Kld::HalStatus CommandExecutor::endRenderPass(const Kld::OpEndRenderPass&)
 	return Kld::HalOk;
 }
 
+Kld::HalStatus CommandExecutor::nextSubpass(const Kld::OpNextSubpass&)
+{
+	if (activePass_ == VK_NULL_HANDLE) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "NextSubpass needs an active render pass");
+	}
+	// Dynamic state (viewport, scissor, blend, ...) persists across a subpass transition, which is
+	// the same rule the immediate-style backends' attachment switch follows.
+	vkCmdNextSubpass(commandBuffer_, VK_SUBPASS_CONTENTS_INLINE);
+	return Kld::HalOk;
+}
+
 }

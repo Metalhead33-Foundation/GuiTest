@@ -244,6 +244,60 @@ TEST_CASE("A pass can ask the backend to skip an attachment store", "[rendertarg
 	CHECK(descriptor->depthStencilAttachment.stencilStoreOp == Kld::AttachmentStoreOp::DontCare);
 }
 
+TEST_CASE("A pass can describe subpasses and advance through them", "[rendertarget][gfx]")
+{
+	// A multi-subpass pass: two colour attachments, subpass 0 writes attachment 0 and subpass 1
+	// writes attachment 1, both using depth. The descriptor carries the subpass list and
+	// `RenderPassScope::nextSubpass` records `NextSubpass` between the two.
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(64, 32);
+	description.colorFormat = Kld::TextureFormat::RGBA16F;
+	description.extraColorFormats = { Kld::TextureFormat::RGBA16F };
+	const Lotte::Gfx::RenderTarget target = Lotte::Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	REQUIRE(target.colorAttachmentCount() == 2);
+
+	static const std::uint32_t first[] = { 0u };
+	static const std::uint32_t second[] = { 1u };
+	const Lotte::Gfx::RenderSubpassDescription subpasses[] {
+		{ first, 1u, true },
+		{ second, 1u, false },
+	};
+	{
+		Lotte::Gfx::RenderPassScope pass = target.beginPass(commands, {}, subpasses);
+		REQUIRE(pass.isOpen());
+		pass.nextSubpass();
+	}
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const Kld::GfxOp* begin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	REQUIRE(begin != nullptr);
+	const Kld::RenderPassDescriptor* descriptor = begin->opt.opBeginRenderPass.descriptor;
+	REQUIRE(descriptor != nullptr);
+	REQUIRE(descriptor->subpasses != nullptr);
+	REQUIRE(descriptor->subpassCount == 2u);
+	CHECK(descriptor->subpasses[0].colorAttachmentCount == 1u);
+	CHECK(descriptor->subpasses[0].colorAttachmentIndices[0] == 0u);
+	CHECK(descriptor->subpasses[0].usesDepthStencil);
+	CHECK(descriptor->subpasses[1].colorAttachmentCount == 1u);
+	CHECK(descriptor->subpasses[1].colorAttachmentIndices[0] == 1u);
+	CHECK_FALSE(descriptor->subpasses[1].usesDepthStencil);
+
+	// `NextSubpass` is recorded inside the bracket.
+	const Kld::GfxOp* next = findOp(ops, Kld::Opcode::NextSubpass);
+	REQUIRE(next != nullptr);
+	const Kld::GfxOp* end = findOp(ops, Kld::Opcode::EndRenderPass);
+	REQUIRE(end != nullptr);
+	CHECK(begin < next);
+	CHECK(next < end);
+
+	// A subpass that names an attachment the target does not have is refused before anything is
+	// recorded, rather than becoming a render pass Vulkan would reject.
+	static const std::uint32_t missing[] = { 2u };
+	const Lotte::Gfx::RenderSubpassDescription bad[] { { missing, 1u, true } };
+	CHECK_THROWS_AS(target.beginPass(commands, {}, bad), std::logic_error);
+}
+
 TEST_CASE("A depth attachment is enabled and cleared when asked", "[rendertarget][gfx]")
 {
 	Lotte::CommandBuffer commands;

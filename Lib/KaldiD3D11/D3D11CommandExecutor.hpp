@@ -40,6 +40,7 @@
 #include "D3D11Util.hpp"
 #include <Kaldi/KaldiOperation.hpp>
 #include <Kaldi/KldHal.hpp>
+#include <Kaldi/KldRenderPassPlan.hpp>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -380,6 +381,15 @@ private:
 	Kld::HalStatus presentSwapchain(const Kld::OpPresentSwapchain&);
 	Kld::HalStatus beginRenderPass(const Kld::OpBeginRenderPass&);
 	Kld::HalStatus endRenderPass(const Kld::OpEndRenderPass&);
+	Kld::HalStatus nextSubpass(const Kld::OpNextSubpass&);
+	/**
+	 * @brief Binds the active subpass's colour targets (and depth, when it uses it).
+	 *
+	 * Direct3D 11 has no subpasses, so one is emulated by switching `OMSetRenderTargets` to the
+	 * subpass's colour attachments; a subpass with `usesDepthStencil == false` gets a null depth
+	 * view, which is the closest equivalent of leaving the depth attachment out.
+	 */
+	void applySubpassRenderTargets();
 
 	// ── Helpers ──────────────────────────────────────────────────────────
 	Kld::HalStatus fail(Kld::HalStatusCode code, std::string message);
@@ -458,6 +468,8 @@ private:
 
 	Kld::HandleId boundPipeline_ = 0;
 	Kld::HandleId boundFramebuffer_ = Kld::DefaultFramebuffer;
+	/** @brief The open pass's subpass list; empty for the implicit single subpass. */
+	Kld::RenderPassPlan passPlan_;
 	std::vector<VertexBindingState> vertexBindings_;
 	IndexBindingState indexBinding_;
 	ID3D11Buffer* streamOutputBuffer_ = nullptr;

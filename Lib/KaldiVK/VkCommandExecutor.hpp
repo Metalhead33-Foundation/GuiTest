@@ -166,16 +166,17 @@ struct VkSamplerObject {
 };
 
 /**
- * @brief One load/store variant of a framebuffer's render pass.
+ * @brief One render-pass variant of a framebuffer, keyed by its whole pass policy.
  *
- * A framebuffer's base pass is created at LOAD/STORE. A `BeginRenderPass` that asks for other
- * attachment policies selects the matching variant, which is created on first use and cached
- * here. `ops` is the policy it was built for: two bytes per colour attachment in index order
- * (`load`, `store`), then four for the depth attachment (`depthLoad`, `depthStore`,
- * `stencilLoad`, `stencilStore`); zero means Load/Store, one means DontCare.
+ * A framebuffer's base pass is created at LOAD/STORE with one subpass. A `BeginRenderPass` that
+ * asks for a different attachment policy, subpass layout or dependency list selects the matching
+ * variant, which is created on first use and cached here. `policy` is the signature it was built
+ * for: two words per colour attachment in index order (`load`, `store`; zero keeps, one discards),
+ * then four for the depth attachment (`depthLoad`, `depthStore`, `stencilLoad`, `stencilStore`),
+ * then the subpass list and the dependency list.
  */
 struct VkPassVariant {
-	std::vector<std::uint8_t> ops;
+	std::vector<std::uint32_t> policy;
 	VkRenderPass renderPass = VK_NULL_HANDLE;
 };
 
@@ -286,6 +287,13 @@ struct VkPipelineState {
 	/** @brief `VkPipelineRasterizationConservativeStateCreateInfoEXT::conservativeRasterizationMode`. */
 	VkConservativeRasterizationModeEXT conservativeRaster =
 		VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
+	/**
+	 * @brief Subpass the pipeline is created for.
+	 *
+	 * Vulkan bakes the subpass index and that subpass's attachment set into pipeline creation, so
+	 * it is part of the variant key: the same state in another subpass is another pipeline.
+	 */
+	std::uint32_t subpass = 0;
 
 	/** @brief Lexicographic key for the variant cache. */
 	auto asTuple() const noexcept
@@ -297,7 +305,7 @@ struct VkPipelineState {
 				back.passOp, back.depthFailOp, back.compareOp, back.compareMask,
 				back.writeMask, back.reference, cullMode, frontFace, depthClamp,
 				depthBias, biasConstant, biasClamp, biasSlope, hasDepth, patches,
-				alphaToCoverage, logicOpEnable, logicOp, conservativeRaster);
+				alphaToCoverage, logicOpEnable, logicOp, conservativeRaster, subpass);
 	}
 	bool operator<(const VkPipelineState& other) const noexcept
 	{
@@ -355,6 +363,8 @@ struct VkPipelineObject {
 	 * fixed at creation; `OpDrawPatches` may restate it but not change it.
 	 */
 	std::uint32_t patchControlPoints = 0;
+	/** @brief Subpass the pipeline is created for (`OpCreatePipeline::subpass`). */
+	std::uint32_t subpass = 0;
 	VkPipeline computePipeline = VK_NULL_HANDLE;
 	/** @brief True for a compute pipeline (selects the descriptor bind point). */
 	bool compute = false;
@@ -384,6 +394,8 @@ struct VkPassInfo {
 	std::uint32_t layers = 1;
 	/** @brief Attachment sample count; the pipeline variant must match it. */
 	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+	/** @brief Number of subpasses the pass was created with; a pipeline's subpass must be below it. */
+	std::uint32_t subpassCount = 1;
 	/**
 	 * @brief The base render pass of the framebuffer this pass is a variant of.
 	 *
@@ -619,6 +631,7 @@ private:
 	Kld::HalStatus presentSwapchain(const Kld::OpPresentSwapchain&);
 	Kld::HalStatus beginRenderPass(const Kld::OpBeginRenderPass&);
 	Kld::HalStatus endRenderPass(const Kld::OpEndRenderPass&);
+	Kld::HalStatus nextSubpass(const Kld::OpNextSubpass&);
 
 	// Recording, submission and helpers.
 	Kld::HalStatus fail(Kld::HalStatusCode code, std::string message);
@@ -794,14 +807,17 @@ private:
 	Kld::HalStatus acquireRenderPass(VkFramebufferObject& target,
 			const Kld::RenderPassDescriptor& descriptor, VkRenderPass& pass);
 	/**
-	 * @brief Creates a render pass over @p target's attachments with the policy @p ops.
+	 * @brief Creates a render pass over @p target's attachments for one whole pass policy.
 	 * @param target Framebuffer whose attachment formats, samples and depth aspect describe the pass.
-	 * @param ops Attachment policy: two bytes per colour attachment, then four for depth/stencil.
+	 * @param policy Attachment policy: two words per colour attachment, then four for depth/stencil.
+	 * @param descriptor The begin-pass metadata the subpasses and dependencies come from, or null
+	 *        for the implicit single subpass with the default dependency.
 	 * @param base The framebuffer's base pass, recorded in the pass info for pipeline lookups.
 	 * @return The render pass, or `VK_NULL_HANDLE` when `vkCreateRenderPass` failed.
 	 */
 	VkRenderPass buildRenderPass(const VkFramebufferObject& target,
-			const std::vector<std::uint8_t>& ops, VkRenderPass base);
+			const std::vector<std::uint32_t>& policy,
+			const Kld::RenderPassDescriptor* descriptor, VkRenderPass base);
 	void endActiveRenderPass();
 	Kld::HalStatus applyClear(const Kld::OpClearColorAttachment& op);
 

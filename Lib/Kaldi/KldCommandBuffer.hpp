@@ -810,6 +810,7 @@ OOP_DETAIL_HEADER struct oop_detail {
 	static inline void beginRenderPass(Dispatcher& d, const RenderPassDescriptor* descriptor)  { d.push({ Opcode::BeginRenderPass, { .opBeginRenderPass = { descriptor } } }); }
 	static inline RenderPass beginRenderPassScope(Dispatcher& d, const RenderPassDescriptor* descriptor) { return RenderPass(d, descriptor); }
 	static inline void endRenderPass(Dispatcher& d)                                            { d.push({ Opcode::EndRenderPass,   { .opEndRenderPass   = { 0 } } }); }
+	static inline void nextSubpass(Dispatcher& d)                                              { d.push({ Opcode::NextSubpass,    { .opNextSubpass    = { 0 } } }); }
 	static inline void drawTriangles(Dispatcher& d, uint32_t vertexOffset, uint32_t vertexCount) { d.push({ Opcode::DrawTriangles, { .opDrawTriangles = { vertexOffset, vertexCount } } }); }
 	static inline void drawIndexedTriangles(Dispatcher& d, uint32_t indexOffset, uint32_t indexCount, uint32_t vertexOffset) { d.push({ Opcode::DrawIndexedTriangles, { .opDrawIndexedTriangles = { indexOffset, indexCount, vertexOffset } } }); }
 	static inline void drawLines(Dispatcher& d, uint32_t vertexOffset, uint32_t vertexCount, float thickness) { d.push({ Opcode::DrawLines, { .opDrawLines = { vertexOffset, vertexCount, thickness } } }); }
