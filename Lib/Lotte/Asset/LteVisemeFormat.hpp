@@ -2,12 +2,14 @@
 #define LTEVISEMEFORMAT_HPP
 /**
  * @file LteVisemeFormat.hpp
- * @brief The `.lvis` draft: a speech (viseme) track and the expansion that will play it.
+ * @brief The `.lvis` record: a speech (viseme) track and the expansion that plays it.
  *
  * **Frozen at `major = 1, minor = 0`.** This is the record of
  * [`docs/ASSET_PIPELINE.md`](../../../docs/ASSET_PIPELINE.md) §2.4 and §2.3.6: the timed
- * sequence of visible mouth shapes an analyser produces for one voice line. With the first
- * voice line in hand the layout below is implemented by `readVisemeTrack` and `writeVisemeTrack` (positions are appended and `minor` grows, like every other record).
+ * sequence of visible mouth shapes an analyser produces for one voice line. The layout below is
+ * implemented by `readVisemeTrack` and `writeVisemeTrack`; `Tools/VoiceAnalyser` writes it from
+ * a recorded line (four analyser modes). Fields are appended and `minor` grows, like every
+ * other record.
  *
  * ```text
  * u32  magic        'LVIS' (0x4C564953)
@@ -27,12 +29,13 @@
  * `Haruka` plays), no morph deltas (`Gfx::MorphTargetSet`), no phoneme timing (provenance only,
  * never in a cooked file), no target indices (the viseme map owns them).
  *
- * **How it will run: no new sampler.** `expandVisemeTrack` turns the track and one viseme map
+ * **How it runs: no new sampler.** `expandVisemeTrack` turns the track and one viseme map
  * into an ordinary `ClipRecord`: each key becomes a `ClipKey` of a `Weights` track - the path
  * `SceneAnimationPath::MorphWeights` samples - whose vector is the amount times the viseme's map
  * weights, sized to the morph set's target count. `SceneAnimationManager` then plays it beside
- * blink, look-at and emotion tracks through the interpolation it already has. The function is
- * declared here and returns an empty clip until it is written.
+ * blink, look-at and emotion tracks through the interpolation it already has. The expansion
+ * runs at load time in the Sandbox (`GltfSceneView::initializeVisemeClips`, one `.lvmap` per
+ * mesh) or at cook time in `AssetConverter expand-visemes`; both produce the same keys.
  *
  * @section lte_viseme_format_reuse What this is built from
  *
@@ -57,9 +60,9 @@ namespace Asset {
 
 /// @brief Magic number of a `.lvis` file: the bytes `LVIS`.
 inline constexpr std::uint32_t VisemeFileMagic = 0x4C564953u;
-/// @brief Major version the draft proposes; not frozen.
+/// @brief Major version this build writes and the only one it reads.
 inline constexpr std::uint16_t VisemeFileMajor = 1;
-/// @brief Minor version the draft proposes; not frozen.
+/// @brief Minor version this build writes; a newer one is read as far as this reader goes.
 inline constexpr std::uint16_t VisemeFileMinor = 0;
 /// @brief Most viseme names one track may list (a speech's archetypes are about a dozen).
 inline constexpr std::uint32_t VisemeVocabularyLimit = 64u;

@@ -2,180 +2,15 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 25 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 26 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
 
-Revision 25 completes `.epak`: optional ChaCha20-Poly1305 encryption as major 2 (per chunk and the
-TOC, the manifest left clear, key from `setPackageArchiveKeyProvider` or `AssetPacker
---password`/`--key`), chunk sharing for identical files, zip64 and `.tar.gz`/`.tar.zst` inputs in
-`Tools/AssetPacker`, and the `[epak]` tests that pin each of them plus the byte order. The shape
-table of [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 carries the rules.
-
-Revision 24 lands revision 22's container. `.epak` is implemented: `Lib/Euphemy/Io/EuphPackageArchive.hpp/.cpp`
-(`PackageArchiveWriter`/`Reader`, `PackageArchiveEntryDevice`, the chunk table, the embedded
-manifest), `EuphPackageArchivePhysFs.hpp/.cpp` (`registerPackageArchiveArchiver()`, read-only,
-one duplicated `PHYSFS_Io` per handle), and `Tools/AssetPacker` (
-ef mod_assetpacker) - a
-directory, `.zip` or `.tar` in, one container out, defaulting to the maximum Zstd level, with
-`--verify`. `UnitTests '[epak]'` covers the round trip, the raw-chunk fallback, determinism, the
-entry device, the refusal statuses and a PhysicsFS mount; a directory, its tar and its zip pack
-to byte-identical containers.
-
-Revision 23 makes the viseme expansion a **runtime** step, as §2.4 anticipated with "at cook or
-first use". The Sandbox's MetaHuman Lip-Sync Demo no longer loads a baked `.lanim`: its scene
-declares the `.lvis` track and the two `.lvmap` maps, and `GltfSceneView::initializeVisemeClips`
-reads them beside the document, calls `expandVisemeTrack` against each mesh's own
-`MorphTargetSet` and hands the `MorphWeights` keys to `SceneAnimationManager` - the same
-playback the glTF channel branch uses, no new engine type. A capped capture of the demo before
-and after the switch is pixel-identical, so the baked and the runtime expansion agree exactly.
-`AssetConverter expand-visemes` stays as the cook-time route for a pipeline that wants a
-`.lanim` instead; a game with a hundred thousand voiced lines ships one `.lvis` and one map per
-rig rather than one clip per line per rig.
-
-Revision 22 names the container the pipeline's last stage ships in. **`.epak`** is a read-only
-archive: a header, Zstd chunks of 64 KiB uncompressed bytes (or stored raw), a chunk-length
-table, an embedded `ElvVersionedArchive` manifest - package name, version, dependencies,
-unchanged - a compressed TOC with a UTF-8 path pool and a 52-byte footer. A `PHYSFS_Archiver`
-mounts it, so a mod is one file, and its manifest is readable without touching the data. The
-shape is [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4, landed in revision 24. Two things it
-settles for this note: a canonical payload stays codec-agnostic inside it (the container is the
-one place a codec may be named), and a voice line's `.lvis` track plus its `.lvmap` map ship
-**once** rather than as one `.lanim` per face rig - whether that expansion runs in the packer or
-at first use stays the open point §2.4 already states.
-
-Revision 21 gives the punch back: revision 20's smoothing turned out too muted (a quiet-phrase
-mumble). The cue amount now uses `0.55 + 0.45 * sqrt(level)` instead of `0.35 + 0.65 * level`,
-so ordinary speech sits near full strength and only trailing syllables dip, and the weight
-shoulder changed from a symmetric `[0.25, 0.5, 0.25]` blur to `[0.15, 0.70, 0.15]` applied only
-where it *raises* a key: a local maximum keeps its own height (a one-key vowel is no longer
-halved) and a lip closure is reached by 15 % of its neighbours instead of 25 %. Rebuilt Dorn
-clips (measured on the baked weights): `jawOpen` max 0.738, mean 0.189 (was 0.700 / 0.151) and
-812 keys above 0.2 (was 691); the per-key step is mean 0.048 / p95 0.24 / max 0.62 - peaks
-reach full height again, which is the point.
-
-Revision 20 smooths the Rhubarb path, which read as held 2D poses that cut from shape to shape.
-Three things: **the cue amount now follows the voice** - `analyseRhubarbCues` takes the audio
-and scales each key's amount by the same attack/release-smoothed voice-band level the formant
-paths use (`0.35 + 0.65 * level`, 0 for `X`), instead of a flat 1 for the whole cue;
-**`expandVisemeTrack` blurs the weights** across three keys (`[0.25, 0.5, 0.25]`, zero outside
-the clip) so a shape reaches a quarter into the key before and after it rather than cutting in
-and out in one 40 ms hop - that applies to every track, spectral and LPC included; and the
-male head's Rhubarb **`B` binding is relaxed** (`jawOpen 0.14`, `mouthStretch* 0.06` instead of
-0.15) because rhubarb puts most consonants there. `--dialog <txt>` passes the line's words to
-rhubarb as `-d` for a sharper PocketSphinx alignment. The rebuilt Dorn clips: `jawOpen` max
-0.70, mean 0.15, no key at exactly 1.0, per-key step mean 0.037 / p95 0.13 / max 0.29 (it was a
-0.75 cut).
-
-Revision 19 puts the Rhubarb clips into the demo itself. The MetaHuman Lip-Sync Demo's two
-`Weights` clips are now `dorn_line_rhubarb.lvis` (analysed from the scene's mp3 with `--mode
-rhubarb --name dorn_line`) expanded through `head_rhubarb.lvmap` and `teeth_rhubarb.lvmap`:
-`A 183 B 1016 C 382 D 79 E 257 F 190 G 46 H 74 X 244` over 2471 keys, head weights `jawOpen`
-0.75 on the `D`/`C`/`B` keys, `mouthShrugLower` 0.35 on the 183 `A` keys, `mouthPucker` 0.6 on
-`F`, `mouthFunnel` 0.5 on `E`/`F`. The six-viseme track and maps stay beside them; either pair
-expands into the same clip names. One pipeline fix came with it: rhubarb is **non-deterministic
-when it runs one worker per core** (two runs on the same line differed), and a `.lvis` is a
-canonical file, so `runRhubarb` now passes `--threads 1` - 105 s for the 99 s line instead of
-32 s, for a byte-identical record.
-
-Revision 18 vendors Rhubarb Lip Sync: `extern/rhubarb-lip-sync` is a git submodule (MIT, like
-`extern/FontPacker`; its PocketSphinx, sphinxbase and flite come bundled in its own tree, so no
-system speech library is needed), built out-of-tree into `build/rhubarb` with
-`cmake -S extern/rhubarb-lip-sync/rhubarb -B build/rhubarb && make -C build/rhubarb rhubarb` -
-about a minute, Boost headers and CMake 3.24+ only - and passed to the analyser with
-`--rhubarb build/rhubarb/rhubarb`. Rhubarb 1.14.0 built and ran here: the Dorn line came out
-as `A 190 B 969 C 419 D 89 E 238 F 201 G 46 H 77 X 242` over 2471 keys, and both clips
-expanded through the new `head_rhubarb.lvmap`/`teeth_rhubarb.lvmap` (2471 keys, 51 weights).
-Section 3.2's table now carries the row the policy already allowed: a permissive tool, a
-subprocess, never linked into an engine library.
-
-Revision 17 does the two analyser steps it listed. **LPC formants** (`--mode lpc`): the signal is
-resampled to twice the formant ceiling (10 kHz at the default 5000 Hz), pre-emphasised at
-+6 dB/oct from 50 Hz, a Gaussian 25 ms frame is autocorrelated and solved with Levinson-Durbin
-at order `2 x 7`, and `F1`/`F2` are the first two local maxima of `1 / abs(A)^2` - the same key
-grid, gate, vowel chart and hysteresis as the spectral path, a different reading: on the Dorn
-line `F1` comes out around 480 Hz where the spectral picker reads 670 Hz (the picker is biased
-up), so the same chart puts more keys in `O` and fewer in `AA`. A frame with no local maximum in
-250..1000 Hz has no `F1` to read and keeps the held vowel. **Rhubarb Lip Sync** (`--mode
-rhubarb`): called from `PATH` as `rhubarb -q -f json -o <temp.json> <temp.wav>` (a 16-bit mono
-WAVE `writeWav` writes for it from whatever libsndfile decoded; `--rhubarb-json` reads an export
-without running the tool), its `mouthCues` resampled onto the 40 ms grid, vocabulary `A`..`H` and
-`X`. Rhubarb is not linked into any engine library (§3.2); the tool's only new
-dependency is `nlohmann_json` for the export - revision 18 vendors Rhubarb as a submodule.
-
-Revision 16 writes the follow-on work into the tree rather than only into the working notes:
-this section records what the two head demos leave unused (the eye shapes and head motion, and
-that they need no new machinery), the analyser page lists its two remaining polish steps -
-LPC formant extraction and Rhubarb Lip Sync as an external tool under §3.2 - and the modules
-index marks `Tools/VoiceAnalyser` implemented on both paths.
-
-Revision 15 fixes the second half of the Assimp orientation fix. Baking a node's world transform
-into the mesh's vertices left the **morph target deltas** in the source's frame, so on the Z-up
-MetaHuman FBX `jawOpen` pulled the chin backwards (`-Z`) instead of down (`-Y`) - the mouth
-receded at every vowel while the upper lip only pushed forward. The deltas now take the same
-rotation (`transformMorphTarget`), verified on the baked file (`jawOpen` moves the lower lip
--3.4 units in Y, `mouthUpperUpRight` +1.0, `eyeBlinkRight` -0.75). Two facts the rebuilt asset
-also showed: this FBX's `mouthClose` target is a duplicate of `jawOpen` (on the teeth mesh the
-two delta sets are identical), so the male head's `.lvmap`s no longer bind it - the closed
-viseme raises the lower lip through `mouthShrugLower`/`mouthRollLower` - and `mouthLowerDown*`
-and `mouthPress*` move under a unit, so the upper lip opens through `mouthUpperUp*`.
-
-Revision 14 fixes the vowel chart the demos exposed. `F1` leads the chart (`F1 >= 580 Hz` is
-`AA`, then the mid and low bands pick `E` or `O` by `F2`) because it is the jaw: testing `F2`
-first read a baritone's open vowels as `E` - a wide, tight-lipped pull instead of a dropped jaw.
-The clip's long-term average has a floor (2 % of its mean) and the log of the frame/average
-ratio is smoothed over 75 Hz before the peaks are read, so a noise spike where the voice has
-little energy cannot win the peak search; a vowel replaces the held one only after two
-consecutive frames, and a lip closure keeps the held vowel for five frames so a syllable's
-onset cannot latch a transitional reading. The male head's `.lvmap`s give `AA` a full `jawOpen`
-and `E` no smile.
-
-Revision 13 adds the **spectral path** to `Tools/VoiceAnalyser` (now the default): per-key FFT,
-the power spectrum smoothed over 150 Hz, each frame's envelope divided by the clip's long-term
-average so the voice's fixed tilt drops out, then `F1`/`F2` peak picking against a vowel chart -
-six visemes (`sil`, `M`, `AA`, `E`, `O`, `U`) and the level measured in the voice band
-(350..5000 Hz), so a bass-heavy music bed under a pause stays closed. The male head's `.lvmap`s
-gained the three new visemes. Revision 12 puts two speaking heads in the Sandbox
-(\ref mod_sandbox): **Doll Head Demo** (the female document with its own 17.5 s weights clip)
-and **MetaHuman Lip-Sync Demo** (the male head whose mouth the `.lanim` clips `expand-visemes`
-wrote, with the Dorn voice line playing beside it); the converted assets live under
-`/home/legacy/blenda/converted` and the Sandbox mounts `/home/legacy/voices/SavedVoices` at
-`/voices`. It also fixed the two things the demos showed: an Assimp mesh now has its node's
-world transform baked in (a Z-up MetaHuman FBX arrived lying down), and a demo can ask for
-non-looping clips (`SceneDescription::loopAnimations`) so a voice line's lip-sync plays once.
-
-Revision 11 implemented the lip-sync pair and tested it on real heads and voice lines: `.lvis`
-is frozen at `major = 1` and written by `Tools/VoiceAnalyser` (the amplitude path, libsndfile
-decode through `Euph::Media::Audio::SoundFile`), `.lvmap` is parsed and written by
-`Asset/LteVisemeMap.hpp`, `expandVisemeTrack` turns track + map into a `Weights` clip and
-`AssetConverter expand-visemes` writes it as `.lanim`. Three things the real assets found: the
-record payload ceiling had to rise to 512 MiB (a 96k-vertex, 52-target head record is 117 MB),
-Assimp shape-key names arrive as `<key>.<object>` and are normalised to `<key>` (and an Assimp
-anim mesh carries no rest-pose weight, so targets are exported at 0), and `SoundFile`'s
-virtual-IO seek tested `Device::seek` the wrong way round, which made every MP3 fail to decode.
-Revision 10 drafted the lip-sync pair in code: `Asset/LteVisemeFormat.hpp` and
-`Asset/LteVisemeMap.hpp` hold the `.lvis`/`.lvmap` record types, their magics and the expansion
-seam `expandVisemeTrack`.
-
-Revision 9 recorded that all four records are frozen **and written**:
-`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp` and
-`Asset/LteClipFormat.hpp` carry the readers and writers, `Tools/AssetConverter` converts them in
-both directions (glTF and Assimp), and the `.lmorph` questions of revision 8 are answered -
-dense, per primitive, a per-target weight range and an FNV-1a base hash. Revision 8 recorded the
-freeze state of §2.3.5: `.lskel`, `.lskin` and `.lanim` are frozen at `major = 1` (append-only
-minors) and `.lmorph` waited on two layout choices and the weight-range clamp. Revision 7
-recorded the palette's last two pieces - the `RGBA32F` texture-fallback vertex modules and the
-dual-quaternion payload - beside the joint-to-palette bridge `Scene::SceneSkinNode`
-(`Lib/Lotte/Scene/LteSceneSkin.hpp`) that lets a rigged glTF model animate in the Sandbox.
-
-§2.3.1 and §2.3.5 read differently for it, while §2.3.6's names, magics and layouts stay drafts
-- no extension here is read by code. Three independent reviews of the §2.3 and §2.4 studies are
-compared in §2.3.6; §2.4's provenance row follows [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6.
-It opens no implementation by itself: the current contracts stay in the headers and the module
-pages, and the speculative items in §4 are **to be interpreted in spirit, rather than letter**.
+The per-revision log this note used to carry is in git; the body records what is true
+today.
 
 ## 1. The pipeline in one page
 
@@ -194,7 +29,8 @@ authoring / third-party inputs
                   ├──► .lss        surface/material script (Lib/Lotte/Material/LteSurfaceScript)
                   ├──► .wodf       font-face payload (Lib/Lotte/Text/LteFontFace)
                   ├──► .wodi       vector-graphic payload (Lib/Lotte/VectorGraphic/LteStoredVectorImage)
-                  ├──► draft engine formats for animations, morphs, skeletons (§2.3.6)
+                  ├──► .lskel/.lskin/.lmorph/.lanim   skeleton, skin, morph set, clip (§2.3.6)
+                  ├──► .lvis/.lvmap                    viseme track and map (§2.4)
                   └──► canonical texture payloads (DDS / PNG / ...)
                   │
                   ▼
@@ -231,8 +67,8 @@ boundary and the generic CPU/GPU streaming inventory.
 | Surface/material | **`.lss`** is the canonical surface script (`Lib/Lotte/Material/LteSurfaceScript`) | It is the engine's normalised Quake-style surface dialect; `writeSurfaceScripts()` provides the canonical writer and `toMaterial()` feeds the unified material model. The grammar and examples are in [`graphics/MATERIALS.md`](graphics/MATERIALS.md) |
 | Font face | **`.wodf`** is the canonical font-face container (`Lib/Lotte/Text/LteFontFace`, written by `extern/FontPacker`) | The canonical input is a font file (TrueType/OpenType and other FreeType-readable formats, bitmap fonts through the raster path). FontPacker writes version 5 with SDF/MSDF/MSDFA tiles, layout metrics, kerning, the raw OpenType shaping tables and the glyph-index mappings; Lotte reads the same container back for layout, shaping and atlases, so no runtime path parses a font file directly |
 | Vector graphic | **`.wodi`** is the canonical standalone vector-graphic container (`Lib/Lotte/VectorGraphic/LteStoredVectorImage`, written by `extern/FontPacker`) | The canonical input is SVG. FontPacker writes version 1: one encoded distance-field graphic plus its optional mip chain and the source/logical rectangle; the icon pipeline and `Procedural::iconSdfFromStoredVectorImage` read it back, so no runtime path parses SVG directly |
-| Animations, morphs, skeletons | **Drafts only: field lists in §2.3.2, three reviews' names and layouts in §2.3.6** (`.lskel` `LSKL`, `.lskin` `LSKN`, `.lmorph` `LMRF`, `.lanim` `LANM`) | The engine seams exist (`SceneAnimation`, `MorphTargetSet`/`UploadedMorphTargets`, `SkinPalette`), but the joint-to-palette playback bridge does not, and no code reads a draft suffix. A format is frozen only when a concrete tooling path and asset need back it (§2.3.5) |
-| Lip-sync / speech tracks | **Drafts only: records studied in §2.4, draft pair `.lvis` (binary) and `.lvmap` (text) in §2.3.6; the record types and entry points are in the tree as drafts (`Asset/LteVisemeFormat.hpp`, `Asset/LteVisemeMap.hpp`) and report `RecordStatus::NotImplemented`** | The result of analysing a voice clip is a timed viseme track plus a viseme map per face rig; the analyser is a tool and the runtime form is the existing `MorphWeights` track, so no engine type or sampler is new. Freeze waits for the first voice line |
+| Animations, morphs, skeletons | **Frozen at `major = 1, minor = 0` and written**: `.lskel` `LSKL`, `.lskin` `LSKN`, `.lmorph` `LMRF`, `.lanim` `LANM` (`Asset/LteSkeletonFormat.hpp`, `LteSkinFormat.hpp`, `LteMorphFormat.hpp`, `LteClipFormat.hpp`, `Tools/AssetConverter`, `[record]` tests) | One record per concept, names rather than indices as the interface, append-only minors inside a fixed header; the seams they feed already exist (`SceneAnimation`, `MorphTargetSet`/`UploadedMorphTargets`, `SkinPalette`, `Scene::SceneSkinNode`). The bytes and the field list are §2.3.2 and §2.3.6; the freeze state is §2.3.5 |
+| Lip-sync / speech tracks | **Frozen at `major = 1` and written**: `.lvis` `LVIS` (`Asset/LteVisemeFormat.hpp`, written by `Tools/VoiceAnalyser`, four analyser modes) and the text `.lvmap` (`Asset/LteVisemeMap.hpp`); the expansion into a `MorphWeights` clip runs at load time (`expandVisemeTrack`; `AssetConverter expand-visemes` is the cook-time route) | The result of analysing a voice clip is a timed viseme track plus a viseme map per face rig; the analyser is a tool and the runtime form is the existing `MorphWeights` track, so no engine type or sampler is new (§2.4) |
 | Renderer payloads (probe grid, fog, sky) | **No engine codec; `IrradianceProbeGrid` is the first candidate** (`.lprobe` is a proposed name only) | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §7 names the probe grid as the first renderer payload worth a versioned codec; fog, sky, portal and occluder payloads follow only when a game ships them |
 | Textures | **DDS + PNG is the current preference; KTX2 remains a candidate** | DDS carries GPU-ready block-compressed surfaces (the DXT1/DXT2/DXT3/DXT4/DXT5/BCn family), while PNG keeps CPU-visible alpha for clickable items, masks and similar data. KTX2 has a broader container and supercompression story, but its Basis Universal path is not complete in Euphemy; see [`graphics/TEXTURE_COMPRESSION.md`](graphics/TEXTURE_COMPRESSION.md) and §3.1 for the encoder findings |
 
@@ -250,10 +86,11 @@ Fonts and vector graphics follow the same discipline: `.wodf` (font faces) and `
 are written by FontPacker and read by Lotte; a font file or an SVG is an authoring input to
 the tool, not a runtime format.
 
-Future animation, morph and skeleton files should follow the same rule: one engine-owned
-payload per concept, a versioned header, no implicit world semantics, and a byte/device
-composition for compression or encryption where that is useful. They do not need to copy the
-`.lmesh` layout; they should reuse its discipline.
+The animation, morph, skeleton and lip-sync records of §2.3 and §2.4 follow the same rule: one
+engine-owned payload per concept, a versioned header, no implicit world semantics, and a
+byte/device composition for compression or encryption where that is useful. They do not copy
+the `.lmesh` layout; they reuse its discipline through the shared frame of
+`Asset/LteRecordFormat.hpp`.
 
 ### 2.2 Texture policy
 
@@ -276,13 +113,14 @@ The current preference is:
 
 ### 2.3 Animations, morphs and skeletons: what the file must carry
 
-The open question is not "which extension" — it is what a canonical record for a skeleton, a
-morph set and an animation clip must contain, and whether that content is stable enough to
+The question here was not "which extension" — it was what a canonical record for a skeleton, a
+morph set and an animation clip must contain, and whether that content was stable enough to
 freeze. This section answers at the level of **records and fields**; the byte-level rules are in
-[`BINARY_FORMATS.md`](BINARY_FORMATS.md), to be applied when the field list below is backed by a
-working playback path. §2.3.6 records the names, magics and draft layouts three reviews proposed
-for these records — drafts to test against; §2.3.5's freeze state holds three of them at
-`major = 1` and leaves `.lmorph` waiting on two layout choices.
+[`BINARY_FORMATS.md`](BINARY_FORMATS.md). §2.3.6 records the names, magics and layouts three
+reviews converged on, §2.3.5 their freeze state, and **all four records are frozen at
+`major = 1, minor = 0` and written** (`Asset/LteSkeletonFormat.hpp`, `LteSkinFormat.hpp`,
+`LteMorphFormat.hpp`, `LteClipFormat.hpp`; `Tools/AssetConverter` converts them both ways and
+`UnitTests '[record]'` pins them).
 
 #### 2.3.1 What the engine already has
 
@@ -292,11 +130,11 @@ what a file would have to carry, and which of those pieces do not exist yet to d
 
 | Seam | Header | What it holds | What is still missing |
 |---|---|---|---|
-| Skin and skeleton import | `Asset/LteGltfIO.hpp` (`GltfSkin`: name, joint node indices in palette order, skeleton root, inverse-bind accessor), `GltfNode` hierarchy, `GltfNode::skin` | Joint order, root, bind matrices; joint names exist as `GltfNode::name` | Nothing ties a name to a joint index in a record a tool can write; anchors are mesh-local (`MeshTag`), not joint-bound |
+| Skin and skeleton import | `Asset/LteGltfIO.hpp` (`GltfSkin`: name, joint node indices in palette order, skeleton root, inverse-bind accessor), `GltfNode` hierarchy, `GltfNode::skin` | Joint order, root, bind matrices; joint names exist as `GltfNode::name` | The name-to-index binding now lives in the records (`.lskel` joint names in parent order, `.lskin` naming master joints per index); anchors are mesh-local (`MeshTag`), not joint-bound |
 | Per-vertex skinning | `GFX/LteVertexFormat.hpp` (`Joints0..`, `Weights0..`), `Asset/LteGltfMesh.hpp` (`U8x4` joints, `UN8x4` weights, four influences, normalised at import), `Shaders/lambert_skinned.vert.hlsl`, `Shaders/shadow_skinned.vert.hlsl` | Hard skinning, four influences, one `u8` joint index per influence | A skin with more than 256 joints needs a wider channel and a pipeline variant; soft skinning is refused on purpose |
 | Joint palette | `GFX/LteSkinPalette.hpp` (`SkinPalette`, `UploadedSkinPalette`, `UploadedSkinPaletteTexture`, `DualQuaternion`) | `jointWorld * inverseBind` per joint as a matrix or a dual quaternion; an SSBO; an `RGBA32F` fallback image (four texels a matrix, two a dual quaternion) | Both payload forms and both bindings exist and have their vertex modules (`lambert_skinned[_dq][_tex].vert`, `shadow_skinned[_dq][_tex].vert`); the dual-quaternion path is the opt-in form, the SSBO the default binding for both |
-| Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Asset/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to `[0, 1]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step; glTF target *names* (`extras.targetNames`) are not extracted |
-| Clip import | `Asset/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | No baked sampler table; `SceneAnimation` has no `CubicSpline` (the Sandbox plays the key value and drops tangents); `Weights` channels are resolved per primitive |
+| Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Asset/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to the target's own `[minWeight, maxWeight]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step (one `.lmorph` per primitive); glTF target names (`extras.targetNames`) are read by `Asset/LteGltfIO` |
+| Clip import | `Asset/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | The clip record `.lanim` bakes `CubicSpline` to linear keys at the converter and carries `Step`/`Linear` only - which is why `SceneAnimation` has no `CubicSpline`; `Weights` channels name a morph set (`Asset/LteClipFormat.hpp`) and are resolved per primitive |
 | Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **Joint playback is bridged, not drawn on the GPU**: `Scene/LteSceneSkin.hpp` (`SceneSkinNode`) composes `jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes skinned vertices through that palette, so glTF rigs animate there (`RiggedFigure`, `Fox`, `RecursiveSkeletons`). What is missing is the skinned GPU draw for the full material path: the skinned vertex modules carry no UV/tangent. The palette itself is complete - matrix or dual-quaternion payload, SSBO or `RGBA32F` texture |
 | Notifies | `Asset/LteAnimationMetadata.hpp` (`AnimationNotify`, `AnimationClipMetadata`, `advanceAnimationNotifies`) | Named events at normalised time, half-open intervals, loop wrap | The clip's loop policy is playback state (`SceneAnimation::loop`), not metadata |
 | Anchors | `Asset/LteAnimationMetadata.hpp` (`MeshTag`: name, position, forward, up; `findMeshTag`, `meshTagTransform`) | Named attachment frames on a mesh | Not on a joint; no name lookup that spans a skeleton and a mesh |
@@ -315,7 +153,7 @@ different things, and the next section keeps them apart.
 
 Four records cover the whole area — a master skeleton, a skin per joint-index space, a morph set
 per shape-keyed mesh and a clip — and none of them is sized here: the field lists are what the
-engine already needs, derived from the headers above, and the draft names and layouts are in
+engine already needs, derived from the headers above, and the names and layouts are in
 §2.3.6. Who owns which of them is in the paragraph below.
 
 **Master skeleton and skin — two records, not one.** A character is not one mesh. A body, a
@@ -489,7 +327,7 @@ Separate the layers; they move at very different speeds.
 | Layer | What it is | Volatility | Why |
 |---|---|---|---|
 | The runtime contract | Four influences per vertex, one `u8` joint index per influence (256 joints per skin), a `mat4` palette (or four `RGBA32F` texels), per-vertex morph deltas plus a weight vector, a clip sampled at a time in seconds, named notifies, named anchors, a master skeleton shared by per-mesh skins | **Low** | It is the industry-default hard-skin and blend-shape morphology, exercised by glTF 2.0 and by the shaders already in the tree. The master/skin split is not a new idea either: glTF's `skin.joints` is the per-mesh subset of a shared node tree. A dual-quaternion gather changes the shader and not the fields; a fifth influence is a channel change, not a redesign |
-| The serialised schema | The records of §2.3.2: the master skeleton and per-skin records, index spaces, name tables, per-primitive vs per-mesh morph scope, keyframe packing | **Medium, and currently unexercised** | The joint-to-palette bridge now exists (`Scene::SceneSkinNode`), but no file is written or read as one of these records and the baked sampler table is not written; until they exist, the packing of a clip and the scope of a weight vector are guesses |
+| The serialised schema | The records of §2.3.2: the master skeleton and per-skin records, index spaces, name tables, per-primitive vs per-mesh morph scope, keyframe packing | **Medium, and now frozen once** | The joint-to-palette bridge exists (`Scene::SceneSkinNode`) and the four records are written and read at `major = 1` (§2.3.5, §2.3.6); the packing of a clip and the scope of a weight vector are no longer guesses, and an append-only minor is how they move from here |
 | Authoring and content features | IK, constraints, retargeting, blend masks, additive layers, facial drivers, cloth and physics-driven bones | **High** | Each is a DCC or a game feature; shipping one in the file freezes one tool's model. The answer is bake at the tool, solve at runtime |
 | Conventions carried as data | Bone names, anchor names, rest-pose conventions, source units | **High, but data** | XPMSSE's node list changes with the mod, not with the file format; a name table is designed for exactly this |
 
@@ -532,8 +370,8 @@ not extract.
 
 1. Playback bridge: animated joint transform to `SkinPalette` to a skinned draw, with the texture
    fallback variant decided (not merely noted). **Landed 2026-12-24 at the scene seam**:
-   `Scene::SceneSkinNode` composes the palette and the Sandbox bakes through it, so the three
-   reviews' drafts of §2.3.6 can now be tested against a real rig. The palette's texture-fallback
+   `Scene::SceneSkinNode` composes the palette and the Sandbox bakes through it, so the records
+   of §2.3.6 are tested against a real rig. The palette's texture-fallback
    and dual-quaternion variants landed with it (2026-12-24); what is still open is the GPU skinned
    draw for a textured material (UV/tangent).
 2. Master/skin record ownership — settled in §2.3.2 and unchanged by the reviews: the master
@@ -543,24 +381,27 @@ not extract.
    clip names master joints by name, each skin resolves them to its local order, and a mesh that
    would exceed the channel's joint budget is split rather than widened.
 3. Cubic tangents vs baked linear keys — the reviews answer **bake** (§2.3.6); the shared
-   morph-weight question beside it stays open.
+   weight vector across primitives stays the host's, keyed by target name (one `.lmorph` per
+   primitive, §2.3.6).
 4. Weight range — the reviews answer **a per-target `min`/`max` in the record, with the
-   `[0, 1]` clamp relaxed**; the second half is a header change and has not been made.
+   `[0, 1]` clamp relaxed**: both halves landed (`MorphTarget::minWeight`/`maxWeight`,
+   `MorphTargetSet::setWeight` clamps to the target's own range).
 5. Capture the names: joint names beside the indices (master and skin), and glTF
-   `extras.targetNames` for morph targets — unchanged, and a prerequisite of every draft.
+   `extras.targetNames` for morph targets — landed: `Asset/LteGltfIO.hpp` reads the names out
+   of the mesh extras, and a source without them gets deterministic `target_<n>` names.
 6. Anchors — the reviews answer **a named frame on a joint, with an animated node being a
    joint** (possibly in no skin); `MeshTag`'s `(name, position, forward, up)` is the shared
    shape (§2.3.6).
-7. Only then write the records of §2.3.2 to the rules of
-   [`BINARY_FORMATS.md`](BINARY_FORMATS.md), with the tool roadmap of §3.1 as the conversion
-   path — and with the drafts of §2.3.6 as the shapes to test against first.
+7. **Landed**: the records of §2.3.2 are written to the rules of
+   [`BINARY_FORMATS.md`](BINARY_FORMATS.md) with the layouts of §2.3.6, and `Tools/AssetConverter`
+   is the conversion path (§3.1).
 
-Steps 1, 3 (the baking half), 4 and 6 are answered or landed; the shared-weight shape of step 3
-and the target names of step 5 are the only open points left, and both bear on `.lmorph` alone.
+Every step is answered or landed: the four records below are the freeze state, and nothing in
+the list still waits on a design decision.
 
-**Freeze state (2026-12-24).** Three of the four records can be written to `major = 1, minor = 0`
-under [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6's fourth shape - append-only fields, and a
-reader that stops at its own last field - without guessing:
+**Freeze state (2026-12-24).** All four records are frozen at `major = 1, minor = 0`, written
+and read under [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6's fourth shape - append-only fields,
+and a reader that stops at its own last field:
 
 | Record | Freeze? | What is settled, and what still moves |
 |---|---|---|
@@ -575,7 +416,7 @@ the matrix-or-dual-quaternion and SSBO-or-texture choices are the runtime's
 version. Neither does a wider joint channel: 256 is a validation bound of the vertex format, not
 a field of the skin.
 
-#### 2.3.6 Drafts: the names, magics and layouts three reviews proposed
+#### 2.3.6 The records: names, magics and layouts
 
 Three independent reviews — Claude, Gemini and Grok — of this note,
 [`BINARY_FORMATS.md`](BINARY_FORMATS.md) and [`ASSET_STREAMING.md`](ASSET_STREAMING.md) were
@@ -583,23 +424,24 @@ written on 2026-12-24 and are compared here. They agree on the shape of the answ
 per concept; a flat, topologically ordered joint list; **names**, not indices, as the interface;
 a master skeleton and a per-mesh skin as two files; morphs as per-vertex deltas against a base
 vertex order; a clip that targets the master by name; lip-sync expanded to an ordinary
-`MorphWeights` clip with no new sampler. They disagree on three points, which stay open below.
+`MorphWeights` clip with no new sampler. They disagreed on three points; §2.3.5 settled them, and
+that settlement is what the freezes below carry.
 
-What follows is the **draft** they converge on: drafts to test against, not a schema. §2.3.5's
-preconditions stand, the readers and writers live next to the owners (`Asset/LteSkeletonFormat.hpp`,
-`Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`), and the byte frame is
+What follows is the layout they converged on, now frozen and implemented: the readers and
+writers live next to the owners (`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`,
+`Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`), and the byte frame is
 [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §2 and §6 (the `major` + `minor` shape its §6 now spells
 out was written for exactly this kind of positional record).
 
-**Draft names and magics.** Every magic is four non-palindromic ASCII bytes; `.lvmap` is text,
+**Names and magics.** Every magic is four non-palindromic ASCII bytes; `.lvmap` is text,
 because a person hand-tunes it ([`BINARY_FORMATS.md`](BINARY_FORMATS.md) §1, `.lss`'s precedent).
 
-| Record | Extension | Magic | Runtime owner | Could freeze |
+| Record | Extension | Magic | Runtime owner | Freeze state |
 |---|---|---|---|---|
-| Morph set | `.lmorph` | `LMRF` | `MorphTargetSet` / `UploadedMorphTargets` (§2.3.1) | **First** — the morph playback path already exists |
-| Master skeleton | `.lskel` | `LSKL` | a new CPU skeleton record under `Lib/Lotte/Asset`; feeds the playback bridge | The bridge now exists (`Scene::SceneSkinNode`); it blocks on a writer and a reader, not on playback |
-| Skin | `.lskin` | `LSKN` | `SkinPalette` / `UploadedSkinPalette` | Together with `.lskel` |
-| Animation clip | `.lanim` | `LANM` | `SceneAnimation` (`Lib/Lotte/Scene/LteSceneAnimation.hpp`) | After `.lskel`/`.lskin`: a clip names master joints |
+| Morph set | `.lmorph` | `LMRF` | `MorphTargetSet` / `UploadedMorphTargets` (§2.3.1) | **Frozen**, `major = 1`: `Asset/LteMorphFormat.hpp/.cpp` |
+| Master skeleton | `.lskel` | `LSKL` | a CPU skeleton record under `Lib/Lotte/Asset`; feeds the playback bridge | **Frozen**, `major = 1`: `Asset/LteSkeletonFormat.hpp/.cpp` |
+| Skin | `.lskin` | `LSKN` | `SkinPalette` / `UploadedSkinPalette` | **Frozen**, `major = 1`: `Asset/LteSkinFormat.hpp/.cpp` |
+| Animation clip | `.lanim` | `LANM` | `SceneAnimation` (`Lib/Lotte/Scene/LteSceneAnimation.hpp`) | **Frozen**, `major = 1`: `Asset/LteClipFormat.hpp/.cpp` |
 | Viseme track | `.lvis` | `LVIS` | the expansion into a `Weights` `ClipRecord` (§2.4) | **Frozen**, `major = 1`: `Asset/LteVisemeFormat.hpp/.cpp`, written by `Tools/VoiceAnalyser` and expanded by `AssetConverter expand-visemes` |
 | Viseme map | `.lvmap` | text | the expansion of §2.4 | **Frozen**: `Asset/LteVisemeMap.hpp/.cpp` (`parseVisemeMap`/`writeVisemeMap`, one `Material::ScriptDiagnostic` per error with its line) |
 
@@ -607,9 +449,8 @@ because a person hand-tunes it ([`BINARY_FORMATS.md`](BINARY_FORMATS.md) §1, `.
 `.lspk` (`LSPK`), and one proposed `.lvismap` for the map. The naming rule is `.lmesh`'s — a
 short "l" prefix and a distinct non-palindromic magic — and these keep it.
 
-**Draft layouts.** One synthesis of the three drafts, in [`BINARY_FORMATS.md`](BINARY_FORMATS.md)
-§2's header order. The field order inside a record is the proposal's, not a decision; strings are
-the stream's counted-with-null form.
+**Layouts.** The one synthesis the three reviews agreed on, in [`BINARY_FORMATS.md`](BINARY_FORMATS.md)
+§2's header order, as the headers write it. Strings are the stream's counted-with-null form.
 
 ```text
 .lskel   u32 'LSKL', u16 major = 1, u16 minor = 0, u16 flags = 0, str name
@@ -659,13 +500,13 @@ morph set, whose target order *is* the weight vector's order; `Visibility` addre
 `componentsPerKey` is 3, 4, 1 or the morph set's target count, which is why it is stored per
 track.
 
-**Where the reviews differ.** These three are open; the first decides whether a `part` list exists
-at all, and each of the three changes how the record is read, so they change the layout above.
+**Where the reviews differed.** These three decided `.lmorph`'s and `.lskin`'s layout; §2.3.5's
+freeze state settles them the way the table's State column says.
 
 | Point | One draft | Another draft | State |
 |---|---|---|---|
-| Morph set per face or per primitive | one `.lmorph` per face: one target list and one weight vector, with a `part` per primitive sharing it (its own vertex count and base hash) | one `.lmorph` per primitive, exactly `buildMorphTargetSet`'s shape; the shared weight vector is host state keyed by target name | **Open**, deciding `.lmorph`'s shape: two of three wrote per-primitive, which is what `buildMorphTargetSet` does today; the per-face shape puts the vector in the file and needs the part list. §2.3.5's freeze state takes per-primitive for major 1 so the record can freeze |
-| Sparse or dense deltas | `(vertexIndex, delta)` pairs — a face target moves few vertices, and the reader expands them into the dense `MorphTargetSet` | one delta per base vertex per channel — exactly `MorphTarget`'s arrays, no expansion rule to get wrong | **Open**, deciding `.lmorph`'s shape: two of three wrote dense; sparse is smaller and pins more rules. §2.3.5's freeze state takes dense - it is `MorphTarget`'s array and `UploadedMorphTargets`' texel order |
+| Morph set per face or per primitive | one `.lmorph` per face: one target list and one weight vector, with a `part` per primitive sharing it (its own vertex count and base hash) | one `.lmorph` per primitive, exactly `buildMorphTargetSet`'s shape; the shared weight vector is host state keyed by target name | **Closed** by §2.3.5's freeze state: per primitive, which is `buildMorphTargetSet`'s shape; the shared weight vector stays host state keyed by target name |
+| Sparse or dense deltas | `(vertexIndex, delta)` pairs — a face target moves few vertices, and the reader expands them into the dense `MorphTargetSet` | one delta per base vertex per channel — exactly `MorphTarget`'s arrays, no expansion rule to get wrong | **Closed** by §2.3.5's freeze state: dense - it is `MorphTarget`'s array and `UploadedMorphTargets`' texel order |
 | Inverse bind matrix width | `f32[12]`, affine 3x4 row order, 48 bytes a joint | `f32[16]`, 4x4, 64 bytes | **Closed** by §2.3.5's freeze state: `f32[12]`, affine 3x4 row order, expanded to the palette's `mat4` at load |
 
 **What the reviews close.** Against §2.3.5's list:
@@ -690,10 +531,11 @@ textual `.lgui` is floated for the GUI control data of §4. None of the three is
 none should be read as a decision; they are recorded so the next study does not start from
 nothing.
 
-**All four records are frozen at a major and written.** §2.3.5's freeze state declares
+**All six are frozen at a major and written.** §2.3.5's freeze state declares
 `.lskel`, `.lskin` (inverse binds as `f32[12]`), `.lmorph` (dense, per primitive, per-target
-weight range) and `.lanim` (`Step`/`Linear` only) at `major = 1, minor = 0`; only
-`.lvis`/`.lvmap` wait for the first voice line. The layouts above are the ones the readers and
+weight range) and `.lanim` (`Step`/`Linear` only) at `major = 1, minor = 0`; §2.4's `.lvis` is
+frozen at `major = 1` (`Asset/LteVisemeFormat.hpp`, written by `Tools/VoiceAnalyser`) and
+`.lvmap` is its text map (`Asset/LteVisemeMap.hpp`). The layouts above are the ones the readers and
 writers implement (`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`,
 `Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`), each with the shared header/version/limit
 frame of `Asset/LteRecordFormat.hpp`; `Tools/AssetConverter` writes them from glTF and Assimp
@@ -830,9 +672,9 @@ byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS
 | Material | glTF/Assimp material to `.lss` | the `LteGltfIO` material model, `writeSurfaceScripts`, `parseSurfaceScripts` for diagnostics | [`MATERIALS.md`](graphics/MATERIALS.md) §3.3 and §5 | Implemented: `Tools/AssetConverter` writes the table through the `toMaterial` inverse and reports, never invents, a property `.lss` cannot spell |
 | Texture, CPU-visible alpha | PNG/JPEG/TGA to canonical PNG | Euphemy decode, then `PNG::encode` | `EuphPNG.hpp` | Available now |
 | Texture, GPU surface | PNG/TGA to DDS | an external encoder, then `DDS::inspect` as the check | `EuphDDS.hpp` reads and validates | Direction; encoder choice below |
-| Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette`, `readInverseBindMatrices` | The accessor reader, the seams of §2.3.1 and the `SceneSkinNode` bridge | Direction; the bridge exists and the drafts of §2.3.6 are the shapes to test against, but no record is frozen yet |
-| Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
-| Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Implemented (amplitude path): `Tools/VoiceAnalyser` writes `.lvis`, `AssetConverter expand-visemes` writes the `.lanim` clip |
+| Animation, morph, skeleton | glTF/Assimp to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette`, `readInverseBindMatrices` | The accessor reader, the seams of §2.3.1 and the `SceneSkinNode` bridge | Implemented: `to-canonical` writes `.lskel`, `.lskin`, `.lmorph` and `.lanim`, `to-gltf`/`to-assimp` read them back (`RecordConvert.cpp`); `[record]` pins the round trip |
+| Package | a tree of canonical files to one `.epak` | `VersionedArchiveWriter`/`PackageManifest` inside `PackageArchiveWriter` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4; `Tools/AssetPacker` (\ref mod_assetpacker) | Implemented: `Tools/AssetPacker` packs a directory, `.zip`, `.tar`, `.tar.gz` or `.tar.zst`, optionally encrypted; not a world format |
+| Lip-sync / speech track | voice clip and optional dialog text to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser - `spectral` (in-tree `Elv::Util::fft1D`), `lpc`, `amplitude`, or `rhubarb` as an external tool (§3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Implemented (four analyser modes): `Tools/VoiceAnalyser` writes `.lvis`; `expandVisemeTrack` expands it at load time or `AssetConverter expand-visemes` at cook time |
 | Material attribute requirements | a material plus a mesh to a diagnostic | `.lss` slot texCoord/feature use against `MeshData::VertexLayout` | `MaterialFeature`/`TextureSlot` map and `LteVertexFormat` already describe what both sides carry | Direction; small - turns a missing `uv1` or tangent stream from a silent wrong sample into a converter diagnostic |
 | Font face | various font formats (TrueType/OpenType and other FreeType-readable inputs; bitmap fonts through the raster path) to `.wodf` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lib/Lotte/Text/LteFontFace` (WODF v1-5), `LteShaping`, `LteTextLayout` read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
 | Vector graphic | SVG to `.wodi` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lib/Lotte/VectorGraphic/LteStoredVectorImage` and the icon pipeline read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
@@ -1025,8 +867,8 @@ the offline build artefacts:
 | Shaders | HLSL/WGSL sources → SPIR-V modules | `ShaderGen` offline toolchain; embedded in `libLotte.so`; no runtime compiler |
 | Textures | PNG, JPEG, TGA, DDS, WebP, GIF decode, KTX2 container | Euphemy codecs and runtime compatibility; canonical cooked preference DDS + PNG, KTX2 candidate |
 | Binary format rules | the shape every new payload follows | [`BINARY_FORMATS.md`](BINARY_FORMATS.md); a record on a `Device`, a big-endian `DataStream`, no compression flag |
-| Engine package archive | `.epak` (implemented, `major = 1`) | the generic chunk container of [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4: Zstd chunks, an embedded `ElvVersionedArchive` manifest, a TOC and a footer, mounted by a `PHYSFS_Archiver`; the one place a chunk codec may be named |
-| Draft engine payloads | Animations, morphs, skeletons, lip-sync tracks (`.lmorph`, `.lskel`, `.lskin`, `.lanim`, `.lvis`, text `.lvmap` — §2.3.6) and other engine concepts | Model seams exist; the record fields are in §2.3 and §2.4 and the drafts in §2.3.6, the bytes deliberately not frozen, and no code reads a draft suffix |
+| Engine package archive | `.epak` (implemented; `major = 1`, and `2` for encryption) | the generic chunk container of [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4: Zstd chunks with a raw fallback, dedupe, an embedded `ElvVersionedArchive` manifest, a TOC and a footer, optional ChaCha20-Poly1305 encryption, mounted by a `PHYSFS_Archiver`, written by `Tools/AssetPacker` (\ref mod_assetpacker); the one place a chunk codec may be named |
+| Engine records | Animations, morphs, skeletons, lip-sync tracks: `.lskel`, `.lskin`, `.lmorph`, `.lanim` (§2.3.6) and `.lvis` / text `.lvmap` (§2.4) | Frozen at `major = 1` and written: `Asset/Lte{Skeleton,Skin,Morph,Clip,Viseme}Format.hpp`, `Tools/AssetConverter` (both ways), `Tools/VoiceAnalyser` (`.lvis`), `[record]` and `[viseme]` tests |
 | Scripting and UI data | TypeScript/JavaScript, JSON/XML/theme data, future Wasm; a textual `.lgui` floated for the control data of §4 | Sandbox/`Lotte::Gui` direction; no new schema in this note (§2.3.6) |
 | World/scene data | Game-owned world data, renderer runtime payloads, scene graph | No core `WorldData` format; scene graph serialization deliberately deferred in [`ASSET_STREAMING.md`](ASSET_STREAMING.md) |
 
@@ -1042,7 +884,7 @@ one.
 | Question | Current state |
 |---|---|
 | What are the canonical font and vector formats, and who produces them? | Locked: **`.wodf`** for font faces (canonical input: various font formats) and **`.wodi`** for standalone vector graphics (canonical input: SVG), both written by the canonical **FontPacker** tool under `extern/FontPacker` and read by Lotte (§2, §3.1.2) |
-| What are the canonical file formats for animations, morphs and skeletons? | The field list is settled in §2.3.2 and three reviews' drafts are in §2.3.6 (`.lmorph` `LMRF`, `.lskel` `LSKL`, `.lskin` `LSKN`, `.lanim` `LANM`); no extension, magic or byte layout is frozen. The reviews close the baking of cubic tangents, the weight range, anchors and parent order (§2.3.5), and the joint-to-palette playback bridge landed as `Scene::SceneSkinNode` (a glTF rig animates in the Sandbox); what remains is a writer and a reader for the records, the morph-set scope, sparse-or-dense deltas, the inverse-bind width, and the skinned GPU draw for a textured material |
+| What are the canonical file formats for animations, morphs and skeletons? | Locked and written: **`.lskel`** `LSKL`, **`.lskin`** `LSKN` (inverse binds as `f32[12]`), **`.lmorph`** `LMRF` (dense, per primitive, per-target weight range) and **`.lanim`** `LANM` (`Step`/`Linear`) at `major = 1, minor = 0` (§2.3.5, §2.3.6). `Tools/AssetConverter` converts them both ways and `[record]` pins the round trip; the joint-to-palette bridge is `Scene::SceneSkinNode`. What is still open is the skinned GPU draw for a textured material (UV/tangent on the skinned vertex modules) and the model-binding record below |
 | Who owns a skin: the master skeleton, the mesh, or a separate record? | The master skeleton owns the names and hierarchy; a skin is its own record owning the ordered local joint list (an array of master joint names) and the per-joint inverse bind matrices; the mesh keeps only `JOINTS_0`/`WEIGHTS_0`; the draw pairs mesh and skin. The standards agree — glTF `skins` + `node.skin`, USD `SkelBindingAPI`, Unreal's shared `Skeleton` with per-mesh `SkeletalMesh` weights — and the rejected shapes are listed in §2.3.2 |
 | DDS + PNG or KTX2 as the canonical texture pair? | DDS + PNG confirmed for the first cut: PNG through Euphemy, DDS through an external encoder (`nvcompress` for BC1-BC7/DX10, `magick` for a quick BC1, `s2tc_compress` for BC1-3) validated by `DDS::inspect`. KTX2 stays a candidate: no KTX2 or Basis encoder is present, and the reader is container-only (§3.1.1) |
 | Which encoder writes the canonical DDS, and does Euphemy ever encode one? | External host tools now, chosen per format family; a port of `s2tc`'s BC1-3 encoder is the bounded in-process option if a need appears; no encoder is vendored or linked (§3.1.1) |
@@ -1050,18 +892,18 @@ one.
 | Should a scene graph be serialisable? | Deliberately deferred; see `ASSET_STREAMING.md` and the scene-graph boundary there |
 | How far does `DELEGATION.md` extend to JavaScript/Wasm, and what control-data format accompanies a Qt editor? | Documented as a direction only; the bounded version is the JS/Wasm delegation mapping plus an editable control-data format, while the VB-like Wasm target remains speculative |
 | Where does tooling live relative to the engine? | Outside the runtime libraries; it should emit the canonical files and reuse engine data definitions/validators without becoming a runtime dependency |
-| Where does lip-sync data come from, and in what form? | A speech (viseme) track plus a per-face viseme map (§2.4), expanded to an ordinary `MorphWeights` clip; no file is frozen. The 2026-12-24 reviews draft the pair as `.lvis` (binary track) and `.lvmap` (text map) in §2.3.6, with provenance outside the file. The analyser is a tool and the audio is decoded by Euphemy and played by Haruka |
+| Where does lip-sync data come from, and in what form? | Locked and written: **`.lvis`** (binary viseme track, `LVIS`, `major = 1`; `Asset/LteVisemeFormat.hpp`, written by `Tools/VoiceAnalyser` with four analyser modes) and the text **`.lvmap`** map per face rig (`Asset/LteVisemeMap.hpp`). Provenance stays outside the file. The expansion into a `MorphWeights` clip runs at load time (`expandVisemeTrack`; the Sandbox demo does it in `GltfSceneView::initializeVisemeClips`) or at cook time (`AssetConverter expand-visemes`). The audio is decoded by Euphemy and played by Haruka |
 | How does a model say which mesh uses which material, skin and morph set? | Open: a named *model binding* as tagged fields in the existing package/archive layer, with no transforms, so it does not become a scene format (§2.3.6). Today the pairing is the draw's (glTF `node.skin`) or game/scene data ([`ASSET_STREAMING.md`](ASSET_STREAMING.md) §2) |
 | May a tool depend on a GPL library, and may the engine? | Tools: yes, process-separated and any licence, FFTW included; engine: no GPL/AGPL/LGPL dependency, Apache-2.0 stays the runtime licence (§3.2) |
 
 
 ## 7. Deliberately not decided here
 
-- No frozen extensions, magic numbers or byte layouts for animations, morphs, skeletons,
-  lip-sync tracks or scenes: §2.3.6's `.lskel`, `.lskin`, `.lmorph`, `.lanim`, `.lvis` and
-  `.lvmap` are drafts proposed for review, §2.3's and §2.4's record fields are a study, and no
-  code reads a draft suffix. The only canonical extensions are `.lmesh`, `.lss`, `.wodf` and
-  `.wodi`.
+- No scene format, and no new record beyond the ones the tree writes: the canonical
+  extensions are `.lmesh`, `.lss`, `.wodf`, `.wodi`, the four records of §2.3 (`.lskel`,
+  `.lskin`, `.lmorph`, `.lanim`), the lip-sync pair (`.lvis`, `.lvmap`) and the container
+  (`.epak`). A new record still needs the four preconditions of
+  [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §1 and a row in the §2 table.
 - No new font or standalone-vector container beyond the locked `.wodf`/`.wodi` pair and no
   runtime parser for raw font files or SVG; those formats are inputs to FontPacker, not runtime
   assets (§2, §3.1.2).

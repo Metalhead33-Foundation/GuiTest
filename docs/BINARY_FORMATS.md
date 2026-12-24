@@ -313,10 +313,11 @@ every header for, and the format's note (if any) links it rather than restating 
   struct, and is not a file-format definition language.
 - **No mandated compression or encryption.** The device layer owns both.
 - **No JSON schema for a payload's descriptor.** That is tooling's, not the payload's.
-- **No format for animations, morphs or skeletons here.** [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md)
-  §2.3 says what such records must contain and §2.3.6 records the drafts three reviews proposed,
-  with the reasons their bytes are not frozen yet; a draft is not a format, and when one is
-  frozen it follows this note.
+- **No layout for animations, morphs or skeletons here.** [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md)
+  §2.3 says what those records must contain and §2.3.6 draws their layouts; the records
+  (`.lskel`, `.lskin`, `.lmorph`, `.lanim`, `.lvis`) follow this note's frame and are frozen at
+  `major = 1, minor = 0`. The `.epak` container is the generic chunk layer of
+  [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4: the one place a chunk codec may be named.
 - **No change to `.lmesh`, the archive or the image codecs.** This note is forward-looking; it
   records what the next format must do, not a revision of the ones that already pass.
 

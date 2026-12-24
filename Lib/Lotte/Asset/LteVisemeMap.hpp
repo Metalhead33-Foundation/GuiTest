@@ -2,7 +2,7 @@
 #define LTEVISEMEMAP_HPP
 /**
  * @file LteVisemeMap.hpp
- * @brief The `.lvmap` draft: one face rig's viseme-to-morph-weights map (text, hand-edited).
+ * @brief The `.lvmap` map: one face rig's viseme-to-morph-weights map (text, hand-edited).
  *
  * **Text, implemented with `.lvis`.** The record is the map of
  * [`docs/ASSET_PIPELINE.md`](../../../docs/ASSET_PIPELINE.md) §2.4 and §2.3.6: a face rig's
@@ -79,8 +79,8 @@ struct VisemeMap {
  * @brief Parses an `.lvmap` text into a map.
  * @param input Text stream positioned at the map.
  * @param output Receives the map.
- * @param diagnostics Optional sink; the draft reports one diagnostic and clears nothing else.
- * @return False: **the reader is not written yet** (see the `TODO` above).
+ * @param diagnostics Optional sink; a failed parse reports one diagnostic with its line.
+ * @return False when the text does not parse; `output` is left as the parse reached it.
  */
 [[nodiscard]] MH_LOTTE_API bool parseVisemeMap(std::istream& input, VisemeMap& output,
 		std::vector<Lotte::Material::ScriptDiagnostic>* diagnostics = nullptr);
