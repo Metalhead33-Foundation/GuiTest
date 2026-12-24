@@ -26,6 +26,30 @@ bool finiteDeltas(const std::vector<glm::fvec3>& deltas) noexcept
 	return true;
 }
 
+/// @brief Bytes one target's delta arrays occupy on the wire.
+/// @param vertexCount Base vertices.
+/// @param channels Number of set channel bits (1..3).
+/// @return `vertexCount * 3 * 4 * channels`.
+std::uint64_t deltaPayloadBytes(std::uint32_t vertexCount, unsigned channels) noexcept
+{
+	return std::uint64_t(vertexCount) * 3u * 4u * channels;
+}
+
+/// @brief Bytes all the delta arrays of @p record occupy on the wire.
+/// @param record Record to measure.
+/// @return The sum over the targets; the writer refuses what @ref RecordPayloadLimit exceeds
+///         and the reader checks the same bound before reading.
+std::uint64_t morphPayloadBytes(const MorphRecord& record) noexcept
+{
+	std::uint64_t total = 0;
+	for (const Gfx::MorphTarget& target : record.set.targets()) {
+		const unsigned channels = (target.positions.empty() ? 0u : 1u)
+			+ (target.normals.empty() ? 0u : 1u) + (target.tangents.empty() ? 0u : 1u);
+		total += deltaPayloadBytes(record.set.vertexCount(), channels);
+	}
+	return total;
+}
+
 /// @brief The record's own consistency rules; the reader and the writer share them.
 /// @return An empty string when the record is valid, otherwise the first violation.
 std::string invalidReason(const MorphRecord& record)
@@ -41,6 +65,8 @@ std::string invalidReason(const MorphRecord& record)
 		return "the record lists more targets than the record allows";
 	if (set.targetCount() != 0 && set.vertexCount() == 0)
 		return "the record has targets but no base vertex count";
+	if (morphPayloadBytes(record) > RecordPayloadLimit)
+		return "the record's delta payload exceeds the payload limit";
 	std::unordered_set<std::string> names;
 	names.reserve(set.targetCount());
 	for (const Gfx::MorphTarget& target : set.targets()) {
@@ -217,7 +243,7 @@ MorphReadResult readMorphRecord(Elv::Io::Device& device)
 		const unsigned channels = (targetHeader.channels & MorphChannelPosition ? 1u : 0u)
 			+ (targetHeader.channels & MorphChannelNormal ? 1u : 0u)
 			+ (targetHeader.channels & MorphChannelTangent ? 1u : 0u);
-		payloadBytes += std::uint64_t(baseVertexCount) * 3u * 4u * channels;
+		payloadBytes += deltaPayloadBytes(baseVertexCount, channels);
 	}
 	if (payloadBytes > RecordPayloadLimit)
 		return fail(RecordStatus::BadLayout, "the record's delta payload is implausibly large");

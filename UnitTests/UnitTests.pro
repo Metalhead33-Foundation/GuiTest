@@ -108,6 +108,8 @@ SOURCES += ../Tools/AssetConverter/AssetConvert.cpp
 SOURCES += ../Tools/AssetConverter/GltfWrite.cpp
 SOURCES += ../Tools/AssetConverter/AssimpExport.cpp
 SOURCES += ../Tools/AssetConverter/RecordConvert.cpp
+INCLUDEPATH += $$PWD/../Tools/VoiceAnalyser
+SOURCES += ../Tools/VoiceAnalyser/VoiceAnalysis.cpp
 
 SOURCES += ../Lib/KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -466,6 +468,7 @@ SOURCES += \
     tests/asset/AssetConverterTests.cpp \
     tests/asset/RecordFormatTests.cpp \
     tests/asset/VisemeFormatTests.cpp \
+    tests/asset/VoiceAnalysisTests.cpp \
     tests/asset/AssetRuntimeTests.cpp \
     tests/asset/AssimpMaterialTests.cpp \
     tests/asset/AssimpMeshTests.cpp \

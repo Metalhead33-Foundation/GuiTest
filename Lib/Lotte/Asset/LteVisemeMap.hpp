@@ -4,14 +4,13 @@
  * @file LteVisemeMap.hpp
  * @brief The `.lvmap` draft: one face rig's viseme-to-morph-weights map (text, hand-edited).
  *
- * **Status: a draft, not a format.** The record is the map of
+ * **Text, implemented with `.lvis`.** The record is the map of
  * [`docs/ASSET_PIPELINE.md`](../../../docs/ASSET_PIPELINE.md) §2.4 and §2.3.6: a face rig's
  * translation from a viseme name to the sparse set of morph targets that show it. It is text
  * because a person tunes it, like a `.lss` surface script
- * ([`docs/BINARY_FORMATS.md`](../../../docs/BINARY_FORMATS.md) §1), and its reader and writer
- * return `false` with a `//! TODO` until the first voice line needs it. What is decided here is
- * the *shape* - one block per viseme, target names from `Gfx::MorphTarget::name`, weights as
- * numbers - so the map can be authored and reviewed before a parser exists.
+ * ([`docs/BINARY_FORMATS.md`](../../../docs/BINARY_FORMATS.md) §1); `parseVisemeMap` and
+ * `writeVisemeMap` implement the layout below, `#` comments included, and an error is one
+ * `Material::ScriptDiagnostic` with a line number.
  *
  * ```text
  * face "face#0"                                     // the morph record the names index
@@ -76,10 +75,6 @@ struct VisemeMap {
 	[[nodiscard]] const VisemeBinding* find(std::string_view viseme) const noexcept;
 };
 
-//! TODO: implement the `.lvmap` parser (docs/ASSET_PIPELINE.md §2.4): one `face` line, one
-//! `viseme "<name>" { <target> <weight>; ... }` block per viseme, `#` comments, line numbers in
-//! the diagnostics. The layout above is the draft; it is not frozen until the first voice line.
-
 /**
  * @brief Parses an `.lvmap` text into a map.
  * @param input Text stream positioned at the map.
@@ -94,7 +89,7 @@ struct VisemeMap {
  * @brief Writes a map as `.lvmap` text.
  * @param output Stream to write to.
  * @param map Map to write.
- * @return False: **the writer is not written yet** (see the `TODO` above).
+ * @return False when a viseme or target name is empty (the file would not parse back).
  */
 [[nodiscard]] MH_LOTTE_API bool writeVisemeMap(std::ostream& output, const VisemeMap& map);
 

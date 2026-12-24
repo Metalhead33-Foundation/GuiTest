@@ -39,6 +39,8 @@ void usage(std::ostream& out)
 		   "[--clip <f.lanim>]...\n"
 		   "  to-assimp <output> --format <id> <mesh.lmesh>... [--materials <file.lss>]\n"
 		   "        [--skeleton <f.lskel>] [--skin <f.lskin>]... [--clip <f.lanim>]...\n"
+		   "  expand-visemes <out.lanim> --track <f.lvis> --map <f.lvmap> --morph <f.lmorph>\n"
+		   "        [--name <clip>]\n"
 		   "  --version\n";
 }
 
@@ -72,6 +74,9 @@ int main(int argc, char** argv)
 	std::vector<fs::path> inputs;
 	fs::path materials;
 	fs::path skeleton;
+	fs::path track;
+	fs::path map;
+	std::string clipName;
 	std::vector<fs::path> skins;
 	std::vector<fs::path> morphs;
 	std::vector<fs::path> clips;
@@ -91,6 +96,12 @@ int main(int argc, char** argv)
 			morphs.emplace_back(arguments[++index]);
 		} else if (argument == "--clip" && index + 1 < arguments.size()) {
 			clips.emplace_back(arguments[++index]);
+		} else if (argument == "--track" && index + 1 < arguments.size()) {
+			track = arguments[++index];
+		} else if (argument == "--map" && index + 1 < arguments.size()) {
+			map = arguments[++index];
+		} else if (argument == "--name" && index + 1 < arguments.size()) {
+			clipName = arguments[++index];
 		} else if (argument.rfind("--", 0) == 0) {
 			std::cerr << "AssetConverter: unknown option '" << argument << "'\n";
 			return 1;
@@ -106,6 +117,18 @@ int main(int argc, char** argv)
 		}
 		AssetConvert::ConversionReport report;
 		const bool ok = AssetConvert::toCanonical(positional[0], positional[1], report);
+		return printReport(report) && ok ? 0 : 1;
+	}
+
+	if (command == "expand-visemes") {
+		if (positional.size() != 1 || track.empty() || map.empty() || morphs.empty()) {
+			std::cerr << "AssetConverter: expand-visemes takes <out.lanim> --track <f.lvis> "
+						 "--map <f.lvmap> --morph <f.lmorph> [--name <clip>]\n";
+			return 1;
+		}
+		AssetConvert::ConversionReport report;
+		const bool ok = AssetConvert::expandVisemes(track, map, morphs.front(), positional.front(),
+											clipName, report);
 		return printReport(report) && ok ? 0 : 1;
 	}
 

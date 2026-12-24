@@ -385,3 +385,77 @@ TEST_CASE("A rigged, morphed, animated character round-trips through the four re
 	REQUIRE(assbinClip.has_value());
 	REQUIRE_FALSE(assbinClip->tracks.empty());
 }
+
+TEST_CASE("A viseme track expands against a map into a .lanim clip", "[asset][converter][viseme]")
+{
+	const fs::path directory = scratch("mhlib-asset-converter-visemes");
+
+	// A two-target morph record: the weight vector the expansion must size and order.
+	Lotte::Asset::MorphRecord morph;
+	morph.name = "face";
+	morph.meshName = "face";
+	morph.set.setVertexCount(2);
+	Lotte::Gfx::MorphTarget jaw;
+	jaw.name = "jawOpen";
+	jaw.positions = { glm::fvec3(0.0f), glm::fvec3(0.0f) };
+	morph.set.addTarget(jaw, 0.0f);
+	Lotte::Gfx::MorphTarget close;
+	close.name = "mouthClose";
+	close.positions = { glm::fvec3(0.0f), glm::fvec3(0.0f) };
+	morph.set.addTarget(close, 0.0f);
+	const fs::path morphPath = directory / "face.lmorph";
+	std::string error;
+	REQUIRE(AssetConvert::saveMorph(morphPath, morph, error));
+
+	// A four-key track, the shape `Tools/VoiceAnalyser` writes.
+	Lotte::Asset::VisemeTrack track;
+	track.name = "line_01";
+	track.audioAsset = "line_01.mp3";
+	track.duration = 0.12f;
+	track.vocabulary = { "sil", "M", "AA" };
+	track.keys = { { 0.02f, "sil", 0.0f }, { 0.06f, "AA", 1.0f }, { 0.10f, "M", 0.5f },
+				   { 0.14f, "AA", 0.5f } };
+	const fs::path trackPath = directory / "line_01.lvis";
+	REQUIRE(AssetConvert::saveVisemeTrack(trackPath, track, error));
+
+	const fs::path mapPath = directory / "face.lvmap";
+	{
+		std::ofstream stream(mapPath);
+		REQUIRE(stream);
+		stream << "face \"face\"\n"
+				  "viseme \"AA\"\n{\n\tjawOpen 0.8;\n}\n"
+				  "viseme \"M\"\n{\n\tmouthClose 0.6;\n}\n";
+	}
+
+	const fs::path clipPath = directory / "line_01_face.lanim";
+	ConversionReport report;
+	REQUIRE(AssetConvert::expandVisemes(trackPath, mapPath, morphPath, clipPath, "line_01_face",
+										report));
+	const std::optional<Lotte::Asset::ClipRecord> clip = AssetConvert::loadClip(clipPath, error);
+	REQUIRE(clip.has_value());
+	CHECK(clip->name == "line_01_face");
+	REQUIRE(clip->tracks.size() == 1);
+	const Lotte::Asset::ClipTrack& weights = clip->tracks[0];
+	CHECK(weights.target == "face");
+	CHECK(weights.path == Lotte::Asset::ClipPath::Weights);
+	REQUIRE(weights.keys.size() == 4);
+	// Key 0 is silence: zeros. Key 1 is "AA": jawOpen 0.8. Key 2 is "M" at 0.5: mouthClose 0.3.
+	CHECK(weights.keys[0].weights[0] == Catch::Approx(0.0f));
+	CHECK(weights.keys[1].weights[0] == Catch::Approx(0.8f));
+	CHECK(weights.keys[1].weights[1] == Catch::Approx(0.0f));
+	CHECK(weights.keys[2].weights[0] == Catch::Approx(0.0f));
+	CHECK(weights.keys[2].weights[1] == Catch::Approx(0.3f));
+	CHECK(weights.keys[3].weights[0] == Catch::Approx(0.4f));
+	CHECK(clip->duration == Catch::Approx(0.14f));
+
+	// A malformed map is a reported error with the line number, not a silent empty clip.
+	const fs::path brokenMap = directory / "broken.lvmap";
+	{
+		std::ofstream stream(brokenMap);
+		stream << "face \"face\"\nviseme \"AA\" { jawOpen; }\n";
+	}
+	ConversionReport broken;
+	CHECK_FALSE(AssetConvert::expandVisemes(trackPath, brokenMap, morphPath,
+											directory / "broken.lanim", "", broken));
+	CHECK(broken.error.find("broken.lvmap") != std::string::npos);
+}

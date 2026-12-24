@@ -4,12 +4,10 @@
  * @file LteVisemeFormat.hpp
  * @brief The `.lvis` draft: a speech (viseme) track and the expansion that will play it.
  *
- * **Status: a draft, not a format.** This is the record of
+ * **Frozen at `major = 1, minor = 0`.** This is the record of
  * [`docs/ASSET_PIPELINE.md`](../../../docs/ASSET_PIPELINE.md) §2.4 and §2.3.6: the timed
- * sequence of visible mouth shapes an analyser produces for one voice line. The layout below is
- * the draft; its reader and writer exist as declarations and return
- * `RecordStatus::NotImplemented` until the first voice line needs them, and nothing about it is
- * frozen before that.
+ * sequence of visible mouth shapes an analyser produces for one voice line. With the first
+ * voice line in hand the layout below is implemented by `readVisemeTrack` and `writeVisemeTrack` (positions are appended and `minor` grows, like every other record).
  *
  * ```text
  * u32  magic        'LVIS' (0x4C564953)
@@ -95,7 +93,7 @@ struct VisemeTrack {
 
 /// @brief A read's outcome: the status, a reason, and the track when it succeeded.
 struct VisemeTrackReadResult {
-	RecordStatus status = RecordStatus::NotImplemented; ///< How the read ended.
+	RecordStatus status = RecordStatus::Ok; ///< How the read ended.
 	std::string message;                                ///< Why it failed; empty on success.
 	std::optional<VisemeTrack> track;                   ///< The track, when the read succeeded.
 	/// @brief True when the track was read.
@@ -105,14 +103,10 @@ struct VisemeTrackReadResult {
 	}
 };
 
-//! TODO: implement the `.lvis` reader and writer (docs/ASSET_PIPELINE.md §2.4) once the layout
-//! is frozen; the vocabulary is a string table with `u16` indices in keys, the keys' times are
-//! monotonic and their amounts are in `[0, 1]`.
-
 /**
  * @brief Reads one `.lvis` record.
  * @param device Device positioned at the record.
- * @return `RecordStatus::NotImplemented`: **the reader is not written yet**.
+ * @return The result; a corrupt file reports `BadMagic`/`BadVersion`/`BadLayout`/`Truncated`.
  */
 [[nodiscard]] MH_LOTTE_API VisemeTrackReadResult readVisemeTrack(Elv::Io::Device& device);
 
@@ -120,15 +114,10 @@ struct VisemeTrackReadResult {
  * @brief Writes one `.lvis` record.
  * @param device Device to write to.
  * @param track Track to write.
- * @return `RecordStatus::NotImplemented`: **the writer is not written yet**.
+ * @return The outcome; `BadLayout` names the first invalid field.
  */
 [[nodiscard]] MH_LOTTE_API RecordWriteResult writeVisemeTrack(Elv::Io::Device& device,
 		const VisemeTrack& track);
-
-//! TODO: implement the expansion (docs/ASSET_PIPELINE.md §2.4 "How it runs: no new sampler"):
-//! one `ClipKey` per viseme key, weights = amount times the map's sparse binding scattered into
-//! a `MorphTargetSet::targetCount()`-sized vector; a viseme the map does not name resolves to
-//! zeros and never fails the clip; the result interpolates linearly.
 
 /**
  * @brief Expands a viseme track against one face's viseme map into an ordinary clip.
@@ -136,7 +125,8 @@ struct VisemeTrackReadResult {
  * @param map The face's viseme map; a viseme it does not name contributes zeros.
  * @param morphs The morph set the weights are sized by.
  * @param clipName Identity of the resulting clip; empty keeps the track's name.
- * @return The clip; **empty until the expansion is written**.
+ * @return The clip: one `ClipPath::Weights` track named after `map.face`, one linear key per
+ *         viseme key; an empty clip when the track has no keys or the set has no targets.
  */
 [[nodiscard]] MH_LOTTE_API ClipRecord expandVisemeTrack(const VisemeTrack& track,
 		const VisemeMap& map, const Gfx::MorphTargetSet& morphs, std::string clipName = {});

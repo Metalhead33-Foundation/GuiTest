@@ -1,16 +1,16 @@
 /**
  * @file VisemeFormatTests.cpp
- * @brief Checks the `.lvis` / `.lvmap` drafts: the types exist, and every entry point says so.
+ * @brief Checks the lip-sync pair: the `.lvis` record, the `.lvmap` text and the expansion.
  *
- * No layout is frozen for the lip-sync pair ([`docs/ASSET_PIPELINE.md`](../../../docs/ASSET_PIPELINE.md)
- * §2.4), so the contract these tests hold is the honest one: the record types, the magic, the
- * vocabulary and the map lookup are in the tree, and the reader, the writer, the map parser, the
- * map writer and the expansion report that they are not written rather than returning a silent
- * empty result that would look like a face whose map was read.
+ * [`docs/ASSET_PIPELINE.md`](../../../docs/ASSET_PIPELINE.md) §2.4:
+ * `VisemeTrack` + `VisemeMap` -> `expandVisemeTrack` -> an ordinary `ClipRecord` whose `Weights`
+ * track the existing sampler already plays. The tests check the record's round trip, the map's
+ * text in both directions and its diagnostics, and the weight vector the expansion scatters.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
+#include <Lotte/Asset/LteClipFormat.hpp>
 #include <Lotte/Asset/LteVisemeFormat.hpp>
 #include <sstream>
 #include <string>
@@ -27,7 +27,7 @@ VisemeTrack sampleTrack()
 	track.name = "line_01";
 	track.audioAsset = "voice/line_01.wav";
 	track.duration = 1.25f;
-	track.vocabulary = { "AA", "M", "sil" };
+	track.vocabulary = { "sil", "M", "AA" };
 	track.keys.push_back({ 0.0f, "sil", 0.0f });
 	track.keys.push_back({ 0.2f, "AA", 0.8f });
 	track.keys.push_back({ 0.6f, "M", 1.0f });
@@ -45,81 +45,187 @@ VisemeMap sampleMap()
 	map.visemes.push_back(aa);
 	VisemeBinding closed;
 	closed.viseme = "M";
-	closed.weights = { { "mouthClose", 1.0f } };
+	closed.weights = { { "mouthClose", 0.6f } };
 	map.visemes.push_back(closed);
 	return map;
 }
 
+/// @brief A morph set with the three named targets the sample map binds.
+Lotte::Gfx::MorphTargetSet sampleMorphs()
+{
+	Lotte::Gfx::MorphTargetSet set;
+	set.setVertexCount(2);
+	for (const char* name : { "mouthClose", "jawOpen", "mouthStretch" }) {
+		Lotte::Gfx::MorphTarget target;
+		target.name = name;
+		target.positions = { glm::fvec3(0.0f), glm::fvec3(0.0f) };
+		REQUIRE(set.addTarget(target, 0.0f));
+	}
+	return set;
+}
+
 } // namespace
 
-TEST_CASE("The lip-sync drafts exist with their magics and vocabularies", "[viseme][asset]")
+TEST_CASE("A viseme track survives the binary round trip", "[viseme][record]")
 {
-	// 'LVIS', four non-palindromic ASCII bytes, the shape BINARY_FORMATS §2 asks of a magic.
-	const std::uint32_t expected = (std::uint32_t('L') << 24) | (std::uint32_t('V') << 16)
-		| (std::uint32_t('I') << 8) | std::uint32_t('S');
-	CHECK(VisemeFileMagic == expected);
-	CHECK(VisemeFileMajor == 1);
-	CHECK(VisemeVocabularyLimit >= 16);
+	const VisemeTrack original = sampleTrack();
+	Euph::Io::MemoryDevice writer(Elv::Io::Mode::WRITE);
+	REQUIRE(writeVisemeTrack(writer, original).ok());
+	std::vector<std::byte> bytes;
+	writer.yield(bytes);
+	REQUIRE(bytes.size() > 16);
+	// The first four bytes are the magic, big-endian: 'LVIS'.
+	CHECK(bytes[0] == std::byte { 'L' });
+	CHECK(bytes[1] == std::byte { 'V' });
+	CHECK(bytes[2] == std::byte { 'I' });
+	CHECK(bytes[3] == std::byte { 'S' });
 
-	const VisemeTrack track = sampleTrack();
-	REQUIRE(track.keys.size() == 3);
+	Euph::Io::MemoryDevice reader(Elv::Io::Mode::READ, std::move(bytes));
+	const VisemeTrackReadResult result = readVisemeTrack(reader);
+	REQUIRE(result.ok());
+	const VisemeTrack& track = *result.track;
+	CHECK(track.name == "line_01");
 	CHECK(track.audioAsset == "voice/line_01.wav");
 	CHECK(track.duration == Catch::Approx(1.25f));
+	CHECK(track.vocabulary == original.vocabulary);
+	REQUIRE(track.keys.size() == 3);
 	CHECK(track.keys[1].viseme == "AA");
 	CHECK(track.keys[1].time == Catch::Approx(0.2f));
 	CHECK(track.keys[1].amount == Catch::Approx(0.8f));
-	CHECK(track.vocabulary.size() == 3);
+	CHECK(track.keys[2].viseme == "M");
 
-	const VisemeMap map = sampleMap();
+	// A foreign stream is refused by name.
+	std::vector<std::byte> junk(32, std::byte { 0x5A });
+	Euph::Io::MemoryDevice foreign(Elv::Io::Mode::READ, std::move(junk));
+	CHECK(readVisemeTrack(foreign).status == RecordStatus::BadMagic);
+}
+
+TEST_CASE("A viseme track that breaks its own rules is refused on write", "[viseme][record]")
+{
+	{
+		VisemeTrack track = sampleTrack();
+		track.keys[1].amount = 1.5f;
+		Euph::Io::MemoryDevice device(Elv::Io::Mode::WRITE);
+		CHECK(writeVisemeTrack(device, track).status == RecordStatus::BadLayout);
+	}
+	{
+		VisemeTrack track = sampleTrack();
+		track.keys[1].viseme = "unknown";
+		Euph::Io::MemoryDevice device(Elv::Io::Mode::WRITE);
+		CHECK(writeVisemeTrack(device, track).status == RecordStatus::BadLayout);
+	}
+	{
+		VisemeTrack track = sampleTrack();
+		track.keys[0].time = 0.5f;
+		track.keys[1].time = 0.25f;
+		Euph::Io::MemoryDevice device(Elv::Io::Mode::WRITE);
+		CHECK(writeVisemeTrack(device, track).status == RecordStatus::BadLayout);
+	}
+}
+
+TEST_CASE("An .lvmap parses, writes and parses back", "[viseme]")
+{
+	const std::string text = "# the face rig's map\n"
+							 "face \"face#0\"\n"
+							 "viseme \"AA\"\n{\n"
+							 "\tjawOpen 0.8;\n"
+							 "\tmoutStretch 0.2;\n"
+							 "}\n"
+							 "viseme \"M\" { mouthClose 0.6; }\n";
+	VisemeMap map;
+	std::vector<Lotte::Material::ScriptDiagnostic> diagnostics;
+	std::istringstream input(text);
+	REQUIRE(parseVisemeMap(input, map, &diagnostics));
+	CHECK(diagnostics.empty());
+	CHECK(map.face == "face#0");
+	REQUIRE(map.visemes.size() == 2);
 	REQUIRE(map.find("AA") != nullptr);
 	REQUIRE(map.find("AA")->weights.size() == 2);
 	CHECK(map.find("AA")->weights[0].target == "jawOpen");
 	CHECK(map.find("AA")->weights[0].weight == Catch::Approx(0.8f));
+	CHECK(map.find("AA")->weights[1].target == "moutStretch");
 	CHECK(map.find("M") != nullptr);
-	// A viseme the map does not name is not an error: it resolves to zeros when expanding.
+	CHECK(map.find("M")->weights.size() == 1);
 	CHECK(map.find("sil") == nullptr);
+
+	std::ostringstream written;
+	REQUIRE(writeVisemeMap(written, map));
+	VisemeMap again;
+	std::istringstream reread(written.str());
+	REQUIRE(parseVisemeMap(reread, again, &diagnostics));
+	CHECK(again.face == map.face);
+	REQUIRE(again.visemes.size() == map.visemes.size());
+	CHECK(again.visemes[0].weights[0].target == "jawOpen");
+	CHECK(again.visemes[0].weights[0].weight == Catch::Approx(0.8f));
+	CHECK(again.visemes[1].weights[0].weight == Catch::Approx(0.6f));
+
+	// Malformed text is one diagnostic with a line, not a half-filled map.
+	{
+		std::istringstream broken("face \"face#0\"\nviseme \"AA\"\n{\n\tjawOpen;\n}\n");
+		VisemeMap rejected;
+		std::vector<Lotte::Material::ScriptDiagnostic> errors;
+		CHECK_FALSE(parseVisemeMap(broken, rejected, &errors));
+		REQUIRE(errors.size() == 1);
+		CHECK(errors[0].line == 4);
+		CHECK(rejected.visemes.empty());
+	}
+	{
+		std::istringstream broken("nonsense \"x\"\n");
+		VisemeMap rejected;
+		std::vector<Lotte::Material::ScriptDiagnostic> errors;
+		CHECK_FALSE(parseVisemeMap(broken, rejected, &errors));
+		REQUIRE(errors.size() == 1);
+		CHECK(errors[0].message.find("unknown keyword") != std::string::npos);
+	}
 }
 
-TEST_CASE("The lip-sync entry points report NotImplemented instead of pretending",
-		  "[viseme][asset]")
+TEST_CASE("expandVisemeTrack scatters the map into a weights clip", "[viseme]")
 {
-	// A stream that *is* an LVIS header: the reader still says the reader is not written.
-	Euph::Io::MemoryDevice device(Elv::Io::Mode::WRITE);
-	const std::uint8_t header[10] { 'L', 'V', 'I', 'S', 0x00, 0x01, 0x00, 0x00, 0x00, 0x00 };
-	device.write(header, 1, sizeof(header));
-	std::vector<std::byte> bytes;
-	device.yield(bytes);
-	Euph::Io::MemoryDevice reader(Elv::Io::Mode::READ, std::move(bytes));
-	const VisemeTrackReadResult read = readVisemeTrack(reader);
-	CHECK(read.status == RecordStatus::NotImplemented);
-	CHECK_FALSE(read.ok());
-	CHECK_FALSE(read.track.has_value());
-	CHECK_FALSE(read.message.empty());
-
-	Euph::Io::MemoryDevice sink(Elv::Io::Mode::WRITE);
-	const RecordWriteResult written = writeVisemeTrack(sink, sampleTrack());
-	CHECK(written.status == RecordStatus::NotImplemented);
-	CHECK_FALSE(written.ok());
-	CHECK_FALSE(written.message.empty());
-
-	// The `.lvmap` parser and writer: false with a diagnostic, not an empty map that looks read.
-	std::istringstream text("face \"face#0\"\nviseme \"AA\" { jawOpen 0.8; }\n");
-	VisemeMap parsed;
-	std::vector<Lotte::Material::ScriptDiagnostic> diagnostics;
-	CHECK_FALSE(parseVisemeMap(text, parsed, &diagnostics));
-	REQUIRE(diagnostics.size() == 1);
-	CHECK(diagnostics[0].message.find(".lvmap") != std::string::npos);
-	std::ostringstream output;
-	CHECK_FALSE(writeVisemeMap(output, sampleMap()));
-	CHECK(output.str().empty());
-
-	// The expansion seam returns an empty clip that carries the name it was given.
-	const Lotte::Gfx::MorphTargetSet morphs;
+	const Lotte::Gfx::MorphTargetSet morphs = sampleMorphs();
+	REQUIRE(morphs.targetCount() == 3);
 	const ClipRecord clip = expandVisemeTrack(sampleTrack(), sampleMap(), morphs, "line_01_face");
-	CHECK(clip.name == "line_01_face");
-	CHECK(clip.tracks.empty());
-	CHECK(clip.duration == Catch::Approx(0.0f));
-	const ClipRecord named = expandVisemeTrack(sampleTrack(), sampleMap(), morphs);
-	CHECK(named.name == "line_01");
-	CHECK(named.tracks.empty());
+	REQUIRE(clip.name == "line_01_face");
+	CHECK(clip.duration == Catch::Approx(1.25f));
+	REQUIRE(clip.tracks.size() == 1);
+	const ClipTrack& track = clip.tracks[0];
+	CHECK(track.target == "face#0");
+	CHECK(track.path == ClipPath::Weights);
+	CHECK(track.interpolation == ClipInterpolation::Linear);
+	REQUIRE(track.keys.size() == 3);
+
+	// Key 0 is "sil", which the map does not name: every weight is zero (not an error).
+	REQUIRE(track.keys[0].weights.size() == 3);
+	CHECK(track.keys[0].weights[0] == Catch::Approx(0.0f));
+	CHECK(track.keys[0].weights[1] == Catch::Approx(0.0f));
+	CHECK(track.keys[0].weights[2] == Catch::Approx(0.0f));
+
+	// Key 1 is "AA" at 0.8: mouthClose 0, jawOpen 0.8*0.8, mouthStretch 0.8*0.2.
+	CHECK(track.keys[1].weights[0] == Catch::Approx(0.0f));
+	CHECK(track.keys[1].weights[1] == Catch::Approx(0.64f));
+	CHECK(track.keys[1].weights[2] == Catch::Approx(0.16f));
+
+	// Key 2 is "M" at 1.0: mouthClose 0.6.
+	CHECK(track.keys[2].weights[0] == Catch::Approx(0.6f));
+	CHECK(track.keys[2].weights[1] == Catch::Approx(0.0f));
+
+	// The expansion's product is an ordinary clip record: it serialises like any other.
+	Euph::Io::MemoryDevice writer(Elv::Io::Mode::WRITE);
+	REQUIRE(writeClipRecord(writer, clip).ok());
+	std::vector<std::byte> bytes;
+	writer.yield(bytes);
+	Euph::Io::MemoryDevice reader(Elv::Io::Mode::READ, std::move(bytes));
+	const ClipReadResult reread = readClipRecord(reader);
+	REQUIRE(reread.ok());
+	REQUIRE(reread.record->tracks.size() == 1);
+	REQUIRE(reread.record->tracks[0].keys.size() == 3);
+	CHECK(reread.record->tracks[0].keys[1].weights[1] == Catch::Approx(0.64f));
+
+	// No keys or no targets: an empty clip, not a crash.
+	VisemeTrack emptyTrack = sampleTrack();
+	emptyTrack.keys.clear();
+	CHECK(expandVisemeTrack(emptyTrack, sampleMap(), morphs).tracks.empty());
+	CHECK(expandVisemeTrack(sampleTrack(), sampleMap(), Lotte::Gfx::MorphTargetSet {})
+			  .tracks.empty());
+	// The empty name keeps the track's own.
+	CHECK(expandVisemeTrack(sampleTrack(), sampleMap(), morphs).name == "line_01");
 }

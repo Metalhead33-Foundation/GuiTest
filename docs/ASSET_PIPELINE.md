@@ -2,13 +2,22 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 10 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 11 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 9 records that all four records are frozen **and written**:
-Revision 10 drafts the lip-sync pair in code: `Asset/LteVisemeFormat.hpp` and
+Revision 11 implements the lip-sync pair and tests it on real heads and voice lines:
+`.lvis` is frozen at `major = 1` and written by `Tools/VoiceAnalyser` (the amplitude path,
+libsndfile decode through `Euph::Media::Audio::SoundFile`), `.lvmap` is parsed and written
+by `Asset/LteVisemeMap.hpp`, `expandVisemeTrack` turns track + map into a `Weights` clip
+and `AssetConverter expand-visemes` writes it as `.lanim`. Three things the real assets
+found: the record payload ceiling had to rise to 512 MiB (a 96k-vertex, 52-target head
+record is 117 MB), Assimp shape-key names arrive as `<key>.<object>` and are normalised to
+`<key>` (and an Assimp anim mesh carries no rest-pose weight, so targets are exported at 0),
+and `SoundFile`'s virtual-IO seek tested `Device::seek` the wrong way round, which made
+every MP3 fail to decode. Revision 10 drafted the lip-sync pair in code: `Asset/LteVisemeFormat.hpp` and
 `Asset/LteVisemeMap.hpp` hold the `.lvis`/`.lvmap` record types, their magics and the
 expansion seam `expandVisemeTrack`, and every entry point reports `RecordStatus::NotImplemented`
 until the first voice line freezes the layout.
@@ -450,8 +459,8 @@ because a person hand-tunes it ([`BINARY_FORMATS.md`](BINARY_FORMATS.md) §1, `.
 | Master skeleton | `.lskel` | `LSKL` | a new CPU skeleton record under `Lib/Lotte/Asset`; feeds the playback bridge | The bridge now exists (`Scene::SceneSkinNode`); it blocks on a writer and a reader, not on playback |
 | Skin | `.lskin` | `LSKN` | `SkinPalette` / `UploadedSkinPalette` | Together with `.lskel` |
 | Animation clip | `.lanim` | `LANM` | `SceneAnimation` (`Lib/Lotte/Scene/LteSceneAnimation.hpp`) | After `.lskel`/`.lskin`: a clip names master joints |
-| Viseme track | `.lvis` | `LVIS` | expands to a `MorphWeights` track (§2.4) | With the first voice line - types and entry points drafted in `Asset/LteVisemeFormat.hpp` (`RecordStatus::NotImplemented`) |
-| Viseme map | `.lvmap` | text | the expansion of §2.4 | With the first voice line - types drafted in `Asset/LteVisemeMap.hpp` (`parseVisemeMap`/`writeVisemeMap` return `false`) |
+| Viseme track | `.lvis` | `LVIS` | the expansion into a `Weights` `ClipRecord` (§2.4) | **Frozen**, `major = 1`: `Asset/LteVisemeFormat.hpp/.cpp`, written by `Tools/VoiceAnalyser` and expanded by `AssetConverter expand-visemes` |
+| Viseme map | `.lvmap` | text | the expansion of §2.4 | **Frozen**: `Asset/LteVisemeMap.hpp/.cpp` (`parseVisemeMap`/`writeVisemeMap`, one `Material::ScriptDiagnostic` per error with its line) |
 
 `.lanim` and `.lvmap` are the majority spellings: one review proposed `.lclip` (`LCLP`) and
 `.lspk` (`LSPK`), and one proposed `.lvismap` for the map. The naming rule is `.lmesh`'s — a
@@ -613,17 +622,19 @@ future converter (§3.1):
   the same records; the manual path (write the phonemes, read the timings) costs the most and
   gives the best result per line.
 
-**Status: a field study, not a format.** No extension, magic or layout is frozen; the records
-follow [`BINARY_FORMATS.md`](BINARY_FORMATS.md) once an analyser and a first voice line exist,
-and the tool stage is in §3.1. The reviews of §2.3.6 propose the pair `.lvis` (the binary track,
-written by the analyser) and `.lvmap` (the map, text and hand-edited like `.lss`). The tree
-holds them as drafts and says so in code: `Asset/LteVisemeFormat.hpp` declares the
-`VisemeTrack`/`VisemeKey` types, the `LVIS` magic and the draft layout, with
-`readVisemeTrack`/`writeVisemeTrack` returning `RecordStatus::NotImplemented` and
-`expandVisemeTrack` returning an empty clip; `Asset/LteVisemeMap.hpp` declares
-`VisemeMap`/`VisemeBinding`/`VisemeWeight` with a working `find` and a `parseVisemeMap`/
-`writeVisemeMap` that return `false` with a diagnostic. The `[viseme]` tests hold that
-contract until the first voice line freezes the layout.
+**Status: implemented (amplitude path), frozen at `major = 1`.** With a first voice line and
+three ARKit heads in hand, the pair is no longer a field study:
+
+| Stage | Where | What it does |
+|---|---|---|
+| `.lvis` record | `Lib/Lotte/Asset/LteVisemeFormat.hpp/.cpp` | `VisemeTrack`/`VisemeKey`, `LVIS` magic, frozen layout, `readVisemeTrack`/`writeVisemeTrack`, and `expandVisemeTrack` |
+| `.lvmap` record | `Lib/Lotte/Asset/LteVisemeMap.hpp/.cpp` | `VisemeMap`/`VisemeBinding`/`VisemeWeight`, `parseVisemeMap`/`writeVisemeMap` (text, `#` comments, `Material::ScriptDiagnostic` with a line) |
+| Analyser | `Tools/VoiceAnalyser` | the amplitude path: RMS per 40 ms window against the clip's peak, three bands (`sil`, `M`, `AA`) with attack/release smoothing; libsndfile decodes MP3/WAV/OGG |
+| Expansion | `AssetConverter expand-visemes` | track + map + `.lmorph` -> a `Weights` `ClipRecord` written as `.lanim` (`ClipPath::Weights`, the path `SceneAnimationPath::MorphWeights` samples) |
+
+What is *not* done is the spectral path and speech-timing input: they write the same `.lvis`
+record later. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
+mesh (a head, its teeth, its eyes) and one expanded clip per map.
 
 ## 3. Tooling first, runtime plugins second
 
@@ -666,7 +677,7 @@ byte-for-byte deterministic result matters ([`BINARY_FORMATS.md`](BINARY_FORMATS
 | Texture, GPU surface | PNG/TGA to DDS | an external encoder, then `DDS::inspect` as the check | `EuphDDS.hpp` reads and validates | Direction; encoder choice below |
 | Animation, morph, skeleton | glTF to the records of §2.3.2 | `GltfAnimationClip`, `buildMorphTargetSet`, `buildSkinPalette`, `readInverseBindMatrices` | The accessor reader, the seams of §2.3.1 and the `SceneSkinNode` bridge | Direction; the bridge exists and the drafts of §2.3.6 are the shapes to test against, but no record is frozen yet |
 | Package | outputs to a manifest/archive | `VersionedArchiveWriter`, `PackageManifest` | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 | Available; not a world format |
-| Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Direction; blocked on a first voice clip and a face rig's viseme map; drafts in §2.3.6 (`.lvis` binary, `.lvmap` text) |
+| Lip-sync / speech track | voice clip and optional text/phoneme timing to a speech track + viseme map | Euphemy `SoundFile` decode, then the analyser (amplitude first, spectral later; in-tree `Elv::Util::fft1D` or an external FFT per §3.2) | `MorphTargetSet` and the `SceneAnimation` morph-weight path; the record fields of §2.4 | Implemented (amplitude path): `Tools/VoiceAnalyser` writes `.lvis`, `AssetConverter expand-visemes` writes the `.lanim` clip |
 | Material attribute requirements | a material plus a mesh to a diagnostic | `.lss` slot texCoord/feature use against `MeshData::VertexLayout` | `MaterialFeature`/`TextureSlot` map and `LteVertexFormat` already describe what both sides carry | Direction; small - turns a missing `uv1` or tangent stream from a silent wrong sample into a converter diagnostic |
 | Font face | various font formats (TrueType/OpenType and other FreeType-readable inputs; bitmap fonts through the raster path) to `.wodf` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lib/Lotte/Text/LteFontFace` (WODF v1-5), `LteShaping`, `LteTextLayout` read the output | Available now; FontPacker is the canonical producer (§3.1.2) |
 | Vector graphic | SVG to `.wodi` | the canonical `extern/FontPacker` tool (built out-of-tree under `build/`, never linked by `Project.pro`) | `Lib/Lotte/VectorGraphic/LteStoredVectorImage` and the icon pipeline read the output | Available now; FontPacker is the canonical producer (§3.1.2) |

@@ -42,8 +42,18 @@ namespace Asset {
 /// @brief The stream type every record file is read and written through.
 using RecordStream = Elv::Io::DataStream<Elv::Util::Endian::Big>;
 
-/// @brief Largest payload any record accepts, in bytes (64 MiB).
-inline constexpr std::size_t RecordPayloadLimit = 64u * 1024u * 1024u;
+/// @brief Largest payload any record accepts, in bytes (512 MiB, `MeshFilePayloadLimit`'s size).
+///
+/// A morph record is the reason it is this large: a 96k-vertex face with 52 ARKit targets
+/// and position+normal deltas is over 100 MiB, and refusing it would refuse a real head.
+inline constexpr std::size_t RecordPayloadLimit = 512u * 1024u * 1024u;
+
+/// @brief Largest single string any record accepts (1 MiB).
+///
+/// Strings are names; the bulk is always counted arrays, so the string ceiling stays well
+/// below the payload ceiling: a corrupt length word cannot make a reader reserve 512 MiB
+/// before it has seen a byte of content.
+inline constexpr std::size_t RecordStringLimit = 1u << 20;
 
 /// @brief How a record read or write ended.
 enum class RecordStatus : std::uint8_t {
@@ -53,10 +63,7 @@ enum class RecordStatus : std::uint8_t {
 	BadVersion,    ///< The major is not the one this build reads.
 	BadFlags,      ///< The reserved flags word is not zero.
 	BadLayout,     ///< A field contradicts another field or a rule of the record.
-	Truncated,     ///< The stream ended before the record did.
-	NotImplemented ///< A draft record: its reader or writer has not been written yet.
-	               ///< Only the `.lvis`/`.lvmap` drafts (`Asset/LteVisemeFormat.hpp`,
-	               ///< `Asset/LteVisemeMap.hpp`) return this; a frozen record never does.
+	Truncated      ///< The stream ended before the record did.
 };
 
 /// @brief A write's outcome: the status and, on failure, a one-sentence reason.
@@ -108,7 +115,7 @@ MH_LOTTE_API void writeRecordHeader(RecordStream& stream, std::uint32_t magic, s
  * @brief Writes one length-prefixed string in the stream's counted-with-null form.
  * @param stream Stream to write to.
  * @param text Characters.
- * @return False when the string is longer than @ref RecordPayloadLimit.
+ * @return False when the string is longer than `RecordStringLimit`.
  */
 [[nodiscard]] MH_LOTTE_API bool writeRecordString(RecordStream& stream, std::string_view text);
 

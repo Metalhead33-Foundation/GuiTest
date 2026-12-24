@@ -86,7 +86,7 @@ RecordStatus readRecordString(RecordStream& stream, std::string& text, std::stri
 		return RecordStatus::Truncated;
 	}
 	const std::uint32_t count = bigEndianWord(rawCount);
-	if (count == 0 || count > RecordPayloadLimit) {
+	if (count == 0 || count > RecordStringLimit) {
 		message = "a string count is outside the record's payload limit";
 		return RecordStatus::BadLayout;
 	}
@@ -106,7 +106,7 @@ RecordStatus readRecordString(RecordStream& stream, std::string& text, std::stri
 
 bool writeRecordString(RecordStream& stream, std::string_view text)
 {
-	if (text.size() + 1u > RecordPayloadLimit)
+	if (text.size() + 1u > RecordStringLimit)
 		return false;
 	stream << text;
 	return true;
