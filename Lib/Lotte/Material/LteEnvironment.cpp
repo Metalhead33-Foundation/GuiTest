@@ -356,6 +356,14 @@ glm::fvec2 CubemapEnvironment::brdf(float nDotV, float roughness) const noexcept
 	return lut_.sample(nDotV, roughness);
 }
 
+float CubemapEnvironment::specularEnergy(float nDotV, float roughness) const noexcept
+{
+	// The LUT's two channels are the split-sum pair, and their sum is the `F0 = 1` directional
+	// albedo - the same quantity the shader reads as `brdf.x + brdf.y`.
+	const glm::fvec2 brdf = lut_.sample(nDotV, roughness);
+	return std::max(brdf.x + brdf.y, kMinSpecularEnergy);
+}
+
 } // namespace Material
 } // namespace Lotte
 

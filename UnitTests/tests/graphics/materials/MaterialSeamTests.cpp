@@ -373,8 +373,9 @@ TEST_CASE("The split-sum fit is a mirror at zero roughness and loses energy when
 	const glm::fvec2 mirror = integrateBrdf(1.0f, 0.0f);
 	CHECK(mirror.x + mirror.y == Catch::Approx(1.0f).margin(0.01f));
 
-	// The known error the header documents: single-scattering GGX loses energy at high roughness,
-	// and the fit follows it. Pinning the number keeps the day it is fixed visible.
+	// The single-scatter lobe loses energy at high roughness and the fit follows it. This is the
+	// `r` the multiscatter compensation divides by (`[shading]` pins that `r * scale == 1` at
+	// F0 = 1), so the lost fraction stays pinned here on purpose.
 	const glm::fvec2 rough = integrateBrdf(1.0f, 1.0f);
 	CHECK(rough.x + rough.y == Catch::Approx(0.45f).margin(0.05f));
 	CHECK(rough.x + rough.y < 1.0f);
@@ -412,6 +413,14 @@ TEST_CASE("A white furnace environment returns white", "[ibl]")
 	metal.metallic = 1.0f;
 	metal.roughness = 0.0f;
 	CHECK(shadeEnvironment(surface, metal, environment).x == Catch::Approx(1.0f).margin(0.03f));
+
+	// The multiscattering end of the same furnace (§5.2 item 6): at roughness 1 the
+	// single-scatter lobe reflects only about 0.45 of the energy, and the compensation
+	// `1 + f0 (1/r - 1)` puts the rest back, so the white metal still returns the environment.
+	MaterialSample roughMetal;
+	roughMetal.metallic = 1.0f;
+	roughMetal.roughness = 1.0f;
+	CHECK(shadeEnvironment(surface, roughMetal, environment).x == Catch::Approx(1.0f).margin(0.03f));
 
 	// A black environment returns nothing.
 	const ConstantEnvironment dark(glm::vec3(0.0f));

@@ -79,6 +79,8 @@ public:
 	[[nodiscard]] glm::vec3 prefiltered(const glm::vec3& reflection,
 			float roughness) const override;
 	[[nodiscard]] glm::fvec2 brdf(float nDotV, float roughness) const noexcept override;
+	/// @brief The LUT's `scale + bias`: the `F0 = 1` directional albedo the compensation divides by.
+	[[nodiscard]] float specularEnergy(float nDotV, float roughness) const noexcept override;
 
 	[[nodiscard]] const CubemapImage& irradianceMap() const noexcept { return irradiance_; }
 	[[nodiscard]] const std::vector<CubemapImage>& prefilteredMaps() const noexcept

@@ -56,6 +56,28 @@ float3 srgbToLinear(float3 value) {
     return pow(saturate(value), 2.2);
 }
 
+// Split-sum BRDF integration fit, matching `Material::integrateBrdf` (Karis/UE4 §4). Shared by the
+// forward shader's IBL block and the directional helper below; its two channels are the split-sum
+// pair, and their sum is the `F0 = 1` directional albedo the compensation below divides by.
+float2 integrateBrdf(float nDotV, float roughness) {
+    const float clampedV = clamp(nDotV, 0.0, 1.0);
+    const float clampedRoughness = clamp(roughness, 0.0, 1.0);
+    const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
+    const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
+    const float4 r = clampedRoughness * c0 + c1;
+    const float a004 = min(r.x * r.x, exp2(-9.28 * clampedV)) * r.x + r.y;
+    return float2(-1.04, 1.04) * a004 + float2(r.z, r.w);
+}
+
+// Multiple-scattering energy compensation, matching `Material::specularMultiscatterScale`: the
+// single-scatter GGX lobe loses energy to multiple scattering, so it is scaled by
+// `1 + f0 * (1/r - 1)`, where `r` is the lobe's directional albedo at this `N dot V` - the
+// split-sum pair's sum, whether it came from the fit above or from the BRDF LUT texture.
+float3 specularMultiscatterScale(float3 f0, float2 brdf) {
+    const float energy = max(brdf.x + brdf.y, 0.05);
+    return float3(1.0, 1.0, 1.0) + saturate(f0) * (1.0 / energy - 1.0);
+}
+
 // One directional light plus the ambient term: the core of `Material::shadePbr` (`LteShading.hpp`),
 // shared by `shell.frag` and `grass.frag` so the two passes that are not the full forward shader do
 // not keep a second copy of the GGX evaluation.
@@ -80,7 +102,8 @@ float3 shadeDirectionalPbr(float3 albedo, float metallic, float roughness, float
     if (nDotL > 0.0 && nDotV > 0.0) {
         const float3 f = fresnelSchlick(vDotH, f0);
         const float3 specular = f * (distributionGgx(nDotH, alpha)
-            * visibilitySmithGgx(nDotV, nDotL, alpha));
+            * visibilitySmithGgx(nDotV, nDotL, alpha))
+            * specularMultiscatterScale(f0, integrateBrdf(nDotV, roughness));
         const float3 diffuse = (float3(1.0, 1.0, 1.0) - f) * (1.0 - metallic) * albedo * kPiInverse;
         direct = (diffuse + specular) * (nDotL * lightColour);
     }

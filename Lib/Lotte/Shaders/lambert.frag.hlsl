@@ -220,16 +220,8 @@ void buildTangentFrame(float3 n, float4 tangentInput, float3 worldPosition, floa
     bitangent = cross(n, tangent) * tangentSign;
 }
 
-// Split-sum BRDF integration fit, matching `Material::integrateBrdf` (Karis/UE4 §4).
-float2 integrateBrdf(float nDotV, float roughness) {
-    const float clampedV = clamp(nDotV, 0.0, 1.0);
-    const float clampedRoughness = clamp(roughness, 0.0, 1.0);
-    const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
-    const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
-    const float4 r = clampedRoughness * c0 + c1;
-    const float a004 = min(r.x * r.x, exp2(-9.28 * clampedV)) * r.x + r.y;
-    return float2(-1.04, 1.04) * a004 + float2(r.z, r.w);
-}
+// `integrateBrdf` and `specularMultiscatterScale` live in `pbr_shading.hlsl`: the directional
+// helper there and the IBL/direct/punctual terms below share the one fit.
 
 // Two-wave thin-film tint, matching `Material::thinFilmTint`.
 float3 thinFilmTint(float thicknessNanometres, float ior) {
@@ -690,9 +682,12 @@ FragmentOutput main(VsOutput input) {
         const float2 brdf = prefilteredEnvironment
             ? brdfLutTexture.SampleLevel(environmentSampler, float2(roughness, nDotV), 0).xy
             : integrateBrdf(nDotV, roughness);
+        // Multiple-scattering compensation (§5.2): the split-sum pair is the single-scatter lobe,
+        // and `brdf.x + brdf.y` is what the compensation divides by.
+        const float3 specularIblScale = specularMultiscatterScale(f0, brdf);
         const float3 diffuseIbl = albedo * (1.0 - metallic) * diffuseIrradiance *
             environmentParameters.y;
-        const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) *
+        const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) * specularIblScale *
             environmentParameters.y;
         ambientRadiance = diffuseIbl + specularIbl;
         sheenAmbientLight = max(diffuseIrradiance * environmentParameters.y,
@@ -726,7 +721,10 @@ FragmentOutput main(VsOutput input) {
             vis = visibilitySmithGgx(nDotV, nDotL, alpha);
         }
         const float3 f = fresnelSchlick(vDotH, f0);
-        const float3 specular = f * (d * vis);
+        // Multiple-scattering compensation (§5.2): the single-scatter lobe loses energy at high
+        // roughness, and `1 + f0 * (1/r - 1)` scales it back up (r from the fit at this N dot V).
+        const float3 specular = f * (d * vis)
+            * specularMultiscatterScale(f0, integrateBrdf(nDotV, roughness));
         // (1 - F) is the energy split: what the specular lobe reflects is not re-emitted diffusely.
         const float3 diffuse =
             (1.0 - f) * (1.0 - metallic) * albedo * kPiInverse;
@@ -831,7 +829,8 @@ FragmentOutput main(VsOutput input) {
             lightVisibility = visibilitySmithGgx(lightNdotV, lightNdotL, alpha);
         }
         const float3 lightFresnel = fresnelSchlick(lightVdotH, f0);
-        const float3 lightSpecular = lightFresnel * (lightDistribution * lightVisibility);
+        const float3 lightSpecular = lightFresnel * (lightDistribution * lightVisibility)
+            * specularMultiscatterScale(f0, integrateBrdf(lightNdotV, roughness));
         const float3 lightDiffuse = (1.0 - lightFresnel) * (1.0 - metallic) * albedo *
             kPiInverse;
         const float3 intensity = colourIntensity.rgb * positionRange.w;

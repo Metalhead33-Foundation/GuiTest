@@ -284,6 +284,79 @@ static_assert(sizeof(SurfaceConstants) == 64,
  */
 inline constexpr float kMinRoughness = 0.045f;
 
+/**
+ * @brief The directional-albedo floor the multiple-scattering compensation divides by.
+ *
+ * `r` is the single-scatter lobe's directional albedo, read from the BRDF fit or the BRDF LUT.
+ * The fit's minimum over the unit square is about 0.45, so the clamp never moves a sane value:
+ * it only keeps `1 / r` finite for a degenerate input.
+ */
+inline constexpr float kMinSpecularEnergy = 0.05f;
+
+/**
+ * @brief The split-sum BRDF integral, as Karis' analytic fit.
+ * @param nDotV `clamp(N·V, 0, 1)`.
+ * @param roughness Perceptual roughness.
+ * @return `(scale, bias)` such that `prefiltered * (F0 * scale + bias)` is the specular term.
+ *
+ * The split-sum approximation factors the environment integral into a prefiltered radiance lookup
+ * and this two-number function of `N·V` and roughness. The full version is an offline LUT (the
+ * GPU twin is `ibl_brdf.comp.hlsl`, written into the BRDF LUT texture); the fit below is the
+ * on-the-fly replacement and the CPU reference for the LUT.
+ *
+ * The fit follows the single-scatter GGX lobe, which loses energy to multiple scattering at high
+ * roughness: for `F0 = 1` the sum falls to about 0.45 at roughness 1, and `scale + bias` is that
+ * lost fraction's complement - the directional albedo `r` the compensation of
+ * @ref specularMultiscatterScale divides by. `[ibl]` pins both halves.
+ */
+[[nodiscard]] inline glm::fvec2 integrateBrdf(float nDotV, float roughness) noexcept
+{
+	const float clampedV = Elv::Util::clamp01(nDotV);
+	const float clampedRoughness = Elv::Util::clamp01(roughness);
+	// The two fit vectors, from "Real Shading in Unreal Engine 4" §4.
+	const glm::fvec4 c0 { -1.0f, -0.0275f, -0.572f, 0.022f };
+	const glm::fvec4 c1 { 1.0f, 0.0425f, 1.04f, -0.04f };
+	const glm::fvec4 r = clampedRoughness * c0 + c1;
+	const float a004 = std::min(r.x * r.x, std::exp2(-9.28f * clampedV)) * r.x + r.y;
+	return glm::fvec2(-1.04f, 1.04f) * a004 + glm::fvec2(r.z, r.w);
+}
+
+/**
+ * @brief The single-scatter GGX lobe's directional albedo `r(N·V, roughness)` at `F0 = 1`.
+ * @param nDotV `clamp(N·V, 0, 1)`.
+ * @param roughness Perceptual roughness.
+ * @return `r`, clamped to at least @ref kMinSpecularEnergy.
+ *
+ * `r` is the split-sum pair's sum: with `F0 = 1` the pair's `scale + bias` is exactly the energy
+ * the lobe reflects, so the BRDF LUT (whose `x + y` are the same numbers) already carries it - the
+ * shader reads `brdf.x + brdf.y` from the LUT or from the fit and needs no extra channel.
+ */
+[[nodiscard]] inline float specularDirectionalAlbedo(float nDotV, float roughness) noexcept
+{
+	const glm::fvec2 brdf = integrateBrdf(nDotV, roughness);
+	return std::max(brdf.x + brdf.y, kMinSpecularEnergy);
+}
+
+/**
+ * @brief The multiple-scattering energy compensation: the factor the specular lobe is scaled by.
+ * @param f0 Reflectance at normal incidence.
+ * @param directionalAlbedo `r`, from @ref specularDirectionalAlbedo or the BRDF LUT.
+ * @return `1 + f0 (1/r - 1)`, per channel.
+ *
+ * A single-scatter microfacet lobe loses the energy that should have been scattered a second time;
+ * scaling the lobe by `1 + f0 (1/r - 1)` puts the missing energy back as extra single-scattered
+ * energy. With `f0 = 1` the lobe's `r` comes back as exactly 1 at every roughness (the white
+ * furnace of §5.2), and a small `f0` is boosted proportionally less. `f0` is clamped into `[0, 1]`
+ * for the same reason Fresnel is: a reflectance outside that range is not a surface.
+ */
+[[nodiscard]] inline glm::fvec3 specularMultiscatterScale(const glm::fvec3& f0,
+		float directionalAlbedo) noexcept
+{
+	const float energy = std::max(directionalAlbedo, kMinSpecularEnergy);
+	const float boost = 1.0f / energy - 1.0f;
+	return glm::fvec3(1.0f) + glm::clamp(f0, glm::fvec3(0.0f), glm::fvec3(1.0f)) * boost;
+}
+
 
 /**
  * @brief GGX's `alpha`, from perceptual roughness: `roughness²`, clamped.
@@ -604,7 +677,11 @@ inline constexpr float kMinRoughness = 0.045f;
 	}
 	const glm::fvec3 f = glm::fvec3(fresnelSchlick(vDotH, f0.x), fresnelSchlick(vDotH, f0.y),
 									fresnelSchlick(vDotH, f0.z));
-	const glm::fvec3 specular = f * (d * vis);
+	// Multiple-scattering compensation (§5.2): the single-scatter lobe loses energy at high
+	// roughness, and `1 + f0 (1/r - 1)` scales it back up. `r` is the lobe's directional albedo at
+	// this `N·V` - the quantity the split-sum pair's `scale + bias` carries for `F0 = 1`.
+	const glm::fvec3 specular = f * (d * vis)
+		* specularMultiscatterScale(f0, specularDirectionalAlbedo(nDotV, material.roughness));
 	const glm::fvec3 diffuse = (glm::fvec3(1.0f) - f) * (1.0f - metallic) * albedo * kPiInverse;
 
 	// The shadow factor is the direct term's visibility: the ambient term stands in for the

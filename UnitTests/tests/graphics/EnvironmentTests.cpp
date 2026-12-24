@@ -85,6 +85,11 @@ TEST_CASE("The generated BRDF LUT matches the split-sum white furnace", "[ibl][p
 	CHECK(mirror.x + mirror.y == Catch::Approx(1.0f).margin(0.05f));
 	const glm::fvec2 rough = lut.sample(1.0f, 1.0f);
 	CHECK(rough.x + rough.y < 1.0f);
+	// The table is the *single-scatter* lobe; the multiscatter compensation of §5.2 (the same
+	// formula the shader applies to the LUT's `x + y`) is what makes its F0 = 1 end return 1.
+	CHECK((rough.x + rough.y)
+		  * Lotte::Material::specularMultiscatterScale(glm::fvec3(1.0f), rough.x + rough.y).x
+		  == Catch::Approx(1.0f).margin(1e-4f));
 	CHECK(lut.sample(1.0f, 0.0f).x > lut.sample(1.0f, 1.0f).x);
 	// The normal-incidence split-sum fit and the generated table agree in the endpoints.
 	const glm::fvec2 fit = integrateBrdf(1.0f, 0.0f);

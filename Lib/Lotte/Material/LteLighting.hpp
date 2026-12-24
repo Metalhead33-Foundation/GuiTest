@@ -400,33 +400,8 @@ struct AreaLight {
 
 
 
-/**
- * @brief The split-sum BRDF integral, as Karis' analytic fit.
- * @param nDotV `clamp(N·V, 0, 1)`.
- * @param roughness Perceptual roughness.
- * @return `(scale, bias)` such that `prefiltered * (F0 * scale + bias)` is the specular term.
- *
- * The split-sum approximation factors the environment integral into a prefiltered radiance lookup
- * and this two-number function of `N·V` and roughness. The full version is an offline LUT; the fit
- * below is the usual on-the-fly replacement, and it is here because IBL needs *a* definition before
- * a cubemap pass exists.
- *
- * @note The fit is not energy conserving at high roughness: for `F0 = 1` the sum falls to about 0.45
- *       at roughness 1 because the single-scattering GGX lobe loses energy to multiple scattering.
- *       `[ibl]` pins that as the known error rather than pretending the furnace is exact; the
- *       multiple-scattering compensation of §5.2 is the fix, and it is a later rung.
- */
-[[nodiscard]] inline glm::fvec2 integrateBrdf(float nDotV, float roughness) noexcept
-{
-	const float clampedV = Elv::Util::clamp01(nDotV);
-	const float clampedRoughness = Elv::Util::clamp01(roughness);
-	// The two fit vectors, from "Real Shading in Unreal Engine 4" §4.
-	const glm::fvec4 c0 { -1.0f, -0.0275f, -0.572f, 0.022f };
-	const glm::fvec4 c1 { 1.0f, 0.0425f, 1.04f, -0.04f };
-	const glm::fvec4 r = clampedRoughness * c0 + c1;
-	const float a004 = std::min(r.x * r.x, std::exp2(-9.28f * clampedV)) * r.x + r.y;
-	return glm::fvec2(-1.04f, 1.04f) * a004 + glm::fvec2(r.z, r.w);
-}
+// `integrateBrdf` and the multiple-scattering compensation now live in `LteShading.hpp`: the
+// direct lobe needs them as much as the split-sum path does, and `shadePbr` is there.
 
 /**
  * @brief The image-based-lighting seam: what an environment sends along a direction.
@@ -465,7 +440,21 @@ public:
 	{
 		return integrateBrdf(nDotV, roughness);
 	}
-
+	/**
+	 * @brief The directional albedo `r(N·V, roughness)` of the single-scatter specular lobe.
+	 * @param nDotV `clamp(N·V, 0, 1)`.
+	 * @param roughness Perceptual roughness in `[0, 1]`.
+	 * @return `r`, clamped to at least @ref kMinSpecularEnergy.
+	 *
+	 * The quantity @ref specularMultiscatterScale divides by. The default is the analytic fit's
+	 * `scale + bias` (@ref specularDirectionalAlbedo, the `F0 = 1` case); a LUT-backed
+	 * environment returns its table's `x + y` so the CPU reference matches the shader, which reads
+	 * the same sum out of the BRDF LUT texture.
+	 */
+	[[nodiscard]] virtual float specularEnergy(float nDotV, float roughness) const noexcept
+	{
+		return specularDirectionalAlbedo(nDotV, roughness);
+	}
 };
 
 /**
@@ -539,10 +528,14 @@ private:
 				 metallic);
 
 	const glm::vec3 diffuse = albedo * (1.0f - metallic) * environment.irradiance(n);
-	const glm::fvec2 brdf = environment.brdf(Elv::Util::clamp01(glm::dot(n, v)), material.roughness);
+	const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
+	const glm::fvec2 brdf = environment.brdf(nDotV, material.roughness);
 	const glm::vec3 reflection = glm::reflect(-v, n);
-	const glm::vec3 specular =
-		environment.prefiltered(reflection, material.roughness) * (f0 * brdf.x + glm::vec3(brdf.y));
+	// The split-sum pair is the single-scatter lobe, so the multiple-scattering compensation
+	// scales it by `1 + f0 (1/r - 1)` with the environment's own directional albedo `r`.
+	const glm::vec3 specular = environment.prefiltered(reflection, material.roughness)
+		* (f0 * brdf.x + glm::vec3(brdf.y))
+		* specularMultiscatterScale(f0, environment.specularEnergy(nDotV, material.roughness));
 	return diffuse + specular;
 }
 

@@ -536,6 +536,40 @@ TEST_CASE("A white diffuse surface returns a uniform environment unchanged", "[s
 		  == Catch::Approx(0.75f * 0.5f).epsilon(1e-6f));
 }
 
+TEST_CASE("Multiple-scattering compensation restores the F0 = 1 lobe's energy", "[shading][ggx]")
+{
+	using Lotte::Material::specularDirectionalAlbedo;
+	using Lotte::Material::specularMultiscatterScale;
+	// §5.2 item 6: `1 + f0 (1/r - 1)`, with `r` the single-scatter lobe's directional albedo. The
+	// white furnace of the specular lobe: at F0 = 1 the lobe's energy times its compensation is 1
+	// at every roughness, which the uncompensated split-sum fit loses (about 0.45 at roughness 1).
+	for (const float roughness : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) {
+		const float energy = specularDirectionalAlbedo(1.0f, roughness);
+		CAPTURE(roughness, energy);
+		const glm::fvec3 scale = specularMultiscatterScale(glm::fvec3(1.0f), energy);
+		CHECK(energy * scale.x == Catch::Approx(1.0f).margin(1e-5f));
+	}
+	// The roughness 1 end is the one that needed it: roughly half the energy is missing there.
+	CHECK(specularDirectionalAlbedo(1.0f, 1.0f) == Catch::Approx(0.45f).margin(0.05f));
+	// A mirror loses nothing, so nothing is scaled up.
+	CHECK(specularMultiscatterScale(glm::fvec3(1.0f), specularDirectionalAlbedo(1.0f, 0.0f)).x
+		  == Catch::Approx(1.0f).margin(1e-3f));
+
+	// A small f0 is boosted proportionally less, and f0 = 0 is not boosted at all.
+	const float rough = specularDirectionalAlbedo(1.0f, 1.0f);
+	const glm::fvec3 dielectric = specularMultiscatterScale(
+		glm::fvec3(Lotte::Material::kDielectricF0), rough);
+	CHECK(dielectric.x > 1.0f);
+	CHECK(dielectric.x - 1.0f == Catch::Approx((1.0f / rough - 1.0f)
+												  * Lotte::Material::kDielectricF0).margin(1e-6f));
+	CHECK(specularMultiscatterScale(glm::fvec3(0.0f), rough).x == Catch::Approx(1.0f));
+
+	// A degenerate r is floored instead of dividing by zero.
+	const glm::fvec3 degenerate = specularMultiscatterScale(glm::fvec3(1.0f), 0.0f);
+	CHECK(std::isfinite(degenerate.x));
+	CHECK(degenerate.x == Catch::Approx(1.0f / Lotte::Material::kMinSpecularEnergy).margin(1e-3f));
+}
+
 TEST_CASE("A metal reflects its albedo and has no diffuse", "[shading][ggx]")
 {
 	using Lotte::Material::MaterialSample;
