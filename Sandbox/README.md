@@ -468,7 +468,11 @@ AssetConverter to-gltf converted/male/male_head.gltf <4 .lmesh>     --materials 
 ```
 
 `SceneDescription::voice` starts the sound on the same frame the scene becomes `Playing`, so the
-mouth and the line are in step; a missing file is logged and stays silent. The captures are
+mouth and the line are in step; a missing file is logged and stays silent. The rig has more
+than the lips: the head mesh's `.lmorph` carries `eyeBlinkLeft`/`eyeBlinkRight` and the eye
+meshes four `eyeLook*` shapes each, so an idle face (a blink, a glance, a little head motion)
+is extra `Weights` clips on the same meshes plus a `Rotation` track on the head node - the
+records and `SceneMorphNode` already play them, the tracks are simply not authored yet. The captures are
 [`headless/head_doll.json`](headless/head_doll.json) and
 [`headless/head_lipsync.json`](headless/head_lipsync.json) (window 640x480, `[Game] sScene=` the
 demo's name, `--fixed-dt 0.0166667`): three frames 60 ticks apart must differ, because the

@@ -2,12 +2,18 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 15 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 16 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
+
+Revision 16 writes the follow-on work into the tree rather than only into the working notes:
+this section records what the two head demos leave unused (the eye shapes and head motion, and
+that they need no new machinery), the analyser page lists its two remaining polish steps -
+LPC formant extraction and Rhubarb Lip Sync as an external tool under §3.2 - and the modules
+index marks `Tools/VoiceAnalyser` implemented on both paths.
 
 Revision 15 fixes the second half of the Assimp orientation fix. Baking a node's world transform
 into the mesh's vertices left the **morph target deltas** in the source's frame, so on the Z-up
@@ -675,8 +681,16 @@ in `Sandbox/headless/head_doll.json` and `head_lipsync.json`), with the converte
 `/home/legacy/blenda/converted` and the voice started by `SceneDescription::voice` on the
 scene's first playing frame. Both analyser paths are in; what is *not* done is speech-
 synthesis or forced-alignment timings, which would write the same `.lvis` record with exact
-visemes. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
-mesh (a head, its teeth, its eyes) and one expanded clip per map.
+visemes. Two polish steps stay on the analyser page's TODO list: **LPC formant extraction**
+(Burg / Levinson-Durbin with the Praat settings - resample to 2x the ceiling, +6 dB/oct
+pre-emphasis from 50 Hz, order `2 x formants`) in place of the FFT peak-picker, and
+**Rhubarb Lip Sync** run as an external tool under §3.2, whose consonant shapes (`BMP`,
+`FV`, `L`, `TH`) would extend the vocabulary past the six vowels and closures. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
+mesh (a head, its teeth, its eyes) and one expanded clip per map. What the two demos do not
+use yet is the rest of the rig: the head's `eyeBlink*` shapes and the eye meshes' `eyeLook*`
+are idle, and the head node carries no motion - an idle face would be more `Weights` clips on
+the same meshes and a `Rotation` track on the node, the same records and the same sampler,
+nothing new to build.
 
 ## 3. Tooling first, runtime plugins second
 

@@ -79,9 +79,17 @@ decode - the permitted case of the licence policy in
 
 ## 5. TODO
 
+- **LPC formants**: replace the FFT peak-picker with an LPC spectral envelope (Burg, or
+  autocorrelation + Levinson-Durbin - some eighty lines) the way Praat's *To Formant (burg)*
+  does it: resample to twice the formant ceiling (10 kHz for a male voice), a +6 dB/oct
+  pre-emphasis from 50 Hz, a Gaussian window, order `2 x formants` poles, and drop the poles
+  below 50 Hz and above `ceiling - 50 Hz`. It reads the vocal-tract resonances rather than
+  peaks of a long-term-normalised spectrum, which is what still folds `I` into `E` and leaves
+  `U` rare.
+- **Rhubarb Lip Sync as an external analyser**: the other route, and the one that brings real
+  consonant shapes - its `BMP`, `FV`, `L`, `TH` against our six vowels and closures. Call it
+  from `PATH` the way [`ShaderGen`](../ShaderGen/README.md) calls `dxc`/`naga`, and translate
+  its JSON viseme list into the same `.lvis` record (§3.2: an external binary is a tool
+  dependency, never linked into the engine); the extra shapes would need entries in `.lvmap`.
 - **Speech timings**: a speech synthesiser or forced alignment writing the same `.lvis`
-  record with exact visemes.
-- **Text or phoneme timings**: a third input to the same `.lvis` record.
-- **The `.lvmap` and expansion stages** for the tool side: the records exist and
-  `Lotte::Asset::parseVisemeMap` / `expandVisemeTrack` implement them; a converter stage that
-  writes the expanded clip next to the track waits on the Sandbox demo.
+  record with exact visemes; text or phoneme timings are the third input to that record.
