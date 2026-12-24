@@ -2,7 +2,7 @@
 
 *The long-form notes, the module pages, and the rules they are written under*
 
-Status: index (revision 8 — 2026-12-22). The root of the documentation tree. The headers
+Status: index (revision 9 — 2026-12-24). The root of the documentation tree. The headers
 are the API reference, `<Module>/README.md` is the status report for that module (**what
 exists, what is a TODO**), and the notes listed here are the *design reasoning* — the
 things that do not fit above a declaration. The policy they are all written under is
@@ -31,7 +31,7 @@ The notes that live directly in `docs/`:
 | Note | What it answers |
 |---|---|
 | \subpage doc_asset_pipeline | Canonical engine formats, the offline asset transformation pipeline, and the longer-term Wasm/QuickJS direction |
-| \subpage doc_asset_streaming | Where the engine's responsibility for assets ends and a game's world begins |
+| \subpage doc_asset_streaming | Where the engine's responsibility for assets ends, and the `.epak` archive container that carries the canonical payloads |
 | \subpage doc_binary_formats | The rules a new engine-owned binary payload follows: device, stream, magic, version, compression, tests |
 | \subpage doc_documentation | The comment policy, the note tree, and the checks that keep both honest |
 | \subpage doc_procedural | Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are |

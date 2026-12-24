@@ -249,6 +249,8 @@ private:
 	std::vector<std::string> sceneNames_;
 	/// @brief Display name of the currently selected/loading scene.
 	std::string sceneTitle_ = "Sponza Demo";
+	/// @brief Virtual path of the voice the loading scene speaks once it plays, or empty.
+	std::string sceneVoice_;
 	/// @brief A small offscreen scene used by the F3 nested-surface demo.
 	std::shared_ptr<Lotte::Gfx::RenderSurface> nestedScene;
 	/// @brief The GUI view that presents @ref nestedScene.

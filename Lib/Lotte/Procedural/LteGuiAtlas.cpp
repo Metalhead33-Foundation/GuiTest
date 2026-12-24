@@ -1,5 +1,4 @@
 #include "LteGuiAtlas.hpp"
-#include <Lotte/Procedural/LteShelfPack.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <array>
@@ -995,9 +994,10 @@ add(GuiAtlasPart::BorderStrip, paintBorderStrip(settings, seed + 24u), GuiAtlasS
 add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,10,10,10});
 	add(GuiAtlasPart::WindowCorner, paintWindowCorner(settings, seed + 41u));
 
-	// Shelf packing: tallest first keeps the rows tight, and the builder grows the
-	// height instead of requiring a hand-tuned sheet size. The layout rule itself is
-	// `shelfPack()`, shared with the icon atlas so there is one packer and not two.
+	// Tallest first keeps the rows tight, and the builder grows the height instead of
+	// requiring a hand-tuned sheet size. The layout rule itself is `packRectangles()` from
+	// `LteRectPacking.hpp`, which also carries the other families and heuristics the survey
+	// defines; `shelfPack()` is its next-fit shelf configuration.
 	std::stable_sort(elements.begin(), elements.end(),
 					 [](const PendingElement& left, const PendingElement& right) {
 						 return left.image.getDimensions().height > right.image.getDimensions().height;
@@ -1031,7 +1031,23 @@ add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,
 			elements[packedElements[slot]].image.getDimensions();
 		sizes[slot] = glm::uvec2(dimensions.width, dimensions.height);
 	}
-	const ShelfPack packed = shelfPack(sizes, settings.atlasWidth, settings.gap);
+	// The generic packer, configured from the settings. The default is the next-fit shelf the
+	// builder always used, so an untouched settings struct reproduces the historical sheet; a
+	// theme may ask for any other family/heuristic the survey defines.
+	std::uint32_t sheetWidth = settings.atlasWidth;
+	for (const glm::uvec2& size : sizes)
+		sheetWidth = std::max(sheetWidth, size.x);
+	RectPackSettings packing;
+	packing.family = settings.packFamily;
+	packing.heuristic = settings.packHeuristic;
+	packing.split = settings.packSplit;
+	packing.improvements = settings.packImprovements;
+	packing.rotate = settings.packRotate;
+	packing.gap = settings.gap;
+	packing.binWidth = sheetWidth;
+	packing.binHeight = 0;
+	const RectPackResult packed = packRectangles(sizes, packing);
+	if (!packed.complete) return atlas;
 	const std::uint32_t atlasHeight = packed.height;
 	if (atlasHeight == 0 || atlasHeight > 0xFFFFu) return atlas;
 
@@ -1057,7 +1073,7 @@ add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,
 		rectangle.flipVertical = elements[index].flipVertical;
 	}
 
-	atlas.image = Gfx::Rgba8Image(packed.width, atlasHeight);
+	atlas.image = Gfx::Rgba8Image(sheetWidth, atlasHeight);
 	for (const std::size_t index : packedElements) {
 		blitImage(atlas.image, elements[index].image, rectangles[index].x, rectangles[index].y);
 	}

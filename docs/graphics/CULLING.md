@@ -220,6 +220,14 @@ order wrong is an easy, invisible waste.
   cost, and neither is needed until there is a renderer to measure. A software rasteriser of the
   *low-poly occluder set* (§4) is a different thing - a depth source of a few thousand triangles
   feeding the pyramid - and is planned with the rest of the occlusion pass.
+- **No "one draw call for the whole level".** Merging a level into a single mesh is not a goal
+  (owner ruling, 2026-12-24): it would cost frustum and occlusion culling, front-to-back early-Z
+  order, per-material state and chunk streaming, and the per-draw CPU cost it used to buy is gone
+  with indirect draws and compute culling. What is wanted is the shape this note's culler
+  generalises to - a culled, compacted index list over static vertex buffers: `GpuCullPass`
+  (`GFX/LteGpuCulling.hpp`) already votes per instance and writes one indirect command, the grass
+  field compacts into one index list per LOD, and the general multi-mesh compaction is the
+  `RENDERING_ROADMAP.md` §5.8 follow-up.
 
 ## References
 

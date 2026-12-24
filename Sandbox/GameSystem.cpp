@@ -5,6 +5,7 @@
 #include <Kaldi/KaldiOperation.hpp>
 #include "Headless.hpp"
 #include "Log.hpp"
+#include "SoundPrepare.hpp"
 #include <Elvavena/Io/ElvStreamBuffer.hpp>
 #include <Lotte/Gui/Controls/LteCheckBox.hpp>
 #include <Lotte/Gui/Controls/LteComboBox.hpp>
@@ -933,6 +934,17 @@ void GameSystem::updateLogic(float deltaSeconds)
 		} else if (sceneView->isReady()) {
 			sceneState = SceneState::Playing;
 			hideLoadingScreen();
+			// A demo with a voice (the lip-sync head) starts the sound on the same frame the scene's
+			// morph-weight clips start from, so the mouth and the line are in step.
+			if (!sceneVoice_.empty() && soundPlayer && mixer) {
+				const Hrk::SoundBufferHandle voice
+					= Sandbox::prepareSound(iosys, mixer.get(), sceneVoice_);
+				if (voice.valid()) {
+					Sandbox::AudioLock lock(audioDevice.get());
+					soundPlayer->play(voice, 1.0f);
+					Sandbox::log("Scene: voice '%s'", sceneVoice_.c_str());
+				}
+			}
 			if (nestedPanel)
 				nestedPanel->setHidden(true);
 			if (window) {
@@ -1927,6 +1939,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 	if (sceneState == SceneState::Paused)
 		stopScene();
 	sceneTitle_ = scene.name;
+	sceneVoice_ = scene.voice;
 	try {
 		const std::string renderer { config.getString("Graphics", "sRenderer", "forward") };
 		if (renderer != "forward") {

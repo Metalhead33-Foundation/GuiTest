@@ -58,7 +58,7 @@ container.
 GuiAtlasSettings (seed, sizes)
   -> element recipes        paint(shape, material) per layer       (SurfaceCanvas)
   -> shade()                height -> normal -> diffuse/AO/spec/shadow
-  -> shelf packing          image + enum-keyed rect+slice manifest (GuiAtlas)
+  -> rectangle packing      image + enum-keyed rect+slice manifest (GuiAtlas)
   -> ThemeDefinition        atlas alias + pixel rect per element/state
   -> DefinitionTheme        skin lookup by element + state mask      (Theme)
   -> GuiScene + ScriptButton  theme skin -> textured quad every frame
@@ -507,8 +507,9 @@ What the port deliberately does not do:
 - **No private noise, colour, image or interpolation.** The cube's grain is `EuphNoise`, the
   colour is `glm::fvec3`, the pixels are Euphemy's typed images, the filtering is
   `Elv::Util::blerp` and the ramps are `smoothStep`/`lerp`/`clamp01`.
-- **No second packer.** The widget atlas and the icon atlas share `shelfPack()`, and both
-  stamp elements with `Gfx::blitOver()`.
+- **No second packer.** The widget atlas and the icon atlas share `shelfPack()`, which is the
+  next-fit shelf configuration of `packRectangles()` (`LteRectPacking.hpp`), and both stamp
+  elements with `Gfx::blitOver()`.
 - **No JSON in the library.** `IconAtlas`'s manifest is keyed by the caller's own names
   because an application's icon set is its vocabulary; a loader that reads a document belongs
   in the Sandbox, exactly like the theme loader.
@@ -558,7 +559,54 @@ and `bDof`, with captures under `Sandbox/headless/`.
 rendered through the CPU path (built-in `IconMaterial` recipes are GPU-evaluated); motion blur
 captures still need a Sandbox velocity-texture producer.
 
-## 9. References
+## 9. Packing an atlas: the offline packer and the run-time allocator
+
+Two questions live under `Procedural/` and are answered by two types, not one.
+
+**Offline: which sheet does this set of rectangles produce?** `LteRectPacking.hpp` owns the
+rectangle-bin-packing vocabulary as enums plus one `packRectangles()` entry point: the family
+(`Shelf`, `Guillotine`, `MaxRects`, `Skyline`), the selection heuristic (the fit rules, the
+worst-fit twins, `BottomLeft`, `MinWaste`, `ContactPoint`, `FloorCeiling`), the guillotine split
+rule (`sas`, `las`, `slas`, `llas`, `maxas`, `minas`), the bin rule (`bnf`/`bff`/`bbf`), thirteen
+input orders, and the three improvements (`-WM` waste map, `-RM` rectangle merge, `-GLOBAL`
+globally best choice). Every enum has a stable name and a parser, so a theme can name a packer
+without a second string table. `bestOnlineRectPack()`, `bestOfflineRectPack()` and
+`fastestRectPack()` return the survey's three ranked presets.
+
+`GuiAtlasSettings` carries the choice (`packFamily`, `packHeuristic`, `packSplit`,
+`packImprovements`, `packRotate`); the builder still sorts tallest-first and the packer keeps
+that order, so the default next-fit shelf reproduces the historical sheet byte for byte.
+`shelfPack()` is kept as the builders' stable entry point and is now this packer in its
+next-fit shelf configuration - there is one packer, not two.
+
+**Run-time: how does a cache keep one atlas while items come and go?**
+`LteAtlasAllocator.hpp` owns `AtlasAllocator` with the five policies a texture cache evaluated:
+`Guillotine` (free list, quadratic merge), `GuillotineTree` (the split history as a tree, so a
+free merges two sibling free leaves in constant time), `Slab` (power-of-two plus 8x16/16x32 slabs
+inside square regions), `BucketedShelf` (bump-allocated buckets freed as a whole) and
+`SimpleShelf` (eager per-item free, empty shelves merged anywhere - the default, and the middle
+point of quality, fragmentation and speed). The same header carries the consumer-side rules the
+hardware vendor's white paper states: `atlasUvRect`/`atlasRemapUv` (with the half-texel inset
+that samples texel centres), `atlasMipLevels`, `atlasPowerOfTwoAlignment` and
+`atlasCrossesPowerOfTwoLines`.
+
+Two contracts are worth remembering:
+
+- `RectPackSettings::gap` is padding *after* each rectangle: the packer inflates every request
+  by it and reports the request size, so the sheet grows by at most one gap at its right and
+  bottom. A zero `binHeight` means strip packing; a non-zero one turns on the multi-bin rules.
+- Alignment rounds the *reserved size*, not the origin. The slab policy, whose slabs are powers
+  of two, is the one that satisfies the power-of-two line rule outright; `powerOfTwoGrid` is a
+  size rounding, and `atlasCrossesPowerOfTwoLines` is the test for a layout a caller built
+  himself.
+
+**Deliberate choices.** The survey's `-GLOBAL` choice runs for every family although the paper
+defines it for guillotine, maximal rectangles and skyline only; the `-WM` waste map runs the
+best-short-side-fit guillotine internally, because the paper only tried its top few guillotine
+variants in that role. Packing is editor-time or cache-time layout, so there is no GPU packer:
+it is not per-pixel work.
+
+## 10. References
 
 - [`Lib/Euphemy/Util/EuphNoise.hpp`](../Lib/Euphemy/Util/EuphNoise.hpp) - the noise API and the
   degenerate-input rules.
@@ -577,6 +625,13 @@ captures still need a Sandbox velocity-texture producer.
   layer model, the palettes, the five styles, the cube and the icon atlas.
 - [`Lib/Lotte/Procedural/LteIconGlyphs.hpp`](../Lib/Lotte/Procedural/LteIconGlyphs.hpp) - the stock
   glyph library and its name table.
+- [`Lib/Lotte/Procedural/LteRectPacking.hpp`](../Lib/Lotte/Procedural/LteRectPacking.hpp) - the
+  rectangle-bin-packing families, heuristics, split/bin/sort rules and improvements, and the
+  `packRectangles()` entry point.
+- [`Lib/Lotte/Procedural/LteAtlasAllocator.hpp`](../Lib/Lotte/Procedural/LteAtlasAllocator.hpp) -
+  the run-time atlas policies, plus the uv, mip and power-of-two-line rules.
+- [`Lib/Lotte/Procedural/LteShelfPack.hpp`](../Lib/Lotte/Procedural/LteShelfPack.hpp) - the
+  next-fit shelf configuration the two atlas builders call.
 - [`Lib/Lotte/Gui/Core/LteThemeDefinition.hpp`](../Lib/Lotte/Gui/Core/LteThemeDefinition.hpp) - the theme
   data form and `DefinitionTheme`.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) - the comment and note-tree policy this note

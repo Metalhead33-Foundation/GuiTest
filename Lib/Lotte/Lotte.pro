@@ -232,6 +232,8 @@ SOURCES += \
     Procedural/LteIconRenderer.cpp \
     Procedural/LteIconSdf.cpp \
     Procedural/LteMaterialLibrary.cpp \
+    Procedural/LteAtlasAllocator.cpp \
+    Procedural/LteRectPacking.cpp \
     Procedural/LteShelfPack.cpp \
     Procedural/LteSurfaceCanvas.cpp \
     Text/LteBidi.cpp \
@@ -460,6 +462,8 @@ HEADERS += \
     Procedural/LteIconRenderer.hpp \
     Procedural/LteIconSdf.hpp \
     Procedural/LteMaterialLibrary.hpp \
+    Procedural/LteAtlasAllocator.hpp \
+    Procedural/LteRectPacking.hpp \
     Procedural/LteSdf.hpp \
     Procedural/LteShelfPack.hpp \
     Procedural/LteSurfaceCanvas.hpp \

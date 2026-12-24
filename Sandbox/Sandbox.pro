@@ -51,6 +51,7 @@ SOURCES += main.cpp sandbox.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
     Headless.cpp \
+    SoundPrepare.cpp \
     IconDemo.cpp \
     IconSetJson.cpp \
     IconGpuView.cpp \
@@ -87,6 +88,7 @@ HEADERS += sandbox.hpp \
     GltfSceneView.hpp \
     RenderSurfaceView.hpp \
     AudioLock.hpp \
+    SoundPrepare.hpp \
     GameSystem.hpp \
     GuiScene.hpp \
     Headless.hpp \

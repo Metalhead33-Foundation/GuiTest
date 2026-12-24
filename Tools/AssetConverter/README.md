@@ -21,10 +21,11 @@ is stated in the report instead of being dropped silently.
 | File | Role |
 |---|---|
 | `AssetConverter.pro` | A console qmake project: `CONFIG += console c++2a link_pkgconfig`, `include(Lib/Lotte/Lotte.pri)`, `PKGCONFIG += nlohmann_json`, `LIBS += -lassimp` |
-| `main.cpp` | The command line: `to-canonical`, `to-gltf`, `to-assimp`, `--version` |
+| `main.cpp` | The command line: `to-canonical`, `to-gltf`, `to-assimp`, `expand-visemes`, `--version` |
 | `AssetConvert.hpp` / `.cpp` | The conversion API, the material-script inverse (`surfaceScriptFromMaterial`) and the import direction (glTF and Assimp to `.lmesh`/`.lss`) |
 | `GltfWrite.cpp` | The canonical-to-glTF writer: one binary buffer, accessors per attribute, one primitive per submesh, materials with the Khronos extensions the model supports |
 | `AssimpExport.cpp` | The canonical-to-Assimp exporter: an `aiScene` built from the `.lmesh` files and the `.lss` table, written by `Assimp::Exporter` |
+| `RecordConvert.cpp` | The four records (`.lskel`, `.lskin`, `.lmorph`, `.lanim`): file I/O through the runtime readers, glTF/Assimp extraction and the `expand-visemes` stage |
 
 The library half is deliberately free of `main`, and `UnitTests` compiles the same four
 translation units so the `[asset][converter]` checks run the code the tool ships.
@@ -37,6 +38,7 @@ AssetConverter to-gltf <output.gltf> <mesh.lmesh>... [--materials <file.lss>]
         [--skeleton <f.lskel>] [--skin <f.lskin>]... [--morph <f.lmorph>]... [--clip <f.lanim>]...
 AssetConverter to-assimp <output> --format <id> <mesh.lmesh>... [--materials <file.lss>]
         [--skeleton <f.lskel>] [--skin <f.lskin>]... [--clip <f.lanim>]...
+AssetConverter expand-visemes <out.lanim> --track <f.lvis> --map <f.lvmap> --morph <f.lmorph> [--name <clip>]
 AssetConverter --version
 ```
 
@@ -99,9 +101,11 @@ runtime link stays until the plugin seam is ready (§3).
 
 ## 6. TODO
 
-- **Lip-sync:** `.lvis` and `.lvmap` are drafts (`Lib/Lotte/Asset/LteVisemeFormat.hpp`,
-  `LteVisemeMap.hpp`); no stage converts them until the first voice line freezes the layout,
-  and the draft entry points report `RecordStatus::NotImplemented`.
+- **Lip-sync:** `expand-visemes` turns a `.lvis` track (from `Tools/VoiceAnalyser`) and a
+  `.lvmap` map into an ordinary `.lanim` weights clip against a `.lmorph`; a viseme the map
+  does not name contributes zeros and is not an error, and a target name the morph set does
+  not have is skipped silently. It is the cook-time route: the Sandbox lip-sync demo expands
+  the same track at load time (`GltfSceneView::initializeVisemeClips`) and ships no `.lanim`.
 - **A canonical scene binding:** which mesh uses which material, skin and morph record is still
   the host's (glTF's `node.skin`); `to-gltf` binds every skinned mesh to the first skin and
   says so in its report. §2.3.2 leaves that record open.

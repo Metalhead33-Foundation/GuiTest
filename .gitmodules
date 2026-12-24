@@ -37,3 +37,6 @@
 [submodule "extern/FontPacker"]
 	path = extern/FontPacker
 	url = https://github.com/Metalhead33-Foundation/FontPacker.git
+[submodule "extern/rhubarb-lip-sync"]
+	path = extern/rhubarb-lip-sync
+	url = https://github.com/DanielSWolf/rhubarb-lip-sync.git

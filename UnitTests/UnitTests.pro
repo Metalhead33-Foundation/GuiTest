@@ -40,6 +40,9 @@ LIBS += -L$$OUT_PWD/../Lib/Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
+# `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
+# of `Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp`), and Euphemy keeps its own copy private.
+LIBS += -lphysfs
 LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: the suite pins the abstract contract, the null window, the
 # factory's native-else-null fallback, and - when a server is reachable - a real window's
@@ -108,6 +111,8 @@ SOURCES += ../Tools/AssetConverter/AssetConvert.cpp
 SOURCES += ../Tools/AssetConverter/GltfWrite.cpp
 SOURCES += ../Tools/AssetConverter/AssimpExport.cpp
 SOURCES += ../Tools/AssetConverter/RecordConvert.cpp
+INCLUDEPATH += $$PWD/../Tools/VoiceAnalyser
+SOURCES += ../Tools/VoiceAnalyser/VoiceAnalysis.cpp
 
 SOURCES += ../Lib/KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -466,6 +471,7 @@ SOURCES += \
     tests/asset/AssetConverterTests.cpp \
     tests/asset/RecordFormatTests.cpp \
     tests/asset/VisemeFormatTests.cpp \
+    tests/asset/VoiceAnalysisTests.cpp \
     tests/asset/AssetRuntimeTests.cpp \
     tests/asset/AssimpMaterialTests.cpp \
     tests/asset/AssimpMeshTests.cpp \
@@ -600,9 +606,11 @@ SOURCES += \
     tests/net/NetTransportTests.cpp \
     tests/euphemy/NeuronProgramTests.cpp \
     tests/euphemy/NoiseTests.cpp \
+    tests/euphemy/PackageArchiveTests.cpp \
     tests/graphics/OcclusionTests.cpp \
     tests/platform/PlatformWrappersTests.cpp \
     tests/graphics/procedural/ProceduralAtlasTests.cpp \
+    tests/graphics/procedural/AtlasPackingTests.cpp \
     tests/graphics/procedural/ProceduralIconTests.cpp \
     tests/graphics/shaders/EmbeddedShaderTests.cpp \
     tests/graphics/ShadingTests.cpp \

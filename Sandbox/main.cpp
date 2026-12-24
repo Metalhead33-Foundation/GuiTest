@@ -9,6 +9,7 @@
 #include <cstring>
 #include <iostream>
 #include <Euphemy/Io/PhysFS.hpp>
+#include <Euphemy/Io/EuphPackageArchivePhysFs.hpp>
 #include <Haruka/IO/HrkPortAudioDevice.hpp>
 #include <sstream>
 #include <vector>
@@ -59,6 +60,9 @@ int main(int argc, char *argv[])
 			std::perror("Memory: setrlimit(RLIMIT_AS)");
 	}
 	PhysFS::System::init(argv[0]);
+	// `.epak` is the engine's package container (`docs/ASSET_STREAMING.md` §4): registered before
+	// any mount, so a mount list can name an `.epak` beside a loose directory.
+	Euph::Io::registerPackageArchiveArchiver();
 	JS::Core::inintializeJs();
 	// Before the window exists, not after: the backend picks its driver and its display the first
 	// time it is asked for a drawable, so a virtual server has to exist by then.
@@ -128,6 +132,7 @@ int main(int argc, char *argv[])
 			{ "/home/legacy/blenda/SBS - Planet Surface Skyboxes - Cubemap/Cubemap", "/skybox/planet" },
 			{ "/home/legacy/blenda/SBS - Seamless Sky Backgrounds - 512x512/512x512", "/skybox/seamless" },
 			{ "/home/legacy/zene/GameMusic/Unreal Tournament/mod",   "/music" },
+			{ "/home/legacy/voices/SavedVoices",                    "/voices" },
 		};
 		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
 

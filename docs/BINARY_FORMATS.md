@@ -102,7 +102,7 @@ buys is the whole device inventory for free, with no codec change:
 
 A path-taking codec is also a codec that grows a second compression path: it cannot take the
 zstd proxy without knowing about it, so it re-implements compression instead. This is the same
-rule as [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §5, one layer down.
+rule as [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §6, one layer down.
 
 ### 3.1 The stream, and the endianness
 
@@ -231,7 +231,7 @@ The consequences of doing it this way are the reason for the rule:
 - **A format that needs random access is not compressed as a whole.** That is not a reason to
   invent per-payload compression: either the record is small enough to decompress once, or the
   per-chunk ranges belong to the generic archive/chunk layer (see [`ASSET_STREAMING.md`](ASSET_STREAMING.md)
-  §5 rule 2). A payload with an internal chunk table of codec + CRC is the second compression
+  §6 rule 2, and §4 for the container that owns it). A payload with an internal chunk table of codec + CRC is the second compression
   path this rule exists to refuse.
 
 **Is `.lmesh` revised to be compressed or encrypted? No.** It already composes the zstd pair
@@ -256,8 +256,8 @@ Four shapes are in use or available, and a new format picks one explicitly:
 |---|---|---|---|
 | Fixed record, strict | A single `u16` version, bumped for every change; the reader knows only its own version | Simplest; an old reader refuses a newer file outright | `.lmesh` today (`u16 version`, `u16 flags`); `MeshFileVersion = 1` |
 | Tagged fields | A field has a four-byte tag and a type; the reader skips a type it does not know | A name table and a tag per field; no random access through the body | [`ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp) (major + per-package minor; `ArchiveStatus`) |
-| Section table | A directory of `(fourCC, byteLength)`; unknown sections are skipped by length, known ones read in any order | A small directory; per-section lengths make skipping possible | Not implemented for any engine payload; if a container needs it, add it to the generic archive layer, not to a bespoke file (`ASSET_STREAMING.md` §5 rule 2) |
-| Fixed record, major + minor | A new field is appended at the **end** of the record's positional field list and `minor` increments; a field is never inserted, reordered or removed. A reader accepts its own major and a minor up to its own, reads the fields it knows and ignores the trailing ones | Two more bytes and an append-only discipline; a reader reaches a newer minor only when the bytes it does not know can be skipped — the record is the payload and the reader stops at its own last field, or a length says where the record ends | Used by the four records of [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §2.3.6 (`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`, shared frame in `Asset/LteRecordFormat.hpp`): `major = 1, minor = 0` |
+| Section table | A directory of `(fourCC, byteLength)`; unknown sections are skipped by length, known ones read in any order | A small directory; per-section lengths make skipping possible | Not implemented for any engine payload; if a container needs it, add it to the generic archive layer, not to a bespoke file (`ASSET_STREAMING.md` §6 rule 2) |
+| Fixed record, major + minor | A new field is appended at the **end** of the record's positional field list and `minor` increments; a field is never inserted, reordered or removed. A reader accepts its own major and a minor up to its own, reads the fields it knows and ignores the trailing ones | Two more bytes and an append-only discipline; a reader reaches a newer minor only when the bytes it does not know can be skipped — the record is the payload and the reader stops at its own last field, or a length says where the record ends | Used by the records of [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §2.3.6 (`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`, `Asset/LteVisemeFormat.hpp`, shared frame in `Asset/LteRecordFormat.hpp`): `major = 1, minor = 0` |
 
 If a new format expects additive fields, choose the shape **now** rather than retrofitting it
 later: a single-version record whose body is positional cannot grow a field without a major
@@ -313,10 +313,11 @@ every header for, and the format's note (if any) links it rather than restating 
   struct, and is not a file-format definition language.
 - **No mandated compression or encryption.** The device layer owns both.
 - **No JSON schema for a payload's descriptor.** That is tooling's, not the payload's.
-- **No format for animations, morphs or skeletons here.** [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md)
-  §2.3 says what such records must contain and §2.3.6 records the drafts three reviews proposed,
-  with the reasons their bytes are not frozen yet; a draft is not a format, and when one is
-  frozen it follows this note.
+- **No layout for animations, morphs or skeletons here.** [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md)
+  §2.3 says what those records must contain and §2.3.6 draws their layouts; the records
+  (`.lskel`, `.lskin`, `.lmorph`, `.lanim`, `.lvis`) follow this note's frame and are frozen at
+  `major = 1, minor = 0`. The `.epak` container is the generic chunk layer of
+  [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4: the one place a chunk codec may be named.
 - **No change to `.lmesh`, the archive or the image codecs.** This note is forward-looking; it
   records what the next format must do, not a revision of the ones that already pass.
 

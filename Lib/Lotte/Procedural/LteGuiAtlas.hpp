@@ -36,6 +36,7 @@
 #include <Lotte/Procedural/LteGuiAtlasParts.hpp>
 #include <Lotte/Procedural/LteGuiMaterials.hpp>
 #include <Lotte/Procedural/LteIconSdf.hpp>
+#include <Lotte/Procedural/LteRectPacking.hpp>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -195,6 +196,23 @@ struct GuiAtlasSettings {
 	 * without a second palette.
 	 */
 	glm::fvec3 faceTint = glm::fvec3(1.0f);
+	/**
+	 * @brief Which rectangle packer places the elements (`LteRectPacking.hpp`).
+	 *
+	 * The default is the next-fit shelf the builder always used, so a settings struct that
+	 * names nothing reproduces the historical sheet byte for byte. The other families are the
+	 * survey's better packers: `Skyline` with `BottomLeft` is the fastest, `MaxRects` with
+	 * `BestShortSideFit` the tightest, and `Guillotine` sits between them.
+	 */
+	RectPackFamily packFamily = RectPackFamily::Shelf;
+	/** @brief Selection rule for @ref packFamily; `NextFit` is the shelf default. */
+	RectPackHeuristic packHeuristic = RectPackHeuristic::NextFit;
+	/** @brief Guillotine split rule; ignored by the other families. */
+	RectPackSplitRule packSplit = RectPackSplitRule::ShorterLeftoverAxis;
+	/** @brief Improvements layered on the packer (`-WM`, `-RM`, `-GLOBAL`). */
+	RectPackImprovements packImprovements = 0;
+	/** @brief Let the packer turn an element by 90 degrees when it fits better. */
+	bool packRotate = false;
 	/**
 	 * @brief Emblems painted onto the generated elements, in order.
 	 *

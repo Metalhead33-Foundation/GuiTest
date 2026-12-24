@@ -6,27 +6,26 @@ sf_count_t sfGetFilelen( void *user_data ) {
 }
 sf_count_t sfSeek( sf_count_t offset, int whence, void *user_data ) {
 	auto chandle = reinterpret_cast< Elv::Io::Device* >( user_data );
-	bool cunt = false;
+	// `Elv::Io::Device::seek` returns 0 on success (the fseek convention), so the result has to
+	// be tested against zero: reading a non-zero int as success made every seek fail, and an
+	// MP3 needs one before its first frame.
+	int result = -1;
 	switch ( whence ) {
 		case SEEK_SET:
-			cunt =
-				sf_count_t( chandle->seek( offset, Elv::Io::SeekOrigin::SET ) );
+			result = chandle->seek( offset, Elv::Io::SeekOrigin::SET );
 			break;
 		case SEEK_CUR:
-			cunt =
-				sf_count_t( chandle->seek( offset, Elv::Io::SeekOrigin::CUR ) );
+			result = chandle->seek( offset, Elv::Io::SeekOrigin::CUR );
 			break;
 		case SEEK_END:
-			cunt =
-				sf_count_t( chandle->seek( offset, Elv::Io::SeekOrigin::END ) );
+			result = chandle->seek( offset, Elv::Io::SeekOrigin::END );
 			break;
 		default:
-			cunt = false;
+			return -1;
 	}
-	if ( cunt )
-		return chandle->tell( );
-	else
+	if ( result != 0 )
 		return -1;
+	return chandle->tell( );
 }
 sf_count_t sfRead( void *ptr, sf_count_t count, void *user_data ) {
 	return sf_count_t(

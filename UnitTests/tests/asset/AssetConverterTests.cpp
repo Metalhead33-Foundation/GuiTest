@@ -13,6 +13,8 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
+#include <assimp/scene.h>
+#include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <filesystem>
@@ -384,4 +386,137 @@ TEST_CASE("A rigged, morphed, animated character round-trips through the four re
 		= AssetConvert::loadClip(assbinBack / "character_clip0.lanim", error);
 	REQUIRE(assbinClip.has_value());
 	REQUIRE_FALSE(assbinClip->tracks.empty());
+}
+
+TEST_CASE("An Assimp node rotation bakes into the morph targets too", "[asset][converter][record]")
+{
+	// An `aiScene` built by hand: the root node carries the -90 degree turn about X that a Z-up
+	// MetaHuman FBX keeps on its node tree, and one mesh under it with one anim mesh whose
+	// delta runs along the source's -Z (a jaw dropping in a Z-up file). `to-canonical` bakes the
+	// node's world transform into the base vertices, so the delta must come out along -Y; left
+	// unrotated, `jawOpen` pulled the chin backwards (`-Z`) instead of down.
+	aiScene scene;
+	aiNode* root = new aiNode();
+	root->mName = aiString("root");
+	root->mMeshes = new unsigned int[1] { 0 };
+	root->mNumMeshes = 1;
+	// Assimp multiplies `matrix * vector`, so (x, y, z) -> (x, z, -y) reads row-wise.
+	root->mTransformation = aiMatrix4x4(1.0f, 0.0f, 0.0f, 0.0f,
+										0.0f, 0.0f, 1.0f, 0.0f,
+										0.0f, -1.0f, 0.0f, 0.0f,
+										0.0f, 0.0f, 0.0f, 1.0f);
+	scene.mRootNode = root;
+
+	aiMesh* source = new aiMesh();
+	source->mName = aiString("head");
+	source->mNumVertices = 2;
+	source->mVertices = new aiVector3D[2] { aiVector3D(0.0f, 0.0f, 0.0f),
+											aiVector3D(0.0f, 1.0f, 0.0f) };
+	aiAnimMesh* anim = new aiAnimMesh();
+	anim->mName = aiString("jawOpen");
+	anim->mNumVertices = 2;
+	// The second vertex is the chin: it drops one unit along the source's -Z.
+	anim->mVertices = new aiVector3D[2] { aiVector3D(0.0f, 0.0f, 0.0f),
+										  aiVector3D(0.0f, 0.0f, -1.0f) };
+	source->mAnimMeshes = new aiAnimMesh*[1] { anim };
+	source->mNumAnimMeshes = 1;
+	scene.mMeshes = new aiMesh*[1] { source };
+	scene.mNumMeshes = 1;
+
+	// The same turn as a column-vector matrix, written as its columns: the image of +Y is -Z
+	// and the image of +Z is +Y.
+	const glm::mat4 world(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, -1.0f, 0.0f),
+						  glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	std::vector<MeshData> meshes { sampleMesh() };
+	const std::vector<glm::mat4> worlds { world };
+	ConversionReport report;
+	const AssetConvert::ConvertedRecords records
+		= AssetConvert::assimpRecords(scene, meshes, worlds, report);
+	REQUIRE(records.morphs.size() == 1u);
+	REQUIRE(records.morphs[0].has_value());
+	const std::span<const Lotte::Gfx::MorphTarget> targets = records.morphs[0]->set.targets();
+	REQUIRE(targets.size() == 1u);
+	CHECK(targets[0].name == "jawOpen");
+	REQUIRE(targets[0].positions.size() == 2u);
+	// The source delta (0, -1, -1) turned into the world frame is (0, -1, 1): the chin drops.
+	CHECK(targets[0].positions[1].y == Catch::Approx(-1.0f));
+	CHECK(targets[0].positions[1].z == Catch::Approx(1.0f));
+}
+
+TEST_CASE("A viseme track expands against a map into a .lanim clip", "[asset][converter][viseme]")
+{
+	const fs::path directory = scratch("mhlib-asset-converter-visemes");
+
+	// A two-target morph record: the weight vector the expansion must size and order.
+	Lotte::Asset::MorphRecord morph;
+	morph.name = "face";
+	morph.meshName = "face";
+	morph.set.setVertexCount(2);
+	Lotte::Gfx::MorphTarget jaw;
+	jaw.name = "jawOpen";
+	jaw.positions = { glm::fvec3(0.0f), glm::fvec3(0.0f) };
+	morph.set.addTarget(jaw, 0.0f);
+	Lotte::Gfx::MorphTarget close;
+	close.name = "mouthClose";
+	close.positions = { glm::fvec3(0.0f), glm::fvec3(0.0f) };
+	morph.set.addTarget(close, 0.0f);
+	const fs::path morphPath = directory / "face.lmorph";
+	std::string error;
+	REQUIRE(AssetConvert::saveMorph(morphPath, morph, error));
+
+	// A four-key track, the shape `Tools/VoiceAnalyser` writes.
+	Lotte::Asset::VisemeTrack track;
+	track.name = "line_01";
+	track.audioAsset = "line_01.mp3";
+	track.duration = 0.12f;
+	track.vocabulary = { "sil", "M", "AA" };
+	track.keys = { { 0.02f, "sil", 0.0f }, { 0.06f, "AA", 1.0f }, { 0.10f, "M", 0.5f },
+				   { 0.14f, "AA", 0.5f } };
+	const fs::path trackPath = directory / "line_01.lvis";
+	REQUIRE(AssetConvert::saveVisemeTrack(trackPath, track, error));
+
+	const fs::path mapPath = directory / "face.lvmap";
+	{
+		std::ofstream stream(mapPath);
+		REQUIRE(stream);
+		stream << "face \"face\"\n"
+				  "viseme \"AA\"\n{\n\tjawOpen 0.8;\n}\n"
+				  "viseme \"M\"\n{\n\tmouthClose 0.6;\n}\n";
+	}
+
+	const fs::path clipPath = directory / "line_01_face.lanim";
+	ConversionReport report;
+	REQUIRE(AssetConvert::expandVisemes(trackPath, mapPath, morphPath, clipPath, "line_01_face",
+										report));
+	const std::optional<Lotte::Asset::ClipRecord> clip = AssetConvert::loadClip(clipPath, error);
+	REQUIRE(clip.has_value());
+	CHECK(clip->name == "line_01_face");
+	REQUIRE(clip->tracks.size() == 1);
+	const Lotte::Asset::ClipTrack& weights = clip->tracks[0];
+	CHECK(weights.target == "face");
+	CHECK(weights.path == Lotte::Asset::ClipPath::Weights);
+	REQUIRE(weights.keys.size() == 4);
+	// The raw shapes are 0, jawOpen 0.8, mouthClose 0.3 and jawOpen 0.4. The expansion adds a
+	// `[0.15, 0.70, 0.15]` shoulder to the keys beside each shape (zero outside the clip) and
+	// never lowers a key, so the peaks stay and each shape reaches 15 % into its neighbours.
+	CHECK(weights.keys[0].weights[0] == Catch::Approx(0.12f));
+	CHECK(weights.keys[0].weights[1] == Catch::Approx(0.0f));
+	CHECK(weights.keys[1].weights[0] == Catch::Approx(0.8f));
+	CHECK(weights.keys[1].weights[1] == Catch::Approx(0.045f));
+	CHECK(weights.keys[2].weights[0] == Catch::Approx(0.18f));
+	CHECK(weights.keys[2].weights[1] == Catch::Approx(0.3f));
+	CHECK(weights.keys[3].weights[0] == Catch::Approx(0.4f));
+	CHECK(weights.keys[3].weights[1] == Catch::Approx(0.045f));
+	CHECK(clip->duration == Catch::Approx(0.14f));
+
+	// A malformed map is a reported error with the line number, not a silent empty clip.
+	const fs::path brokenMap = directory / "broken.lvmap";
+	{
+		std::ofstream stream(brokenMap);
+		stream << "face \"face\"\nviseme \"AA\" { jawOpen; }\n";
+	}
+	ConversionReport broken;
+	CHECK_FALSE(AssetConvert::expandVisemes(trackPath, brokenMap, morphPath,
+											directory / "broken.lanim", "", broken));
+	CHECK(broken.error.find("broken.lvmap") != std::string::npos);
 }

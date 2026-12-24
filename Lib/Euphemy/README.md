@@ -41,6 +41,8 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphZlib.hpp` / `.cpp` | `ZlibCompressor` (write proxy) and `ZlibDecompressor` (read proxy) over a standard zlib stream (header + DEFLATE + Adler-32); used by KTX2 scheme 3 |
 | `EuphSnappy.hpp` / `.cpp` | `SnappyCompressor` (write proxy) and `SnappyDecompressor` (read proxy) over a small chunked container (`"SNPY"` magic, per-chunk compressed/uncompressed sizes) |
 | `EuphCryptoProxyDevice.hpp` | `CryptoWriteDeviceProxy` / `CryptoReadDeviceProxy` plus the `CipherType` enum (OpenSSL-backed) |
+| `EuphPackageArchive.hpp` / `.cpp` | The `.epak` container (`docs/ASSET_STREAMING.md` §4): `PackageArchiveWriter` (Zstd chunks, raw fallback, dedupe of identical files, optional ChaCha20-Poly1305 encryption of every chunk and the TOC - major 2 - embedded `ElvVersionedArchive` manifest, TOC, footer), `PackageArchiveReader` (manifest, entries, chunk table, `openEntryDevice`, `decodeChunk`), `PackageArchiveEntryDevice`, `PackageArchiveSource`/`PackageArchiveDeviceSource`, `PackageArchiveStatus` |
+| `EuphPackageArchivePhysFs.hpp` / `.cpp` | The `epak` `PHYSFS_Archiver`: `registerPackageArchiveArchiver()` / `unregisterPackageArchiveArchiver()`, `setPackageArchiveKeyProvider()` for an encrypted archive, read-only (`PHYSFS_ERR_READ_ONLY`), one duplicated `PHYSFS_Io` per file handle |
 | `PhysFS.hpp` | `PhysFS` namespace wrapper around the PhysFS virtual filesystem |
 
 ### `Net/` - concrete transports over the platform sockets

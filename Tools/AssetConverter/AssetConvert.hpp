@@ -42,6 +42,7 @@
 #include <Lotte/Asset/LteMorphFormat.hpp>
 #include <Lotte/Asset/LteSkeletonFormat.hpp>
 #include <Lotte/Asset/LteSkinFormat.hpp>
+#include <Lotte/Asset/LteVisemeFormat.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
@@ -121,12 +122,19 @@ ConvertedRecords gltfRecords(const Lotte::Asset::GltfAsset& asset,
  * @brief Builds the four records of an Assimp scene.
  * @param scene Parsed scene.
  * @param meshes Built meshes, one per `aiMesh`, in scene order.
+ * @param meshWorlds World transform baked into each mesh's vertices, by mesh index.
  * @param report Receives a line for every lossy decision.
  * @return The records; Assimp sources give a skeleton, skins, morph targets and node
  *         translation/rotation/scale clips.
+ *
+ * The morph targets' deltas are rotated by @p meshWorlds too: Assimp hands both the base
+ * vertices and the anim-mesh vertices in the node's space, so a delta read from them points
+ * along the source's axes - and without the same rotation the `jawOpen` target of a Z-up FBX
+ * pulled the chin backwards (`-Z`) instead of down (`-Y`) once the vertices were baked.
  */
 ConvertedRecords assimpRecords(const aiScene& scene,
 							   const std::vector<Lotte::Gfx::MeshData>& meshes,
+							   const std::vector<glm::mat4>& meshWorlds,
 							   ConversionReport& report);
 
 /// @brief Reads one `.lskel` file through the runtime reader.
@@ -153,6 +161,30 @@ std::optional<Lotte::Asset::ClipRecord> loadClip(const std::filesystem::path& pa
 /// @brief Writes one `.lanim` file through the runtime writer.
 bool saveClip(const std::filesystem::path& path, const Lotte::Asset::ClipRecord& record,
 		std::string& error);
+/// @brief Reads one `.lvis` file through the runtime reader.
+std::optional<Lotte::Asset::VisemeTrack> loadVisemeTrack(const std::filesystem::path& path,
+		std::string& error);
+/// @brief Writes one `.lvis` file through the runtime writer.
+bool saveVisemeTrack(const std::filesystem::path& path, const Lotte::Asset::VisemeTrack& track,
+		std::string& error);
+
+/**
+ * @brief Expands a `.lvis` viseme track against an `.lvmap` map into a `.lanim` clip.
+ * @param track `.lvis` track (from `Tools/VoiceAnalyser`).
+ * @param map `.lvmap` text map for the face (`Lotte::Asset::parseVisemeMap`).
+ * @param morph `.lmorph` record of the face's morph set: the weight vector's length and order.
+ * @param output `.lanim` file to write.
+ * @param clipName Clip identity; empty keeps the track's name.
+ * @param report Receives the written file name.
+ * @return True on success.
+ *
+ * This is the "no new sampler" expansion of
+ * [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §2.4, run at cook time: the result is
+ * an ordinary clip a runtime plays through its existing morph sampler.
+ */
+bool expandVisemes(const std::filesystem::path& track, const std::filesystem::path& map,
+		const std::filesystem::path& morph, const std::filesystem::path& output,
+		const std::string& clipName, ConversionReport& report);
 
 /**
  * @brief Writes the four records of a conversion into @p directory.

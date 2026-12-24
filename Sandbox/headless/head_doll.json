@@ -1,0 +1,44 @@
+{
+    "//": "Doll Head Demo (docs/ASSET_PIPELINE.md §2.4): set [Game] sScene=Doll Head Demo in overwrite/config.ini (window 640x480). Click New Game, wait for the scene, capture three frames 60 ticks apart and quit. The .glb is a Sketchfab head with 419 unnamed morph targets on five meshes and its own 17.5 s weights clip; the frames must differ because the MorphWeights tracks move the face every frame. Run with DISPLAY unset so --headless starts its own Xvfb: env -u DISPLAY LD_LIBRARY_PATH=... ./Sandbox --headless --fixed-dt 0.0166667 --steps ../../../Sandbox/headless/head_doll.json --out /tmp/head-doll",
+    "steps": [
+        {
+            "wait": 10
+        },
+        {
+            "move": [
+                320,
+                150
+            ]
+        },
+        {
+            "click": [
+                320,
+                150
+            ]
+        },
+        {
+            "waitScene": true
+        },
+        {
+            "wait": 5
+        },
+        {
+            "frame": "head-01"
+        },
+        {
+            "wait": 60
+        },
+        {
+            "frame": "head-02"
+        },
+        {
+            "wait": 60
+        },
+        {
+            "frame": "head-03"
+        },
+        {
+            "quit": true
+        }
+    ]
+}

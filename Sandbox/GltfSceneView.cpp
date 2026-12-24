@@ -4,6 +4,8 @@
 #include "Log.hpp"
 
 #include <Lotte/Asset/LteGltfMesh.hpp>
+#include <Lotte/Asset/LteVisemeFormat.hpp>
+#include <Lotte/Asset/LteVisemeMap.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <Elvavena/Util/Math/ElvRay.hpp>
@@ -30,6 +32,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -450,6 +453,35 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 	waterViewer.waterViewer = true;
 	scenes.push_back(std::move(waterViewer));
 
+	// The two head demos of docs/ASSET_PIPELINE.md §2.4. Both documents come from the tooling:
+	// `/converted/female/female_head.gltf` (7 meshes, 419 unnamed morph targets each on the five
+	// that have them, the `.glb`'s own 17.5 s weights clip) and `/converted/male/male_head.gltf`
+	// (the MetaHuman head, whose lip-sync comes from `Tools/VoiceAnalyser`'s `.lvis` track and
+	// the face's `.lvmap` maps expanded at load time, see `initializeVisemeClips` - the document
+	// carries no lip-sync clip of its own). Both are `AssetConverter to-gltf` output: the source
+	// `.glb`/`.fbx` embed or bury their textures, while a converted document references the PNGs
+	// the converter extracted next to it (the Sandbox's texture path binds file-URI images only).
+	SceneDescription dollHead;
+	dollHead.name = "Doll Head Demo";
+	dollHead.sources.push_back(SceneSource{ "Doll Head", "/converted/female/",
+		"/converted/female/female_head.gltf", { "/converted/female/female_head.bin" } });
+	scenes.push_back(std::move(dollHead));
+
+	SceneDescription lipSync;
+	lipSync.name = "MetaHuman Lip-Sync Demo";
+	lipSync.sources.push_back(SceneSource{ "MetaHuman Head", "/converted/male/",
+		"/converted/male/male_head.gltf", { "/converted/male/male_head.bin" } });
+	lipSync.voice = "/voices/Dorn_Il-Khan/"
+					"ElevenLabs_2024-03-24T16 08 11_Dorn Il-Khan_ivc_s45_sb85_se48_b_m2.mp3";
+	// The voice line plays once, so the lip-sync clips must not loop.
+	lipSync.loopAnimations = false;
+	// The visemes are expanded here, at load time, not baked into `.lanim` clips by
+	// `AssetConverter expand-visemes`: one `.lvis` track and one map per face mesh.
+	lipSync.visemes.push_back(SceneDescription::VisemeSource {
+		"/converted/voices/dorn_line_rhubarb.lvis",
+		{ "/converted/male/head_rhubarb.lvmap", "/converted/male/teeth_rhubarb.lvmap" } });
+	scenes.push_back(std::move(lipSync));
+
 	std::string base = root;
 	while (base.size() > 1u && base.back() == '/')
 		base.pop_back();
@@ -584,6 +616,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
 	view->waterViewer_ = scene.waterViewer;
+	view->loopAnimations_ = scene.loopAnimations;
+	view->visemeSources_ = scene.visemes;
 	if (view->textureLimit_ > 1024u) {
 		// 2K+ textures are 4x the decoded bytes. Raise the scene budgets so the quality setting
 		// actually loads instead of stopping at the 768 MiB default with a missing-texture frame.
@@ -1068,6 +1102,8 @@ struct GltfSceneView::DrawItem {
 	std::uint32_t primitive = 0;
 	/// @brief First vertex of this primitive inside the material draw's combined mesh.
 	std::uint32_t vertexBase = 0;
+	/// @brief glTF mesh name; a viseme map's `face` names the mesh it drives.
+	std::string meshName;
 	/// @brief CPU morph targets for this primitive, or empty for a plain item.
 	std::shared_ptr<Lotte::Gfx::MorphTargetSet> morphTargets;
 	/// @brief GPU copy of @ref morphTargets, uploaded with the geometry.
@@ -1903,6 +1939,7 @@ void GltfSceneView::buildOneUnit()
 		item.bounds = bounds;
 		item.primitive = unit.primitive;
 		item.vertexBase = base;
+		item.meshName = source.asset.meshes[unit.mesh].name;
 		item.morphTargets = morphTargets;
 		if (item.morphTargets) {
 			item.baseMorphWeights.assign(item.morphTargets->weights().begin(),
@@ -1958,7 +1995,7 @@ void GltfSceneView::initializeAnimations()
 		for (const Lotte::Asset::GltfAnimationClip& clip : source.asset.animationClips) {
 			auto animation = std::make_shared<Lotte::Scene::SceneAnimation>();
 			animation->name = clip.name;
-			animation->loop = true;
+			animation->loop = loopAnimations_;
 			for (const Lotte::Asset::GltfAnimationChannel& channel : clip.channels) {
 				if (channel.node == Lotte::Material::NoIndex)
 					continue;
@@ -2112,6 +2149,77 @@ void GltfSceneView::initializeAnimations()
 			runtime->duration = runtime->times.back();
 			materialAnimations_.push_back(std::move(runtime));
 		}
+	}
+	initializeVisemeClips();
+}
+
+void GltfSceneView::initializeVisemeClips()
+{
+	if (visemeSources_.empty() || io_ == nullptr)
+		return;
+	for (const SceneDescription::VisemeSource& source : visemeSources_) {
+		Elv::Io::uDevice file = io_->openUnique(source.track.c_str(), Elv::Io::Mode::READ);
+		if (!file || !file->isValid()) {
+			Sandbox::log("Viseme: '%s' cannot be opened; track skipped", source.track.c_str());
+			continue;
+		}
+		const Lotte::Asset::VisemeTrackReadResult read = Lotte::Asset::readVisemeTrack(*file);
+		if (!read.ok()) {
+			Sandbox::log("Viseme: '%s': %s", source.track.c_str(), read.message.c_str());
+			continue;
+		}
+		// One clip for the whole line: the head's map and the teeth's map each contribute the
+		// morph track of the mesh their `face` names, and the manager plays them together.
+		auto animation = std::make_shared<Lotte::Scene::SceneAnimation>();
+		animation->name = read.track->name;
+		animation->loop = loopAnimations_;
+		animation->duration = read.track->duration;
+		for (const std::string& mapPath : source.maps) {
+			std::istringstream input(readVirtualText(*io_, mapPath));
+			Lotte::Asset::VisemeMap map;
+			std::vector<Lotte::Material::ScriptDiagnostic> diagnostics;
+			if (!Lotte::Asset::parseVisemeMap(input, map, &diagnostics)) {
+				const std::string reason = diagnostics.empty()
+					? std::string("parse failed")
+					: std::to_string(diagnostics.front().line) + ": " + diagnostics.front().message;
+				Sandbox::log("Viseme: '%s': %s", mapPath.c_str(), reason.c_str());
+				continue;
+			}
+			for (const auto& holder : draws_) {
+				if (!holder)
+					continue;
+				for (DrawItem& item : holder->items) {
+					if (!item.morphTargets || !item.morphNode || item.meshName != map.face)
+						continue;
+					const Lotte::Asset::ClipRecord clip
+						= Lotte::Asset::expandVisemeTrack(*read.track, map, *item.morphTargets);
+					if (clip.tracks.empty() || clip.tracks.front().keys.empty())
+						continue;
+					Lotte::Scene::SceneAnimationTrack track;
+					track.target = item.morphNode->id();
+					track.path = Lotte::Scene::SceneAnimationPath::MorphWeights;
+					track.interpolation = Lotte::Scene::SceneAnimationInterpolation::Linear;
+					track.keys.reserve(clip.tracks.front().keys.size());
+					for (const Lotte::Asset::ClipKey& key : clip.tracks.front().keys) {
+						Lotte::Scene::SceneAnimationKey sample;
+						sample.time = key.time;
+						sample.weights = key.weights;
+						track.keys.push_back(std::move(sample));
+					}
+					animation->tracks.push_back(std::move(track));
+				}
+			}
+		}
+		if (animation->tracks.empty()) {
+			Sandbox::log("Viseme: '%s': no mesh matches a face in its %zu map(s); skipped",
+				source.track.c_str(), source.maps.size());
+			continue;
+		}
+		Sandbox::log("Viseme: '%s' expanded at load time: %zu morph track(s), %zu key(s), "
+			"%zu weight(s) per key", source.track.c_str(), animation->tracks.size(),
+			animation->tracks.front().keys.size(),
+			animation->tracks.front().keys.front().weights.size());
+		animationManager_.add(std::move(animation));
 	}
 }
 
