@@ -2,12 +2,23 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 14 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 15 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
+
+Revision 15 fixes the second half of the Assimp orientation fix. Baking a node's world transform
+into the mesh's vertices left the **morph target deltas** in the source's frame, so on the Z-up
+MetaHuman FBX `jawOpen` pulled the chin backwards (`-Z`) instead of down (`-Y`) - the mouth
+receded at every vowel while the upper lip only pushed forward. The deltas now take the same
+rotation (`transformMorphTarget`), verified on the baked file (`jawOpen` moves the lower lip
+-3.4 units in Y, `mouthUpperUpRight` +1.0, `eyeBlinkRight` -0.75). Two facts the rebuilt asset
+also showed: this FBX's `mouthClose` target is a duplicate of `jawOpen` (on the teeth mesh the
+two delta sets are identical), so the male head's `.lvmap`s no longer bind it - the closed
+viseme raises the lower lip through `mouthShrugLower`/`mouthRollLower` - and `mouthLowerDown*`
+and `mouthPress*` move under a unit, so the upper lip opens through `mouthUpperUp*`.
 
 Revision 14 fixes the vowel chart the demos exposed. `F1` leads the chart (`F1 >= 580 Hz` is
 `AA`, then the mid and low bands pick `E` or `O` by `F2`) because it is the jaw: testing `F2`

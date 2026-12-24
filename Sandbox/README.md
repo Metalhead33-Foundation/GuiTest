@@ -456,7 +456,7 @@ in `/home/legacy/blenda` (mounted at `/`) and `/home/legacy/voices/SavedVoices` 
 | Scene | Document | What moves |
 |---|---|---|
 | **Doll Head Demo** | `/doll_ramen_arkit_facial_rig_test.glb` as-is | five of the seven meshes carry 419 unnamed morph targets and the `.glb`'s own 17.5 s `weights` clip; `SceneMorphNode` + `lambert_morph.vert` play it |
-| **MetaHuman Lip-Sync Demo** | `/converted/male/male_head.gltf` (+ `.bin`) | the head (51 ARKit targets: `jawOpen`, `mouthClose`, ...), its teeth (5) and its eyes (4): two `weights` clips that `AssetConverter expand-visemes` expanded, and the Dorn voice line the clips were analysed from |
+| **MetaHuman Lip-Sync Demo** | `/converted/male/male_head.gltf` (+ `.bin`) | the head (51 ARKit targets: `jawOpen`, `mouthUpperUp*`, ...), its teeth (5) and its eyes (4): two `weights` clips that `AssetConverter expand-visemes` expanded, and the Dorn voice line the clips were analysed from. This FBX's `mouthClose` target duplicates `jawOpen` and its `mouthLowerDown*`/`mouthPress*` are near-empty, so the `.lvmap`s drive the jaw through `jawOpen`, the upper lip through `mouthUpperUp*` and the closed viseme through `mouthShrugLower`/`mouthRollLower` |
 
 The male document is the tooling's output, not a hand edit:
 

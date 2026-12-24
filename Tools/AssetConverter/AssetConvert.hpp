@@ -122,12 +122,19 @@ ConvertedRecords gltfRecords(const Lotte::Asset::GltfAsset& asset,
  * @brief Builds the four records of an Assimp scene.
  * @param scene Parsed scene.
  * @param meshes Built meshes, one per `aiMesh`, in scene order.
+ * @param meshWorlds World transform baked into each mesh's vertices, by mesh index.
  * @param report Receives a line for every lossy decision.
  * @return The records; Assimp sources give a skeleton, skins, morph targets and node
  *         translation/rotation/scale clips.
+ *
+ * The morph targets' deltas are rotated by @p meshWorlds too: Assimp hands both the base
+ * vertices and the anim-mesh vertices in the node's space, so a delta read from them points
+ * along the source's axes - and without the same rotation the `jawOpen` target of a Z-up FBX
+ * pulled the chin backwards (`-Z`) instead of down (`-Y`) once the vertices were baked.
  */
 ConvertedRecords assimpRecords(const aiScene& scene,
 							   const std::vector<Lotte::Gfx::MeshData>& meshes,
+							   const std::vector<glm::mat4>& meshWorlds,
 							   ConversionReport& report);
 
 /// @brief Reads one `.lskel` file through the runtime reader.

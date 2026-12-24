@@ -505,7 +505,7 @@ bool importAssimp(const fs::path& source, const fs::path& outputDirectory,
 		report.lines.push_back("wrote " + file.string() + " (" + name + ")");
 		meshes.push_back(std::move(mesh));
 	}
-	const ConvertedRecords records = assimpRecords(*scene, meshes, report);
+	const ConvertedRecords records = assimpRecords(*scene, meshes, meshWorlds, report);
 	return writeRecords(outputDirectory, stem, records, report);
 }
 

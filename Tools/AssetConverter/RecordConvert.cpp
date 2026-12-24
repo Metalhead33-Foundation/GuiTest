@@ -16,6 +16,7 @@
 #include <Lotte/Asset/LteGltfMesh.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <assimp/scene.h>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
@@ -867,16 +868,57 @@ std::vector<Lotte::Asset::SkinRecord> skinsOf(const aiScene& scene,
 	return skins;
 }
 
+/// @brief Whether a matrix is close enough to the identity to skip transforming by it.
+/// @param matrix Matrix to test.
+/// @return True when every element is within 1e-5 of the identity's.
+bool isIdentityTransform(const glm::mat4& matrix) noexcept
+{
+	for (glm::length_t column = 0; column < 4; ++column) {
+		for (glm::length_t row = 0; row < 4; ++row) {
+			if (std::abs(matrix[column][row] - (column == row ? 1.0f : 0.0f)) > 1e-5f)
+				return false;
+		}
+	}
+	return true;
+}
+
+/// @brief Rotates a morph target's deltas into world space.
+/// @param target Target whose deltas are transformed in place.
+/// @param world Column-vector world transform baked into the mesh's vertices.
+///
+/// A delta is a direction, so only the linear part applies - the translation the base vertices
+/// received cancels out of `anim.mVertices - mVertices`. Normals take the inverse-transpose like
+/// a normal does; they and the tangents are not renormalised, because a morph stores a delta,
+/// not a unit vector (glTF's convention for blend-shape normal deltas is the same).
+void transformMorphTarget(Lotte::Gfx::MorphTarget& target, const glm::mat4& world)
+{
+	const glm::mat3 linear(world);
+	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
+	for (glm::fvec3& delta : target.positions)
+		delta = linear * delta;
+	for (glm::fvec3& delta : target.normals)
+		delta = normalMatrix * delta;
+	for (glm::fvec3& delta : target.tangents)
+		delta = linear * delta;
+}
+
 /// @brief Builds one morph record per mesh whose `aiAnimMesh` targets exist.
+/// @param scene Parsed scene.
+/// @param meshes Built meshes, in `aiMesh` order.
+/// @param meshWorlds World transform baked into each mesh's vertices, by mesh index.
+/// @param report Receives a line per failure or renamed target.
+/// @return Records index-aligned with @p meshes; an empty slot is a mesh without targets.
 std::vector<std::optional<Lotte::Asset::MorphRecord>> morphsOf(
 	const aiScene& scene, const std::vector<Lotte::Gfx::MeshData>& meshes,
-	ConversionReport& report)
+	const std::vector<glm::mat4>& meshWorlds, ConversionReport& report)
 {
 	std::vector<std::optional<Lotte::Asset::MorphRecord>> morphs(meshes.size());
 	for (unsigned mesh = 0; mesh < scene.mNumMeshes && mesh < meshes.size(); ++mesh) {
 		const aiMesh& source = *scene.mMeshes[mesh];
 		if (source.mNumAnimMeshes == 0)
 			continue;
+		const glm::mat4 world = mesh < meshWorlds.size() ? meshWorlds[mesh] : glm::mat4(1.0f);
+		const bool bake = !isIdentityTransform(world);
 		Lotte::Asset::MorphRecord record;
 		record.name = meshes[mesh].name();
 		record.meshName = meshes[mesh].name();
@@ -935,6 +977,8 @@ std::vector<std::optional<Lotte::Asset::MorphRecord>> morphsOf(
 					converted.tangents.emplace_back(delta.x, delta.y, delta.z);
 				}
 			}
+			if (bake)
+				transformMorphTarget(converted, world);
 			if (!record.set.addTarget(std::move(converted), weight))
 				report.lines.push_back("morph '" + record.name + "': target "
 					+ std::to_string(target) + " was dropped (inconsistent deltas)");
@@ -1017,6 +1061,7 @@ std::vector<Lotte::Asset::ClipRecord> clipsOf(const aiScene& scene, ConversionRe
 
 ConvertedRecords assimpRecords(const aiScene& scene,
 							   const std::vector<Lotte::Gfx::MeshData>& meshes,
+							   const std::vector<glm::mat4>& meshWorlds,
 							   ConversionReport& report)
 {
 	ConvertedRecords records;
@@ -1033,7 +1078,7 @@ ConvertedRecords assimpRecords(const aiScene& scene,
 		meshNames.push_back(mesh.name());
 	if (records.skeleton.has_value())
 		records.skins = skinsOf(scene, meshNames, records.skeleton->name, report);
-	records.morphs = morphsOf(scene, meshes, report);
+	records.morphs = morphsOf(scene, meshes, meshWorlds, report);
 	records.clips = clipsOf(scene, report);
 	return records;
 }

@@ -13,6 +13,8 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
+#include <assimp/scene.h>
+#include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <filesystem>
@@ -384,6 +386,61 @@ TEST_CASE("A rigged, morphed, animated character round-trips through the four re
 		= AssetConvert::loadClip(assbinBack / "character_clip0.lanim", error);
 	REQUIRE(assbinClip.has_value());
 	REQUIRE_FALSE(assbinClip->tracks.empty());
+}
+
+TEST_CASE("An Assimp node rotation bakes into the morph targets too", "[asset][converter][record]")
+{
+	// An `aiScene` built by hand: the root node carries the -90 degree turn about X that a Z-up
+	// MetaHuman FBX keeps on its node tree, and one mesh under it with one anim mesh whose
+	// delta runs along the source's -Z (a jaw dropping in a Z-up file). `to-canonical` bakes the
+	// node's world transform into the base vertices, so the delta must come out along -Y; left
+	// unrotated, `jawOpen` pulled the chin backwards (`-Z`) instead of down.
+	aiScene scene;
+	aiNode* root = new aiNode();
+	root->mName = aiString("root");
+	root->mMeshes = new unsigned int[1] { 0 };
+	root->mNumMeshes = 1;
+	// Assimp multiplies `matrix * vector`, so (x, y, z) -> (x, z, -y) reads row-wise.
+	root->mTransformation = aiMatrix4x4(1.0f, 0.0f, 0.0f, 0.0f,
+										0.0f, 0.0f, 1.0f, 0.0f,
+										0.0f, -1.0f, 0.0f, 0.0f,
+										0.0f, 0.0f, 0.0f, 1.0f);
+	scene.mRootNode = root;
+
+	aiMesh* source = new aiMesh();
+	source->mName = aiString("head");
+	source->mNumVertices = 2;
+	source->mVertices = new aiVector3D[2] { aiVector3D(0.0f, 0.0f, 0.0f),
+											aiVector3D(0.0f, 1.0f, 0.0f) };
+	aiAnimMesh* anim = new aiAnimMesh();
+	anim->mName = aiString("jawOpen");
+	anim->mNumVertices = 2;
+	// The second vertex is the chin: it drops one unit along the source's -Z.
+	anim->mVertices = new aiVector3D[2] { aiVector3D(0.0f, 0.0f, 0.0f),
+										  aiVector3D(0.0f, 0.0f, -1.0f) };
+	source->mAnimMeshes = new aiAnimMesh*[1] { anim };
+	source->mNumAnimMeshes = 1;
+	scene.mMeshes = new aiMesh*[1] { source };
+	scene.mNumMeshes = 1;
+
+	// The same turn as a column-vector matrix, written as its columns: the image of +Y is -Z
+	// and the image of +Z is +Y.
+	const glm::mat4 world(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, -1.0f, 0.0f),
+						  glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	std::vector<MeshData> meshes { sampleMesh() };
+	const std::vector<glm::mat4> worlds { world };
+	ConversionReport report;
+	const AssetConvert::ConvertedRecords records
+		= AssetConvert::assimpRecords(scene, meshes, worlds, report);
+	REQUIRE(records.morphs.size() == 1u);
+	REQUIRE(records.morphs[0].has_value());
+	const std::span<const Lotte::Gfx::MorphTarget> targets = records.morphs[0]->set.targets();
+	REQUIRE(targets.size() == 1u);
+	CHECK(targets[0].name == "jawOpen");
+	REQUIRE(targets[0].positions.size() == 2u);
+	// The source delta (0, -1, -1) turned into the world frame is (0, -1, 1): the chin drops.
+	CHECK(targets[0].positions[1].y == Catch::Approx(-1.0f));
+	CHECK(targets[0].positions[1].z == Catch::Approx(1.0f));
 }
 
 TEST_CASE("A viseme track expands against a map into a .lanim clip", "[asset][converter][viseme]")
