@@ -99,6 +99,9 @@ runtime link stays until the plugin seam is ready (§3).
 
 ## 6. TODO
 
+- **Lip-sync:** `.lvis` and `.lvmap` are drafts (`Lib/Lotte/Asset/LteVisemeFormat.hpp`,
+  `LteVisemeMap.hpp`); no stage converts them until the first voice line freezes the layout,
+  and the draft entry points report `RecordStatus::NotImplemented`.
 - **A canonical scene binding:** which mesh uses which material, skin and morph record is still
   the host's (glTF's `node.skin`); `to-gltf` binds every skinned mesh to the first skin and
   says so in its report. §2.3.2 leaves that record open.

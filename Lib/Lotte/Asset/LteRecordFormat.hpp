@@ -47,13 +47,16 @@ inline constexpr std::size_t RecordPayloadLimit = 64u * 1024u * 1024u;
 
 /// @brief How a record read or write ended.
 enum class RecordStatus : std::uint8_t {
-	Ok,          ///< The operation completed.
-	DeviceError, ///< The device refused a read or a write, or is not open.
-	BadMagic,    ///< The stream does not start with the record's magic.
-	BadVersion,  ///< The major is not the one this build reads.
-	BadFlags,    ///< The reserved flags word is not zero.
-	BadLayout,   ///< A field contradicts another field or a rule of the record.
-	Truncated    ///< The stream ended before the record did.
+	Ok,            ///< The operation completed.
+	DeviceError,   ///< The device refused a read or a write, or is not open.
+	BadMagic,      ///< The stream does not start with the record's magic.
+	BadVersion,    ///< The major is not the one this build reads.
+	BadFlags,      ///< The reserved flags word is not zero.
+	BadLayout,     ///< A field contradicts another field or a rule of the record.
+	Truncated,     ///< The stream ended before the record did.
+	NotImplemented ///< A draft record: its reader or writer has not been written yet.
+	               ///< Only the `.lvis`/`.lvmap` drafts (`Asset/LteVisemeFormat.hpp`,
+	               ///< `Asset/LteVisemeMap.hpp`) return this; a frozen record never does.
 };
 
 /// @brief A write's outcome: the status and, on failure, a one-sentence reason.

@@ -465,6 +465,7 @@ DEFINES += UNITTESTS_SOURCE_ROOT=\\\"$$PWD/..\\\"
 SOURCES += \
     tests/asset/AssetConverterTests.cpp \
     tests/asset/RecordFormatTests.cpp \
+    tests/asset/VisemeFormatTests.cpp \
     tests/asset/AssetRuntimeTests.cpp \
     tests/asset/AssimpMaterialTests.cpp \
     tests/asset/AssimpMeshTests.cpp \

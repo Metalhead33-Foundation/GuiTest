@@ -59,6 +59,8 @@ SOURCES += \
     Asset/LteRecordFormat.cpp \
     Asset/LteSkeletonFormat.cpp \
     Asset/LteSkinFormat.cpp \
+    Asset/LteVisemeFormat.cpp \
+    Asset/LteVisemeMap.cpp \
     Scene/LteSceneNode.cpp \
     Scene/LteSceneTraversal.cpp \
     Scene/LteScenePicking.cpp \
@@ -258,6 +260,8 @@ HEADERS += \
     Asset/LteRecordFormat.hpp \
     Asset/LteSkeletonFormat.hpp \
     Asset/LteSkinFormat.hpp \
+    Asset/LteVisemeFormat.hpp \
+    Asset/LteVisemeMap.hpp \
     Scene/LteSceneTypes.hpp \
     Scene/LteScenePhysics.hpp \
     Scene/LteSceneResource.hpp \
