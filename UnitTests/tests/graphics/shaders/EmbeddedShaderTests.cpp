@@ -56,16 +56,30 @@ constexpr RequiredModule requiredModules[] = {
 	{ "text.vert", Kld::ShaderStage::Vertex },
 	{ "text.frag", Kld::ShaderStage::Fragment },
 	// The Lambert surface pass, its hard-skinned and instanced vertex variants, and the shadow
-	// depth-only pass.
+	// depth-only pass. The skinned variants come in the four palette pairs `skin_common.hlsl`
+	// defines: matrix/dual-quaternion payload times storage-buffer/texture binding.
 	{ "lambert.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_skinned_tex.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_skinned_dq.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_skinned_dq_tex.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_instanced.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_morph.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_morph_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_morph_skinned_tex.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_morph_skinned_dq.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_morph_skinned_dq_tex.vert", Kld::ShaderStage::Vertex },
 	{ "lambert.frag", Kld::ShaderStage::Fragment },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_skinned_tex.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_skinned_dq.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_skinned_dq_tex.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_morph.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_morph_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_morph_skinned_tex.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_morph_skinned_dq.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_morph_skinned_dq_tex.vert", Kld::ShaderStage::Vertex },
 	{ "shadow.frag", Kld::ShaderStage::Fragment },
 	// The framebuffer effects: every fullscreen post pass is a compute stage.
 	{ "grade.composite", Kld::ShaderStage::Compute },

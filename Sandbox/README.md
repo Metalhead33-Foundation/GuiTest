@@ -440,6 +440,11 @@ three frames 40 ticks apart must differ in pose - in the bind pose the silhouett
 the three frames agree to within the film grain. `Fox` (24 joints, animated and textured) and
 `RecursiveSkeletons` (84 nested skins, 924 nodes) go through the same path.
 
+The view bakes the skin on the CPU (`Gfx::ForwardPass::createSkinned`'s texture and
+dual-quaternion variants exist for the GPU skinned draw, but its vertex modules carry no UV or
+tangent yet - `docs/graphics/MATERIALS.md` §7), so the palette it reads is the same
+`SceneSkinNode::palette()` a GPU draw would upload.
+
 ### How it is built
 
 | Need | Existing type used |

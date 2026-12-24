@@ -120,7 +120,9 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, ForwardPassSampledTextureSlotCount> sampledTextures { {
+	/** @brief The 32 fragment rows below plus, last, the optional vertex-stage palette texture. */
+	std::array<Kld::SampledTextureBindingLayout, ForwardPassSampledTextureSlotCount + 1>
+		sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -189,6 +191,12 @@ struct ForwardPass::Layout {
 		// reads zero and leaves the base uv untouched.
 		Kld::SampledTextureBindingLayout { 33, Kld::TextureBindingType::Texture2D, 1,
 									   Kld::ShaderStage::Fragment },
+		// The palette texture fallback (`[[vk::binding(15, 0)]]` in `skin_common.hlsl`): declared
+		// only by a pass created with `SkinPaletteBinding::Texture`, and only in the vertex
+		// stage. Slot 15 is free in the fragment table above and is the last unit a vertex
+		// stage is guaranteed on GL.
+		Kld::SampledTextureBindingLayout { SkinPaletteTextureSlot,
+									   Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Vertex },
 	} };
 	static_assert(ForwardPassSampledTextureSlotCount <= ForwardPassSampledTextureSlotLimit,
 		      "the forward shader cannot declare more sampled textures than a GL fragment "
@@ -402,22 +410,39 @@ ForwardPass& ForwardPass::operator=(ForwardPass&&) noexcept = default;
 ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 				GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, skinned, false, false, cache);
+	return build(factory, pipeline, skinned, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, false, false, cache);
 }
 
 ForwardPass ForwardPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 									   GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, false, true, false, cache);
+	return build(factory, pipeline, false, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, true, false, cache);
 }
 
 ForwardPass ForwardPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
 		bool skinned, GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, skinned, false, true, cache);
+	return build(factory, pipeline, skinned, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, false, true, cache);
+}
+
+ForwardPass ForwardPass::createSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+		SkinPaletteForm form, SkinPaletteBinding binding, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, true, form, binding, false, false, cache);
+}
+
+ForwardPass ForwardPass::createMorphedSkinned(ResourceFactory& factory,
+		const Pipeline& pipeline, SkinPaletteForm form, SkinPaletteBinding binding,
+		GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, true, form, binding, false, true, cache);
 }
 
 ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+								SkinPaletteForm paletteForm, SkinPaletteBinding paletteBinding,
 								bool instanced, bool morphing, GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
@@ -428,6 +453,8 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
+	pass.paletteForm_ = paletteForm;
+	pass.paletteBinding_ = paletteBinding;
 	pass.instanced_ = instanced;
 	pass.morphing_ = morphing;
 
@@ -439,8 +466,11 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	layout->binding.uniformBuffers = layout->uniformBuffers.data();
 	layout->binding.uniformBufferCount = morphing ? 7u : 6u;
 	layout->binding.sampledTextures = layout->sampledTextures.data();
+	// The palette fallback row is the last entry and is declared only when the pass reads its
+	// palette from the texture: a storage-buffer pass never consumes it.
 	layout->binding.sampledTextureCount =
-		static_cast<std::uint32_t>(layout->sampledTextures.size());
+		static_cast<std::uint32_t>(layout->sampledTextures.size())
+		- (skinned && paletteBinding == SkinPaletteBinding::Texture ? 0u : 1u);
 	layout->binding.samplers = layout->samplers.data();
 	layout->binding.samplerCount = static_cast<std::uint32_t>(layout->samplers.size());
 	// The palette slot is harmless for an unskinned pass: a one-word fallback keeps the declared
@@ -651,7 +681,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const RenderPassOptions& options)
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadows,
+	recordDraw(target, frame, surface, mesh, range, nullptr, nullptr, shadows,
 		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
 }
 
@@ -661,7 +691,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const MaterialTextureHandles& textures, const RenderPassOptions& options)
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadows, textures,
+	recordDraw(target, frame, surface, mesh, range, nullptr, nullptr, shadows, textures,
 		MaterialSamplerDescriptions{}, options);
 }
 
@@ -671,7 +701,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 					 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 					 const MaterialTextureHandles& textures, const RenderPassOptions& options)
 {
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMaps, textures,
+	recordDraw(target, frame, surface, mesh, range, nullptr, nullptr, shadowDepthMaps, textures,
 		MaterialSamplerDescriptions{}, options);
 }
 
@@ -683,7 +713,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 				 const MaterialSamplerDescriptions& samplers,
 				 const RenderPassOptions& options)
 {
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMaps, textures,
+	recordDraw(target, frame, surface, mesh, range, nullptr, nullptr, shadowDepthMaps, textures,
 		samplers, options);
 }
 
@@ -693,7 +723,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 Kld::HandleId baseColourTexture, const RenderPassOptions& options)
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadows,
+	recordDraw(target, frame, surface, mesh, range, nullptr, nullptr, shadows,
 		MaterialTextureHandles{ baseColourTexture }, MaterialSamplerDescriptions{}, options);
 }
 
@@ -705,7 +735,17 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	// The skinned path has no shadow overload yet: a skinned caster needs the palette bound in the
 	// shadow pass too, which is a change to `ShadowPass`, not a second argument here.
 	const std::array<Kld::HandleId, 3> shadows { 0, 0, 0 };
-	recordDraw(target, frame, surface, mesh, range, &palette, shadows,
+	recordDraw(target, frame, surface, mesh, range, &palette, nullptr, shadows,
+		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
+}
+
+void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
+						 const Material::SurfaceConstants& surface, const MeshView& mesh,
+						 const MeshDrawRange& range, UploadedSkinPaletteTexture& palette,
+						 const RenderPassOptions& options)
+{
+	const std::array<Kld::HandleId, 3> shadows { 0, 0, 0 };
+	recordDraw(target, frame, surface, mesh, range, nullptr, &palette, shadows,
 		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
 }
 
@@ -798,6 +838,7 @@ Kld::HandleId ForwardPass::samplerHandle(const Material::SamplerDescription& des
 void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 							 const Material::SurfaceConstants& surface, const MeshView& mesh,
 							 const MeshDrawRange& range, UploadedSkinPalette* palette,
+							 UploadedSkinPaletteTexture* paletteTexture,
 							 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 							 const MaterialTextureHandles& textures,
 							 const MaterialSamplerDescriptions& samplers,
@@ -809,8 +850,30 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	if (palette != nullptr && !skinning_) {
 		throw std::logic_error("ForwardPass: the pipeline was not created for skinning");
 	}
+	if (palette != nullptr && paletteBinding_ != SkinPaletteBinding::StorageBuffer) {
+		throw std::logic_error("ForwardPass: the palette is a storage buffer but the pass "
+								 "reads a palette texture");
+	}
+	if (palette != nullptr && palette->form() != paletteForm_) {
+		throw std::logic_error("ForwardPass: the palette's form is not the one the pipeline "
+								 "declares");
+	}
 	if (palette != nullptr && !palette->isValid()) {
 		throw std::logic_error("ForwardPass: the skin palette has no storage buffer");
+	}
+	if (paletteTexture != nullptr && !skinning_) {
+		throw std::logic_error("ForwardPass: the pipeline was not created for skinning");
+	}
+	if (paletteTexture != nullptr && paletteBinding_ != SkinPaletteBinding::Texture) {
+		throw std::logic_error("ForwardPass: the palette is a texture but the pass reads a "
+								 "palette storage buffer");
+	}
+	if (paletteTexture != nullptr && paletteTexture->form() != paletteForm_) {
+		throw std::logic_error("ForwardPass: the palette's form is not the one the pipeline "
+								 "declares");
+	}
+	if (paletteTexture != nullptr && !paletteTexture->isValid()) {
+		throw std::logic_error("ForwardPass: the skin palette has no texture");
 	}
 	if (instanced_ && instanceBuffer_ == 0) {
 		throw std::logic_error("ForwardPass: the instanced pipeline has no instance buffer");
@@ -893,6 +956,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	// update is not a command that may appear between BeginRenderPass and EndRenderPass.
 	if (palette != nullptr) {
 		palette->recordUpdate(commands);
+	}
+	if (paletteTexture != nullptr) {
+		paletteTexture->recordUpdate(commands);
 	}
 	// A sampler cannot be created inside a render pass either. Resolve every material channel
 	// here, before the pass opens, with one cached Kaldi sampler per distinct description.
@@ -1016,6 +1082,13 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 5, morphUniformBuffer_.id(), 0,
 				static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+	}
+	if (paletteTexture != nullptr) {
+		// The vertex stage reads the palette at `SkinPaletteTextureSlot`; storage slot 0 keeps
+		// its fallback, which this pipeline's vertex module never reads.
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { SkinPaletteTextureSlot, paletteTexture->textureHandle(),
+								 Kld::TextureBindingType::Texture2D } } });
 	}
 	if (palette != nullptr) {
 		commands.push({ Kld::Opcode::BindStorageBuffer,

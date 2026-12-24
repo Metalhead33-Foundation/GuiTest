@@ -885,27 +885,32 @@ palette (the last bullet below), so the plan below keeps the boundary honest:
   (`VkPhysicalDeviceLimits::maxUniformBufferRange` and the GL 3.3 minimum). One 256-bone
   character would consume a draw's entire uniform budget, and per-draw palette rebinding
   would break batching on top of that. Hence two storage forms behind one payload:
-  - **SSBO (primary)**: one `mat4` per joint, indexed by joint id - the natural form, and the
-    one `LteSkinPalette` uploads.
+  - **SSBO (primary)**: one `mat4` per joint (four `float4` columns), indexed by joint id - the
+    natural form, and the one `UploadedSkinPalette` records. A dual-quaternion palette is the
+    same buffer at eight floats a joint (`SkinPaletteForm::DualQuaternion`).
   - **`RGBA32F` texture (fallback)**: a matrix is **four `RGBA32F` texels** - column `c` of
     joint `j` at texel `(c, j)`, 128 bits per texel and 512 bits per matrix - and the vertex
-    shader does four `texelFetch`es and assembles the `mat4` from the returned `vec4`s. No
-    packed quaternion, no reconstruction arithmetic: the texel *is* the column. The same form
-    carries a **dual quaternion** in **two texels** (the real part and the dual part, 8 floats,
-    256 bits), so the fallback is representation-agnostic - 4 fetches for a matrix, 2 for a
-    dual quaternion - and the choice stays in the shader.
+    shader loads the four `vec4`s and assembles the `mat4`. No packed quaternion, no
+    reconstruction arithmetic: the texel *is* the column. The same image carries a **dual
+    quaternion** in **two texels** (the real part and the dual part, 8 floats, 256 bits), so the
+    fallback is representation-agnostic - 4 texels for a matrix, 2 for a dual quaternion - and
+    `UploadedSkinPaletteTexture` uploads it at sampled-texture slot `SkinPaletteTextureSlot`
+    (`Gfx::SkinPaletteTextureSlot`, 15), which the forward pass leaves free and which sits in
+    the 16 units a vertex stage is guaranteed.
 
   Both are the same bytes in a different envelope, which is why the engine writes one and
   reads the other without a second data model. It is the same "SSBO, texture fallback" idiom
   the clustered light assignment already uses.
 - **Matrices first, dual quaternions as the opt-in second.** A mat4 palette is the industry
-  default and covers ~95% of cases, so it is the path this engine implements first. A dual
-  quaternion is 8 floats instead of 16 and blends better across joints, at the cost of a
-  per-joint conversion and of losing the shear a matrix can express (which this engine never
-  wants) - which is why it is the ~5% path, not the default: high-quality hero and cinematic
-  rigs opt in, everything else pays neither the conversion nor the bandwidth. Both fit the
-  storage above without a change, because the palette is a buffer of per-joint payloads
-  either way; what changes is the vertex shader's per-joint gather.
+  default and covers ~95% of cases, so it is the default here too (`SkinPaletteForm::Matrix`).
+  A dual quaternion is 8 floats instead of 16 and blends better across joints, at the cost of a
+  per-joint conversion and of losing scale and shear (the encoding is rotation plus
+  translation) - which is why it is the ~5% path: high-quality hero and cinematic rigs opt in,
+  everything else pays neither the conversion nor the bandwidth. `DualQuaternion::fromMatrix()`
+  / `toMatrix()` are the CPU encode and decode; the dual-quaternion vertex modules blend the
+  quaternions (sign-aligned, normalised once) and convert once, the same arithmetic
+  `Shaders/skin_common.hlsl` implements for the GPU. The SSBO stays the default binding for
+  both payload forms; the texture is the fallback for both.
 - **Assimp is the rig bridge.** Lotte already links Assimp at run time, and it provides what
   this importer deliberately only summarises: `aiBone` chains with per-vertex
   `mBoneWeights`, `aiAnimation` channels, and a material model a converter can map onto §5.
@@ -918,11 +923,15 @@ palette (the last bullet below), so the plan below keeps the boundary honest:
   by the same shader that skins. An animated node's TRS then replaces the static TRS the
   importer stored - `GltfNode` already carries it.
 - **What exists, and what is left.** The mesh builder (§8.3), the palette and the draw are in:
-  `Gfx::SkinPalette` composes `jointWorld * inverseBind` per joint,
-  `UploadedSkinPalette` records the SSBO (and `texels()` produces the `RGBA32F` image the
-  fallback needs), `Shaders/lambert_skinned.vert.hlsl` blends four influences from the SSBO, and
-  `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
-  calls `recordUpdate()` before every draw. **The playback bridge** is `Scene::SceneSkinNode`
+  `Gfx::SkinPalette` composes `jointWorld * inverseBind` per joint and encodes dual quaternions,
+  `UploadedSkinPalette` records the SSBO (matrix or dual quaternion) and
+  `UploadedSkinPaletteTexture` the `RGBA32F` fallback image (four texels a matrix, two a dual
+  quaternion), `Shaders/skin_common.hlsl` is the one gather the four vertex permutations share
+  (`lambert_skinned[_dq][_tex].vert`, and the same four for `lambert_morph_skinned` and both
+  shadow casters), and `Gfx::ForwardPass` / `Gfx::ShadowPass` expose `createSkinned` /
+  `createMorphedSkinned` with a `SkinPaletteForm` and a `SkinPaletteBinding`, each skinned
+  `record()` overload uploading the palette it binds and refusing a palette of another form or
+  binding with `std::logic_error`. **The playback bridge** is `Scene::SceneSkinNode`
   (`Scene/LteSceneSkin.hpp`): it holds the skin's joints in `JOINTS_0` order and its bind
   matrices (`Asset::readInverseBindMatrices`), and recomposes the palette whenever an animated
   joint's world transform moved - the clip that drives the joint nodes is the same
@@ -932,9 +941,13 @@ palette (the last bullet below), so the plan below keeps the boundary honest:
   skinned primitive is re-baked through that palette the frame a joint moved (`RiggedFigure`,
   `Fox` and `RecursiveSkeletons` animate that way). Morph weights have the
   `UploadedMorphTargets`/morph vertex path above. What is still open is the *GPU* skinned draw
-  for the full material path - the skinned vertex modules interpolate position, normal and
-  colour only, no UV or tangent, so they serve an untextured material - and the texture-fallback
-  shader variant for the palette. That is a pipeline variant decision, not a missing mesh path.
+  for the full material path: the skinned vertex modules interpolate position, normal and
+  colour only - no UV, no tangent - so they serve an untextured material. Every palette variant
+  already shares the *same* fragment module (`lambert.frag`, `shadow.frag`), so the difference
+  is entirely vertex-stage: giving them UV and tangent is a change to the four vertex bodies,
+  and a deferred layout (one fragment pass over a G-buffer, animated geometry fed by a matching
+  vertex stage) would make that difference even cheaper. That decision is deferred; it is a
+  pipeline variant decision either way, not a missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those

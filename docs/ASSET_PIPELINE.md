@@ -2,16 +2,17 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 6 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 7 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
-pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 6
-records the joint-to-palette playback bridge that landed as `Scene::SceneSkinNode`
-(`Lib/Lotte/Scene/LteSceneSkin.hpp`): a rigged glTF model now animates, so §2.3.1 and §2.3.5
-read differently while §2.3.6's names, magics and layouts stay drafts - no extension here is
-read by code. Three independent reviews of the §2.3 and §2.4 studies are compared in §2.3.6;
+pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 7
+records the palette's last two pieces: the `RGBA32F` texture-fallback vertex modules and the
+dual-quaternion payload, beside the joint-to-palette bridge `Scene::SceneSkinNode`
+(`Lib/Lotte/Scene/LteSceneSkin.hpp`) that lets a rigged glTF model animate in the Sandbox.
+§2.3.1 and §2.3.5 read differently for it, while §2.3.6's names, magics and layouts stay drafts
+- no extension here is read by code. Three independent reviews of the §2.3 and §2.4 studies are compared in §2.3.6;
 §2.4's provenance row follows [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6. It opens no
 implementation by itself: the current contracts stay in the headers and the module pages, and
 the speculative items in §4 are **to be interpreted in spirit, rather than letter**.
@@ -132,7 +133,7 @@ what a file would have to carry, and which of those pieces do not exist yet to d
 |---|---|---|---|
 | Skin and skeleton import | `Asset/LteGltfIO.hpp` (`GltfSkin`: name, joint node indices in palette order, skeleton root, inverse-bind accessor), `GltfNode` hierarchy, `GltfNode::skin` | Joint order, root, bind matrices; joint names exist as `GltfNode::name` | Nothing ties a name to a joint index in a record a tool can write; anchors are mesh-local (`MeshTag`), not joint-bound |
 | Per-vertex skinning | `GFX/LteVertexFormat.hpp` (`Joints0..`, `Weights0..`), `Asset/LteGltfMesh.hpp` (`U8x4` joints, `UN8x4` weights, four influences, normalised at import), `Shaders/lambert_skinned.vert.hlsl`, `Shaders/shadow_skinned.vert.hlsl` | Hard skinning, four influences, one `u8` joint index per influence | A skin with more than 256 joints needs a wider channel and a pipeline variant; soft skinning is refused on purpose |
-| Joint palette | `GFX/LteSkinPalette.hpp` (`SkinPalette`, `UploadedSkinPalette`) | `jointWorld * inverseBind` per joint; an SSBO; an `RGBA32F` four-texel fallback image; the dual-quaternion shape noted | The texture-fallback shader variant is not written; the dual-quaternion path is opt-in, not implemented |
+| Joint palette | `GFX/LteSkinPalette.hpp` (`SkinPalette`, `UploadedSkinPalette`, `UploadedSkinPaletteTexture`, `DualQuaternion`) | `jointWorld * inverseBind` per joint as a matrix or a dual quaternion; an SSBO; an `RGBA32F` fallback image (four texels a matrix, two a dual quaternion) | Both payload forms and both bindings exist and have their vertex modules (`lambert_skinned[_dq][_tex].vert`, `shadow_skinned[_dq][_tex].vert`); the dual-quaternion path is the opt-in form, the SSBO the default binding for both |
 | Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Asset/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to `[0, 1]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step; glTF target *names* (`extras.targetNames`) are not extracted |
 | Clip import | `Asset/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | No baked sampler table; `SceneAnimation` has no `CubicSpline` (the Sandbox plays the key value and drops tangents); `Weights` channels are resolved per primitive |
 | Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **Joint playback is bridged, not drawn on the GPU**: `Scene/LteSceneSkin.hpp` (`SceneSkinNode`) composes `jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes skinned vertices through that palette, so glTF rigs animate there (`RiggedFigure`, `Fox`, `RecursiveSkeletons`). What is missing is the skinned GPU draw for the full material path (the skinned vertex modules carry no UV/tangent) and the palette's texture-fallback shader variant |
@@ -355,10 +356,10 @@ of several hundred bones is fine as long as each mesh's skin stays under the cha
 (§2.3.2), and for a human-scale target it already is. The **playback bridge** is written at the
 scene seam: `Scene::SceneSkinNode` (`Lib/Lotte/Scene/LteSceneSkin.hpp`) composes
 `jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes
-skinned vertices through that palette. What is still open is the *draw* side: the skinned vertex
-modules carry no UV or tangent, so a GPU skinned draw serves an untextured material only, and the
-palette's texture-fallback shader variant and the optional dual-quaternion path are not written
-either.
+skinned vertices through that palette. The palette itself is complete: matrix and dual-quaternion
+payloads, each as an SSBO or as the `RGBA32F` texture fallback, with a vertex module per pair and a
+matching shadow caster. What is still open is the *draw* side: the skinned vertex modules carry no
+UV or tangent, so a GPU skinned draw serves an untextured material only.
 
 **For faces:** the morph path is complete as data and as a shader path (deltas, `MorphUniforms`,
 the morph pipeline variants, `SceneMorphNode`, `MorphWeights` tracks). The gaps are the weight

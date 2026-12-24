@@ -173,6 +173,16 @@ Pipeline skinnedPipeline(const VertexLayout& layout)
 					layout.attributes(), layout.stride());
 }
 
+/// @brief A hard-skinned vertex module by name over the standard GGX fragment module.
+Pipeline skinnedPipeline(const VertexLayout& layout, const char* vertexModule)
+{
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader(vertexModule);
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
 /// @brief The instanced vertex module over the standard GGX fragment module.
 Pipeline instancedPipeline(const VertexLayout& layout)
 {
@@ -780,6 +790,86 @@ TEST_CASE("A non-skinned pass refuses a palette", "[forwardpass][skin]")
 
 	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
 							 uploaded.view(mesh), drawRangesOf(mesh).front(), palette));
+}
+
+TEST_CASE("A palette texture pass uploads the image and binds it at the palette slot",
+		"[forwardpass][skin]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = skinnedLayout();
+	const MeshData mesh = skinnedQuad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+	const RenderTarget target = smallTarget(factory);
+
+	ForwardPass pass = ForwardPass::createSkinned(factory,
+			skinnedPipeline(layout, "lambert_skinned_tex.vert"), SkinPaletteForm::Matrix,
+			SkinPaletteBinding::Texture);
+	REQUIRE(pass.isValid());
+	CHECK(pass.skinning());
+	CHECK(pass.paletteForm() == SkinPaletteForm::Matrix);
+	CHECK(pass.paletteBinding() == SkinPaletteBinding::Texture);
+
+	UploadedSkinPaletteTexture palette(1);
+	palette.recordCreate(commands);
+	REQUIRE(palette.isValid());
+	palette.palette().setJoint(0, glm::mat4(1.0f));
+
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range,
+			palette);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+
+	const std::size_t update = findOp(ops, Kld::Opcode::UpdateTexture2D);
+	const std::size_t passBegin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	std::size_t binding = ops.size();
+	for (std::size_t index = 0; index < ops.size(); ++index) {
+		if (ops[index].opcode == Kld::Opcode::BindTexture
+			&& ops[index].opt.opBindTexture.slot == SkinPaletteTextureSlot)
+			binding = index;
+	}
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTriangles);
+	REQUIRE(update < ops.size());
+	REQUIRE(passBegin < ops.size());
+	REQUIRE(binding < ops.size());
+	REQUIRE(draw < ops.size());
+	CHECK(update < passBegin); // the image update happens outside the pass
+	CHECK(passBegin < binding);
+	CHECK(binding < draw);
+	CHECK(ops[binding].opt.opBindTexture.texture == palette.textureHandle());
+	CHECK(ops[binding].opt.opBindTexture.type == Kld::TextureBindingType::Texture2D);
+
+	// The storage-buffer form of the palette is refused by a texture pass; the payload form is
+	// checked too.
+	UploadedSkinPalette bufferPalette(1);
+	bufferPalette.recordCreate(commands);
+	REQUIRE(bufferPalette.isValid());
+	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+			view, range, bufferPalette));
+	UploadedSkinPalette dualBuffer(1, SkinPaletteForm::DualQuaternion);
+	dualBuffer.recordCreate(commands);
+	UploadedSkinPaletteTexture dualTexture(1, SkinPaletteForm::DualQuaternion);
+	dualTexture.recordCreate(commands);
+	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+			view, range, dualBuffer));
+	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+			view, range, dualTexture));
+
+	// A storage-buffer pass refuses the texture form, and a dual-quaternion pass refuses a
+	// matrix palette.
+	ForwardPass dualPass = ForwardPass::createSkinned(factory,
+			skinnedPipeline(layout, "lambert_skinned_dq.vert"),
+			SkinPaletteForm::DualQuaternion, SkinPaletteBinding::StorageBuffer);
+	REQUIRE(dualPass.isValid());
+	CHECK(dualPass.paletteForm() == SkinPaletteForm::DualQuaternion);
+	CHECK(dualPass.paletteBinding() == SkinPaletteBinding::StorageBuffer);
+	CHECK_THROWS(dualPass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+			view, range, palette));
+	CHECK_THROWS(dualPass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+			view, range, bufferPalette));
+	dualPass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view,
+			range, dualBuffer);
 }
 
 TEST_CASE("The shadow map is bound at texture slot 0, or a lit fallback is", "[forwardpass][shadow]")

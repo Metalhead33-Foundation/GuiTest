@@ -583,6 +583,11 @@ struct ShadowPass::Layout {
 		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
 	};
 	Kld::StorageBufferBindingLayout storageBuffers[2] {};
+	/// @brief The palette texture fallback (`skin_common.hlsl`): vertex stage, declared only
+	///        by a pass created with `SkinPaletteBinding::Texture`.
+	Kld::SampledTextureBindingLayout paletteTexture {
+		SkinPaletteTextureSlot, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Vertex
+	};
 	Kld::PipelineBindingLayout binding {};
 };
 
@@ -594,22 +599,39 @@ ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
 ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 			      GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, skinned, false, false, cache);
+	return build(factory, pipeline, skinned, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, false, false, cache);
 }
 
 ShadowPass ShadowPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 			      GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, false, true, false, cache);
+	return build(factory, pipeline, false, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, true, false, cache);
 }
 
 ShadowPass ShadowPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
 		bool skinned, GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, skinned, false, true, cache);
+	return build(factory, pipeline, skinned, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, false, true, cache);
+}
+
+ShadowPass ShadowPass::createSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+		SkinPaletteForm form, SkinPaletteBinding binding, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, true, form, binding, false, false, cache);
+}
+
+ShadowPass ShadowPass::createMorphedSkinned(ResourceFactory& factory,
+		const Pipeline& pipeline, SkinPaletteForm form, SkinPaletteBinding binding,
+		GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, true, form, binding, false, true, cache);
 }
 
 ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			SkinPaletteForm paletteForm, SkinPaletteBinding paletteBinding,
 			bool instanced, bool morphing, GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
@@ -619,6 +641,8 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
+	pass.paletteForm_ = paletteForm;
+	pass.paletteBinding_ = paletteBinding;
 	pass.instanced_ = instanced;
 	pass.morphing_ = morphing;
 
@@ -628,7 +652,9 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 	layout->binding.uniformBuffers = layout->uniformBuffers;
 	layout->binding.uniformBufferCount = morphing ? 3u : 2u;
 	std::uint32_t storageCount = 0;
-	if (skinned)
+	// A texture-binding skinned pass reads its palette from the sampled image and declares no
+	// palette storage buffer at all - the whole point of the fallback is a device without one.
+	if (skinned && paletteBinding == SkinPaletteBinding::StorageBuffer)
 		layout->storageBuffers[storageCount++] = layout->palette;
 	else if (instanced)
 		layout->storageBuffers[storageCount++] = layout->instances;
@@ -637,6 +663,10 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 	if (storageCount > 0) {
 		layout->binding.storageBuffers = layout->storageBuffers;
 		layout->binding.storageBufferCount = storageCount;
+	}
+	if (skinned && paletteBinding == SkinPaletteBinding::Texture) {
+		layout->binding.sampledTextures = &layout->paletteTexture;
+		layout->binding.sampledTextureCount = 1u;
 	}
 	factory.retain(layout);
 	if (cache != nullptr) {
@@ -647,7 +677,7 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 			static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
 			&layout->binding);
 	}
-	if (skinned) {
+	if (skinned && paletteBinding == SkinPaletteBinding::StorageBuffer) {
 		pass.paletteFallback_ = factory.createBuffer(
 			static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
 	}
@@ -709,29 +739,37 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 						const MeshView& mesh, const MeshDrawRange& range,
 						const RenderPassOptions& options)
 {
-	recordInternal(target, lightViewProjection, mesh, range, nullptr, options);
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, nullptr, options);
 }
 
 void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
 						const MeshView& mesh, const MeshDrawRange& range,
 						UploadedSkinPalette& palette, const RenderPassOptions& options)
 {
-	recordInternal(target, lightViewProjection, mesh, range, &palette, options);
+	recordInternal(target, lightViewProjection, mesh, range, &palette, nullptr, options);
+}
+
+void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						UploadedSkinPaletteTexture& palette, const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, &palette, options);
 }
 
 void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
 						const MeshView& mesh, const MeshDrawRange& range,
 						const InstanceBuffer& instances, const RenderPassOptions& options)
 {
-	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, nullptr,
-				   &instances);
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, nullptr, options,
+				   nullptr, &instances);
 }
 
 void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
 						const glm::mat4& lightViewProjection, const MeshView& mesh,
 						const MeshDrawRange& range, const RenderPassOptions& options)
 {
-	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, &tile);
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, nullptr, options,
+				   &tile);
 }
 
 void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
@@ -739,13 +777,14 @@ void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
 						const MeshDrawRange& range, const InstanceBuffer& instances,
 						const RenderPassOptions& options)
 {
-	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, &tile,
-				   &instances);
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, nullptr, options,
+				   &tile, &instances);
 }
 
 void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 						const MeshView& mesh, const MeshDrawRange& range,
-						UploadedSkinPalette* palette, const RenderPassOptions& options,
+						UploadedSkinPalette* palette, UploadedSkinPaletteTexture* paletteTexture,
+						const RenderPassOptions& options,
 						const PixelRect* tile, const InstanceBuffer* instances)
 {
 	if (!isValid() || factory_ == nullptr) {
@@ -754,8 +793,30 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 	if (palette != nullptr && !skinning_) {
 		throw std::logic_error("ShadowPass: the pipeline was not created for skinning");
 	}
+	if (palette != nullptr && paletteBinding_ != SkinPaletteBinding::StorageBuffer) {
+		throw std::logic_error("ShadowPass: the palette is a storage buffer but the pass "
+								 "reads a palette texture");
+	}
+	if (palette != nullptr && palette->form() != paletteForm_) {
+		throw std::logic_error("ShadowPass: the palette's form is not the one the pipeline "
+								 "declares");
+	}
 	if (palette != nullptr && !palette->isValid()) {
 		throw std::logic_error("ShadowPass: the skin palette has no storage buffer");
+	}
+	if (paletteTexture != nullptr && !skinning_) {
+		throw std::logic_error("ShadowPass: the pipeline was not created for skinning");
+	}
+	if (paletteTexture != nullptr && paletteBinding_ != SkinPaletteBinding::Texture) {
+		throw std::logic_error("ShadowPass: the palette is a texture but the pass reads a "
+								 "palette storage buffer");
+	}
+	if (paletteTexture != nullptr && paletteTexture->form() != paletteForm_) {
+		throw std::logic_error("ShadowPass: the palette's form is not the one the pipeline "
+								 "declares");
+	}
+	if (paletteTexture != nullptr && !paletteTexture->isValid()) {
+		throw std::logic_error("ShadowPass: the skin palette has no texture");
 	}
 	if (instances != nullptr && !instanced_) {
 		throw std::logic_error("ShadowPass: the pipeline was not created for instancing");
@@ -792,6 +853,9 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 	if (palette != nullptr) {
 		palette->recordUpdate(commands);
 	}
+	if (paletteTexture != nullptr) {
+		paletteTexture->recordUpdate(commands);
+	}
 
 	RenderPassScope pass = target.beginPass(commands, options);
 	const float height = static_cast<float>(target.height());
@@ -822,7 +886,7 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 			{ .opBindUniformBuffer = { 5, morphUniformBuffer_.id(), 0,
 				static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
 	}
-	if (skinning_) {
+	if (skinning_ && paletteBinding_ == SkinPaletteBinding::StorageBuffer) {
 		const Kld::HandleId paletteBuffer = palette != nullptr
 			? palette->bufferHandle() : paletteFallback_.id();
 		const std::uint32_t paletteBytes = palette != nullptr
@@ -830,6 +894,11 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 		commands.push({ Kld::Opcode::BindStorageBuffer,
 						{ .opBindStorageBuffer = { 0, paletteBuffer, 0, paletteBytes,
 												   Kld::StorageAccess::ReadOnly } } });
+	}
+	if (paletteTexture != nullptr) {
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { SkinPaletteTextureSlot, paletteTexture->textureHandle(),
+								 Kld::TextureBindingType::Texture2D } } });
 	}
 	if (instanced_) {
 		// Slot 1 of set 3, the same binding the instanced forward pipeline declares; the bind

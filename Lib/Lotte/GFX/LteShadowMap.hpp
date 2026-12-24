@@ -590,6 +590,34 @@ public:
 	 */
 	static ShadowPass createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
 			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates a skinned caster pass for an explicit palette form and binding.
+	 * @param factory Resource factory.
+	 * @param pipeline `shadow_skinned[_dq][_tex].vert` + `shadow.frag`; the vertex module must
+	 *        read the palette the (@p form, @p binding) pair selects.
+	 * @param form Matrix or dual-quaternion payload.
+	 * @param binding Storage buffer (slot 0 of set 3, the default form) or the `RGBA32F`
+	 *        texture at @ref SkinPaletteTextureSlot (vertex stage).
+	 * @param cache Optional pipeline cache.
+	 *
+	 * `create(..., skinned = true)` is this call with (matrix, storage buffer). A texture
+	 * binding declares one sampled-texture row (vertex stage) instead of the palette storage
+	 * buffer, so the depth-only layout stays free of a palette SSBO on a no-SSBO device.
+	 */
+	static ShadowPass createSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+			SkinPaletteForm form, SkinPaletteBinding binding,
+			GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates a morphing skinned caster pass for an explicit palette form and binding.
+	 * @param factory Resource factory.
+	 * @param pipeline `shadow_morph_skinned[_dq][_tex].vert` + `shadow.frag`.
+	 * @param form Matrix or dual-quaternion payload.
+	 * @param binding Storage buffer or `RGBA32F` texture; see @ref createSkinned.
+	 * @param cache Optional pipeline cache.
+	 */
+	static ShadowPass createMorphedSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+			SkinPaletteForm form, SkinPaletteBinding binding,
+			GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
@@ -600,6 +628,12 @@ public:
 	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
 	/** @brief True when the pass was created through @ref createMorphed. */
 	[[nodiscard]] bool morphing() const noexcept { return morphing_; }
+	/** @brief True when the pass was created for a skinned caster (any palette pair). */
+	[[nodiscard]] bool skinning() const noexcept { return skinning_; }
+	/** @brief The palette payload form the vertex module reads. */
+	[[nodiscard]] SkinPaletteForm paletteForm() const noexcept { return paletteForm_; }
+	/** @brief The palette binding the pipeline layout declares. */
+	[[nodiscard]] SkinPaletteBinding paletteBinding() const noexcept { return paletteBinding_; }
 	/**
 	 * @brief Selects the morph buffer for subsequent shadow draws, or null to clear.
 	 * @param targets Uploaded morph targets, or null to bind the zero-target fallback.
@@ -652,6 +686,23 @@ public:
 	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
 				const MeshView& mesh, const MeshDrawRange& range,
 				UploadedSkinPalette& palette, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one depth-only pass with a hard-skinned palette uploaded as a texture.
+	 * @param target Target whose depth attachment becomes the map.
+	 * @param lightViewProjection Light camera matrix; the cascade matrix from
+	 *        @ref DirectionalShadowMap.
+	 * @param mesh Skinned caster mesh (position, joints and weights).
+	 * @param range Submesh range to draw.
+	 * @param palette Palette uploaded as an `RGBA32F` texture; this call records its image
+	 *        update and binds it at @ref SkinPaletteTextureSlot.
+	 * @param options Clear choices; the default clears depth to 1.
+	 * @throws std::logic_error When the pass is invalid, was not created with
+	 *         @ref SkinPaletteBinding::Texture, or its form differs from the palette's.
+	 */
+	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+				const MeshView& mesh, const MeshDrawRange& range,
+				UploadedSkinPaletteTexture& palette, const RenderPassOptions& options = {});
 
 	/**
 	 * @brief Records one depth-only pass for an instanced caster.
@@ -711,11 +762,13 @@ public:
 
 private:
 	static ShadowPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			SkinPaletteForm paletteForm, SkinPaletteBinding paletteBinding,
 			bool instanced, bool morphing, GraphicsPipelineCache* cache);
 	void recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 			const MeshView& mesh, const MeshDrawRange& range,
-			UploadedSkinPalette* palette, const RenderPassOptions& options,
-			const PixelRect* tile = nullptr, const InstanceBuffer* instances = nullptr);
+			UploadedSkinPalette* palette, UploadedSkinPaletteTexture* paletteTexture,
+			const RenderPassOptions& options, const PixelRect* tile = nullptr,
+			const InstanceBuffer* instances = nullptr);
 
 	struct ShadowUniforms {
 		glm::mat4 lightViewProjection { 1.0f };
@@ -749,6 +802,10 @@ private:
 	glm::vec3 lastWorldOrigin_ { 0.0f };
 	bool hasUniform_ = false;
 	bool skinning_ = false;
+	/// @brief The palette payload form the vertex module reads.
+	SkinPaletteForm paletteForm_ = SkinPaletteForm::Matrix;
+	/// @brief The palette binding the pipeline layout declares.
+	SkinPaletteBinding paletteBinding_ = SkinPaletteBinding::StorageBuffer;
 	bool instanced_ = false;
 	Buffer paletteFallback_;
 };

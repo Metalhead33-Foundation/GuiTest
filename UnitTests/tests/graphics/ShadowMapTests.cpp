@@ -70,6 +70,40 @@ Pipeline instancedShadowPipeline(const VertexLayout& layout)
 					layout.attributes(), layout.stride());
 }
 
+/// @brief A shadow caster vertex module by name over `shadow.frag`.
+Pipeline shadowPipeline(const VertexLayout& layout, const char* vertexModule)
+{
+	const auto& vertex = Lotte::Gfx::embeddedShader(vertexModule);
+	const auto& fragment = Lotte::Gfx::embeddedShader("shadow.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
+/// @brief The triangle with the two skinning channels a skinned caster declares.
+MeshData skinnedTriangle()
+{
+	MeshData mesh { VertexLayoutBuilder {}.with(VertexChannel::Position)
+						.with(VertexChannel::Joints0)
+						.with(VertexChannel::Weights0)
+						.build() };
+	const float points[3][3] { { -1.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, -1.0f },
+							   { 0.0f, 0.0f, 1.0f } };
+	const float joints[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+	const float weights[4] { 1.0f, 0.0f, 0.0f, 0.0f };
+	for (const auto& point : points) {
+		const std::uint32_t vertex = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(vertex, VertexChannel::Position, point));
+		REQUIRE(mesh.setVertexChannel(vertex, VertexChannel::Joints0, joints));
+		REQUIRE(mesh.setVertexChannel(vertex, VertexChannel::Weights0, weights));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[3] { 0, 1, 2 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
 } // namespace
 
 TEST_CASE("A directional shadow map projects and filters a depth image", "[shadow][lotte]")
@@ -390,6 +424,79 @@ TEST_CASE("An instanced shadow pass binds the instance buffer and draws every in
 					  op.opt.opBindStorageBuffer.slot == 1u &&
 					  op.opt.opBindStorageBuffer.buffer == instances.handle();
 			  }) == 1);
+}
+
+TEST_CASE("A skinned caster reads a texture palette when the pass declares one",
+		"[shadow][skin]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const MeshData mesh = skinnedTriangle();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 32;
+	targetDescription.height = 32;
+	targetDescription.depth = true;
+	const RenderTarget target = RenderTarget::create(factory, targetDescription);
+	REQUIRE(target.isValid());
+
+	ShadowPass pass = ShadowPass::createSkinned(factory,
+			shadowPipeline(mesh.vertexLayout(), "shadow_skinned_tex.vert"),
+			SkinPaletteForm::Matrix, SkinPaletteBinding::Texture);
+	REQUIRE(pass.isValid());
+	CHECK(pass.skinning());
+	CHECK(pass.paletteForm() == SkinPaletteForm::Matrix);
+	CHECK(pass.paletteBinding() == SkinPaletteBinding::Texture);
+
+	UploadedSkinPaletteTexture palette(1);
+	palette.recordCreate(commands);
+	REQUIRE(palette.isValid());
+	palette.palette().setJoint(0, glm::mat4(1.0f));
+	pass.record(target, glm::mat4(1.0f), view, range, palette);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const std::size_t update = findOp(ops, Kld::Opcode::UpdateTexture2D);
+	const std::size_t begin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	std::size_t binding = ops.size();
+	for (std::size_t index = 0; index < ops.size(); ++index) {
+		if (ops[index].opcode == Kld::Opcode::BindTexture
+			&& ops[index].opt.opBindTexture.slot == SkinPaletteTextureSlot)
+			binding = index;
+	}
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTriangles);
+	REQUIRE(update < ops.size());
+	REQUIRE(begin < ops.size());
+	REQUIRE(binding < ops.size());
+	REQUIRE(draw < ops.size());
+	CHECK(update < begin); // the image update happens outside the pass
+	CHECK(begin < binding);
+	CHECK(binding < draw);
+	CHECK(ops[binding].opt.opBindTexture.texture == palette.textureHandle());
+	// A texture-binding pass declares no palette storage buffer, so it binds none.
+	for (const Kld::GfxOp& op : ops)
+		CHECK_FALSE(op.opcode == Kld::Opcode::BindStorageBuffer);
+
+	// The dual-quaternion texture pass is a different pipeline: it takes the DQ palette and
+	// refuses the matrix one, as the storage-buffer pair refuses its mirror.
+	ShadowPass dualPass = ShadowPass::createSkinned(factory,
+			shadowPipeline(mesh.vertexLayout(), "shadow_skinned_dq_tex.vert"),
+			SkinPaletteForm::DualQuaternion, SkinPaletteBinding::Texture);
+	REQUIRE(dualPass.isValid());
+	UploadedSkinPaletteTexture dualTexture(1, SkinPaletteForm::DualQuaternion);
+	dualTexture.recordCreate(commands);
+	REQUIRE(dualTexture.isValid());
+	CHECK_THROWS(dualPass.record(target, glm::mat4(1.0f), view, range, palette));
+	dualPass.record(target, glm::mat4(1.0f), view, range, dualTexture);
+
+	ShadowPass bufferPass = ShadowPass::createSkinned(factory,
+			shadowPipeline(mesh.vertexLayout(), "shadow_skinned_dq.vert"),
+			SkinPaletteForm::DualQuaternion, SkinPaletteBinding::StorageBuffer);
+	REQUIRE(bufferPass.isValid());
+	CHECK_THROWS(bufferPass.record(target, glm::mat4(1.0f), view, range, palette));
+	UploadedSkinPalette dualBuffer(1, SkinPaletteForm::DualQuaternion);
+	dualBuffer.recordCreate(commands);
+	bufferPass.record(target, glm::mat4(1.0f), view, range, dualBuffer);
 }
 
 TEST_CASE("The frame block carries the map's camera, texel size and biases", "[shadow][lotte]")

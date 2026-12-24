@@ -69,6 +69,22 @@
  * `Gfx::recordDrawInstanced` (`GFX/LteMesh.hpp`) - the same op-stream vocabulary, one
  * `instanceCount` field the range already carries.
  *
+ * @section lte_forward_pass_skinning The skinned variants
+ *
+ * A skinned pass binds its palette one of two ways and packs it in one of two forms; the
+ * vertex module differs in each case (`Shaders/skin_common.hlsl` owns the gather, the
+ * wrappers are `lambert_skinned[_dq][_tex].vert.hlsl` over the unchanged `lambert.frag`):
+ *
+ * | Palette | Storage buffer (default) | `RGBA32F` texture (no-SSBO fallback) |
+ * |---|---|---|
+ * | Matrix | `lambert_skinned.vert`: slot 0 of set 3, four `float4` columns a joint | `lambert_skinned_tex.vert`: four texels a joint at sampled-texture slot `SkinPaletteTextureSlot` |
+ * | Dual quaternion | `lambert_skinned_dq.vert`: slot 0 of set 3, two `float4`s a joint | `lambert_skinned_dq_tex.vert`: two texels a joint at the same slot |
+ *
+ * `createSkinned` and `createMorphedSkinned` take the pair, `record` takes the uploaded
+ * palette that matches it, and each pair has its own pipeline. The texture form adds one
+ * sampled-texture layout row (vertex stage) and changes nothing else; a pass created for
+ * one pair refuses a palette of the other form or binding with `std::logic_error`.
+ *
  * @section lte_forward_pass_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
@@ -531,6 +547,37 @@ public:
 	static ForwardPass createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
 			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
 
+	/**
+	 * @brief Creates a skinned pass for an explicit palette form and binding.
+	 * @param factory Resource factory that owns the buffers and pipeline.
+	 * @param pipeline `lambert_skinned[_dq][_tex].vert` + `lambert.frag`; the vertex module
+	 *        must read the palette the (@p form, @p binding) pair selects.
+	 * @param form Matrix or dual-quaternion payload.
+	 * @param binding Storage buffer (slot 0 of set 3 - the default form) or the `RGBA32F`
+	 *        texture at @ref SkinPaletteTextureSlot (vertex stage).
+	 * @param cache Optional pipeline cache.
+	 * @return The pass.
+	 *
+	 * `create(..., skinned = true)` is this call with (matrix, storage buffer), which is what
+	 * a default rig wants; the other three pairs exist for the no-SSBO fallback and the
+	 * dual-quaternion opt-in.
+	 */
+	static ForwardPass createSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+			SkinPaletteForm form, SkinPaletteBinding binding,
+			GraphicsPipelineCache* cache = nullptr);
+
+	/**
+	 * @brief Creates a morphing skinned pass for an explicit palette form and binding.
+	 * @param factory Resource factory that owns the buffers and pipeline.
+	 * @param pipeline `lambert_morph_skinned[_dq][_tex].vert` + `lambert.frag`.
+	 * @param form Matrix or dual-quaternion payload.
+	 * @param binding Storage buffer or `RGBA32F` texture; see @ref createSkinned.
+	 * @param cache Optional pipeline cache.
+	 */
+	static ForwardPass createMorphedSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+			SkinPaletteForm form, SkinPaletteBinding binding,
+			GraphicsPipelineCache* cache = nullptr);
+
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
@@ -581,6 +628,12 @@ public:
 	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
 	/** @brief True when the pass was created through @ref createMorphed. */
 	[[nodiscard]] bool morphing() const noexcept { return morphing_; }
+	/** @brief True when the pass was created for a skinned draw (any palette pair). */
+	[[nodiscard]] bool skinning() const noexcept { return skinning_; }
+	/** @brief The palette payload form this pass declares. */
+	[[nodiscard]] SkinPaletteForm paletteForm() const noexcept { return paletteForm_; }
+	/** @brief The palette binding this pass declares. */
+	[[nodiscard]] SkinPaletteBinding paletteBinding() const noexcept { return paletteBinding_; }
 	/**
 	 * @brief Selects the morph buffer bound by subsequent draws.
 	 * @param targets Uploaded morph targets, or null to bind the zero-target fallback.
@@ -839,6 +892,28 @@ public:
 				const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one pass and one hard-skinned draw whose palette is an `RGBA32F` texture.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Skinned mesh to bind; its layout must include `Joints0` and `Weights0`.
+	 * @param range Submesh range to draw.
+	 * @param palette Palette uploaded as a texture; this call records its per-frame image
+	 *        update before opening the pass, then binds the texture at
+	 *        @ref SkinPaletteTextureSlot.
+	 * @param options Clear choices of the pass.
+	 * @throws std::logic_error When the pass is invalid, was not created with
+	 *         @ref SkinPaletteBinding::Texture, or its form differs from the palette's.
+	 *
+	 * The texture form is the fallback for a device without storage buffers; otherwise the
+	 * contract is the storage overload's - the palette is uploaded by the draw.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, UploadedSkinPaletteTexture& palette,
+				const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one pass and one draw, building the frame block from a camera and lights.
 	 * @param target Target whose pass brackets the draw.
 	 * @param camera Camera for this frame.
@@ -859,8 +934,10 @@ public:
 private:
 	/// @brief The heap block `CreatePipeline` keeps pointers into until submission.
 	struct Layout;
-	/// @brief Shared creation path; @p skinned and @p instanced select the storage layouts.
+	/// @brief Shared creation path; the palette pair, @p instanced and @p morphing select
+	///        the layouts.
 	static ForwardPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+							 SkinPaletteForm paletteForm, SkinPaletteBinding paletteBinding,
 							 bool instanced, bool morphing, GraphicsPipelineCache* cache);
 	/// @brief Rebuilds the frame buffer when @p frame differs from the last upload.
 	void uploadFrame(const FrameUniforms& frame);
@@ -886,10 +963,11 @@ private:
 	Kld::HandleId blackTexture(Kld::HandleId texture);
 	/// @brief Returns the cached or newly created sampler for @p description.
 	Kld::HandleId samplerHandle(const Material::SamplerDescription& description);
-	/// @brief Shared recording path; @p palette is null for an unskinned draw.
+	/// @brief Shared recording path; at most one palette argument is non-null.
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
+					UploadedSkinPaletteTexture* paletteTexture,
 					const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 					const MaterialTextureHandles& textures,
 					const MaterialSamplerDescriptions& samplers,
@@ -938,8 +1016,12 @@ private:
 	bool hasSurface_ = false;
 	FrameUniforms lastFrame_ {};
 	Material::SurfaceConstants lastSurface_ {};
-	/// @brief True when the pipeline was created with the palette storage layout.
+	/// @brief True when the pipeline was created for a skinned draw.
 	bool skinning_ = false;
+	/// @brief The palette payload form the vertex module reads.
+	SkinPaletteForm paletteForm_ = SkinPaletteForm::Matrix;
+	/// @brief The palette binding the pipeline layout declares.
+	SkinPaletteBinding paletteBinding_ = SkinPaletteBinding::StorageBuffer;
 	/// @brief True when the pipeline was created with the instance storage layout.
 	bool instanced_ = false;
 	/// @brief Per-instance storage buffer set by the caller, or `0`.
