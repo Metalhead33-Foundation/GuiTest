@@ -951,6 +951,14 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   (`grass_cull.comp` votes and scans, `grass_compact.comp` compacts into one index list per
   LOD, `GrassDraw` emits one `DrawIndexedIndirect` per LOD); the same shape for general
   multi-mesh instancing is the recorded follow-up.
+  **A single draw call for the whole level is not a goal** (owner ruling, 2026-12-24): merging a
+  level into one mesh would cost frustum and occlusion culling, front-to-back early-Z ordering,
+  per-material state and chunk streaming, and the per-draw CPU cost it used to buy is gone with
+  indirect draws and compute culling. What *is* wanted is the shape the grass field already
+  uses - a static vertex buffer with a per-frame compacted index list - and the general
+  multi-mesh compaction above is the item that would generalise it. The scene structures that
+  would feed such a pass (a BSP tree, a sector list, a cell grid) are level geometry and stay
+  with the application ([`CULLING.md`](CULLING.md) §6).
 - **Chunked grass field** - *Done (tier 6).* `GFX/LteGrass.hpp/.cpp` is the §5.8 content
   producer: `GrassFieldSettings`, the 32-byte `GrassInstance`, the grid-ordered `GrassChunk`
   table with `Elv::Util::Aabb` bounds, the deterministic CPU scatter
@@ -1392,7 +1400,7 @@ tracing - rather than from taste.
 |---|---|---|
 | Hardware ray tracing (DXR/VK_KHR_ray_tracing) | **Rejected outright**, and not for lack of hardware: no hardware ray tracing, no full path tracing, and no software scene ray tracer or BVH secondary-ray system. Ray-*adjacent* techniques are welcome only when they are bounded screen-space or local compute/fragment work (SSR/SSPR reflection and refraction, SSAO, parallax/POM, local volume/thickness marching, radiance cascades and compute probes); they are not a second renderer. | Screen-space reflection/refraction, SSAO, radiance cascades (§5.5) and compute probes. Offline tracing only in tooling, and never as a per-level bake. |
 | Mesh shaders | No GLES 3.2 or D3D11 SM 5.0 counterpart, and the geometry they replace is not our bottleneck. | Compute-based culling and `OpDrawIndexedIndirect`. |
-| Bindless / descriptor indexing | Kaldi's design is an explicit pipeline layout with a fixed binding model; bindless would change the HAL contract for every backend, not add a Lotte feature. | Explicit bindings, batched by pipeline (already the convention). |
+| Bindless / descriptor indexing (bindless textures included) | **Rejected as a feature** (owner ruling, 2026-12-24) and for the HAL reason: Kaldi's design is an explicit pipeline layout with a fixed binding model, so bindless would change the contract for every backend rather than add a Lotte feature. | Explicit bindings, batched by pipeline (already the convention); per-instance culling and a compacted index list (§5.8) instead of per-instance material lookups. |
 | Variable-rate shading, work graphs, sparse resources | Backend- or extension-specific; a feature that three backends cannot express is a portability trap. | Stable per-target quality tiers. |
 | Volumetric/voxel GI | Screen-space and bounded local compute work is in scope; a full voxel-GI volume is not. The 3D texture plumbing (`OpCreateTexture3D`, `OpCreateTexture3D::usage`, `StorageTexture3D`) exists on GL, GLES, Vulkan and both D3D backends and the froxel fog pass now uses it (§5.9, §5.10). | Froxel volumetrics on the existing cluster grid (§5.9); screen-space GI/probes (§5.4, §5.5). |
 | Cloth, hair strands, fluids as *simulation* | A physics engine is not part of this project, and a `PhysicsWorld` interface with no implementation would be a stub with a longer name (§1 refuses stubs). What the renderer owes a simulation is a **seam, not an API**: dynamic vertex/index buffers and SSBOs (present), instancing (tier 4), and a frame-graph pass the application owns (present). | The application plugs in its own solver and writes buffers, exactly as the procedural material library is consumed by writing pixels. |
