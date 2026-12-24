@@ -1,0 +1,16 @@
+{
+    "//": "RiggedFigure capture: set [Game] sScene=RiggedFigure in overwrite/config.ini (window 640x480). Click New Game, wait for the scene, capture three frames 40 ticks apart and quit. The figure is a 19-joint skin; its single animation clip drives the joint nodes' TRS, and the joint-to-palette bridge (SceneSkinNode) skins the vertices every frame, so the three frames must differ in pose. Run with DISPLAY unset so --headless starts its own Xvfb: env -u DISPLAY LD_LIBRARY_PATH=... ./Sandbox --headless --fixed-dt 0.0166667 --steps ../../../Sandbox/headless/rigged_figure.json --out /tmp/rig-out",
+    "steps": [
+        { "wait": 10 },
+        { "move": [320, 150] },
+        { "click": [320, 150] },
+        { "waitScene": true },
+        { "wait": 5 },
+        { "frame": "rig-01" },
+        { "wait": 40 },
+        { "frame": "rig-02" },
+        { "wait": 40 },
+        { "frame": "rig-03" },
+        { "quit": true }
+    ]
+}

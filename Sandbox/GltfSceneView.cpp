@@ -333,6 +333,83 @@ Lotte::Material::SurfaceConstants surfaceOf(const Lotte::Material::MaterialDescr
 	return surface;
 }
 
+/**
+ * @brief Applies a unit's bake rule to one vertex: the node transform, or the joint palette.
+ * @param built Primitive the vertex came from; its joints/weights channels are read here.
+ * @param vertex Vertex index inside @p built.
+ * @param world Node transform, for a static primitive.
+ * @param normalMatrix Its cofactor matrix, for a static primitive's normal and tangent.
+ * @param palette Skin palette of the skin that binds @p built, or null for the node transform.
+ * @param position In: local position. Out: world position.
+ * @param normal In: local normal. Out: world normal.
+ * @param tangent In: local tangent (`xyz` plus handedness). Out: world tangent.
+ *
+ * A skinned vertex ignores @p world: glTF's skinning matrices already carry the scene
+ * transform, and the referencing node's transform is not applied to a skinned mesh. The blended
+ * matrix is applied to the normal and the tangent's `xyz` as `lambert_skinned.vert.hlsl` does -
+ * the 3x3 part of the blend, not an inverse transpose - so the CPU bake and the skinned shader
+ * path agree on the same pose.
+ */
+void bakeVertexTransform(const MeshData& built, std::uint32_t vertex, const glm::mat4& world,
+	const glm::mat3& normalMatrix, const Lotte::Gfx::SkinPalette* palette, float position[3],
+	float normal[3], float tangent[4])
+{
+	if (palette != nullptr) {
+		float joints[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+		float weights[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+		if (built.vertexChannel(vertex, VertexChannel::Joints0, std::span<float>(joints, 4))
+			        == 4u
+			&& built.vertexChannel(vertex, VertexChannel::Weights0,
+			       std::span<float>(weights, 4)) == 4u) {
+			const std::span<const glm::mat4> matrices = palette->matrices();
+			glm::mat4 skin(0.0f);
+			for (std::size_t influence = 0; influence < 4u; ++influence) {
+				if (weights[influence] == 0.0f)
+					continue;
+				const long index = std::lround(joints[influence]);
+				if (index >= 0 && static_cast<std::size_t>(index) < matrices.size())
+					skin += matrices[static_cast<std::size_t>(index)]
+						* weights[influence];
+			}
+			const glm::fvec4 skinnedPosition = skin * glm::fvec4(position[0], position[1],
+				position[2], 1.0f);
+			const glm::mat3 linear(skin);
+			const glm::fvec3 linearNormal = linear * glm::fvec3(normal[0], normal[1], normal[2]);
+			const glm::fvec3 linearTangent = linear
+				* glm::fvec3(tangent[0], tangent[1], tangent[2]);
+			position[0] = skinnedPosition.x;
+			position[1] = skinnedPosition.y;
+			position[2] = skinnedPosition.z;
+			const float length = glm::length(linearNormal);
+			const glm::fvec3 unitNormal = length > 1e-8f ? linearNormal / length
+				: glm::fvec3(0.0f, 1.0f, 0.0f);
+			normal[0] = unitNormal.x;
+			normal[1] = unitNormal.y;
+			normal[2] = unitNormal.z;
+			tangent[0] = linearTangent.x;
+			tangent[1] = linearTangent.y;
+			tangent[2] = linearTangent.z;
+			return;
+		}
+	}
+	const glm::fvec4 worldPosition = world * glm::fvec4(position[0], position[1], position[2],
+		1.0f);
+	const glm::fvec3 worldNormal = glm::normalize(normalMatrix * glm::fvec3(normal[0], normal[1],
+		normal[2]));
+	const glm::fvec4 worldTangent(normalMatrix * glm::fvec3(tangent[0], tangent[1], tangent[2]),
+		tangent[3]);
+	position[0] = worldPosition.x;
+	position[1] = worldPosition.y;
+	position[2] = worldPosition.z;
+	normal[0] = worldNormal.x;
+	normal[1] = worldNormal.y;
+	normal[2] = worldNormal.z;
+	tangent[0] = worldTangent.x;
+	tangent[1] = worldTangent.y;
+	tangent[2] = worldTangent.z;
+	tangent[3] = worldTangent.w;
+}
+
 } // namespace
 
 GltfSceneView::GltfSceneView()
@@ -1054,6 +1131,18 @@ struct GltfSceneView::BuildUnit {
 	std::uint32_t node = 0;
 	std::uint32_t vertexStart = 0;
 	std::uint32_t vertexCount = 0;
+	/// @brief Index into @ref skins_ (the glTF skin that binds this primitive), or `NoIndex`.
+	std::uint32_t skin = Lotte::Material::NoIndex;
+	/// @brief The palette revision the baked vertices were deformed with.
+	std::uint64_t skinRevision = 0;
+};
+
+/// @brief One glTF skin bound to the scene nodes its joints animate.
+struct GltfSceneView::SkinRuntime {
+	std::size_t sourceIndex = 0;
+	std::uint32_t skinIndex = 0;
+	/// @brief Composes `jointWorld * inverseBind` for the skin's joints every update.
+	std::shared_ptr<Lotte::Scene::SceneSkinNode> node;
 };
 
 struct GltfSceneView::MaterialAnimationRuntime {
@@ -1348,6 +1437,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 	sceneGraph_.clearChildren();
 	sceneNodes_.clear();
 	sceneRoots_.clear();
+	skins_.clear();
 
 	for (std::size_t sourceIndex = 0; sourceIndex < sources_.size(); ++sourceIndex) {
 		Source& source = sources_[sourceIndex];
@@ -1485,6 +1575,55 @@ void GltfSceneView::createDrawsAndBuildUnits()
 		} else {
 			for (std::uint32_t node = 0; node < source.asset.nodes.size(); ++node)
 				visit(node, glm::mat4(1.0f));
+		}
+
+		// The skin bridge: one `SceneSkinNode` per glTF skin, its joints reached through the
+		// scene nodes built above. The palette is primed with the bind pose here, before the
+		// first `buildOneUnit` bakes a skinned primitive.
+		for (std::uint32_t skinIndex = 0; skinIndex < source.asset.skins.size(); ++skinIndex) {
+			const Lotte::Asset::GltfSkin& gltfSkin = source.asset.skins[skinIndex];
+			if (gltfSkin.joints.empty())
+				continue;
+			auto skinNode = std::make_shared<Lotte::Scene::SceneSkinNode>(gltfSkin.name);
+			std::vector<std::shared_ptr<Lotte::Scene::SceneNode>> joints;
+			joints.reserve(gltfSkin.joints.size());
+			for (std::uint32_t joint : gltfSkin.joints) {
+				std::shared_ptr<Lotte::Scene::SceneNode> sceneJoint;
+				for (const NodeRecord& record : sceneNodes_) {
+					if (record.sourceIndex == sourceIndex && record.documentNode == joint) {
+						sceneJoint = record.transform;
+						break;
+					}
+				}
+				if (!sceneJoint)
+					Sandbox::log("glTF: skin %u joint node %u is not in the scene",
+						skinIndex, joint);
+				joints.push_back(std::move(sceneJoint));
+			}
+			skinNode->setJoints(std::move(joints));
+			std::string bindProblem;
+			std::vector<glm::mat4> inverseBinds;
+			if (!Lotte::Asset::readInverseBindMatrices(source.asset, skinIndex,
+					inverseBinds, &bindProblem)) {
+				Sandbox::log("glTF: skin %u binds identity: %s", skinIndex,
+					bindProblem.c_str());
+				inverseBinds.assign(gltfSkin.joints.size(), glm::mat4(1.0f));
+			}
+			skinNode->setInverseBindMatrices(std::move(inverseBinds));
+			sceneGraph_.addChild(skinNode);
+			skinNode->update(Lotte::Scene::SceneUpdateContext {});
+			const std::uint32_t runtime = static_cast<std::uint32_t>(skins_.size());
+			skins_.push_back(SkinRuntime{ sourceIndex, skinIndex, skinNode });
+			for (BuildUnit& unit : buildUnits_) {
+				if (unit.source != sourceIndex || unit.node >= sceneNodes_.size())
+					continue;
+				const NodeRecord& node = sceneNodes_[unit.node];
+				if (node.sourceIndex != sourceIndex
+					|| node.documentNode >= source.asset.nodes.size())
+					continue;
+				if (source.asset.nodes[node.documentNode].skin == skinIndex)
+					unit.skin = runtime;
+			}
 		}
 	}
 	// Fold child bounds into their parents so a parent's cull test is conservative for its whole
@@ -1663,6 +1802,13 @@ void GltfSceneView::queueTextures()
 	}
 }
 
+const Lotte::Gfx::SkinPalette* GltfSceneView::skinPaletteFor(const BuildUnit& unit) const noexcept
+{
+	if (unit.skin >= skins_.size() || !skins_[unit.skin].node)
+		return nullptr;
+	return &skins_[unit.skin].node->palette();
+}
+
 void GltfSceneView::buildOneUnit()
 {
 	if (buildCursor_ >= buildUnits_.size())
@@ -1695,6 +1841,9 @@ void GltfSceneView::buildOneUnit()
 			morphTargets = std::make_shared<Lotte::Gfx::MorphTargetSet>(std::move(targets));
 		}
 	}
+	const Lotte::Gfx::SkinPalette* skinPalette = skinPaletteFor(unit);
+	if (skinPalette != nullptr && skins_[unit.skin].node)
+		unit.skinRevision = skins_[unit.skin].node->revision();
 	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(unit.world)));
 	const std::uint32_t base = static_cast<std::uint32_t>(draw.mesh->vertexCount());
 	unit.vertexStart = base;
@@ -1719,18 +1868,14 @@ void GltfSceneView::buildOneUnit()
 		built->vertexChannel(vertex, VertexChannel::Colour0, std::span<float>(colour, 4));
 		built->vertexChannel(vertex, VertexChannel::TexCoord0, std::span<float>(uv, 2));
 		built->vertexChannel(vertex, VertexChannel::TexCoord1, std::span<float>(uv1, 2));
-		const glm::fvec4 worldPosition = unit.world * glm::fvec4(position[0], position[1],
-			position[2], 1.0f);
-		bounds.minimum = glm::min(bounds.minimum, glm::vec3(worldPosition));
-		bounds.maximum = glm::max(bounds.maximum, glm::vec3(worldPosition));
-		const glm::fvec3 worldNormal = glm::normalize(normalMatrix * glm::fvec3(normal[0],
-			normal[1], normal[2]));
-		const glm::fvec4 worldTangent(normalMatrix * glm::fvec3(tangent[0], tangent[1],
-			tangent[2]), tangent[3]);
-		const float transformed[3] { worldPosition.x, worldPosition.y, worldPosition.z };
-		const float normalValues[3] { worldNormal.x, worldNormal.y, worldNormal.z };
-		const float tangentValues[4] { worldTangent.x, worldTangent.y, worldTangent.z,
-			worldTangent.w };
+		bakeVertexTransform(*built, vertex, unit.world, normalMatrix, skinPalette, position,
+			normal, tangent);
+		const glm::vec3 worldPosition(position[0], position[1], position[2]);
+		bounds.minimum = glm::min(bounds.minimum, worldPosition);
+		bounds.maximum = glm::max(bounds.maximum, worldPosition);
+		const float transformed[3] { position[0], position[1], position[2] };
+		const float normalValues[3] { normal[0], normal[1], normal[2] };
+		const float tangentValues[4] { tangent[0], tangent[1], tangent[2], tangent[3] };
 		const std::uint32_t index = draw.mesh->pushVertex();
 		draw.mesh->setVertexChannel(index, VertexChannel::Position,
 			std::span<const float>(transformed, 3));
@@ -2029,6 +2174,16 @@ void GltfSceneView::updateAnimations(float deltaSeconds)
 		        || unit.node >= sceneNodes_.size() || !draws_[unit.draw]
 		        || !draws_[unit.draw]->drawable || !sceneNodes_[unit.node].transform)
 			continue;
+		// A skinned primitive is baked from the joint palette, not from its own node: glTF
+		// does not apply the referencing node's transform to a skinned mesh. The skin node
+		// bumps its revision whenever an animated joint moved, which is the trigger here.
+		if (skinPaletteFor(unit) != nullptr) {
+			if (unit.skinRevision == skins_[unit.skin].node->revision())
+				continue;
+			rebuildUnitVertices(sources_[unit.source], *draws_[unit.draw], unit);
+			dirtyDraws[unit.draw] = true;
+			continue;
+		}
 		const glm::mat4 world = glm::mat4(sceneNodes_[unit.node].transform->worldMatrix());
 		if (unit.world == world)
 			continue;
@@ -2055,6 +2210,9 @@ void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, Buil
 		unit.primitive, {}, &problem);
 	if (!built || built->vertexCount() != unit.vertexCount)
 		return;
+	const Lotte::Gfx::SkinPalette* skinPalette = skinPaletteFor(unit);
+	if (skinPalette != nullptr && skins_[unit.skin].node)
+		unit.skinRevision = skins_[unit.skin].node->revision();
 	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(unit.world)));
 	float position[3] { 0.0f, 0.0f, 0.0f };
 	float normal[3] { 0.0f, 1.0f, 0.0f };
@@ -2075,16 +2233,11 @@ void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, Buil
 		built->vertexChannel(vertex, VertexChannel::Colour0, std::span<float>(colour, 4));
 		built->vertexChannel(vertex, VertexChannel::TexCoord0, std::span<float>(uv, 2));
 		built->vertexChannel(vertex, VertexChannel::TexCoord1, std::span<float>(uv1, 2));
-		const glm::fvec4 worldPosition = unit.world * glm::fvec4(position[0], position[1],
-			position[2], 1.0f);
-		const glm::fvec3 worldNormal = glm::normalize(normalMatrix * glm::fvec3(normal[0],
-			normal[1], normal[2]));
-		const glm::fvec4 worldTangent(normalMatrix * glm::fvec3(tangent[0], tangent[1],
-			tangent[2]), tangent[3]);
-		const float transformed[3] { worldPosition.x, worldPosition.y, worldPosition.z };
-		const float normalValues[3] { worldNormal.x, worldNormal.y, worldNormal.z };
-		const float tangentValues[4] { worldTangent.x, worldTangent.y, worldTangent.z,
-			worldTangent.w };
+		bakeVertexTransform(*built, vertex, unit.world, normalMatrix, skinPalette, position,
+			normal, tangent);
+		const float transformed[3] { position[0], position[1], position[2] };
+		const float normalValues[3] { normal[0], normal[1], normal[2] };
+		const float tangentValues[4] { tangent[0], tangent[1], tangent[2], tangent[3] };
 		const std::uint32_t index = unit.vertexStart + vertex;
 		draw.mesh->setVertexChannel(index, VertexChannel::Position,
 			std::span<const float>(transformed, 3));

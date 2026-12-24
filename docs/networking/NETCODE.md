@@ -16,22 +16,22 @@ sockets live in Euphemy.
 
 | Layer | Module | Contents |
 |---|---|---|
-| Wire primitives | `Elvavena/Io/ElvBitStream.hpp`, `Elvavena/Util/Serialization/ElvChecksum.hpp`, `Elvavena/Util/Containers/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
-| Packet protocol | `Elvavena/Net/ElvNetProtocol.hpp`, `ElvNetSequence.hpp`, `ElvNetFragment.hpp` | Header/handshake/fragment layouts, wrap-safe ack window, bounded reassembly |
-| Transport seam | `Elvavena/Net/ElvDatagramTransport.hpp` | Non-blocking datagram send/receive over opaque endpoints |
-| Session | `Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp`, `ElvNetSecurity.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, pacing seam, per-peer security seam |
-| Clock sync | `Elvavena/Net/ElvNetClockSync.hpp` | Lowest-RTT offset estimate, EWMA smoothing, tick/time conversion |
-| RPC | `Elvavena/Net/ElvNetRpc.hpp` | Typed argument codecs, registry, encoder, dispatcher, policy, target enum |
-| Replication core | `Elvavena/Net/ElvNetId.hpp`, `ElvNetReplicationSchema.*`, `ElvNetReplicationRegistry.hpp`, `ElvNetInterest.hpp` | Generation-checked ids, validated component/entity-kind descriptors, non-owning entity/component slots, batch interest hook |
-| Snapshot/delta | `Elvavena/Net/ElvNetSnapshot.hpp`, `ElvNetFieldDelta.hpp` | Spawn/update/despawn framing, full or field-delta component payloads, acknowledged-baseline delta, ack-tag promotion/rejection, filtered per-interest writes, schema fixed-field delta codec |
-| Interpolation/jitter | `Elvavena/Net/ElvNetInterpolation.hpp` | `InterpolationOps`, arithmetic and schema-field interpolation, generic tick `JitterBuffer`, snapshot payload jitter buffer |
-| Prediction | `Elvavena/Net/ElvNetPrediction.hpp` | Ordered input queues, delay buffer, checksum history, `PredictionSession` mismatch detection, `replayInputs` |
-| Lockstep | `Elvavena/Net/ElvNetLockstep.hpp` | All-peers-ready input collector, per-peer checksum exchange, first-divergence lookup |
-| Replication pipeline | `Elvavena/Net/ElvNetReplicationPipeline.hpp` | Per-peer snapshot writers driven by `InterestManager`, ack/loss routing, client receive/jitter buffer |
-| Test wire | `Elvavena/Net/ElvLoopbackTransport.hpp` | Deterministic latency/jitter/loss/duplication; seeded RNG |
-| NAT traversal seam | `Elvavena/Net/ElvNetNatTraversal.hpp` | Reflexive/relay discovery and candidate probing; concrete STUN/TURN/ICE lives in Euphemy or the application |
-| OS transport | `Euphemy/Net/EuphUdpTransport.hpp` | UDP socket adapter over `Euph::Io::Socket`, with optional `UdpSecurityPolicy` callback seam |
-| Socket hardening | `Euphemy/Io/EuphSocket.hpp/.cpp` | Endpoint conversion, datagram methods, non-blocking mode, `addrinfo` ownership, state fixes |
+| Wire primitives | `Lib/Elvavena/Io/ElvBitStream.hpp`, `Lib/Elvavena/Util/Serialization/ElvChecksum.hpp`, `Lib/Elvavena/Util/Containers/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
+| Packet protocol | `Lib/Elvavena/Net/ElvNetProtocol.hpp`, `ElvNetSequence.hpp`, `ElvNetFragment.hpp` | Header/handshake/fragment layouts, wrap-safe ack window, bounded reassembly |
+| Transport seam | `Lib/Elvavena/Net/ElvDatagramTransport.hpp` | Non-blocking datagram send/receive over opaque endpoints |
+| Session | `Lib/Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp`, `ElvNetSecurity.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, pacing seam, per-peer security seam |
+| Clock sync | `Lib/Elvavena/Net/ElvNetClockSync.hpp` | Lowest-RTT offset estimate, EWMA smoothing, tick/time conversion |
+| RPC | `Lib/Elvavena/Net/ElvNetRpc.hpp` | Typed argument codecs, registry, encoder, dispatcher, policy, target enum |
+| Replication core | `Lib/Elvavena/Net/ElvNetId.hpp`, `ElvNetReplicationSchema.*`, `ElvNetReplicationRegistry.hpp`, `ElvNetInterest.hpp` | Generation-checked ids, validated component/entity-kind descriptors, non-owning entity/component slots, batch interest hook |
+| Snapshot/delta | `Lib/Elvavena/Net/ElvNetSnapshot.hpp`, `ElvNetFieldDelta.hpp` | Spawn/update/despawn framing, full or field-delta component payloads, acknowledged-baseline delta, ack-tag promotion/rejection, filtered per-interest writes, schema fixed-field delta codec |
+| Interpolation/jitter | `Lib/Elvavena/Net/ElvNetInterpolation.hpp` | `InterpolationOps`, arithmetic and schema-field interpolation, generic tick `JitterBuffer`, snapshot payload jitter buffer |
+| Prediction | `Lib/Elvavena/Net/ElvNetPrediction.hpp` | Ordered input queues, delay buffer, checksum history, `PredictionSession` mismatch detection, `replayInputs` |
+| Lockstep | `Lib/Elvavena/Net/ElvNetLockstep.hpp` | All-peers-ready input collector, per-peer checksum exchange, first-divergence lookup |
+| Replication pipeline | `Lib/Elvavena/Net/ElvNetReplicationPipeline.hpp` | Per-peer snapshot writers driven by `InterestManager`, ack/loss routing, client receive/jitter buffer |
+| Test wire | `Lib/Elvavena/Net/ElvLoopbackTransport.hpp` | Deterministic latency/jitter/loss/duplication; seeded RNG |
+| NAT traversal seam | `Lib/Elvavena/Net/ElvNetNatTraversal.hpp` | Reflexive/relay discovery and candidate probing; concrete STUN/TURN/ICE lives in Euphemy or the application |
+| OS transport | `Lib/Euphemy/Net/EuphUdpTransport.hpp` | UDP socket adapter over `Euph::Io::Socket`, with optional `UdpSecurityPolicy` callback seam |
+| Socket hardening | `Lib/Euphemy/Io/EuphSocket.hpp/.cpp` | Endpoint conversion, datagram methods, non-blocking mode, `addrinfo` ownership, state fixes |
 
 The dependency direction is one-way: `Euphemy` links `Elvavena`, never the reverse.
 A game that only needs the protocol can link Elvavena and supply its own transport.
@@ -136,13 +136,13 @@ The networking tests run without the OS socket path:
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:Kaldi ./UnitTests/UnitTests "[net]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests "[net]"
 ```
 
 The localhost UDP smoke test is tagged separately:
 
 ```sh
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:Kaldi ./UnitTests/UnitTests "[net][socket]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests "[net][socket]"
 ```
 
 `[net]` covers bit streams, sequence/ack windows, checksums, ring buffers,
@@ -160,9 +160,9 @@ the HTTP TCP/UDP path.
 ## References
 
 - [`../index.md`](../index.md) — the networking folder this note belongs to.
-- [`../../Elvavena/Net`](../../Elvavena/Net) — the protocol headers this note
+- [`../../Elvavena/Net`](../../Lib/Elvavena/Net) — the protocol headers this note
   describes.
-- [`../../Euphemy/Net/EuphUdpTransport.hpp`](../../Euphemy/Net/EuphUdpTransport.hpp)
+- [`../../Euphemy/Net/EuphUdpTransport.hpp`](../../Lib/Euphemy/Net/EuphUdpTransport.hpp)
   — the concrete transport the session layer is driven by.
 - [`../../UnitTests/tests/net/NetSessionTests.cpp`](../../UnitTests/tests/net/NetSessionTests.cpp)
   and its siblings — the executable contract for every milestone row above.

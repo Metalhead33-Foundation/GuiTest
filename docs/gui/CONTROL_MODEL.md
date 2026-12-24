@@ -2,7 +2,7 @@
 
 *The tree, the pop-up surface, the list model and the input rules a widget is built under*
 
-Status: design note (revision 4 — 2026-12-13). Covers `Lotte/Gui/` and the scene that hosts it.
+Status: design note (revision 4 — 2026-12-13). Covers `Lib/Lotte/Gui/` and the scene that hosts it.
 Audience: anyone adding a control, or asking why a drop-down is not a child that draws in place.
 
 The control family grew one widget at a time: a label, a button, a slider, a field, a check box,
@@ -1070,26 +1070,26 @@ and `setModal`/`isModal` (best-effort; the null window records them).
 
 ## References
 
-- `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
+- `Lib/Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
   `LteFocusRouter.hpp`, `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteDockPanel.hpp`,
   `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
   `LteFlowLayout.hpp`, `LteTableLayout.hpp`, `LteLayoutTransaction.hpp`, `LteTextMeasureCache.hpp`,
   `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp`,
-  `Lotte/Gui/Access/LteAccessible.hpp`, `Lotte/Gui/Core/LteValidation.hpp`,
-  `Lotte/Gui/Controls/LteFormValidator.hpp`, `Lotte/Gui/Controls/LteErrorProvider.hpp`,
-  `Lotte/Gui/Controls/LteAutoComplete.hpp`, `Lotte/Gui/Core/LteDataObject.hpp`,
-  `Lotte/Gui/Core/LteDragDrop.hpp`, `Lotte/Gui/Core/LteUiDispatcher.hpp`,
-  `Lotte/Gui/Core/LteMessageFilter.hpp`, `Lotte/Gui/Core/LteFormHost.hpp`,
-  `Lotte/Gui/Controls/LteGrid.hpp` - the declarations this note describes.
-- `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
+  `Lib/Lotte/Gui/Access/LteAccessible.hpp`, `Lib/Lotte/Gui/Core/LteValidation.hpp`,
+  `Lib/Lotte/Gui/Controls/LteFormValidator.hpp`, `Lib/Lotte/Gui/Controls/LteErrorProvider.hpp`,
+  `Lib/Lotte/Gui/Controls/LteAutoComplete.hpp`, `Lib/Lotte/Gui/Core/LteDataObject.hpp`,
+  `Lib/Lotte/Gui/Core/LteDragDrop.hpp`, `Lib/Lotte/Gui/Core/LteUiDispatcher.hpp`,
+  `Lib/Lotte/Gui/Core/LteMessageFilter.hpp`, `Lib/Lotte/Gui/Core/LteFormHost.hpp`,
+  `Lib/Lotte/Gui/Controls/LteGrid.hpp` - the declarations this note describes.
+- `Lib/Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,
   `LteDial.hpp`, `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`,
   `LteLabelAnimation.hpp`, `LteWidgetAnimation.hpp`.
-- `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,
+- `Lib/Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,
   `LteSelectionScope.hpp`, `LteHierarchicalSelection.hpp`, `LteBinding.hpp`.
-- `Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
-- `Lotte/GFX/LteRenderSurface.hpp` and `Lotte/Gui/Controls/LteTextureView.hpp` - the producer/presenter seam.
+- `Lib/Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
+- `Lib/Lotte/GFX/LteRenderSurface.hpp` and `Lib/Lotte/Gui/Controls/LteTextureView.hpp` - the producer/presenter seam.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`RENDER_SURFACES.md`](RENDER_SURFACES.md) - root vs nested composition, the prepass rule and the cache boundary.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

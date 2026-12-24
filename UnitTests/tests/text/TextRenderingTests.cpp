@@ -13,18 +13,24 @@
 #include <Euphemy/Media/Image/EuphPixelFormat.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/Text/LteBidi.hpp>
 #include <Lotte/Text/LteFontAtlas.hpp>
 #include <Lotte/Text/LteFontRepository.hpp>
+#include <Lotte/Text/LteShaping.hpp>
 #include <Lotte/Text/LteTextLayout.hpp>
 #include <Lotte/Text/LteTextRenderer.hpp>
+#include <Lotte/Text/LteWordBreak.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec2.hpp>
+#include <harfbuzz/hb.h>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -774,3 +780,197 @@ TEST_CASE("Bidi ordering reverses RTL runs inside a mixed paragraph", "[text][bi
 	CHECK(runs[0].rightToLeft());
 }
 
+
+TEST_CASE("SheenBidi resolves UAX#9 classes and explicit embeddings", "[text][bidi]")
+{
+	using Lotte::Text::BidiClass;
+	using Lotte::Text::TextDirection;
+
+	CHECK(Lotte::Text::bidiClassOf(U'a') == BidiClass::L);
+	CHECK(Lotte::Text::bidiClassOf(U'\u05d0') == BidiClass::R);
+	CHECK(Lotte::Text::bidiClassOf(U'\u0627') == BidiClass::AL);
+	CHECK(Lotte::Text::bidiClassOf(U'1') == BidiClass::EN);
+	CHECK(Lotte::Text::bidiClassOf(U'\u0661') == BidiClass::AN);
+	CHECK(Lotte::Text::bidiClassOf(U'.') == BidiClass::CS);
+	CHECK(Lotte::Text::bidiClassOf(U' ') == BidiClass::WS);
+	CHECK(Lotte::Text::bidiClassOf(U'\u202a') == BidiClass::BN);
+
+	// LRE in an RTL paragraph pushes the Latin run to the next even level (2) and PDF
+	// returns to the paragraph level (1).
+	const std::vector<std::uint8_t> levels = Lotte::Text::resolveBidiLevels(
+		U"\u05d0\u202aabc\u202c\u05d1", TextDirection::RightToLeft);
+	REQUIRE(levels.size() == 7);
+	CHECK(levels[0] == 1);
+	CHECK(levels[2] == 2);
+	CHECK(levels[5] == 2);
+	CHECK(levels[6] == 1);
+
+	// An explicit RTL isolate inside LTR text keeps its contents at odd levels.
+	const std::vector<std::uint8_t> isolated = Lotte::Text::resolveBidiLevels(
+		U"a\u2067\u05d0\u2069b", TextDirection::LeftToRight);
+	REQUIRE(isolated.size() == 5);
+	CHECK(isolated[0] == 0);
+	CHECK(isolated[2] == 1);
+	CHECK(isolated[4] == 0);
+
+	// Mixed paragraphs still produce visual runs in left-to-right order.
+	const std::vector<Lotte::Text::BidiVisualRun> mixed = Lotte::Text::resolveBidiRuns(
+		U"abc \u05d0\u05d1", TextDirection::LeftToRight);
+	REQUIRE(mixed.size() >= 2u);
+	bool sawLatin = false;
+	bool sawHebrew = false;
+	for (const Lotte::Text::BidiVisualRun& run : mixed) {
+		if (run.begin == 0 && run.end == 4) sawLatin = true;
+		if (run.begin == 4 && run.end == 6) sawHebrew = true;
+	}
+	CHECK(sawLatin);
+	CHECK(sawHebrew);
+}
+
+TEST_CASE("libunibreak supplies UAX#29 word and UAX#14 line boundaries", "[text][wordbreak]")
+{
+	using namespace Lotte::Text;
+
+	const std::vector<std::size_t> boundaries = wordBreakBoundaries(U"abc def");
+	REQUIRE(boundaries.size() >= 2);
+	CHECK(boundaries.front() == 3); // after "abc"
+	CHECK(boundaries.back() == 7);
+
+	CHECK(isLineBreakAllowed(U' ', U'c'));
+	CHECK(isLineBreakAllowed(U'-', U'd'));
+	CHECK(isLineBreakAllowed(U'\u4e00', U'\u4e8c'));
+	CHECK_FALSE(isLineBreakAllowed(U'c', U'd'));
+
+	const std::vector<bool> opportunities = lineBreakOpportunities(U"ab cd");
+	REQUIRE(opportunities.size() == 5);
+	CHECK_FALSE(opportunities[1]);
+	CHECK(opportunities[2]); // after the space
+	CHECK_FALSE(opportunities[4]);
+}
+
+TEST_CASE("The Unicode word classification comes from SheenBidi's categories", "[text][wordbreak]")
+{
+	using namespace Lotte::Text;
+	CHECK(isWordCodePoint(U'п'));
+	CHECK(isWordCodePoint(U'9'));
+	CHECK(isWordCodePoint(U'\''));
+	CHECK_FALSE(isWordCodePoint(U'\u2014'));
+	CHECK(isIdeographic(U'\u4e00'));
+	CHECK_FALSE(isIdeographic(U'\u3042'));
+}
+
+namespace {
+
+/** @brief Reads a host TrueType/OpenType file into the OpenType tables a face stores. */
+std::optional<Lotte::Text::PreprocessedFontFace> loadShapingFace(const char* path)
+{
+	hb_blob_t* blob = hb_blob_create_from_file_or_fail(path);
+	if (blob == nullptr) {
+		return std::nullopt;
+	}
+	hb_face_t* face = hb_face_create(blob, 0);
+	hb_blob_destroy(blob);
+	if (face == nullptr) {
+		return std::nullopt;
+	}
+	Lotte::Text::PreprocessedFontFace result;
+	result.familyName = "ShapingFixture";
+	result.bitmapLogicalSize = 64;
+	result.bitmapPadding = 8;
+	result.bitmapSize = 16;
+	result.ascender = 52.0f;
+	result.descender = -8.0f;
+	result.faceHeight = 60.0f;
+
+	const char* const tags[] = { "cmap", "head", "hhea", "hmtx", "maxp", "OS/2",
+								 "name", "post", "GSUB", "GPOS", "GDEF" };
+	for (const char* tag : tags) {
+		const hb_tag_t hbTag = HB_TAG(tag[0], tag[1], tag[2], tag[3]);
+		hb_blob_t* table = hb_face_reference_table(face, hbTag);
+		if (table == nullptr) {
+			continue;
+		}
+		unsigned int length = 0;
+		const char* data = hb_blob_get_data(table, &length);
+		if (data != nullptr && length != 0) {
+			const std::byte* begin = reinterpret_cast<const std::byte*>(data);
+			result.openTypeTables.emplace(std::string(tag, 4),
+										  std::vector<std::byte>(begin, begin + length));
+		}
+		hb_blob_destroy(table);
+	}
+	hb_face_destroy(face);
+	if (!result.hasOpenTypeTables()) {
+		return std::nullopt;
+	}
+	return result;
+}
+
+} // namespace
+
+TEST_CASE("HarfBuzz shapes runs from stored OpenType tables and layout keeps glyph indices",
+		  "[text][shaping]")
+{
+	using namespace Lotte::Text;
+
+	std::optional<PreprocessedFontFace> fixture;
+	for (const char* path : { "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+							  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+							  "/usr/share/fonts/liberation-fonts/LiberationSans-Regular.ttf",
+							  "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf" }) {
+		fixture = loadShapingFace(path);
+		if (fixture.has_value()) {
+			break;
+		}
+	}
+	if (!fixture.has_value()) {
+		SKIP("no host TrueType font available to build the shaping fixture");
+	}
+	PreprocessedFontFace face = std::move(*fixture);
+	CHECK(face.hasOpenTypeTables());
+
+	const float reference = 16.0f;
+	const std::vector<ShapedGlyph> pair = shapeText(face, U"AV", reference);
+	REQUIRE(pair.size() == 2u);
+	CHECK(pair[0].xAdvance > 0.0f);
+	CHECK(pair[1].xAdvance > 0.0f);
+	CHECK(pair[0].glyphIndex != pair[1].glyphIndex);
+	CHECK(pair[0].codePoint == U'A');
+	CHECK(pair[1].codePoint == U'V');
+
+	const std::vector<ShapedGlyph> singleA = shapeText(face, U"A", reference);
+	const std::vector<ShapedGlyph> singleV = shapeText(face, U"V", reference);
+	REQUIRE(singleA.size() == 1u);
+	REQUIRE(singleV.size() == 1u);
+	// GPOS/kern positioning never increases the pair over the sum of the isolated advances.
+	CHECK(pair[0].xAdvance + pair[1].xAdvance
+		  <= singleA[0].xAdvance + singleV[0].xAdvance + 1e-3f);
+
+	// Give 'A' a tile and the version 5 mappings; the layout must emit the shaped
+	// glyph index and resolve it through findGlyph().
+	const std::uint32_t aGlyph = singleA[0].glyphIndex;
+	StoredCharacter tile;
+	tile.valid = true;
+	tile.width = 10;
+	tile.height = 10;
+	tile.horiBearingX = 0.0f;
+	tile.horiBearingY = 10.0f;
+	tile.metricWidth = 10.0f;
+	tile.metricHeight = 10.0f;
+	tile.horiAdvance = singleA[0].xAdvance;
+	tile.advanceX = singleA[0].xAdvance;
+	tile.glyphIndex = aGlyph;
+	tile.glyphName = "A";
+	face.glyphs[static_cast<std::uint32_t>(U'A')] = tile;
+	face.codePointToGlyphIndex[static_cast<std::uint32_t>(U'A')] = aGlyph;
+	face.glyphToCodePoints[aGlyph] = { static_cast<std::uint32_t>(U'A') };
+
+	TextAttributes attributes;
+	attributes.familyName = face.familyName;
+	attributes.size = reference;
+	auto lookup = [&face](const std::string&, FontWeight) { return &face; };
+	const TextLayout layout = layoutRuns({ TextRun{ U"A", attributes } }, lookup);
+	REQUIRE(layout.glyphs.size() == 1u);
+	REQUIRE(layout.glyphs.front().glyphIndex.has_value());
+	CHECK(*layout.glyphs.front().glyphIndex == aGlyph);
+}

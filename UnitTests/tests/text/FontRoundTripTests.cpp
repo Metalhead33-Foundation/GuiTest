@@ -12,6 +12,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <harfbuzz/hb.h>
+#include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/Text/LteFontAtlas.hpp>
 #include <Lotte/Text/LteFontFace.hpp>
@@ -64,6 +66,60 @@ Lotte::Text::PreprocessedFontFace makeFace()
 	face.midpointAdjustment = 2.0f;
 	face.kerning[65][66] = glm::fvec2(1.0f, 2.0f);
 
+	// Version 4: raw OpenType shaping tables (the bytes do not have to form a
+	// valid font for the binary round trip; the builder only copies them).
+	face.openTypeTables["cmap"] = { std::byte { 0x01 }, std::byte { 0x02 } };
+	face.openTypeTables["hmtx"] = { std::byte { 0x03 } };
+
+	// Version 5: face/typographic metadata, collections and glyph mappings.
+	face.styleName = "Bold Italic";
+	face.postScriptName = "RoundTrip-BoldItalic";
+	face.styleFlags = 3;
+	face.numGlyphs = 42;
+	face.faceFlags = 0x1000;
+	face.weightClass = 700;
+	face.widthClass = 5;
+	face.charmapPlatformId = 3;
+	face.charmapEncodingId = 1;
+	face.charmapEncoding = 0x756E6963;
+	face.bboxMinX = -10.0f;
+	face.bboxMinY = -20.0f;
+	face.bboxMaxX = 30.0f;
+	face.bboxMaxY = 40.0f;
+	face.underlinePosition = -1.5f;
+	face.underlineThickness = 2.0f;
+	face.maxAdvanceWidth = 12.0f;
+	face.maxAdvanceHeight = 24.0f;
+	face.xHeight = 5.0f;
+	face.capHeight = 8.0f;
+	face.strikeoutPosition = 4.0f;
+	face.strikeoutSize = 1.5f;
+	face.subscriptXSize = 0.6f;
+	face.subscriptYSize = 0.7f;
+	face.subscriptXOffset = 0.1f;
+	face.subscriptYOffset = 0.2f;
+	face.superscriptXSize = 0.8f;
+	face.superscriptYSize = 0.9f;
+	face.superscriptXOffset = 0.3f;
+	face.superscriptYOffset = 0.4f;
+	face.caretRise = 1.0f;
+	face.caretRun = 0.5f;
+	face.caretOffset = 0.25f;
+	face.horizontalLineGap = 1.25f;
+	face.verticalLineGap = 2.25f;
+	face.horizontalClippingAscent = 11.0f;
+	face.horizontalClippingDescent = -3.0f;
+	face.verticalAscender = 10.0f;
+	face.verticalDescender = -2.0f;
+	face.variationAxes.push_back(VariationAxis{ "wght", "Weight", 100.0f, 400.0f, 900.0f, 1 });
+	face.namedInstances.push_back(NamedInstance{ "Regular", "RoundTrip-Regular", { 400.0f } });
+	face.localizedNames.push_back(LocalizedName{ 1, "en", "RoundTrip" });
+	face.bitmapStrikes.push_back(BitmapStrike{ 12.0f, 12.0f, 8.0f, 9.0f, 12.0f });
+	face.trackKerning.push_back(TrackKerningSample{ 1.5f, 0.25f });
+	face.variationSelectorGlyphs[0xFE0F][65] = 3;
+	face.codePointToGlyphIndex[65] = 2;
+	face.glyphToCodePoints[2] = { 65 };
+
 	StoredCharacter glyph;
 	glyph.valid = true;
 	glyph.width = 8;
@@ -80,8 +136,22 @@ Lotte::Text::PreprocessedFontFace makeFace()
 	glyph.vertBearingX = 0.5f;
 	glyph.vertBearingY = 1.0f;
 	glyph.vertAdvance = 10.0f;
+	glyph.glyphIndex = 2;
+	glyph.linearHoriAdvance = 7.5f;
+	glyph.linearVertAdvance = 10.5f;
+	glyph.inkMinX = -0.5f;
+	glyph.inkMinY = -1.5f;
+	glyph.inkMaxX = 8.5f;
+	glyph.inkMaxY = 9.5f;
+	glyph.glyphName = "A";
 	glyph.sdf = { std::byte { 0x01 }, std::byte { 0x02 }, std::byte { 0x03 } };
 	face.glyphs[65] = glyph;
+
+	StoredCharacter extra = glyph;
+	extra.glyphIndex = 3;
+	extra.glyphName = "fi";
+	extra.sdf = { std::byte { 0x04 } };
+	face.glyphCharacters[3] = extra;
 	return face;
 }
 
@@ -196,9 +266,90 @@ TEST_CASE("A preprocessed font face survives a DataStream round-trip", "[font][r
 	CHECK(glyph.horiBearingX == face.glyphs.at(65).horiBearingX);
 	CHECK(glyph.horiBearingY == face.glyphs.at(65).horiBearingY);
 	CHECK(glyph.horiAdvance == face.glyphs.at(65).horiAdvance);
+	CHECK(glyph.glyphIndex == face.glyphs.at(65).glyphIndex);
+	CHECK(glyph.linearHoriAdvance == face.glyphs.at(65).linearHoriAdvance);
+	CHECK(glyph.linearVertAdvance == face.glyphs.at(65).linearVertAdvance);
+	CHECK(glyph.inkMinX == face.glyphs.at(65).inkMinX);
+	CHECK(glyph.inkMinY == face.glyphs.at(65).inkMinY);
+	CHECK(glyph.inkMaxX == face.glyphs.at(65).inkMaxX);
+	CHECK(glyph.inkMaxY == face.glyphs.at(65).inkMaxY);
+	CHECK(glyph.glyphName == face.glyphs.at(65).glyphName);
 	CHECK(glyph.sdf == face.glyphs.at(65).sdf);
 	REQUIRE(decoded.kerning.count(65) == 1);
 	CHECK(decoded.kerning.at(65).at(66) == glm::fvec2(1.0f, 2.0f));
+
+	// Version 4 OpenType tables.
+	CHECK(decoded.openTypeTables == face.openTypeTables);
+	CHECK(decoded.hasOpenTypeTables());
+
+	// Version 5 face metadata and collections.
+	CHECK(decoded.styleName == face.styleName);
+	CHECK(decoded.postScriptName == face.postScriptName);
+	CHECK(decoded.styleFlags == face.styleFlags);
+	CHECK(decoded.numGlyphs == face.numGlyphs);
+	CHECK(decoded.faceFlags == face.faceFlags);
+	CHECK(decoded.weightClass == face.weightClass);
+	CHECK(decoded.widthClass == face.widthClass);
+	CHECK(decoded.charmapPlatformId == face.charmapPlatformId);
+	CHECK(decoded.charmapEncodingId == face.charmapEncodingId);
+	CHECK(decoded.charmapEncoding == face.charmapEncoding);
+	CHECK(decoded.bboxMinX == face.bboxMinX);
+	CHECK(decoded.bboxMinY == face.bboxMinY);
+	CHECK(decoded.bboxMaxX == face.bboxMaxX);
+	CHECK(decoded.bboxMaxY == face.bboxMaxY);
+	CHECK(decoded.underlinePosition == face.underlinePosition);
+	CHECK(decoded.underlineThickness == face.underlineThickness);
+	CHECK(decoded.maxAdvanceWidth == face.maxAdvanceWidth);
+	CHECK(decoded.maxAdvanceHeight == face.maxAdvanceHeight);
+	CHECK(decoded.xHeight == face.xHeight);
+	CHECK(decoded.capHeight == face.capHeight);
+	CHECK(decoded.strikeoutPosition == face.strikeoutPosition);
+	CHECK(decoded.strikeoutSize == face.strikeoutSize);
+	CHECK(decoded.subscriptXSize == face.subscriptXSize);
+	CHECK(decoded.subscriptYSize == face.subscriptYSize);
+	CHECK(decoded.subscriptXOffset == face.subscriptXOffset);
+	CHECK(decoded.subscriptYOffset == face.subscriptYOffset);
+	CHECK(decoded.superscriptXSize == face.superscriptXSize);
+	CHECK(decoded.superscriptYSize == face.superscriptYSize);
+	CHECK(decoded.superscriptXOffset == face.superscriptXOffset);
+	CHECK(decoded.superscriptYOffset == face.superscriptYOffset);
+	CHECK(decoded.caretRise == face.caretRise);
+	CHECK(decoded.caretRun == face.caretRun);
+	CHECK(decoded.caretOffset == face.caretOffset);
+	CHECK(decoded.horizontalLineGap == face.horizontalLineGap);
+	CHECK(decoded.verticalLineGap == face.verticalLineGap);
+	CHECK(decoded.horizontalClippingAscent == face.horizontalClippingAscent);
+	CHECK(decoded.horizontalClippingDescent == face.horizontalClippingDescent);
+	CHECK(decoded.verticalAscender == face.verticalAscender);
+	CHECK(decoded.verticalDescender == face.verticalDescender);
+	CHECK(decoded.variationAxes == face.variationAxes);
+	CHECK(decoded.namedInstances == face.namedInstances);
+	CHECK(decoded.localizedNames == face.localizedNames);
+	CHECK(decoded.bitmapStrikes == face.bitmapStrikes);
+	CHECK(decoded.trackKerning == face.trackKerning);
+	CHECK(decoded.variationSelectorGlyphs == face.variationSelectorGlyphs);
+	CHECK(decoded.codePointToGlyphIndex == face.codePointToGlyphIndex);
+	CHECK(decoded.glyphToCodePoints == face.glyphToCodePoints);
+	REQUIRE(decoded.glyphCharacters.count(3) == 1);
+	CHECK(decoded.glyphCharacters.at(3).glyphName == "fi");
+
+	// Version 5 lookup resolves both code-point glyphs and glyphCharacters.
+	const StoredCharacter* byIndex = decoded.findGlyph(2);
+	REQUIRE(byIndex != nullptr);
+	CHECK(byIndex->glyphName == "A");
+	const StoredCharacter* extra = decoded.findGlyph(3);
+	REQUIRE(extra != nullptr);
+	CHECK(extra->glyphName == "fi");
+	CHECK(decoded.findGlyph(99) == nullptr);
+
+	// A face with stored tables rebuilds a HarfBuzz face; an empty map does not.
+	hb_face_t* hbFace = decoded.createHarfBuzzFace();
+	REQUIRE(hbFace != nullptr);
+	CHECK(hb_face_get_glyph_count(hbFace) == 0); // the synthetic tables are not a valid font
+	hb_face_destroy(hbFace);
+	PreprocessedFontFace withoutTables = makeFace();
+	withoutTables.openTypeTables.clear();
+	CHECK(withoutTables.createHarfBuzzFace() == nullptr);
 }
 
 TEST_CASE("A stored vector image survives a DataStream round-trip", "[font][vectorgraphic][roundtrip]")
@@ -265,7 +416,8 @@ TEST_CASE("A version 3 font face has the documented byte layout", "[font][binary
 {
 	using namespace Lotte::Text;
 
-	const PreprocessedFontFace face = makeFace();
+	PreprocessedFontFace face = makeFace();
+	face.version = 3; // version 5 adds the metadata/index blocks; this pins the v3 layout
 	Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
 	FontDataStream<Euph::Io::MemoryDevice> stream(device);
 	stream << face;

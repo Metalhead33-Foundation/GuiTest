@@ -11,7 +11,7 @@ include(../../WasmBase/WasmBase.pri)
 
 LIBS += -L$$OUT_PWD/../../WasmBase -lWasmBase
 QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../WasmBase\'
-QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../../Elvavena\'
-QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../../Euphemy\'
+QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../../Lib/Elvavena\'
+QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/../../../Lib/Euphemy\'
 
 SOURCES += ExampleBackend.cpp

@@ -293,7 +293,7 @@ APIs, and Kaldi already documents and enforces it.
 
 ### 6.3 What the HAL does with the number
 
-`KaldiVK/VkExecutorPipelines.cpp` (file comment) states the mapping: *"Kaldi's slots
+`Lib/KaldiVK/VkExecutorPipelines.cpp` (file comment) states the mapping: *"Kaldi's slots
 are per-kind [...]. The executor maps every kind into set 0 at the portable slot
 number"*, and it rejects two different resource kinds claiming one slot. GL and GLES
 bind at the same slot with their own binding points; D3D maps the slot to a register
@@ -486,7 +486,7 @@ Overrides, for a host whose tools are not on `PATH`:
   that needs no compiler at all.
 - [`SHADER_CACHE.md`](SHADER_CACHE.md) - the driver's program binary, the only cache
   that survives.
-- [`../../KaldiVK/VkExecutorPipelines.cpp`](../../KaldiVK/VkExecutorPipelines.cpp) -
+- [`../../KaldiVK/VkExecutorPipelines.cpp`](../../Lib/KaldiVK/VkExecutorPipelines.cpp) -
   the descriptor model quoted in §6.3.
-- [`../../Kaldi/KaldiOperation.hpp`](../../Kaldi/KaldiOperation.hpp) -
+- [`../../Kaldi/KaldiOperation.hpp`](../../Lib/Kaldi/KaldiOperation.hpp) -
   `PipelineBindingLayout` and the flat `slot`.

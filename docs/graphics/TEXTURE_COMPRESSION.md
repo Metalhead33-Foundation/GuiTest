@@ -10,7 +10,7 @@ wonders why a format that "obviously" exists is still `0` in one backend.
 
 ## 1. The format table is the contract
 
-`Euphemy/Media/Image/EuphImageType.hpp` owns every block format, and `Kld::TextureFormat` is a
+`Lib/Euphemy/Media/Image/EuphImageType.hpp` owns every block format, and `Kld::TextureFormat` is a
 `typedef` of it, so there is exactly one enum in the tree. Three decisions in that file matter:
 
 - **BC1/BC2/BC3 alias DXT1/DXT3/DXT5.** They are the same formats under two naming conventions, so
@@ -126,7 +126,7 @@ which is the contract the ARGB layouts already had: *the format exists, this API
 Two notes on the GL column. The ETC2/EAC and BPTC enums come from glad's core 4.3 header; the ASTC
 ones do not, because the generated loader was built without the KHR extension. Rather than
 regenerate the loader for constants that have not changed since the extension was published,
-`KaldiGLCommon/GlVendorFormats.hpp` supplies them and maps each dialect's spelling onto one
+`Lib/KaldiGLCommon/GlVendorFormats.hpp` supplies them and maps each dialect's spelling onto one
 `KALDIGL_ASTC_*` name - and documents how to regenerate instead.
 
 `GlCapabilities::supportsTextureCompression` therefore answers a wider question than it used to:
@@ -138,13 +138,13 @@ is precise where the capability flag is only indicative.
 
 ### 4.1 Current support: container reader, no transcoder
 
-The container reader is implemented in `Euphemy/Media/Image/EuphKTX2.hpp/.cpp`: header, level
+The container reader is implemented in `Lib/Euphemy/Media/Image/EuphKTX2.hpp/.cpp`: header, level
 index, DFD/KVD validation and schemes `0`/`2`/`3` for direct GPU or uncompressed formats, with
 mips, arrays and cubemaps. The rest of the universal-texture path is still absent:
 
 - `Euph::Media::Image::Format` / `Kld::TextureFormat` has no ETC1S or UASTC intermediate format,
   and no Basis transcode-target representation;
-- `Lotte/Asset/LteGltfIO.cpp` maps the fastgltf MIME enum `image/ktx2` to the string
+- `Lib/Lotte/Asset/LteGltfIO.cpp` maps the fastgltf MIME enum `image/ktx2` to the string
   `"image/ktx2"`; it now gates `KHR_texture_basisu` explicitly (a required extension, or a
   texture whose only source is Basis, returns `GltfImportStatus::UnsupportedExtension`), while
   a document that lists the extension as used and retains a core `texture.source` fallback still
@@ -266,10 +266,10 @@ Before KTX2 can be claimed as supported, the minimum work is:
 - [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) - §5 (asset and texture pipeline), §7 (deferred
   work).
 - [`MATERIALS.md`](MATERIALS.md) - the samplers that read these textures.
-- `Euphemy/Media/Image/EuphImageType.hpp` - the format enum, the block table and the family tests.
-- `Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp` - the three implemented container readers.
-- `Lotte/Asset/LteGltfIO.cpp` - the glTF MIME table and the current absence of `KHR_texture_basisu` handling.
-- `KaldiGLCommon/GlVendorFormats.hpp` - the ASTC constants glad does not carry.
+- `Lib/Euphemy/Media/Image/EuphImageType.hpp` - the format enum, the block table and the family tests.
+- `Lib/Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp` - the three implemented container readers.
+- `Lib/Lotte/Asset/LteGltfIO.cpp` - the glTF MIME table and the current absence of `KHR_texture_basisu` handling.
+- `Lib/KaldiGLCommon/GlVendorFormats.hpp` - the ASTC constants glad does not carry.
 - `UnitTests/tests/graphics/CompressedTextureTests.cpp` and `UnitTests/tests/kaldi/FormatTranslationTests.cpp` - the tables
   and the rejection paths, executable.
 - Microsoft, *DDS pixel format* and *DDS header* -

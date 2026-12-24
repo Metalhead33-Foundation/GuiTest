@@ -1,0 +1,151 @@
+# Offline shader manifest for Lotte's own pipelines.
+#
+# Every line is one module:
+#
+#   <name>  <language>  <stage>  <entry>  <file>
+#
+# `name` is the identifier code looks the module up by (`Gfx::embeddedShader()`),
+# `language` is `hlsl` (compiled with dxc) or `wgsl` (compiled with naga-cli),
+# `stage` is one of `vertex`, `fragment`, `compute`, `geometry`, `tess-control`,
+# `tess-evaluation`, and `file` is relative to this directory.
+#
+# The entry point must be `main`: `Kld::ShaderBinaryDescriptor` carries no entry
+# point name, so a module with another one could never be bound by the backends.
+#
+# Nothing here is compiled at run time. `ShaderGen` turns this list into
+# `LotteShaders.cpp` in the build tree, and Lotte links those byte arrays.
+#
+# HLSL is the primary language of the tree (`docs/graphics/SHADERS.md`); WGSL is
+# supported through the same offline step, and a single pipeline may mix them.
+#
+# name              language  stage      entry  file
+gui.colour.vert     hlsl      vertex     main   gui_colour.vert.hlsl
+gui.colour.frag     hlsl      fragment   main   gui_colour.frag.hlsl
+gui.textured.vert   hlsl      vertex     main   gui_textured.vert.hlsl
+gui.textured.frag   hlsl      fragment   main   gui_textured.frag.hlsl
+text.vert           hlsl      vertex     main   text.vert.hlsl
+text.frag           hlsl      fragment   main   text.frag.hlsl
+grade.composite     hlsl      compute    main   grading.comp.hlsl
+lambert.vert        hlsl      vertex     main   lambert.vert.hlsl
+lambert_skinned.vert hlsl     vertex     main   lambert_skinned.vert.hlsl
+lambert_skinned_dq_tex.vert hlsl      vertex     main   lambert_skinned_dq_tex.vert.hlsl
+lambert_skinned_dq.vert    hlsl      vertex     main   lambert_skinned_dq.vert.hlsl
+lambert_skinned_tex.vert   hlsl      vertex     main   lambert_skinned_tex.vert.hlsl
+lambert_instanced.vert hlsl   vertex     main   lambert_instanced.vert.hlsl
+lambert_morph.vert  hlsl      vertex     main   lambert_morph.vert.hlsl
+lambert_morph_skinned.vert hlsl vertex    main   lambert_morph_skinned.vert.hlsl
+lambert_morph_skinned_dq_tex.vert hlsl      vertex     main   lambert_morph_skinned_dq_tex.vert.hlsl
+lambert_morph_skinned_dq.vert hlsl      vertex     main   lambert_morph_skinned_dq.vert.hlsl
+lambert_morph_skinned_tex.vert hlsl      vertex     main   lambert_morph_skinned_tex.vert.hlsl
+lambert.frag        hlsl      fragment   main   lambert.frag.hlsl
+shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
+shadow_skinned.vert hlsl      vertex     main   shadow_skinned.vert.hlsl
+shadow_skinned_dq_tex.vert hlsl      vertex     main   shadow_skinned_dq_tex.vert.hlsl
+shadow_skinned_dq.vert     hlsl      vertex     main   shadow_skinned_dq.vert.hlsl
+shadow_skinned_tex.vert    hlsl      vertex     main   shadow_skinned_tex.vert.hlsl
+shadow_instanced.vert hlsl    vertex     main   shadow_instanced.vert.hlsl
+shadow_morph.vert   hlsl      vertex     main   shadow_morph.vert.hlsl
+shadow_morph_skinned.vert hlsl vertex    main   shadow_morph_skinned.vert.hlsl
+shadow_morph_skinned_dq_tex.vert hlsl      vertex     main   shadow_morph_skinned_dq_tex.vert.hlsl
+shadow_morph_skinned_dq.vert hlsl      vertex     main   shadow_morph_skinned_dq.vert.hlsl
+shadow_morph_skinned_tex.vert hlsl      vertex     main   shadow_morph_skinned_tex.vert.hlsl
+shadow.frag         hlsl      fragment   main   shadow.frag.hlsl
+outline.frag        hlsl      fragment   main   outline.frag.hlsl
+outline.comp        hlsl      compute    main   outline.comp.hlsl
+bloom.prefilter     hlsl      compute    main   bloom_prefilter.comp.hlsl
+bloom.downsample    hlsl      compute    main   bloom_downsample.comp.hlsl
+bloom.combine       hlsl      compute    main   bloom_combine.comp.hlsl
+ibl.irradiance      hlsl      compute    main   ibl_irradiance.comp.hlsl
+ibl.prefilter       hlsl      compute    main   ibl_prefilter.comp.hlsl
+ibl.brdf            hlsl      compute    main   ibl_brdf.comp.hlsl
+smaa.edge           hlsl      compute    main   smaa_edge.comp.hlsl
+smaa.weights        hlsl      compute    main   smaa_weights.comp.hlsl
+smaa.resolve        hlsl      compute    main   smaa.comp.hlsl
+fxaa.resolve        hlsl      compute    main   fxaa.comp.hlsl
+taa.comp            hlsl      compute    main   taa.comp.hlsl
+blur.comp           hlsl      compute    main   blur.comp.hlsl
+dual_kawase.comp    hlsl      compute    main   dual_kawase.comp.hlsl
+ssr.comp            hlsl      compute    main   ssr.comp.hlsl
+fog.comp            hlsl      compute    main   fog.comp.hlsl
+fog.fill            hlsl      compute    main   fog_fill.comp.hlsl
+transmission.resolve hlsl     compute    main   transmission.comp.hlsl
+wboit.resolve       hlsl      compute    main   wboit_resolve.comp.hlsl
+wboit_resolve_layered.comp hlsl compute main wboit_resolve_layered.comp.hlsl
+wboit_accumulate.frag hlsl    fragment   main   wboit_accumulate.frag.hlsl
+wboit_revealage.frag hlsl     fragment   main   wboit_revealage.frag.hlsl
+dof.comp            hlsl      compute    main   dof.comp.hlsl
+bokeh_coc.comp      hlsl      compute    main   bokeh_coc.comp.hlsl
+bokeh_fill.comp     hlsl      compute    main   bokeh_fill.comp.hlsl
+bokeh_gather.comp   hlsl      compute    main   bokeh_gather.comp.hlsl
+bokeh_composite.comp hlsl     compute    main   bokeh_composite.comp.hlsl
+exposure_histogram.comp hlsl  compute    main   exposure_histogram.comp.hlsl
+exposure_adapt.comp hlsl      compute    main   exposure_adapt.comp.hlsl
+motion_blur.comp    hlsl      compute    main   motion_blur.comp.hlsl
+lens_flare.comp     hlsl      compute    main   lens_flare.comp.hlsl
+god_rays.comp       hlsl      compute    main   god_rays.comp.hlsl
+velocity.comp       hlsl      compute    main   velocity.comp.hlsl
+particles.comp      hlsl      compute    main   particles.comp.hlsl
+particles.vert      hlsl      vertex     main   particles.vert.hlsl
+particles.frag      hlsl      fragment   main   particles.frag.hlsl
+gpu_cull.comp       hlsl      compute    main   gpu_cull.comp.hlsl
+ocean.comp          hlsl      compute    main   ocean.comp.hlsl
+ocean_spectrum.comp hlsl      compute    main   ocean_spectrum.comp.hlsl
+ocean_evolve.comp   hlsl      compute    main   ocean_evolve.comp.hlsl
+ocean_fft.comp      hlsl      compute    main   ocean_fft.comp.hlsl
+ocean_assemble.comp hlsl      compute    main   ocean_assemble.comp.hlsl
+ocean_foam.comp     hlsl      compute    main   ocean_foam.comp.hlsl
+probe_update.comp   hlsl      compute    main   probe_update.comp.hlsl
+decal.comp          hlsl      compute    main   decal.comp.hlsl
+procedural_material.comp hlsl compute    main   procedural_material.comp.hlsl
+procedural_material_pack.comp hlsl compute main procedural_material_pack.comp.hlsl
+terrain_material.comp hlsl compute main terrain_material.comp.hlsl
+icon_sdf_raster.comp hlsl compute main icon_sdf_raster.comp.hlsl
+icon_paint.comp hlsl compute main icon_paint.comp.hlsl
+icon_field_ops.comp hlsl compute main icon_field_ops.comp.hlsl
+icon_context.comp hlsl compute main icon_context.comp.hlsl
+icon_blur.comp hlsl compute main icon_blur.comp.hlsl
+icon_coverage.comp hlsl compute main icon_coverage.comp.hlsl
+icon_shift.comp hlsl compute main icon_shift.comp.hlsl
+icon_edt.comp hlsl compute main icon_edt.comp.hlsl
+icon_composite.comp hlsl compute main icon_composite.comp.hlsl
+icon_material_eval.comp hlsl compute main icon_material_eval.comp.hlsl
+icon_layer_paint.comp hlsl compute main icon_layer_paint.comp.hlsl
+icon_resolve.comp hlsl compute main icon_resolve.comp.hlsl
+icon_resolve_linear.comp hlsl compute main icon_resolve_linear.comp.hlsl
+icon_cube_face.comp hlsl compute main icon_cube_face.comp.hlsl
+icon_cube_dish_merge.comp hlsl compute main icon_cube_dish_merge.comp.hlsl
+icon_cube_emblem.comp hlsl compute main icon_cube_emblem.comp.hlsl
+icon_cube_emblem_glow.comp hlsl compute main icon_cube_emblem_glow.comp.hlsl
+icon_cube_raycast.comp hlsl compute main icon_cube_raycast.comp.hlsl
+icon_cube_halo.comp hlsl compute main icon_cube_halo.comp.hlsl
+icon_clear.comp hlsl compute main icon_clear.comp.hlsl
+icon_normals_prep.comp hlsl compute main icon_normals_prep.comp.hlsl
+icon_clear4.comp hlsl compute main icon_clear4.comp.hlsl
+
+light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
+ssao.comp           hlsl      compute    main   ssao.comp.hlsl
+skybox.comp         hlsl      compute    main   skybox.comp.hlsl
+decal_mesh.vert     hlsl      vertex     main   decal_mesh.vert.hlsl
+decal_mesh.frag     hlsl      fragment   main   decal_mesh.frag.hlsl
+bezier.vert         hlsl      vertex     main   bezier.vert.hlsl
+bezier.hull         hlsl      tess-control main bezier.hull.hlsl
+bezier.domain       hlsl      tess-evaluation main bezier.domain.hlsl
+bezier.frag         hlsl      fragment   main   bezier.frag.hlsl
+hiz_trace.comp      hlsl      compute    main   hiz_trace.comp.hlsl
+occluder.vert       hlsl      vertex     main   occluder.vert.hlsl
+occluder.frag       hlsl      fragment   main   occluder.frag.hlsl
+shell.vert          hlsl      vertex     main   shell.vert.hlsl
+shell.frag          hlsl      fragment   main   shell.frag.hlsl
+shell_shadow.vert   hlsl      vertex     main   shell_shadow.vert.hlsl
+shell_shadow.frag   hlsl      fragment   main   shell_shadow.frag.hlsl
+grass_scatter.comp  hlsl      compute    main   grass_scatter.comp.hlsl
+grass.vert          hlsl      vertex     main   grass.vert.hlsl
+grass.frag          hlsl      fragment   main   grass.frag.hlsl
+grass_cull.comp     hlsl      compute    main   grass_cull.comp.hlsl
+grass_compact.comp  hlsl      compute    main   grass_compact.comp.hlsl
+grass_shadow.vert   hlsl      vertex     main   grass_shadow.vert.hlsl
+grass_shadow.frag   hlsl      fragment   main   grass_shadow.frag.hlsl
+water.vert          hlsl      vertex     main   water.vert.hlsl
+water.frag          hlsl      fragment   main   water.frag.hlsl
+water_surface.frag  hlsl      fragment   main   water_surface.frag.hlsl
+depth_hierarchy.comp hlsl     compute    main   depth_hierarchy.comp.hlsl

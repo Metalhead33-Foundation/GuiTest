@@ -31,3 +31,9 @@
 [submodule "extern/component-model"]
 	path = extern/component-model
 	url = https://github.com/WebAssembly/component-model.git
+[submodule "extern/SheenBidi"]
+	path = extern/SheenBidi
+	url = https://github.com/Tehreer/SheenBidi.git
+[submodule "extern/FontPacker"]
+	path = extern/FontPacker
+	url = https://github.com/Metalhead33-Foundation/FontPacker.git

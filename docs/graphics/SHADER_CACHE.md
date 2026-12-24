@@ -10,7 +10,7 @@ compiler it existed to hide is gone (`offline-shaders-experiment`, see
 [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md)). §5 is its record, kept because it answers a
 question that keeps coming back - "is start-up slow because of the shader compiler?" - and
 because the code that survived grew out of it.
-Audience: anyone touching `KaldiGLCommon/GlProgramCache.*`, profiling a start-up, or
+Audience: anyone touching `Lib/KaldiGLCommon/GlProgramCache.*`, profiling a start-up, or
 wondering where a `.bin` under `overwrite/shadercache/` comes from.
 
 ## 1. What is cached today
@@ -24,7 +24,7 @@ wondering where a `.bin` under `overwrite/shadercache/` comes from.
 |---|---|
 | `glGetProgramBinary` / `glProgramBinary` (core GL 4.1) | `GlExecutorPipelines::linkProgram` |
 | `glGetProgramBinaryOES` / `glProgramBinaryOES` (ES) | the same function under `KALDIGL_IS_GLES` |
-| Store, keys, entry format, counters | `KaldiGLCommon/GlProgramCache.{hpp,cpp}` |
+| Store, keys, entry format, counters | `Lib/KaldiGLCommon/GlProgramCache.{hpp,cpp}` |
 | The seam the host attaches it through | optional `kld_attach_shader_cache` export, probed by `Lotte::Gfx::KaldiContext`, fed from `KaldiContextSettings::shaderCacheSystem`/`-Directory`/`-Log` |
 | The switch | `[Graphics] bShaderCache` in the Sandbox's `config.ini` |
 
@@ -169,11 +169,11 @@ which became §1.
   compiler and left this cache as the only live one.
 - [`SHADERS.md`](SHADERS.md) - the shader pipeline, and §5.1's record of the
   `GL_ARB_gl_spirv` attempt.
-- [`../../KaldiGLCommon/GlProgramCache.hpp`](../../KaldiGLCommon/GlProgramCache.hpp) -
+- [`../../KaldiGLCommon/GlProgramCache.hpp`](../../Lib/KaldiGLCommon/GlProgramCache.hpp) -
   the store, documented where it lives.
-- [`../../KaldiGLCommon/GlExecutorPipelines.cpp`](../../KaldiGLCommon/GlExecutorPipelines.cpp) -
+- [`../../KaldiGLCommon/GlExecutorPipelines.cpp`](../../Lib/KaldiGLCommon/GlExecutorPipelines.cpp) -
   `linkProgram()`, the only caller.
-- [`../../Kaldi/KaldiLib.h`](../../Kaldi/KaldiLib.h) - `MhShaderCacheBinding` and the
+- [`../../Kaldi/KaldiLib.h`](../../Lib/Kaldi/KaldiLib.h) - `MhShaderCacheBinding` and the
   optional `kld_attach_shader_cache` export.
-- [`../../Lotte/GFX/LteKaldiContext.hpp`](../../Lotte/GFX/LteKaldiContext.hpp) - the host
+- [`../../Lotte/GFX/LteKaldiContext.hpp`](../../Lib/Lotte/GFX/LteKaldiContext.hpp) - the host
   half of that seam.

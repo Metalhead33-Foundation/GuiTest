@@ -9,9 +9,9 @@ glTF 2.0 import and the dependency decision that currently keeps it switched off
 glTF 1.0 up-conversion plan, the full glTF PBR core/extension coverage matrix, and the
 animation/skin plan. The API
 reference is the headers
-([`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp),
-[`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
-[`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp)); the module page
+([`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp),
+[`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
+[`LteGltfIO.hpp`](../../Lib/Lotte/Asset/LteGltfIO.hpp)); the module page
 ([`mod_lotte`](../modules/index.md)) lists what exists and what is a TODO.
 
 ## 1. One model, three dialects
@@ -573,7 +573,7 @@ stops at the first diagnostic, for a converter that would rather fail fast (§3.
 
 ### 3.4 Pass-level materials: shell, grass, water
 
-Three material models under `Lotte/Material/` are **not** `.lss` surfaces and are not converted from
+Three material models under `Lib/Lotte/Material/` are **not** `.lss` surfaces and are not converted from
 one: they are pass-level models a renderer owns, each with a CPU reference its shaders transcribe.
 `Material::LteShell` (shell texturing: thickness, strand mask, AO, LOD), the grass field settings
 (`GFX/LteGrass.hpp`) and `Material::LteWater` (FFT ocean surface: meso normal, Fresnel, subsurface
@@ -615,7 +615,7 @@ special-case it; and `polygonOffset` is a material property because decals are m
 ## 5. glTF 2.0: what the importer does
 
 The mapping is the definition, and it lives next to the conversion
-([`LteGltfIO.cpp`](../../Lotte/Asset/LteGltfIO.cpp)) as well as here:
+([`LteGltfIO.cpp`](../../Lib/Lotte/Asset/LteGltfIO.cpp)) as well as here:
 
 | glTF | Lotte |
 |---|---|
@@ -759,7 +759,7 @@ march, not a spectral path tracer.
 ### 5.2 Assimp `AI_MATKEY`: temporary bridge, complete property accounting
 
 Assimp's material table predates metallic-roughness: it describes legacy Phong/Blinn colours,
-shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp)
+shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Lib/Lotte/Asset/LteAssimpMaterial.hpp)
 turns an `aiMaterial` into the same @ref Lotte::Material::MaterialDescription (plus a texture-path
 table), and every missing property is first-class in the model and expressible in `.lss`:
 
@@ -826,7 +826,7 @@ has been **deferred indefinitely**, so the importer is an opt-in switch rather t
 the build:
 
 ```bash
-qmake Lotte.pro GLTF=1          # then build as usual
+qmake Lib/Lotte/Lotte.pro GLTF=1          # then build as usual
 qmake UnitTests.pro GLTF=1      # the [gltf] cases follow the same switch
 ```
 
@@ -874,8 +874,8 @@ sampler count) and the channel table (`GltfAnimationClip`: target node, translat
 scale path, interpolation mode, input/output accessor indices). The keyframe bytes stay in the
 asset buffers, because external `.bin` payloads are attached after JSON import. The Sandbox
 reads those accessors, loops node TRS clips and `KHR_animation_pointer` `baseColorFactor`
-channels, and uploads updated baked vertex ranges; skin keyframes are still
-deferred, so the plan below keeps the boundary honest:
+channels, and uploads updated baked vertex ranges; a clipped joint node also drives the skin
+palette (the last bullet below), so the plan below keeps the boundary honest:
 
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
   skinning is not a feature this engine will carry: it buys nothing a rigid palette does not,
@@ -885,27 +885,32 @@ deferred, so the plan below keeps the boundary honest:
   (`VkPhysicalDeviceLimits::maxUniformBufferRange` and the GL 3.3 minimum). One 256-bone
   character would consume a draw's entire uniform budget, and per-draw palette rebinding
   would break batching on top of that. Hence two storage forms behind one payload:
-  - **SSBO (primary)**: one `mat4` per joint, indexed by joint id - the natural form, and the
-    one `LteSkinPalette` uploads.
+  - **SSBO (primary)**: one `mat4` per joint (four `float4` columns), indexed by joint id - the
+    natural form, and the one `UploadedSkinPalette` records. A dual-quaternion palette is the
+    same buffer at eight floats a joint (`SkinPaletteForm::DualQuaternion`).
   - **`RGBA32F` texture (fallback)**: a matrix is **four `RGBA32F` texels** - column `c` of
     joint `j` at texel `(c, j)`, 128 bits per texel and 512 bits per matrix - and the vertex
-    shader does four `texelFetch`es and assembles the `mat4` from the returned `vec4`s. No
-    packed quaternion, no reconstruction arithmetic: the texel *is* the column. The same form
-    carries a **dual quaternion** in **two texels** (the real part and the dual part, 8 floats,
-    256 bits), so the fallback is representation-agnostic - 4 fetches for a matrix, 2 for a
-    dual quaternion - and the choice stays in the shader.
+    shader loads the four `vec4`s and assembles the `mat4`. No packed quaternion, no
+    reconstruction arithmetic: the texel *is* the column. The same image carries a **dual
+    quaternion** in **two texels** (the real part and the dual part, 8 floats, 256 bits), so the
+    fallback is representation-agnostic - 4 texels for a matrix, 2 for a dual quaternion - and
+    `UploadedSkinPaletteTexture` uploads it at sampled-texture slot `SkinPaletteTextureSlot`
+    (`Gfx::SkinPaletteTextureSlot`, 15), which the forward pass leaves free and which sits in
+    the 16 units a vertex stage is guaranteed.
 
   Both are the same bytes in a different envelope, which is why the engine writes one and
   reads the other without a second data model. It is the same "SSBO, texture fallback" idiom
   the clustered light assignment already uses.
 - **Matrices first, dual quaternions as the opt-in second.** A mat4 palette is the industry
-  default and covers ~95% of cases, so it is the path this engine implements first. A dual
-  quaternion is 8 floats instead of 16 and blends better across joints, at the cost of a
-  per-joint conversion and of losing the shear a matrix can express (which this engine never
-  wants) - which is why it is the ~5% path, not the default: high-quality hero and cinematic
-  rigs opt in, everything else pays neither the conversion nor the bandwidth. Both fit the
-  storage above without a change, because the palette is a buffer of per-joint payloads
-  either way; what changes is the vertex shader's per-joint gather.
+  default and covers ~95% of cases, so it is the default here too (`SkinPaletteForm::Matrix`).
+  A dual quaternion is 8 floats instead of 16 and blends better across joints, at the cost of a
+  per-joint conversion and of losing scale and shear (the encoding is rotation plus
+  translation) - which is why it is the ~5% path: high-quality hero and cinematic rigs opt in,
+  everything else pays neither the conversion nor the bandwidth. `DualQuaternion::fromMatrix()`
+  / `toMatrix()` are the CPU encode and decode; the dual-quaternion vertex modules blend the
+  quaternions (sign-aligned, normalised once) and convert once, the same arithmetic
+  `Shaders/skin_common.hlsl` implements for the GPU. The SSBO stays the default binding for
+  both payload forms; the texture is the fallback for both.
 - **Assimp is the rig bridge.** Lotte already links Assimp at run time, and it provides what
   this importer deliberately only summarises: `aiBone` chains with per-vertex
   `mBoneWeights`, `aiAnimation` channels, and a material model a converter can map onto §5.
@@ -918,15 +923,31 @@ deferred, so the plan below keeps the boundary honest:
   by the same shader that skins. An animated node's TRS then replaces the static TRS the
   importer stored - `GltfNode` already carries it.
 - **What exists, and what is left.** The mesh builder (§8.3), the palette and the draw are in:
-  `Gfx::SkinPalette` composes `jointWorld * inverseBind` per joint,
-  `UploadedSkinPalette` records the SSBO (and `texels()` produces the `RGBA32F` image the
-  fallback needs), `Shaders/lambert_skinned.vert.hlsl` blends four influences from the SSBO, and
-  `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
-  calls `recordUpdate()` before every draw. The Sandbox plays node TRS and material base-colour
-  pointer clips by refreshing baked world-space vertex ranges (`UploadedMesh::recordVertexUpdate`)
-  and the material surface; morph weights now have the `UploadedMorphTargets`/morph vertex path
-  above, while a skin-keyframe playback layer and a texture-fallback shader variant remain the
-  next pieces. This is a pipeline variant decision, not a missing mesh path.
+  `Gfx::SkinPalette` composes `jointWorld * inverseBind` per joint and encodes dual quaternions,
+  `UploadedSkinPalette` records the SSBO (matrix or dual quaternion) and
+  `UploadedSkinPaletteTexture` the `RGBA32F` fallback image (four texels a matrix, two a dual
+  quaternion), `Shaders/skin_common.hlsl` is the one gather the four vertex permutations share
+  (`lambert_skinned[_dq][_tex].vert`, and the same four for `lambert_morph_skinned` and both
+  shadow casters), and `Gfx::ForwardPass` / `Gfx::ShadowPass` expose `createSkinned` /
+  `createMorphedSkinned` with a `SkinPaletteForm` and a `SkinPaletteBinding`, each skinned
+  `record()` overload uploading the palette it binds and refusing a palette of another form or
+  binding with `std::logic_error`. **The playback bridge** is `Scene::SceneSkinNode`
+  (`Scene/LteSceneSkin.hpp`): it holds the skin's joints in `JOINTS_0` order and its bind
+  matrices (`Asset::readInverseBindMatrices`), and recomposes the palette whenever an animated
+  joint's world transform moved - the clip that drives the joint nodes is the same
+  `SceneAnimationManager` path every other TRS clip uses, so there is no skin-keyframe layer.
+  The Sandbox plays node TRS and material base-colour pointer clips by refreshing baked
+  world-space vertex ranges (`UploadedMesh::recordVertexUpdate`) and the material surface, and a
+  skinned primitive is re-baked through that palette the frame a joint moved (`RiggedFigure`,
+  `Fox` and `RecursiveSkeletons` animate that way). Morph weights have the
+  `UploadedMorphTargets`/morph vertex path above. What is still open is the *GPU* skinned draw
+  for the full material path: the skinned vertex modules interpolate position, normal and
+  colour only - no UV, no tangent - so they serve an untextured material. Every palette variant
+  already shares the *same* fragment module (`lambert.frag`, `shadow.frag`), so the difference
+  is entirely vertex-stage: giving them UV and tangent is a change to the four vertex bodies,
+  and a deferred layout (one fragment pass over a G-buffer, animated geometry fed by a matching
+  vertex stage) would make that difference even cheaper. That decision is deferred; it is a
+  pipeline variant decision either way, not a missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -955,7 +976,7 @@ Assimp's `aiMesh` mirrors that (`mTextureCoords[8]`, `mColors[8]`, `mTangents`,
 `mBitangents`). Enumerating the combinations as structs - and writing a `Kld::VertexDescriptor`
 for each - is a permutation explosion with no upside.
 
-[`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) therefore does what Direct3D's
+[`LteVertexFormat.hpp`](../../Lib/Lotte/GFX/LteVertexFormat.hpp) therefore does what Direct3D's
 Flexible Vertex Format did in 1996: **channels as an enum, storage as a `Kld::PrimitiveType`
 per channel, offsets and stride computed**. `VertexLayoutBuilder` names the channels and the
 packing; `VertexLayout` owns the attribute array that Kaldi's `std::span`-holding descriptor
@@ -1066,8 +1087,8 @@ is uploaded once and drawn while it lives - the same contract `MeshBuilder` docu
 The 2D and 3D sides of the tree already share one material contract:
 
 ```text
-Lotte/Procedural/LteMaterialLibrary  (world recipes: wood, stone, metal, masonry, ground, water, clouds, galaxy)
-Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons)
+Lib/Lotte/Procedural/LteMaterialLibrary  (world recipes: wood, stone, metal, masonry, ground, water, clouds, galaxy)
+Lib/Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons)
                  \                    /
                   -> SurfaceMaterial = (position, signedDistance) -> MaterialSample
                  /                    \
@@ -1075,8 +1096,8 @@ SurfaceCanvas::shade -> GuiAtlas -> Theme   LteMaterialGpu / LteProceduralMateri
 ```
 
 `MaterialSample` carries linear albedo, grain height (`micro`), metalness, broad specular
-(`shine`) and a Blinn-Phong gloss. `Lotte/Procedural` evaluates it on the CPU for the GUI
-atlas, icons and generated textures; `Lotte/Material/LteProceduralMaterial.hpp` is the bridge
+(`shine`) and a Blinn-Phong gloss. `Lib/Lotte/Procedural` evaluates it on the CPU for the GUI
+atlas, icons and generated textures; `Lib/Lotte/Material/LteProceduralMaterial.hpp` is the bridge
 that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
 
 | Procedural channel | 3D material field | Rule |
@@ -1087,10 +1108,10 @@ that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
 | `micro` | height/normal input | retained in the packed sample for normal/parallax work; not a raw `MaterialDescription` factor |
 | `shine` | GUI shading / future specular scale | not a direct glTF factor |
 
-**Compute translation.** `Lotte/Procedural/LteMaterialGpu.hpp/.cpp` packs each recipe into
+**Compute translation.** `Lib/Lotte/Procedural/LteMaterialGpu.hpp/.cpp` packs each recipe into
 `ProceduralMaterialParams` (144 bytes: recipe id, extent, seed, four colours, four parameter
-vectors) and `Lotte/Shaders/procedural_material.comp.hlsl` evaluates the per-pixel recipes on
-the device. It includes `Lotte/Shaders/procedural_noise.hlsl`, the shared HLSL transcription of
+vectors) and `Lib/Lotte/Shaders/procedural_material.comp.hlsl` evaluates the per-pixel recipes on
+the device. It includes `Lib/Lotte/Shaders/procedural_noise.hlsl`, the shared HLSL transcription of
 the `EuphNoise` primitives, via DXC's preprocessor include path. The CPU functions
 `proceduralParams(...)`, `makeProceduralMaterial(...)` and `evaluateProceduralMaterial(...)`
 are the reference image the compute translation is checked against; `ProceduralMaterialPass`
@@ -1144,16 +1165,16 @@ translation unit; the surface-script cases always run, because the dialect has n
   256-bone estimate the palette section disproves for UBOs.
 - [Assimp `aiMesh` reference](https://documentation.help/assimp/structai_mesh.html) - the
   per-vertex vocabulary (§8.1) that `LteVertexFormat` generalises into channels.
-- [`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
+- [`LteVertexFormat.hpp`](../../Lib/Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
   the layout builder.
-- [`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp) - the model these notes
-- [`LteProceduralMaterial.hpp`](../../Lotte/Material/LteProceduralMaterial.hpp) and
-  [`LteMaterialGpu.hpp`](../../Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
+- [`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp) - the model these notes
+- [`LteProceduralMaterial.hpp`](../../Lib/Lotte/Material/LteProceduralMaterial.hpp) and
+  [`LteMaterialGpu.hpp`](../../Lib/Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
   `MaterialDescription` bridge and the compute-shader material generator (§9).
   describe.
-- [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
-  [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) and
-  [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp) - the three dialects' APIs.
+- [`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
+  [`LteGltfIO.hpp`](../../Lib/Lotte/Asset/LteGltfIO.hpp) and
+  [`LteAssimpMaterial.hpp`](../../Lib/Lotte/Asset/LteAssimpMaterial.hpp) - the three dialects' APIs.
 - [`PROCEDURAL.md`](../PROCEDURAL.md) §1 - the "structs and enums, not JSON" rule the
   importers obey.
 - [Khronos glTF PBR properties](https://www.khronos.org/gltf/pbr/) - the core and extension

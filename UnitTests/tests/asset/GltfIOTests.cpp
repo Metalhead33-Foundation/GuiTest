@@ -564,6 +564,18 @@ TEST_CASE("A skin without bind matrices yields the joint world transforms", "[gl
 	error.clear();
 	CHECK_FALSE(Lotte::Asset::buildSkinPalette(result.asset, 0, {}, palette, &error));
 	CHECK_FALSE(error.empty());
+
+	// The bind matrices themselves: the same reader a scene-side skin node uses. This document
+	// omits the accessor, which the specification defines as identity per joint.
+	error.clear();
+	std::vector<glm::mat4> inverseBinds;
+	REQUIRE(Lotte::Asset::readInverseBindMatrices(result.asset, 0, inverseBinds, &error));
+	CHECK(error.empty());
+	REQUIRE(inverseBinds.size() == 2u);
+	CHECK(inverseBinds[0] == glm::mat4(1.0f));
+	CHECK(inverseBinds[1] == glm::mat4(1.0f));
+	CHECK_FALSE(Lotte::Asset::readInverseBindMatrices(result.asset, 9, inverseBinds, &error));
+	CHECK_FALSE(error.empty());
 }
 
 TEST_CASE("A GLB container imports like its JSON", "[gltf][glb]")

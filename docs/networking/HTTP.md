@@ -10,10 +10,10 @@ framework.
 
 | Layer | Module | Contents |
 |---|---|---|
-| HTTP types/parser | `Elvavena/Net/ElvHttp.hpp/.cpp` | Methods, headers, request/response, `Content-Length` framing, limits, serializer, incomplete/error results, `HttpBodyCodec` extension slot |
-| Shared stream I/O | `Euphemy/Net/EuphHttpConnection.hpp/.cpp` | Blocking read/write loops over any `Elv::Io::Device` (socket or upgraded stream), timeout setup, parser-progress handling |
-| Client | `Euphemy/Net/EuphHttpClient.hpp/.cpp` | One socket per request, TCP or connected UDP, sync result, executor-friendly async, failure signal, `transport` and `bodyCodec` seams |
-| Server | `Euphemy/Net/EuphHttpServer.hpp/.cpp` | Bind/listen, one request per connection/datagram, pure-virtual handler, serialize/close, `HttpServerHooks`, `upgradeConnection` and `bodyCodec` seams |
+| HTTP types/parser | `Lib/Elvavena/Net/ElvHttp.hpp/.cpp` | Methods, headers, request/response, `Content-Length` framing, limits, serializer, incomplete/error results, `HttpBodyCodec` extension slot |
+| Shared stream I/O | `Lib/Euphemy/Net/EuphHttpConnection.hpp/.cpp` | Blocking read/write loops over any `Elv::Io::Device` (socket or upgraded stream), timeout setup, parser-progress handling |
+| Client | `Lib/Euphemy/Net/EuphHttpClient.hpp/.cpp` | One socket per request, TCP or connected UDP, sync result, executor-friendly async, failure signal, `transport` and `bodyCodec` seams |
+| Server | `Lib/Euphemy/Net/EuphHttpServer.hpp/.cpp` | Bind/listen, one request per connection/datagram, pure-virtual handler, serialize/close, `HttpServerHooks`, `upgradeConnection` and `bodyCodec` seams |
 
 `Client` and `Server` stay in Euphemy because they own sockets. Parsing and
 signals stay in Elvavena so a game can use the wire types without linking the OS
@@ -127,8 +127,8 @@ conflicting `Content-Length` values are rejected.
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[http]"
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[http][socket]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[http]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[http][socket]"
 ```
 
 `[http]` covers serialization, incomplete/malformed/oversize parsing and HEAD
@@ -140,10 +140,10 @@ the server connection-upgrade seam.
 ## References
 
 - [`../index.md`](../index.md) — the networking folder this note belongs to.
-- [`../../Elvavena/Net/ElvHttp.hpp`](../../Elvavena/Net/ElvHttp.hpp) — the wire types,
+- [`../../Elvavena/Net/ElvHttp.hpp`](../../Lib/Elvavena/Net/ElvHttp.hpp) — the wire types,
   parser and serializer.
-- [`../../Euphemy/Net/EuphHttpClient.hpp`](../../Euphemy/Net/EuphHttpClient.hpp) and
-  [`../../Euphemy/Net/EuphHttpServer.hpp`](../../Euphemy/Net/EuphHttpServer.hpp) — the
+- [`../../Euphemy/Net/EuphHttpClient.hpp`](../../Lib/Euphemy/Net/EuphHttpClient.hpp) and
+  [`../../Euphemy/Net/EuphHttpServer.hpp`](../../Lib/Euphemy/Net/EuphHttpServer.hpp) — the
   connection halves.
 - [`../../UnitTests/tests/net/HttpTests.cpp`](../../UnitTests/tests/net/HttpTests.cpp) — the
   parser and socket paths as executable spec.

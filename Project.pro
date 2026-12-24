@@ -5,7 +5,28 @@ TEMPLATE = subdirs
 # PATH, and Lotte links only the modules it embedded. ShaderGen is therefore the
 # first subproject - Lotte compiles its generated table in.
 # Order matters: Elvavena is a utility lib, Euphemy likely uses it
-SUBDIRS = ShaderGen Elvavena Euphemy Lotte Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm UnitTests Sandbox WasmJIT
+#
+# Layout: the engine libraries live under `Lib/`, the offline tools under `Tools/`, and
+# only the harnesses (`UnitTests`, `Sandbox`) plus the nested `WasmJIT` project stay at the
+# root. The subdir *names* are kept flat (`Elvavena`, not `Lib/Elvavena`) because every
+# `depends` and qmake variable below is keyed by the name; `.subdir` is what carries the
+# path.
+SUBDIRS = ShaderGen Elvavena Euphemy Lotte Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm AssetConverter UnitTests Sandbox WasmJIT
+
+ShaderGen.subdir = Tools/ShaderGen
+AssetConverter.subdir = Tools/AssetConverter
+Elvavena.subdir = Lib/Elvavena
+Euphemy.subdir = Lib/Euphemy
+Lotte.subdir = Lib/Lotte
+Haruka.subdir = Lib/Haruka
+Kaldi.subdir = Lib/Kaldi
+Sepha.subdir = Lib/Sepha
+KaldiGL.subdir = Lib/KaldiGL
+KaldiGLES.subdir = Lib/KaldiGLES
+KaldiVK.subdir = Lib/KaldiVK
+KaldiD3D11.subdir = Lib/KaldiD3D11
+KaldiD3D12.subdir = Lib/KaldiD3D12
+SpirvAsm.subdir = Lib/SpirvAsm
 
 KaldiGL.depends = Kaldi Elvavena
 KaldiGLES.depends = Kaldi Elvavena
@@ -15,6 +36,8 @@ KaldiD3D12.depends = Kaldi
 Euphemy.depends = Elvavena
 # Lotte links no compiler: its shaders are embedded by ShaderGen at build time.
 Lotte.depends = ShaderGen Elvavena Euphemy Kaldi
+# The converter links the built Lotte (shared model types, the glTF and Assimp bridges).
+AssetConverter.depends = Lotte
 Haruka.depends = Elvavena Euphemy
 # Sepha uses Elvavena/Euphemy's shared string, file and memory helpers; Kaldi is included
 # header-only (`KldNativeWindow.hpp`) and is not a link dependency.

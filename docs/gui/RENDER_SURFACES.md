@@ -95,6 +95,6 @@ native primitive, not a `render` hook implemented by a script.
 - [`CONTROL_MODEL.md`](CONTROL_MODEL.md) - the widget tree, z-order and focus rules a presenter
   follows.
 - [`DELEGATION.md`](DELEGATION.md) - why a composite has no paint callback.
-- [`../../Lotte/README.md`](../../Lotte/README.md) - the module page listing `RenderSurface` and
+- [`../../Lib/Lotte/README.md`](../../Lib/Lotte/README.md) - the module page listing `RenderSurface` and
   `TextureView`.
 - [`../DOCUMENTATION.md`](../DOCUMENTATION.md) - the note-tree policy this page follows.

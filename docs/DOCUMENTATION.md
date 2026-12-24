@@ -40,13 +40,19 @@ tree. It contains no engine behaviour.
 | Location | Role | Owns |
 |---|---|---|
 | `README.md` | The main page: overview, repository layout, status table, build and test recipes | The one-paragraph answer to "what is this project" |
-| `<Module>/README.md` | A module page: purpose, build/consumption facts, implemented surface, TODOs and known gaps | **What exists and what is missing** in that module |
+| `Lib/<Module>/README.md`, `Tools/<Module>/README.md` | A module page: purpose, build/consumption facts, implemented surface, TODOs and known gaps | **What exists and what is missing** in that module |
 | Header files | The API and design reference, in Doxygen comments | The contract of every declaration |
 | `docs/*.md` | Cross-cutting notes: policy, guides, studies, history | The reasoning a header comment cannot carry |
 | `docs/<folder>/index.md` | A node in the note tree | The list of its children (§11) |
 | `docs/modules/index.md` | The module node | One `\subpage` row per module page |
 | `Doxyfile` | The single configuration that renders the headers and the Markdown notes | Nothing else may render them |
-| `<Module>/<file>.md` | A note that must live next to the code it describes (for example `Lotte/Text/MML.md`) | The same role as `docs/*.md`; it is listed by a `docs/` index |
+| `Lib/<Module>/<file>.md` | A note that must live next to the code it describes (for example `Lib/Lotte/Text/MML.md`) | The same role as `docs/*.md`; it is listed by a `docs/` index |
+
+The engine libraries live under `Lib/` and the offline tools under `Tools/`; the harnesses
+(`Sandbox`, `UnitTests`) and the nested `WasmJIT` project keep their module pages at the
+root. A module folder is an immediate subdirectory of the root, `Lib/` or `Tools/` that has
+a `README.md`, and its page id is `mod_` plus the folder name, whichever of the three it
+lives in (`README.md`, "Repository layout").
 
 `extern/` is a submodule and is never documented by this project: reformatting it would
 make the next submodule update a merge. `build/` is generated output. `AGENTS.md` is
@@ -250,7 +256,7 @@ $BROWSER build/doxygen/html/index.html
 
 # 2. Enforce the note tree and the module pages (part of the default suite).
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[docs]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[docs]"
 
 # 3. The strict pass: measures the two things the default render cannot, because
 #    EXTRACT_ALL switches them off — a declaration with no block at all, and a
@@ -294,7 +300,7 @@ visible on the run rather than silently ignored.
    whoever remembers. `docs/` carries the *design reasoning*; the headers carry the
    *contract*. If the contract is not rendered, a consumer's only option is to read the
    source, and a review can only check what a reviewer happens to open.
-2. **A prose-only rule drifts, and this tree has the receipts.** `Kaldi/KldCommandBuffer.hpp`
+2. **A prose-only rule drifts, and this tree has the receipts.** `Lib/Kaldi/KldCommandBuffer.hpp`
    carries the lifetime and deferred-destruction contract in comments because a header is
    where a caller looks; the tutorial in `docs/graphics/KALDI_TUTORIAL.md` is the prose
    half. When those two drifted apart, nothing failed — comments cannot fail a build. The
@@ -343,9 +349,9 @@ what a flat tree is. The root hierarchy is therefore built by six index pages:
 | [`index.md`](index.md) | `docs_index` | The five root folder nodes, the WasmJIT note-tree node, and the seven notes that live in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `BINARY_FORMATS.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
 | [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The seventeen graphics notes |
 | [`gui/index.md`](gui/index.md) | `docs_gui_index` | The four GUI notes |
-| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the eighteen `<Module>/README.md` files |
+| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the nineteen module `README.md` files under `Lib/` and `Tools/` and at the root |
 | [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note and the platform I/O note |
-| [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lotte/Text/`) |
+| [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lib/Lotte/Text/`) |
 
 `WasmJIT/README.md` is one of those module pages, and the imported module keeps its own
 self-contained note tree under `WasmJIT/docs/`. Its root `docs_wasmjit_index` is a
@@ -420,7 +426,7 @@ it therefore cannot resolve, and a relative link to it lands on the (contentless
 directory reference. `SHOW_DIRECTORIES`, `\dir` documentation and renaming the directory
 do not change that.
 
-A module README stays where it is, and pays for its page with one line at the top:
+A module README stays in its module folder, and pays for its page with one line at the top:
 
 ```md
 \page mod_kaldi Kaldi
@@ -433,7 +439,9 @@ directory page becomes empty), and lets `docs/modules/index.md` nest it normally
 line is visible in a Markdown preview, exactly as a `{#id}` anchor is; the generated site
 is the arbiter. The `[docs]` test requires the line, requires the id to match the folder
 name, and requires the page to be listed in `docs/modules/index.md` — so a new module
-cannot be added without becoming part of the tree.
+cannot be added without becoming part of the tree. Its module scan reads the immediate
+subdirectories of the root, `Lib/` and `Tools/` (`moduleFolders()` in
+`UnitTests/tests/meta/DocumentationTests.cpp`).
 
 Because of the directory-reference resolution, a **link to a module page is `@ref
 mod_<module>`, not a link to its README file**. In `docs/` notes that is the rule; inside

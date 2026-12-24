@@ -11,7 +11,7 @@ Kaldi has **two ways to say the same thing**:
 | API | Type | What you write |
 |---|---|---|
 | Raw | tagged union `Kld::GfxOp` | an array of commands |
-| Object-oriented | `Kaldi/KldCommandBuffer.hpp` | calls on RAII proxies |
+| Object-oriented | `Lib/Kaldi/KldCommandBuffer.hpp` | calls on RAII proxies |
 
 Both produce the *same* command stream, and a stream recorded with one can be
 submitted next to a stream recorded with the other.
@@ -28,7 +28,7 @@ backend, which translates each record into its native API:
 const Kld::HalStatus status = device->processCommandQueue(commands);
 ```
 
-That is the entire backend contract (`Kaldi/KldDevice.hpp`). Everything else in this
+That is the entire backend contract (`Lib/Kaldi/KldDevice.hpp`). Everything else in this
 tutorial is about producing that array well.
 
 Five rules explain most of the API:
@@ -282,7 +282,7 @@ and is `nullptr` only before the first failure.
 
 ## 3. The object-oriented facade
 
-`Kaldi/KldCommandBuffer.hpp` wraps the tagged union in RAII proxies and a
+`Lib/Kaldi/KldCommandBuffer.hpp` wraps the tagged union in RAII proxies and a
 double-buffered command vector. It records the same commands, so you can mix the two
 styles freely.
 
@@ -466,7 +466,7 @@ Practical consequences:
 - **Explicit swapchains are optional.** `caps.supportsExplicitSwapchains` tells you
   whether `CreateSwapchain` is honoured; without it, stay on
   `BeginFrame`/`EndFrame`/`Present` with `DefaultFramebuffer`.
-- **GL and GL ES share one executor** (`KaldiGLCommon/GlCommandExecutor.hpp`), so
+- **GL and GL ES share one executor** (`Lib/KaldiGLCommon/GlCommandExecutor.hpp`), so
   a difference between them is a dialect limitation, not a design choice: 1D
   textures, `PolygonMode::Line`/`Point`, depth clamp, base-instance draws and
   timestamp queries need GL-only features.
@@ -515,5 +515,5 @@ Practical consequences:
 - \ref mod_kaldi - the HAL contract, opcode list and capability table
 - [Shaders](SHADERS.md) - HLSL -> SPIR-V, and how each backend consumes it
 - \ref mod_lotte - the renderer built on this API
-- `Kaldi/KldCommandBuffer.hpp` - every helper, documented in place
+- `Lib/Kaldi/KldCommandBuffer.hpp` - every helper, documented in place
 - `UnitTests/tests/kaldi/KaldiCommandBufferTests.cpp` - the facade's behaviour as executable spec

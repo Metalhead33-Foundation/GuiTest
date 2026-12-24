@@ -3,7 +3,7 @@
 *The control model, the widget rules, and the render-surface seam*
 
 Status: index (revision 5 — 2026-12-19). Four notes on the interface layer; the API itself
-is in the headers under `Lotte/Gui/` and in the [`Lotte`](../modules/index.md) module page.
+is in the headers under `Lib/Lotte/Gui/` and in the [`Lotte`](../modules/index.md) module page.
 Start with the tutorial.
 
 | Note | What it covers |

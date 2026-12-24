@@ -3,9 +3,9 @@
 *Bounds, frustum rejection, and the two ways to prove something is already hidden*
 
 Status: revision 2 — 2026-12-02. Frustum culling is implemented in
-`Elvavena/Util/Math/ElvBounds.hpp` and `Elvavena/Util/Math/ElvFrustum.hpp` and covered by
+`Lib/Elvavena/Util/Math/ElvBounds.hpp` and `Lib/Elvavena/Util/Math/ElvFrustum.hpp` and covered by
 `UnitTests '[elvavena][frustum]'`. The hierarchical depth buffer and the gate seam are
-implemented in `Lotte/GFX/LteOcclusion.hpp` and covered by `UnitTests '[lotte][occlusion]'`.
+implemented in `Lib/Lotte/GFX/LteOcclusion.hpp` and covered by `UnitTests '[lotte][occlusion]'`.
 The query-based source is a documented stub: Kaldi exposes the whole query vocabulary, but
 no renderer records or resolves queries yet. The depth image both sources test against comes
 from an ultra-low-poly occluder pass (§4), which is documented and not yet rendered - the plan
@@ -114,7 +114,7 @@ into the caller's storage**, so the culler never allocates and never copies a vo
 output span is shorter than the input the surplus is dropped, which is how a caller expresses a
 draw budget.
 
-For a large world, `Elv::Util::SpatialHash` (`Elvavena/Util/Math/ElvSpatialHash.hpp`) is the
+For a large world, `Elv::Util::SpatialHash` (`Lib/Elvavena/Util/Math/ElvSpatialHash.hpp`) is the
 uniform-grid broad phase: insert boxes with `insert` or `build`, query the cells overlapping the
 camera bounds with `query`, then feed the returned ascending, unique indices to `cullByFrustum`
 and an occlusion gate. It stores only integer indices and owns no scene-graph type.
@@ -224,13 +224,13 @@ order wrong is an easy, invisible waste.
 ## References
 
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
-- `Elvavena/Util/Math/ElvBounds.hpp`, `Elvavena/Util/Math/ElvFrustum.hpp` — the bounds vocabulary, the
+- `Lib/Elvavena/Util/Math/ElvBounds.hpp`, `Lib/Elvavena/Util/Math/ElvFrustum.hpp` — the bounds vocabulary, the
   plane extraction and the generic culler.
-- `Lotte/GFX/LteOcclusion.hpp` — the pyramid and the two gates, documented declaration by
+- `Lib/Lotte/GFX/LteOcclusion.hpp` — the pyramid and the two gates, documented declaration by
   declaration.
 - `UnitTests/tests/graphics/CullingTests.cpp`, `UnitTests/tests/graphics/OcclusionTests.cpp` — the executable
   specification of both halves.
 - [`CLUSTERED_LIGHTS.md`](CLUSTERED_LIGHTS.md) — the other consumer of a projected box, and the
   reason `ClipDepthRange` lives in Elvavena.
-- `Kaldi/KldCommandBuffer.hpp` — the `QueryPool` proxy and the occlusion-query opcodes the stub
+- `Lib/Kaldi/KldCommandBuffer.hpp` — the `QueryPool` proxy and the occlusion-query opcodes the stub
   documents.

@@ -19,7 +19,7 @@ starting points for manual experiments (graphics work especially).
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK:KaldiGL:KaldiGLES ./Sandbox/Sandbox
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/KaldiVK:Lib/KaldiGL:Lib/KaldiGLES ./Sandbox/Sandbox
 ```
 
 The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_PATH` prefix is
@@ -251,7 +251,7 @@ script speaks the same colour language as the text it renders.
 
 A Lotte control draws its own frame but cannot draw text: glyphs come from
 `Lotte::Text::TextRenderer`, whose atlases have to be created and uploaded *before* a render pass
-opens. The seam is `Lotte::Gui::TextPainter` (`Lotte/Gui/Controls/LteLabel.hpp`): a control hands the
+opens. The seam is `Lotte::Gui::TextPainter` (`Lib/Lotte/Gui/Controls/LteLabel.hpp`): a control hands the
 application a `TextBlock` (text, attributes, rectangle, alignment, optional caret, optional
 selection range and its plate colour) instead of pretending to be a text renderer.
 
@@ -278,7 +278,7 @@ static caption does not care, a caret does. The alternative - creating glyph atl
 render pass - is invalid on Vulkan, so the delay is the correct trade.
 
 `GameSystem` routes the keyboard through the same seam the control documents
-(`Lotte/Gui/Core/LteKeyEvent.hpp`): a `Sph::KeyEvent` becomes a `KeyEvent` (the editing subset -
+(`Lib/Lotte/Gui/Core/LteKeyEvent.hpp`): a `Sph::KeyEvent` becomes a `KeyEvent` (the editing subset -
 arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and a `Sph::TextEvent` becomes
 `TextInput::insertText`, so a composed character or a dead key arrives as text rather than as a
 key code. The GUI sees an event first and the playground only if no field consumed it; `Tab`
@@ -287,7 +287,7 @@ at start-up for the same reason. `GuiScene::focusedTextInput()` walks the render
 text field *inside* a composite (a spin box's editor) is found without the composite knowing
 about the keyboard.
 
-The window layer is **Sepha** (`Sepha/SphWindow.hpp`), which models keys, committed text, IME
+The window layer is **Sepha** (`Lib/Sepha/SphWindow.hpp`), which models keys, committed text, IME
 pre-edit, pointer motion, buttons, the wheel and the window's own state changes; that is the whole
 of what an interactive application here receives. Composition is the one thing that depends on the
 session rather than on the build: the X11 backends compose through `XIM` when an input method
@@ -429,6 +429,22 @@ it with `DISPLAY` unset so `--headless` starts its own Xvfb, and compare the thr
 variant. The frames are `/tmp/morph-out/morph-01.png`, `morph-02.png`, `morph-03.png` for
 `--out /tmp/morph-out`.
 
+**Rigged glTF models animate.** A primitive whose glTF node carries a `skin` is skinned from
+that skin's `Scene::SceneSkinNode` (`Lib/Lotte/Scene/LteSceneSkin.hpp`): the node composes
+`jointWorld * inverseBind` per joint whenever an animated joint moved, and the view re-bakes the
+affected world-space vertex ranges through that palette. The clip that drives the joints is the
+ordinary `SceneAnimationManager` TRS path, so there is no separate skin-keyframe layer, and the
+mesh node's own transform is not applied (glTF's rule for a skinned mesh). The capture is
+[`headless/rigged_figure.json`](headless/rigged_figure.json) (`[Game] sScene=RiggedFigure`):
+three frames 40 ticks apart must differ in pose - in the bind pose the silhouette is static and
+the three frames agree to within the film grain. `Fox` (24 joints, animated and textured) and
+`RecursiveSkeletons` (84 nested skins, 924 nodes) go through the same path.
+
+The view bakes the skin on the CPU (`Gfx::ForwardPass::createSkinned`'s texture and
+dual-quaternion variants exist for the GPU skinned draw, but its vertex modules carry no UV or
+tangent yet - `docs/graphics/MATERIALS.md` §7), so the palette it reads is the same
+`SceneSkinNode::palette()` a GPU draw would upload.
+
 ### How it is built
 
 | Need | Existing type used |
@@ -473,7 +489,7 @@ three files and the test has no other consequence.
 ```sh
 cd build/Desktop-Debug/Sandbox
 rm -f overwrite/config.ini                 # start from the default 640x480 window
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka:../KaldiGL:../Kaldi \
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka:../Lib/KaldiGL:../Lib/Kaldi \
     ../Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
 ```
 
@@ -565,7 +581,7 @@ written.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --audio-devices
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --audio-devices
 ```
 
 `Hrk::PortAudioDevice` does not trust `Pa_GetDefaultOutputDevice()`. A default answer can be a
@@ -604,7 +620,7 @@ opening a window, a GPU or the graph.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --theme
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --theme
 ```
 
 This path needs no window, no GPU and no audio device, which is what makes it usable from a
@@ -661,7 +677,7 @@ itself (never as an empty widget, so the gap is visible), and a new caption is a
 
 **JSON is only linked here.** `nlohmann_json` is a dependency of the Sandbox and the
 tests, never of a library: `Sandbox/ThemeJson.cpp` is the one loader, it parses into
-the plain structs of `Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vocabulary
+the plain structs of `Lib/Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vocabulary
 (element, text role, atlas source, recipe, atlas part) is resolved through Lotte's own
 name tables instead of a string map. The rules are recorded in
 [`../docs/PROCEDURAL.md`](../docs/PROCEDURAL.md).
@@ -670,9 +686,9 @@ name tables instead of a string map. The rules are recorded in
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons /tmp/icon_out
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons /tmp/icon_out
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
 ```
 
 The icon port's smoke test, and the same kind of terminal-only path as `--theme`: it reads
@@ -763,7 +779,7 @@ with a reference one; the plain set keeps its `_crimson`, `_cobalt`, ... names.
 A palette makes an icon wear the interface's colours; it does not make it wear the interface's
 *surface*. The same theme run therefore renders a third set into `<dir>/textured`, where every
 non-`Cut` layer's fill is `IconFillMode::Material` - the interface's own `stoneMaterial`,
-`goldMaterial`, `gemMaterial` and `parchmentMaterial` from `Lotte/Procedural/LteGuiMaterials`,
+`goldMaterial`, `gemMaterial` and `parchmentMaterial` from `Lib/Lotte/Procedural/LteGuiMaterials`,
 built in the theme's palette by `iconSurfaceMaterial()` and dressed with the role's outline,
 rim, glow and chamfer by `iconTexturedLayerStyle()`. The plates become the panel's stone with
 its chisel grain and fissures, the glyphs become the theme's gold, and grok's symbols become the

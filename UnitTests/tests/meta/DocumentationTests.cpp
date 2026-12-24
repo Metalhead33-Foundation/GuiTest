@@ -159,7 +159,7 @@ const std::vector<std::string> kNoteFolders{"", "graphics", "gui", "text", "netw
 /// They are listed by a `docs/` index (the MML specification is listed by the text node,
 /// and the imported WasmJIT note tree by the root node), so their ids have to be visible
 /// to the index-row check even though they are outside the folders that hold notes.
-const std::vector<std::string> kExternalPages{"Lotte/Text/MML.md", "WasmJIT/docs/index.md"};
+const std::vector<std::string> kExternalPages{"Lib/Lotte/Text/MML.md", "WasmJIT/docs/index.md"};
 
 /// @brief `docs/index.md`, the four note-folder indexes, and the index-only `modules/` page.
 /// @return The index pages, in tree order.
@@ -174,19 +174,33 @@ std::vector<fs::path> indexPages()
 	return pages;
 }
 
+/// @brief Folders whose immediate children can be modules: the root, `Lib/` and `Tools/`.
+///
+/// The engine libraries live under `Lib/`, the offline tools under `Tools/`, and the
+/// harnesses (`Sandbox`, `UnitTests`) plus the nested `WasmJIT` project stay at the root
+/// (`README.md`, "Repository layout"). A module is an immediate subdirectory of one of those
+/// that carries a `README.md`; its page id is `mod_` plus the folder's lower-case name, so
+/// the parent does not appear in the id.
+const std::vector<std::string> kModuleParents{"", "Lib", "Tools"};
+
 /// @brief Every module folder: an immediate subdirectory that has a README and is not tooling.
-/// @return The module folders, sorted by name.
+/// @return The module folders, sorted by path.
 std::vector<fs::path> moduleFolders()
 {
 	std::vector<fs::path> folders;
-	for (const fs::directory_entry& entry : fs::directory_iterator(sourceRoot())) {
-		const std::string name = entry.path().filename().string();
-		if (!entry.is_directory() || name.empty() || name.front() == '.')
+	for (const std::string& parent : kModuleParents) {
+		const fs::path base = parent.empty() ? sourceRoot() : sourceRoot() / parent;
+		if (!fs::is_directory(base))
 			continue;
-		if (name == "extern" || name == "build" || name == "docs")
-			continue;
-		if (fs::is_regular_file(entry.path() / "README.md"))
-			folders.push_back(entry.path());
+		for (const fs::directory_entry& entry : fs::directory_iterator(base)) {
+			const std::string name = entry.path().filename().string();
+			if (!entry.is_directory() || name.empty() || name.front() == '.')
+				continue;
+			if (name == "extern" || name == "build" || name == "docs")
+				continue;
+			if (fs::is_regular_file(entry.path() / "README.md"))
+				folders.push_back(entry.path());
+		}
 	}
 	std::sort(folders.begin(), folders.end());
 	return folders;
@@ -739,14 +753,14 @@ TEST_CASE("Every Elvavena and Euphemy header is listed in the reuse inventory", 
 		if (end == std::string::npos)
 			continue;
 		const std::string target = text.substr(begin, end - begin);
-		if ((target.rfind("Elvavena/", 0) == 0 || target.rfind("Euphemy/", 0) == 0)
+		if ((target.rfind("Lib/Elvavena/", 0) == 0 || target.rfind("Lib/Euphemy/", 0) == 0)
 				&& target.size() >= 4 && target.compare(target.size() - 4, 4, ".hpp") == 0)
 			listed.insert(target);
 	}
 	std::vector<std::string> missing;
 	for (const std::string& module : { "Elvavena", "Euphemy" }) {
 		for (const fs::directory_entry& entry :
-				fs::recursive_directory_iterator(sourceRoot() / module)) {
+				fs::recursive_directory_iterator(sourceRoot() / "Lib" / module)) {
 			if (!entry.is_regular_file() || entry.path().extension() != ".hpp")
 				continue;
 			const std::string relative = fs::relative(entry.path(), sourceRoot()).generic_string();

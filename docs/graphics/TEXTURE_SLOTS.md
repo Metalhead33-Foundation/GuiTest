@@ -69,12 +69,12 @@ They are not the same currency, and the whole study turns on that.
     tools), the words embedded in `LotteShaders.cpp` — one embedded module per variant.
   - **Graph or bytecode**: **assembled on the fly** by `SpirvAsm` (`SPIRV_ASM.md`). Writing
     SPIR-V words is not compiling — no front end, no optimizer — and the graph is plain data
-    (`lotte-spirv-graph/1`, `SpirvAsm/Graph/Graph.hpp`). The graph-to-module step
-    (`SpirvAsm/Graph/CodeGen.hpp`) is the one piece still a stub (milestone v).
+    (`lotte-spirv-graph/1`, `Lib/SpirvAsm/Graph/Graph.hpp`). The graph-to-module step
+    (`Lib/SpirvAsm/Graph/CodeGen.hpp`) is the one piece still a stub (milestone v).
 
   Either way the module reaches every backend, because **SPIR-V is the one language all five
   accept** — only Vulkan consumes it directly. The others translate it at pipeline creation
-  (`SHADERS.md` §2): GL and GLES through SPIRV-Cross to GLSL (`KaldiGLCommon/GlSpirvShader`,
+  (`SHADERS.md` §2): GL and GLES through SPIRV-Cross to GLSL (`Lib/KaldiGLCommon/GlSpirvShader`,
   linked into `KaldiGL`/`KaldiGLES`, with the `GlslCacheCallbacks` cache keyed on the words),
   and Direct3D 11/12 through SPIRV-Cross to HLSL (`D3D::spirvToHlsl`) followed by a real
   HLSL compile to DXBC/DXIL (`D3D::compileHlsl`; `d3dcompiler_47` or `dxcompiler` on Windows,
@@ -333,7 +333,7 @@ What it costs — this is where the graph path currently stands:
 
 | Cost | State today |
 |---|---|
-| Graph → SPIR-V code generation | `SpirvAsm/Graph/CodeGen` is a stub that refuses; milestone (v) of `SPIRV_ASM.md` is "not started, not designed" |
+| Graph → SPIR-V code generation | `Lib/SpirvAsm/Graph/CodeGen` is a stub that refuses; milestone (v) of `SPIRV_ASM.md` is "not started, not designed" |
 | Expressing the BRDF as a graph | the model has six node kinds (`Output`, `Constant`, `Time`, `Add`, `Multiply`, `TextureSample`), no control flow, no mutable state, no descriptor assignment and no coercion beyond `Colour`↔`Vec4`; the nine lobes, the shadow lookups and the clustered light loop of `lambert.frag.hlsl` would all have to be node kinds or library subgraphs |
 | A per-variant reference | `[shading]` pins *one* transcription of the BRDF against the CPU model; a graph turns that into a reference per node kind plus a graph-level check |
 | Pipelines, translations and caches | one pipeline per (variant, attachment set, state) created on first use; GL/GLES translate to GLSL per cache miss; Direct3D translates to HLSL and then *compiles* it to DXBC/DXIL per pipeline, with no bytecode cache |
@@ -410,7 +410,7 @@ The argument, in one line each:
   3584 embedded modules, and it still only helps the simple materials.
 - The permutation this note keeps is the **graph-assembled** one — assembled when a material
   first needs it, the graph is the material's own data (`SpirvAsm`), and it doubles as an
-  authoring surface. It is not available yet: `SpirvAsm/Graph/CodeGen` is a stub and the BRDF
+  authoring surface. It is not available yet: `Lib/SpirvAsm/Graph/CodeGen` is a stub and the BRDF
   has to be expressible as graph nodes first.
 - So the order of moves: (1) the two glTF-schema merges (ORM, clearcoat) as one slot each — no
   new machinery; (2) the array planner and the slice index block — the biggest slot lever;
@@ -466,9 +466,9 @@ Each is cheap to measure, and any of them moves the balance between the two path
   quotes.
 - `GFX/LtePipelineCache.cpp` - `pipelineKeyFor` and `GraphicsPipelineCache::acquire`: what a
   pipeline is keyed on today.
-- [`SPIRV_ASM.md`](SPIRV_ASM.md) and `SpirvAsm/README.md` - the online producer: the graph
+- [`SPIRV_ASM.md`](SPIRV_ASM.md) and `Lib/SpirvAsm/README.md` - the online producer: the graph
   model, the word-level writer, and milestone (v) code generation as the stub that refuses.
-- `KaldiGLCommon/GlSpirvShader.hpp` / `.cpp`, `KaldiGL/KaldiGL.pro` - SPIR-V to GLSL at
+- `Lib/KaldiGLCommon/GlSpirvShader.hpp` / `.cpp`, `Lib/KaldiGL/KaldiGL.pro` - SPIR-V to GLSL at
   pipeline creation with the per-word GLSL cache (`GlslCacheCallbacks`); SPIRV-Cross is
   linked into `KaldiGL` and `KaldiGLES`, so an assembled module reaches GL too.
 - [`SHADER_PROVENANCE.md`](SHADER_PROVENANCE.md) - what each producer in the tree emits and
@@ -480,12 +480,12 @@ Each is cheap to measure, and any of them moves the balance between the two path
 - [`MATERIALS.md`](MATERIALS.md) - the glTF extension matrix, the feature dependencies §7.2
   uses and the named texture slots.
 - [`TEXTURE_COMPRESSION.md`](TEXTURE_COMPRESSION.md) - the block formats behind §4 rule 6.
-- `Kaldi/KaldiOperation.hpp` - `OpCreateTexture2DArray`, `OpUpdateTexture2DArray` and
+- `Lib/Kaldi/KaldiOperation.hpp` - `OpCreateTexture2DArray`, `OpUpdateTexture2DArray` and
   `TextureBindingType::ArrayTexture2D`, the array vocabulary §6.1 counts on.
-- `KaldiGLCommon/GlExecutorResources.cpp` (array creation, the refusal of compressed array
-  formats), `KaldiGLCommon/GlExecutorMapping.hpp` (`GL_TEXTURE_2D_ARRAY`),
-  `KaldiVK/VkExecutorResources.cpp`, `KaldiVK/VkExecutorPipelines.cpp` (2D-array view check),
-  `KaldiD3D11/D3D11ExecutorResources.cpp`, `KaldiD3D12/D3D12ExecutorResources.cpp` - the five
+- `Lib/KaldiGLCommon/GlExecutorResources.cpp` (array creation, the refusal of compressed array
+  formats), `Lib/KaldiGLCommon/GlExecutorMapping.hpp` (`GL_TEXTURE_2D_ARRAY`),
+  `Lib/KaldiVK/VkExecutorResources.cpp`, `Lib/KaldiVK/VkExecutorPipelines.cpp` (2D-array view check),
+  `Lib/KaldiD3D11/D3D11ExecutorResources.cpp`, `Lib/KaldiD3D12/D3D12ExecutorResources.cpp` - the five
   backends' array-texture implementations.
 - [`BACKEND_MATRIX.md`](BACKEND_MATRIX.md) - `OpCreateTexture2DArray` answered yes on all five.
 - [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.5 and §5.6 - the deferred stance (after
