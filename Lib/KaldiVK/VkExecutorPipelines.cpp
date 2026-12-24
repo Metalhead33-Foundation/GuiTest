@@ -1184,9 +1184,14 @@ Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool line
 	state.patches = patches;
 	const VkPassInfo* pass = currentPassInfo();
 	state.hasDepth = pass != nullptr && pass->hasDepth;
-	VkPipeline& variant = object->variants[activePass_][state];
+	// Pipelines are cached and created against the framebuffer's base pass: a load/store
+	// variant differs only in attachment ops, which Vulkan's render-pass compatibility rule
+	// lets one pipeline serve, so a variant must not cost a second pipeline compile.
+	const VkRenderPass pipelinePass = pass != nullptr && pass->base != VK_NULL_HANDLE
+		? pass->base : activePass_;
+	VkPipeline& variant = object->variants[pipelinePass][state];
 	if (variant == VK_NULL_HANDLE) {
-		status = createGraphicsVariant(*object, activePass_, state, variant);
+		status = createGraphicsVariant(*object, pipelinePass, state, variant);
 		if (!status.ok()) {
 			return status;
 		}

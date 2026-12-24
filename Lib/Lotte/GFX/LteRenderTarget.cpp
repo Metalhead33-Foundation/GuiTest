@@ -159,7 +159,8 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 		attachment.colorAttachmentIndex = static_cast<std::uint32_t>(index);
 		attachment.loadOp = options.clearColor ? Kld::AttachmentLoadOp::Clear
 							   : Kld::AttachmentLoadOp::Load;
-		attachment.storeOp = Kld::AttachmentStoreOp::Store;
+		attachment.storeOp = options.storeColor ? Kld::AttachmentStoreOp::Store
+							: Kld::AttachmentStoreOp::DontCare;
 		const glm::fvec4 clear = index == 0
 			? description_.clearColor
 			: (index - 1 < description_.extraClearColors.size()
@@ -178,10 +179,12 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	descriptor->depthStencilAttachment.enabled = description_.depth;
 	descriptor->depthStencilAttachment.depthLoadOp =
 		options.clearDepth ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
-	descriptor->depthStencilAttachment.depthStoreOp = Kld::AttachmentStoreOp::Store;
+	descriptor->depthStencilAttachment.depthStoreOp =
+		options.storeDepth ? Kld::AttachmentStoreOp::Store : Kld::AttachmentStoreOp::DontCare;
 	descriptor->depthStencilAttachment.stencilLoadOp =
 		options.clearDepth ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
-	descriptor->depthStencilAttachment.stencilStoreOp = Kld::AttachmentStoreOp::Store;
+	descriptor->depthStencilAttachment.stencilStoreOp =
+		options.storeDepth ? Kld::AttachmentStoreOp::Store : Kld::AttachmentStoreOp::DontCare;
 	descriptor->depthStencilAttachment.clearDepth = description_.clearDepth;
 	descriptor->depthStencilAttachment.clearStencil = description_.clearStencil;
 

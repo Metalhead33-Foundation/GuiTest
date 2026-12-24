@@ -400,6 +400,11 @@ void CommandExecutor::flushDeferred(std::vector<DeferredDestroy>& list) noexcept
 		if (entry.renderPass_ != VK_NULL_HANDLE) {
 			vkDestroyRenderPass(context_.device(), entry.renderPass_, nullptr);
 		}
+		for (const VkRenderPass pass : entry.renderPasses_) {
+			if (pass != VK_NULL_HANDLE) {
+				vkDestroyRenderPass(context_.device(), pass, nullptr);
+			}
+		}
 		if (entry.pipeline_ != VK_NULL_HANDLE) {
 			vkDestroyPipeline(context_.device(), entry.pipeline_, nullptr);
 		}

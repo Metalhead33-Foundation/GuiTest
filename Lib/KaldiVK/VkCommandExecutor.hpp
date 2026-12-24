@@ -165,6 +165,20 @@ struct VkSamplerObject {
 	VkSampler sampler = VK_NULL_HANDLE;
 };
 
+/**
+ * @brief One load/store variant of a framebuffer's render pass.
+ *
+ * A framebuffer's base pass is created at LOAD/STORE. A `BeginRenderPass` that asks for other
+ * attachment policies selects the matching variant, which is created on first use and cached
+ * here. `ops` is the policy it was built for: two bytes per colour attachment in index order
+ * (`load`, `store`), then four for the depth attachment (`depthLoad`, `depthStore`,
+ * `stencilLoad`, `stencilStore`); zero means Load/Store, one means DontCare.
+ */
+struct VkPassVariant {
+	std::vector<std::uint8_t> ops;
+	VkRenderPass renderPass = VK_NULL_HANDLE;
+};
+
 /** @brief One render pass + framebuffer pair built from image attachments. */
 struct VkFramebufferObject {
 	VkRenderPass renderPass = VK_NULL_HANDLE;
@@ -175,6 +189,15 @@ struct VkFramebufferObject {
 	VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 	bool hasDepth = false;
 	bool hasStencil = false;
+	/** @brief True when the depth attachment was attached for stencil only (stencil-only role). */
+	bool stencilOnly = false;
+	/**
+	 * @brief The base pass's attachment policy followed by every variant created so far.
+	 *
+	 * The first entry is always the base pass (`renderPass`) with its own policy, so a lookup
+	 * never has to special-case the default.
+	 */
+	std::vector<VkPassVariant> passVariants;
 	/** @brief Sample count of every attachment (Vulkan needs one value). */
 	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 	/**
@@ -361,6 +384,14 @@ struct VkPassInfo {
 	std::uint32_t layers = 1;
 	/** @brief Attachment sample count; the pipeline variant must match it. */
 	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+	/**
+	 * @brief The base render pass of the framebuffer this pass is a variant of.
+	 *
+	 * Pipelines are cached and created against the base pass: a variant differs only in
+	 * load/store ops, which Vulkan's render-pass compatibility rule allows, so one pipeline
+	 * serves every variant and a pass variant costs no extra pipeline compile.
+	 */
+	VkRenderPass base = VK_NULL_HANDLE;
 };
 
 /**
@@ -395,6 +426,7 @@ private:
 		VkSampler sampler_ = VK_NULL_HANDLE;
 		VkFramebuffer framebuffer_ = VK_NULL_HANDLE;
 		VkRenderPass renderPass_ = VK_NULL_HANDLE;
+		std::vector<VkRenderPass> renderPasses_;
 		VkPipeline pipeline_ = VK_NULL_HANDLE;
 		VkPipelineLayout layout_ = VK_NULL_HANDLE;
 		VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
@@ -740,7 +772,36 @@ private:
 	/** @brief How long a swapchain destroy/resize may block on the present queue. */
 	static constexpr std::uint64_t kPresentDrainTimeout = 100000000ull;
 	Kld::HalStatus acquireDefaultImage();
-	Kld::HalStatus ensureRenderPass(Kld::HandleId framebufferId);
+	/**
+	 * @brief Begins a render pass on @p framebufferId unless one is already active there.
+	 *
+	 * Without a @p descriptor an active pass simply continues: that is the implicit pass a
+	 * draw or a clear gets when the caller never began one, and it must stay the pass that was
+	 * begun with whichever load/store policy was asked for. With a descriptor, the pass is
+	 * the one whose attachment policy matches it - the framebuffer's base pass for LOAD/STORE,
+	 * a cached variant otherwise; an active pass with a different policy is ended first.
+	 */
+	Kld::HalStatus ensureRenderPass(Kld::HandleId framebufferId,
+			const Kld::RenderPassDescriptor* descriptor = nullptr);
+	/**
+	 * @brief Selects the render pass variant for @p descriptor's attachment policy.
+	 *
+	 * @param target Framebuffer the pass is over.
+	 * @param descriptor The begin-pass metadata; only its load/store ops are read.
+	 * @param pass Receives the render pass to begin with.
+	 * @return `HalOk`, or the failure of the variant's `vkCreateRenderPass`.
+	 */
+	Kld::HalStatus acquireRenderPass(VkFramebufferObject& target,
+			const Kld::RenderPassDescriptor& descriptor, VkRenderPass& pass);
+	/**
+	 * @brief Creates a render pass over @p target's attachments with the policy @p ops.
+	 * @param target Framebuffer whose attachment formats, samples and depth aspect describe the pass.
+	 * @param ops Attachment policy: two bytes per colour attachment, then four for depth/stencil.
+	 * @param base The framebuffer's base pass, recorded in the pass info for pipeline lookups.
+	 * @return The render pass, or `VK_NULL_HANDLE` when `vkCreateRenderPass` failed.
+	 */
+	VkRenderPass buildRenderPass(const VkFramebufferObject& target,
+			const std::vector<std::uint8_t>& ops, VkRenderPass base);
 	void endActiveRenderPass();
 	Kld::HalStatus applyClear(const Kld::OpClearColorAttachment& op);
 

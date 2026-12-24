@@ -211,6 +211,39 @@ TEST_CASE("A pass brackets its draws and honours the clear choice", "[rendertarg
 	CHECK(descriptor->colorAttachments[0].clearColor[2] == Catch::Approx(0.75f));
 }
 
+TEST_CASE("A pass can ask the backend to skip an attachment store", "[rendertarget][gfx]")
+{
+	// `storeColor` / `storeDepth` false record `AttachmentStoreOp::DontCare`: how a pass tells
+	// an explicit or tile-based backend that the attachment is dead afterwards. The Vulkan
+	// backend answers it by selecting a render-pass variant whose store is `DONT_CARE`; the
+	// default pass keeps storing everything, which the test above pins.
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	const Lotte::Gfx::RenderTarget target =
+		Lotte::Gfx::RenderTarget::create(factory, descriptionFor(64, 64));
+	REQUIRE(target.isValid());
+
+	Lotte::Gfx::RenderPassOptions options;
+	options.clearColor = false;
+	options.clearDepth = false;
+	options.storeColor = false;
+	options.storeDepth = false;
+	{
+		Lotte::Gfx::RenderPassScope pass = target.beginPass(commands, options);
+		REQUIRE(pass.isOpen());
+	}
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const Kld::GfxOp* begin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	REQUIRE(begin != nullptr);
+	const Kld::RenderPassDescriptor* descriptor = begin->opt.opBeginRenderPass.descriptor;
+	REQUIRE(descriptor != nullptr);
+	REQUIRE(descriptor->colorAttachments != nullptr);
+	CHECK(descriptor->colorAttachments[0].loadOp == Kld::AttachmentLoadOp::Load);
+	CHECK(descriptor->colorAttachments[0].storeOp == Kld::AttachmentStoreOp::DontCare);
+	CHECK(descriptor->depthStencilAttachment.depthStoreOp == Kld::AttachmentStoreOp::DontCare);
+	CHECK(descriptor->depthStencilAttachment.stencilStoreOp == Kld::AttachmentStoreOp::DontCare);
+}
+
 TEST_CASE("A depth attachment is enabled and cleared when asked", "[rendertarget][gfx]")
 {
 	Lotte::CommandBuffer commands;

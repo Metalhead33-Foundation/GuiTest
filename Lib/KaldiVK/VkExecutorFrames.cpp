@@ -274,10 +274,28 @@ Kld::HalStatus CommandExecutor::acquireDefaultImage()
 	return Kld::HalOk;
 }
 
-Kld::HalStatus CommandExecutor::ensureRenderPass(Kld::HandleId framebufferId)
+Kld::HalStatus CommandExecutor::ensureRenderPass(Kld::HandleId framebufferId,
+		const Kld::RenderPassDescriptor* descriptor)
 {
 	if (activePass_ != VK_NULL_HANDLE && boundFramebuffer_ == framebufferId) {
-		return Kld::HalOk;
+		// An implicit continuation (a draw or a clear inside an open pass) keeps whatever pass
+		// was begun, and the swapchain pass is fixed at LOAD/STORE for the whole frame.
+		if (descriptor == nullptr || framebufferId == Kld::DefaultFramebuffer) {
+			return Kld::HalOk;
+		}
+		// A second BeginRenderPass on the same framebuffer: only a different load/store
+		// policy needs the old pass ended, because one render pass carries one policy.
+		VkFramebufferObject* active = framebuffer(framebufferId);
+		if (active != nullptr) {
+			VkRenderPass wanted = VK_NULL_HANDLE;
+			const Kld::HalStatus selected = acquireRenderPass(*active, *descriptor, wanted);
+			if (!selected.ok()) {
+				return selected;
+			}
+			if (wanted == activePass_) {
+				return Kld::HalOk;
+			}
+		}
 	}
 	endActiveRenderPass();
 	Kld::HalStatus status = ensureRecording();
@@ -309,6 +327,14 @@ Kld::HalStatus CommandExecutor::ensureRenderPass(Kld::HandleId framebufferId)
 			return failInvalidHandle("framebuffer", framebufferId);
 		}
 		pass = target->renderPass;
+		if (descriptor != nullptr) {
+			// The descriptor's attachment policy selects the render pass: the base pass for
+			// LOAD/STORE, a cached variant when it asks to discard a load or a store.
+			const Kld::HalStatus selected = acquireRenderPass(*target, *descriptor, pass);
+			if (!selected.ok()) {
+				return selected;
+			}
+		}
 		framebufferHandle = target->framebuffer;
 		width = target->width;
 		height = target->height;
@@ -564,7 +590,7 @@ Kld::HalStatus CommandExecutor::beginRenderPass(const Kld::OpBeginRenderPass& op
 	if (!status.ok()) {
 		return status;
 	}
-	status = ensureRenderPass(descriptor->framebuffer);
+	status = ensureRenderPass(descriptor->framebuffer, descriptor);
 	if (!status.ok()) {
 		return status;
 	}
@@ -597,7 +623,9 @@ Kld::HalStatus CommandExecutor::beginRenderPass(const Kld::OpBeginRenderPass& op
 			return status;
 		}
 	}
-	// AttachmentStoreOp::DontCare is not acted on; the attachment is stored.
+	// A `DontCare` store is the render pass's own policy, chosen when the pass was selected
+	// above: the attachment is not written back, which is what a tile-based GPU needs to skip
+	// the store entirely.
 	return Kld::HalOk;
 }
 

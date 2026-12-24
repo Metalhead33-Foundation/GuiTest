@@ -134,6 +134,22 @@ struct RenderPassOptions {
 	bool clearColor = true;
 	/** @brief Discard the previous depth/stencil contents and clear. */
 	bool clearDepth = true;
+	/**
+	 * @brief Store the colour attachments when the pass ends.
+	 *
+	 * `false` records `AttachmentStoreOp::DontCare`: the attachment is undefined after the
+	 * pass, which is the only way to tell an explicit or tile-based backend that the write-back
+	 * can be skipped. Set it only when nothing reads the attachment afterwards - a later pass
+	 * that loads it would read garbage.
+	 */
+	bool storeColor = true;
+	/**
+	 * @brief Store the depth/stencil attachment when the pass ends; `false` is `DontCare`.
+	 *
+	 * Same contract as @ref storeColor - for a pass that never writes depth and whose depth
+	 * attachment is reloaded by a following pass, the store has to stay on.
+	 */
+	bool storeDepth = true;
 };
 
 class RenderTarget;
