@@ -266,7 +266,7 @@ TEST_CASE("Rhubarb's JSON export becomes a viseme track on the key grid", "[voic
 	CHECK(duration == Catch::Approx(0.72));
 
 	const Lotte::Asset::VisemeTrack track
-		= VoiceAnalysis::analyseRhubarbCues(cues, duration, "line", "line.wav");
+		= VoiceAnalysis::analyseRhubarbCues(cues, {}, 0.0, duration, "line", "line.wav");
 	CHECK(track.vocabulary == VoiceAnalysis::rhubarbVocabulary());
 	CHECK(track.vocabulary.size() == 9);
 	CHECK(track.vocabulary[8] == "X");
@@ -278,6 +278,20 @@ TEST_CASE("Rhubarb's JSON export becomes a viseme track on the key grid", "[voic
 	CHECK(track.keys[12].viseme == "A");     // 0.50 s
 	CHECK(track.keys[16].viseme == "X");     // 0.66 s
 	CHECK(track.keys.back().viseme == "X");  // 0.70 s
+
+	// With the line's audio in hand a cue's amount follows the voice level - `0.35 + 0.65 *
+	// level` - instead of standing at 1 for the whole cue. A steady tone takes the smoothed
+	// level up towards 1; the rest pose stays at 0 either way.
+	std::vector<float> tone(static_cast<std::size_t>(0.72 * 8000.0));
+	for (std::size_t index = 0; index < tone.size(); ++index)
+		tone[index] = 0.5f * std::sin(6.2831853f * 600.0f * static_cast<float>(index) / 8000.0f);
+	const Lotte::Asset::VisemeTrack voiced
+		= VoiceAnalysis::analyseRhubarbCues(cues, tone, 8000.0, duration, "line", "line.wav");
+	REQUIRE(voiced.keys.size() == track.keys.size());
+	CHECK(voiced.keys[1].amount == Catch::Approx(0.0f));
+	CHECK(voiced.keys[7].amount > 0.6f);
+	CHECK(voiced.keys[7].amount <= 1.0f);
+	CHECK(voiced.keys.back().amount == Catch::Approx(0.0f));
 
 	// A JSON that is not a Rhubarb export says so instead of writing an empty track.
 	std::string reason;
@@ -298,7 +312,8 @@ TEST_CASE("Rhubarb's JSON export becomes a viseme track on the key grid", "[voic
 	// A rhubarb that does not exist is a reported failure that points at PATH, not a crash.
 	std::string exportText;
 	std::string failure;
-	CHECK_FALSE(VoiceAnalysis::runRhubarb("voiceanalyser-no-such-rhubarb", wav, exportText, failure));
+	CHECK_FALSE(VoiceAnalysis::runRhubarb("voiceanalyser-no-such-rhubarb", wav, {}, exportText,
+										  failure));
 	CHECK(failure.find("PATH") != std::string::npos);
 	std::error_code ignored;
 	std::filesystem::remove(wav, ignored);

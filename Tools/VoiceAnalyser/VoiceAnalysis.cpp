@@ -224,6 +224,10 @@ constexpr float kPeakSmoothingHz = 75.0f;
 /// @brief The floor under the long-term average, as a fraction of its mean. Bins the voice
 /// barely uses have a near-zero average, and dividing by it let a noise spike win the peak.
 constexpr float kAverageFloorFraction = 0.02f;
+/// @brief The share of a Rhubarb shape that a silent frame still shows. Rhubarb's cues are held
+/// 2D cel poses; the voice-band level scales the rest, `0.35 + 0.65 * level`, so a held cue
+/// rises and falls with the syllable instead of pinning at full strength.
+constexpr float kRhubarbAmountBase = 0.35f;
 
 /// @brief The vowel chart: `F1` decides how far the jaw opens, `F2` whether the vowel is front.
 /// @param first First formant in Hz.
@@ -844,8 +848,9 @@ bool parseRhubarbJson(const std::string& text, std::vector<RhubarbCue>& cues, do
 }
 
 Lotte::Asset::VisemeTrack analyseRhubarbCues(std::span<const RhubarbCue> cues,
-double durationSeconds, const std::string& trackName, const std::string& audioAsset,
-const AnalysisOptions& options)
+		std::span<const float> monoSamples, double sampleRate, double durationSeconds,
+		const std::string& trackName, const std::string& audioAsset,
+		const AnalysisOptions& options)
 {
 	Lotte::Asset::VisemeTrack track;
 	track.name = trackName;
@@ -854,27 +859,48 @@ const AnalysisOptions& options)
 	track.vocabulary = rhubarbVocabulary();
 	if (cues.empty() || durationSeconds <= 0.0)
 		return track;
-	const double hop = std::max(1e-3, static_cast<double>(options.windowSeconds));
+	const double hopSeconds = std::max(1e-3, static_cast<double>(options.windowSeconds));
 	// `0.04f` is a hair under 0.04: the tolerance keeps a 0.72 s clip at 18 keys, not 19.
-	const std::size_t keyCount = static_cast<std::size_t>(std::ceil(durationSeconds / hop - 1e-6));
+	const std::size_t keyCount
+		= static_cast<std::size_t>(std::ceil(durationSeconds / hopSeconds - 1e-6));
+
+	// The voice level per key, smoothed with the same attack/release the formant paths use: a
+	// held cue then rides the syllables instead of standing at full strength from first frame to
+	// last. No samples means no level to follow, and every shape gets its full amount.
+	std::vector<float> level(keyCount, 1.0f);
+	const std::size_t size = spectralFrameSize(options, sampleRate);
+	if (!monoSamples.empty() && sampleRate > 0.0 && size != 0) {
+		const std::size_t hop = std::max<std::size_t>(1, static_cast<std::size_t>(
+			std::lround(sampleRate * static_cast<double>(options.windowSeconds))));
+		const std::vector<float> normalised = normalisedLevels(
+			voiceBandLevels(monoSamples, sampleRate, size, keyCount, hop, options));
+		float smoothed = 0.0f;
+		for (std::size_t index = 0; index < keyCount; ++index) {
+			const float target = normalised[index];
+			smoothed += (target - smoothed) * (target > smoothed ? options.attack : options.release);
+			level[index] = smoothed;
+		}
+	}
+
 	track.keys.reserve(keyCount);
 	std::size_t cue = 0;
 	for (std::size_t index = 0; index < keyCount; ++index) {
-		const double time = (static_cast<double>(index) + 0.5) * hop;
+		const double time = (static_cast<double>(index) + 0.5) * hopSeconds;
 		while (cue < cues.size() && cues[cue].end <= time)
 			++cue;
 		Lotte::Asset::VisemeKey key;
 		key.time = static_cast<float>(time);
 		const bool inside = cue < cues.size() && cues[cue].start <= time && time < cues[cue].end;
 		key.viseme = inside ? cues[cue].shape : std::string(RestViseme);
-		key.amount = inside && key.viseme != RestViseme ? 1.0f : 0.0f;
+		const float amount = kRhubarbAmountBase + (1.0f - kRhubarbAmountBase) * level[index];
+		key.amount = inside && key.viseme != RestViseme ? std::clamp(amount, 0.0f, 1.0f) : 0.0f;
 		track.keys.push_back(std::move(key));
 	}
 	return track;
 }
 
 bool runRhubarb(const std::filesystem::path& executable, const std::filesystem::path& soundFile,
-std::string& jsonText, std::string& error)
+		const std::filesystem::path& dialogFile, std::string& jsonText, std::string& error)
 {
 	jsonText.clear();
 	const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -885,8 +911,12 @@ std::string& jsonText, std::string& error)
 	// One worker on purpose: rhubarb's default is a worker per core, and two runs on the same
 	// 99 s line differed (32 s with every core, 105 s with one). A canonical `.lvis` has to be
 	// reproducible, so the extra minute buys a byte-identical record.
-	const std::string command = shellQuote(executable.string()) + " -q -f json --threads 1 -o "
+	std::string command = shellQuote(executable.string()) + " -q -f json --threads 1 -o "
 		+ shellQuote(report.string()) + " " + shellQuote(soundFile.string());
+	// `-d <file>`: the line's words. PocketSphinx knows the dictionary and the language model,
+	// but the words themselves put far fewer frames in its catch-all shape.
+	if (!dialogFile.empty())
+		command += " -d " + shellQuote(dialogFile.string());
 	std::string output;
 	int status = -1;
 	if (FILE* pipe = popen((command + " 2>&1").c_str(), "r")) {

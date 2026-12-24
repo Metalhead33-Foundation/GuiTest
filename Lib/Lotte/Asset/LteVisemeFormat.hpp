@@ -126,7 +126,10 @@ struct VisemeTrackReadResult {
  * @param morphs The morph set the weights are sized by.
  * @param clipName Identity of the resulting clip; empty keeps the track's name.
  * @return The clip: one `ClipPath::Weights` track named after `map.face`, one linear key per
- *         viseme key; an empty clip when the track has no keys or the set has no targets.
+ *         viseme key; an empty clip when the track has no keys or the set has no targets. The
+ *         weights are blurred across three keys (`[0.25, 0.5, 0.25]`, zero outside the clip): a
+ *         viseme key holds one shape, so without it a shape would cut in and out in one hop
+ *         instead of overlapping its neighbours.
  */
 [[nodiscard]] MH_LOTTE_API ClipRecord expandVisemeTrack(const VisemeTrack& track,
 		const VisemeMap& map, const Gfx::MorphTargetSet& morphs, std::string clipName = {});

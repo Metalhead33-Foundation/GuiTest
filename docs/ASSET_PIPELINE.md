@@ -2,12 +2,25 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 19 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 20 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
+
+Revision 20 smooths the Rhubarb path, which read as held 2D poses that cut from shape to shape.
+Three things: **the cue amount now follows the voice** - `analyseRhubarbCues` takes the audio
+and scales each key's amount by the same attack/release-smoothed voice-band level the formant
+paths use (`0.35 + 0.65 * level`, 0 for `X`), instead of a flat 1 for the whole cue;
+**`expandVisemeTrack` blurs the weights** across three keys (`[0.25, 0.5, 0.25]`, zero outside
+the clip) so a shape reaches a quarter into the key before and after it rather than cutting in
+and out in one 40 ms hop - that applies to every track, spectral and LPC included; and the
+male head's Rhubarb **`B` binding is relaxed** (`jawOpen 0.14`, `mouthStretch* 0.06` instead of
+0.15) because rhubarb puts most consonants there. `--dialog <txt>` passes the line's words to
+rhubarb as `-d` for a sharper PocketSphinx alignment. The rebuilt Dorn clips: `jawOpen` max
+0.70, mean 0.15, no key at exactly 1.0, per-key step mean 0.037 / p95 0.13 / max 0.29 (it was a
+0.75 cut).
 
 Revision 19 puts the Rhubarb clips into the demo itself. The MetaHuman Lip-Sync Demo's two
 `Weights` clips are now `dorn_line_rhubarb.lvis` (analysed from the scene's mp3 with `--mode

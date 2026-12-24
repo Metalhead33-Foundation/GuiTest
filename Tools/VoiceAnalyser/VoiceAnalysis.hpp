@@ -217,35 +217,49 @@ struct RhubarbCue {
 /**
  * @brief Resamples Rhubarb Lip Sync's mouth cues onto the analyser's key grid.
  * @param cues Cues in time order, as @ref parseRhubarbJson returns them.
+ * @param monoSamples Mono signal of the line; empty for a track with flat amounts.
+ * @param sampleRate Frames per second.
  * @param durationSeconds Length of the clip; the track's `duration`.
  * @param trackName Identity of the track (the `.lvis` `trackName`).
  * @param audioAsset Name of the audio the cues were produced for.
- * @param options Only the key grid (`windowSeconds`) is used.
+ * @param options The key grid (`windowSeconds`), the gate band and the smoothing weights.
  * @return The track: vocabulary `A`..`H`, `X`; one key per hop, the viseme being the shape held
- *         at the key's time, the amount 1 for a shape and 0 for the rest pose `X`.
+ *         at the key's time, the amount scaled by the voice level (see below) and 0 for `X`.
  *
  * Rhubarb hands out variable-length cues (a syllable each); the pipeline wants the same fixed
  * grid as every other analyser (`expandVisemeTrack` writes one weight vector per key and the
  * sampler interpolates between keys), so a cue is sampled at the key times that fall inside it.
  * A key outside every cue is `X`.
+ *
+ * Rhubarb's cues are *held* 2D cel poses: a cue is at full strength from its first frame to its
+ * last. A key's amount is therefore scaled by the same `attack`/`release`-smoothed voice-band
+ * level the formant paths use - `0.35 + 0.65 * level`, so a consonant between two vowels dips
+ * instead of popping to 100 % (a quiet frame stays near 0.35). Without samples the amount is 1.
  */
 [[nodiscard]] Lotte::Asset::VisemeTrack analyseRhubarbCues(std::span<const RhubarbCue> cues,
-		double durationSeconds, const std::string& trackName, const std::string& audioAsset,
+		std::span<const float> monoSamples, double sampleRate, double durationSeconds,
+		const std::string& trackName, const std::string& audioAsset,
 		const AnalysisOptions& options = {});
 
 /**
  * @brief Runs Rhubarb Lip Sync on a WAVE file and returns its JSON export.
  * @param executable The `rhubarb` binary; a bare name is looked up on `PATH`.
  * @param soundFile A WAVE file (`rhubarb` reads WAVE only - use @ref writeWav for the rest).
+ * @param dialogFile The line's text; empty to let rhubarb work without it. With words to
+ *                   align against, PocketSphinx puts fewer frames in its catch-all shape.
  * @param jsonText Receives the export's text.
  * @param error Receives a one-sentence reason when the tool could not run or failed.
  * @return True when the tool exited zero and wrote a non-empty export.
  *
- * The tool is invoked as `rhubarb -o <temp.json> -f json -q <soundFile>`: an external binary on
- * the tool side of [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §3.2, never linked.
+ * The tool is invoked as `rhubarb -q -f json --threads 1 -o <temp.json> <soundFile>`, with
+ * `-d <dialogFile>` when one was given: an external binary on the tool side of
+ * [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §3.2, never linked. One worker is
+ * deliberate - rhubarb's default is a worker per core and two such runs differ, while the
+ * `.lvis` it feeds is a canonical file.
  */
 [[nodiscard]] bool runRhubarb(const std::filesystem::path& executable,
-		const std::filesystem::path& soundFile, std::string& jsonText, std::string& error);
+		const std::filesystem::path& soundFile, const std::filesystem::path& dialogFile,
+		std::string& jsonText, std::string& error);
 
 /**
  * @brief Writes mono samples as a 16-bit PCM WAVE file.

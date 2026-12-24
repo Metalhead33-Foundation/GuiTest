@@ -49,6 +49,7 @@ VoiceAnalyser <voice> <out.lvis> [--name <track>]
               [--mode spectral|lpc|amplitude|rhubarb]
               [--window <ms>] [--floor <0..1>] [--closed <0..1>]
               [--lpc-ceiling <hz>] [--rhubarb <exe>] [--rhubarb-json <file>]
+              [--dialog <txt>]
 VoiceAnalyser --version
 ```
 
@@ -62,6 +63,7 @@ VoiceAnalyser --version
 | `--lpc-ceiling <hz>` | LPC formant ceiling; the analysis resamples to twice it (default 5000 - a male voice, 5500 for a female one) |
 | `--rhubarb <exe>` | The `rhubarb` binary for `--mode rhubarb` (default `rhubarb`, i.e. looked up on `PATH`) |
 | `--rhubarb-json <file>` | Read an export rhubarb already wrote instead of running it |
+| `--dialog <txt>` | The line's words for `--mode rhubarb`, passed to rhubarb as `-d` |
 
 It prints the mode, the key count, the duration and the per-viseme key counts, and exits
 non-zero on the first failure - the same contract
@@ -115,8 +117,22 @@ Rhubarb's JSON is a `metadata` block (`soundFile`, `duration`) and a `mouthCues`
 
 A cue is a variable-length syllable, and the pipeline wants the fixed key grid
 (`expandVisemeTrack` writes one weight vector per key), so `analyseRhubarbCues` samples the
-cues at the key times: the viseme is the shape held at the key's time, the amount 1 for a shape
-and 0 for `X`, and a key outside every cue is `X`. The track's vocabulary is `A`..`H`, `X`.
+cues at the key times: the viseme is the shape held at the key's time, a key outside every cue
+is `X`, and the track's vocabulary is `A`..`H`, `X`.
+
+A key's **amount** is not flat. Rhubarb's cues are held 2D cel poses - full strength from a
+cue's first frame to its last, then a cut - so the amount is scaled by the same
+`attack`/`release`-smoothed voice-band level the formant paths use:
+`0.35 + 0.65 * level`, 0 for `X`. A consonant between two vowels then dips instead of popping
+at 100 %, and the jaw rides the syllables. (`expandVisemeTrack` adds the other half of that:
+the expanded weights are blurred `[0.25, 0.5, 0.25]` across three keys, zero outside the clip,
+so one shape reaches a quarter into the key before and after it instead of cutting in and out
+in a single 40 ms hop. That applies to every track, spectral and LPC included.) With no audio
+to follow - `analyseRhubarbCues` called with no samples - the amount is 1.
+
+`--dialog <file>` passes the line's words to rhubarb as `-d`: PocketSphinx knows its dictionary
+and language model either way, but the words themselves put far fewer frames in rhubarb's
+catch-all shape.
 
 A face's `.lvmap` binds those names like any other viseme. For the male head the shapes map
 onto the rig's targets about like this (Rhubarb's phonetic notes in brackets):
@@ -124,7 +140,7 @@ onto the rig's targets about like this (Rhubarb's phonetic notes in brackets):
 | Shape | Rhubarb's meaning | Suggested `.lvmap` binding |
 |---|---|---|
 | `A` | closed lips (`P`, `B`, `M`) | `mouthShrugLower 0.35`, `mouthRollLower 0.2` - this rig's closed viseme `M` |
-| `B` | clenched teeth, slightly open (most consonants) | `jawOpen 0.12`, `mouthStretchLeft/Right 0.15` |
+| `B` | teeth close together, barely open (most consonants) | `jawOpen 0.14`, `mouthStretchLeft/Right 0.06` |
 | `C` | open, slightly rounded (`E`, `EH`) | the `E` binding |
 | `D` | wide open (`AA`, `AE`, `AH`) | the `AA` binding |
 | `E` | rounded, medium open (`AO`, `ER`, `OW`) | the `O` binding |

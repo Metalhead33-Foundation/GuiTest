@@ -7,6 +7,7 @@
  *               [--mode spectral|amplitude|lpc|rhubarb]
  *               [--window <ms>] [--floor <0..1>] [--closed <0..1>]
  *               [--lpc-ceiling <hz>] [--rhubarb <exe>] [--rhubarb-json <file>]
+ *               [--dialog <txt>]
  * VoiceAnalyser --version
  * ```
  *
@@ -50,6 +51,7 @@ void usage(std::ostream& out)
 		   "                      (default: 5000 - a male voice; 5500 for a female one)\n"
 		   "  --rhubarb <exe>     the rhubarb binary (default: 'rhubarb', looked up on PATH)\n"
 		   "  --rhubarb-json <f>  read an existing rhubarb JSON export instead of running the tool\n"
+		   "  --dialog <txt>      the line's words, passed to rhubarb as -d (sharper recognition)\n"
 		   "  --version\n";
 }
 
@@ -83,6 +85,7 @@ int main(int argc, char** argv)
 	std::string mode = "spectral";
 	std::string rhubarbExecutable = "rhubarb";
 	std::string rhubarbJson;
+	std::string rhubarbDialog;
 	std::vector<std::string> positional;
 	for (std::size_t index = 0; index < arguments.size(); ++index) {
 		const std::string& argument = arguments[index];
@@ -95,6 +98,8 @@ int main(int argc, char** argv)
 			rhubarbExecutable = arguments[++index];
 		} else if (argument == "--rhubarb-json" && index + 1 < arguments.size()) {
 			rhubarbJson = arguments[++index];
+		} else if (argument == "--dialog" && index + 1 < arguments.size()) {
+			rhubarbDialog = arguments[++index];
 		} else if (argument == "--lpc-ceiling" && index + 1 < arguments.size()
 				   && parseNumber(arguments[index + 1], number) && number > 0.0f) {
 			options.lpcCeilingHz = number;
@@ -162,7 +167,7 @@ int main(int argc, char** argv)
 				std::cerr << "VoiceAnalyser: " << error << '\n';
 				return 1;
 			}
-			const bool ran = VoiceAnalysis::runRhubarb(rhubarbExecutable, wav, text, error);
+			const bool ran = VoiceAnalysis::runRhubarb(rhubarbExecutable, wav, rhubarbDialog, text, error);
 			std::error_code ignored;
 			fs::remove(wav, ignored);
 			if (!ran) {
@@ -186,8 +191,8 @@ int main(int argc, char** argv)
 		}
 		if (!(duration > 0.0))
 			duration = audio.durationSeconds;
-		track = VoiceAnalysis::analyseRhubarbCues(cues, duration, name,
-												  voice.filename().string(), options);
+		track = VoiceAnalysis::analyseRhubarbCues(cues, audio.samples, audio.sampleRate,
+																		  duration, name, voice.filename().string(), options);
 	}
 
 	Euph::Io::MemoryDevice device(Elv::Io::Mode::WRITE);

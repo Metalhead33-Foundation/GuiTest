@@ -190,6 +190,29 @@ ClipRecord expandVisemeTrack(const VisemeTrack& track, const VisemeMap& map,
 	}
 	if (weights.keys.back().time > clip.duration)
 		clip.duration = weights.keys.back().time;
+
+	// A `.lvis` key names one viseme, so expanded a shape is at full strength inside its cue and
+	// zero outside it: the weight would jump from 1 to 0 in a single hop. A `[0.25, 0.5, 0.25]`
+	// blur across keys (keys outside the clip count as zero, so a clip still starts and ends at
+	// rest) turns that cut into a triangle about three hops wide - adjacent shapes overlap the
+	// way a jaw and a lip actually move, and the Rhubarb cues, which are held 2D poses by
+	// design, stop snapping between frames.
+	constexpr std::size_t kBlurKeys = 3;
+	if (weights.keys.size() >= kBlurKeys) {
+		std::vector<std::vector<float>> source;
+		source.reserve(weights.keys.size());
+		for (const ClipKey& key : weights.keys)
+			source.push_back(key.weights);
+		const std::vector<float> zero(targets.size(), 0.0f);
+		for (std::size_t index = 0; index < source.size(); ++index) {
+			const std::vector<float>& previous = index > 0 ? source[index - 1] : zero;
+			const std::vector<float>& next = index + 1 < source.size() ? source[index + 1] : zero;
+			for (std::size_t target = 0; target < source[index].size(); ++target) {
+				weights.keys[index].weights[target] = 0.25f * previous[target]
+					+ 0.5f * source[index][target] + 0.25f * next[target];
+			}
+		}
+	}
 	clip.tracks.push_back(std::move(weights));
 	return clip;
 }

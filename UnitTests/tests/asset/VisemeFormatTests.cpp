@@ -193,20 +193,22 @@ TEST_CASE("expandVisemeTrack scatters the map into a weights clip", "[viseme]")
 	CHECK(track.interpolation == ClipInterpolation::Linear);
 	REQUIRE(track.keys.size() == 3);
 
-	// Key 0 is "sil", which the map does not name: every weight is zero (not an error).
+	// The raw scatter is sil (zeros), "AA" at 0.8 (jawOpen 0.64, mouthStretch 0.16) and "M" at
+	// 1.0 (mouthClose 0.6); the expansion blurs `[0.25, 0.5, 0.25]` across the keys with zero
+	// outside, so each shape reaches a quarter into its neighbours and the clip still starts
+	// and ends at rest.
 	REQUIRE(track.keys[0].weights.size() == 3);
 	CHECK(track.keys[0].weights[0] == Catch::Approx(0.0f));
-	CHECK(track.keys[0].weights[1] == Catch::Approx(0.0f));
-	CHECK(track.keys[0].weights[2] == Catch::Approx(0.0f));
+	CHECK(track.keys[0].weights[1] == Catch::Approx(0.16f));
+	CHECK(track.keys[0].weights[2] == Catch::Approx(0.04f));
 
-	// Key 1 is "AA" at 0.8: mouthClose 0, jawOpen 0.8*0.8, mouthStretch 0.8*0.2.
-	CHECK(track.keys[1].weights[0] == Catch::Approx(0.0f));
-	CHECK(track.keys[1].weights[1] == Catch::Approx(0.64f));
-	CHECK(track.keys[1].weights[2] == Catch::Approx(0.16f));
+	CHECK(track.keys[1].weights[0] == Catch::Approx(0.15f));
+	CHECK(track.keys[1].weights[1] == Catch::Approx(0.32f));
+	CHECK(track.keys[1].weights[2] == Catch::Approx(0.08f));
 
-	// Key 2 is "M" at 1.0: mouthClose 0.6.
-	CHECK(track.keys[2].weights[0] == Catch::Approx(0.6f));
-	CHECK(track.keys[2].weights[1] == Catch::Approx(0.0f));
+	CHECK(track.keys[2].weights[0] == Catch::Approx(0.3f));
+	CHECK(track.keys[2].weights[1] == Catch::Approx(0.16f));
+	CHECK(track.keys[2].weights[2] == Catch::Approx(0.04f));
 
 	// The expansion's product is an ordinary clip record: it serialises like any other.
 	Euph::Io::MemoryDevice writer(Elv::Io::Mode::WRITE);
@@ -218,7 +220,7 @@ TEST_CASE("expandVisemeTrack scatters the map into a weights clip", "[viseme]")
 	REQUIRE(reread.ok());
 	REQUIRE(reread.record->tracks.size() == 1);
 	REQUIRE(reread.record->tracks[0].keys.size() == 3);
-	CHECK(reread.record->tracks[0].keys[1].weights[1] == Catch::Approx(0.64f));
+	CHECK(reread.record->tracks[0].keys[1].weights[1] == Catch::Approx(0.32f));
 
 	// No keys or no targets: an empty clip, not a crash.
 	VisemeTrack emptyTrack = sampleTrack();
