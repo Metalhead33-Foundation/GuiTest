@@ -35,7 +35,17 @@
  * both hashes are `Elv::Util::fnv1a64`, the footer checksum `Elv::Util::crc32c`. Chunk offsets
  * are prefix sums from `dataStart`, never stored; `entryBytes` in the TOC is the stride that
  * lets a later minor append a field. `chunkSize` is 65536, a power of two in 4096..1048576.
- * No encryption and no codec id: `ASSET_STREAMING.md` §4 and the note above own those calls.
+ * Two files with identical bytes share their chunks, so `firstChunkIndex` is not a file id.
+ *
+ * **Major 2 - encryption.** With `PackageArchiveFlagEncrypted` set the header grows to 32 bytes
+ * (a 16-byte salt after the 16-byte header) and every chunk *and* the TOC are
+ * ChaCha20-Poly1305 AEAD frames: the 16-byte tag is appended and counted in the stored length,
+ * the nonce is `salt[0..4]` followed by the chunk's u64 chunk-table index (big-endian; the TOC
+ * uses `~0ull`), and the plaintext is the compressed chunk. The manifest stays clear so a mod
+ * loader reads a package's name and dependencies without a key; the key itself is the host's
+ * (a `PackageArchiveKeyProvider` under PhysicsFS, `--password` or `--key` in `AssetPacker`) -
+ * no cipher id, IV or key id is stored, per `docs/BINARY_FORMATS.md` §5. No codec id either:
+ * `ASSET_STREAMING.md` §4 owns that call.
  *
  * @section euph_package_archive_reuse What this is built from
  *
@@ -43,14 +53,17 @@
  * |---|---|---|
  * | package identity, version, dependencies | `Elv::Io::VersionedArchiveWriter/Reader`, `ArchiveDependency` | a second manifest format |
  * | scalars, strings, endianness | `Elv::Io::DataStream<Elv::Util::Endian::Big>` | a byte cursor |
- * | hashes | `Elv::Util::fnv1a64`, `Elv::Util::crc32c` (`ElvChecksum.hpp`) | xxHash64, a new CRC |
+ * | hashes | `Elv::Util::fnv1a64`, `Elv::Util::fnv1a128`, `Elv::Util::crc32c` (`ElvChecksum.hpp`) | xxHash64, a new CRC |
  * | chunk compression | libzstd (`ZSTD_compress2` / `ZSTD_decompressDCtx`) | a second Zstd wrapper, a codec-id table |
+ * | chunk and TOC encryption | OpenSSL EVP (`EVP_chacha20_poly1305`) | a cipher of our own |
+ * | the salt | `Euph::Io::RandomDevice` (`EuphRandomDevice.hpp`) | a home-made RNG |
  * | a read-only device over one entry | `Elv::Io::Device` (`PackageArchiveEntryDevice`) | a second codec path |
  * | mounting as a VFS | PhysicsFS (`EuphPackageArchivePhysFs.hpp`) | a VFS |
  */
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <Elvavena/Io/ElvVersionedArchive.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -94,6 +107,24 @@ inline constexpr std::uint64_t PackageArchiveMaxManifestBytes = 64ull << 20;
 inline constexpr std::uint32_t PackageArchiveChunkRawBit = 0x80000000u;
 /// @brief Bits 0..30 of a chunk table word: the chunk's on-disk length.
 inline constexpr std::uint32_t PackageArchiveChunkLengthMask = 0x7FFFFFFFu;
+/// @brief Second major: a 32-byte header (the salt added) and an optional per-chunk AEAD.
+inline constexpr std::uint16_t PackageArchiveMajorExtended = 2;
+/// @brief Header bytes of major 1.
+inline constexpr std::size_t PackageArchiveHeaderBytesV1 = 16u;
+/// @brief Header bytes of major 2: the 16-byte header plus the salt.
+inline constexpr std::size_t PackageArchiveHeaderBytesV2 = 32u;
+/// @brief `flags` bit 0 of a major-2 header: every chunk and the TOC are AEAD-encrypted.
+inline constexpr std::uint16_t PackageArchiveFlagEncrypted = 0x0001u;
+/// @brief Salt bytes in a major-2 header.
+inline constexpr std::size_t PackageArchiveSaltBytes = 16u;
+/// @brief Key bytes (ChaCha20-Poly1305).
+inline constexpr std::size_t PackageArchiveKeyBytes = 32u;
+/// @brief Poly1305 tag bytes, appended to every encrypted chunk and to the TOC.
+inline constexpr std::size_t PackageArchiveTagBytes = 16u;
+/// @brief Nonce bytes: `salt[0..4]` then the chunk's u64 table index, big-endian.
+inline constexpr std::size_t PackageArchiveNonceBytes = 12u;
+/// @brief Chunk index the encrypted TOC uses in its nonce (`~0ull`: no chunk has it).
+inline constexpr std::uint64_t PackageArchiveTocNonceIndex = ~std::uint64_t(0);
 
 /** @brief How a container operation ended. */
 enum class PackageArchiveStatus : std::uint8_t {
@@ -103,7 +134,8 @@ enum class PackageArchiveStatus : std::uint8_t {
 	UnsupportedVersion, ///< A major version this build does not read.
 	BadLayout,          ///< The header, footer, tables and sizes disagree with each other.
 	Truncated,          ///< The stream ended inside a region the footer promised.
-	BadChunk            ///< A chunk did not decode, or decoded to the wrong length.
+	BadChunk,           ///< A chunk did not decode, or decoded to the wrong length.
+	KeyRequired         ///< The archive is encrypted and no 256-bit key was supplied.
 };
 
 /// @brief Stable lower-case name of a container status.
@@ -183,12 +215,39 @@ public:
 	/**
 	 * @brief Parses the header, footer, manifest, chunk table and TOC of @p source.
 	 * @param source Archive bytes; borrowed, must outlive the reader.
+	 * @param key 256-bit key for an encrypted archive (major 2 with `PackageArchiveFlagEncrypted`);
+	 *        empty for an unencrypted one. A wrong length is `BadLayout`, a missing key is
+	 *        `KeyRequired`.
 	 * @return The outcome; `BadMagic` for a file that is not an `.epak`.
 	 */
-	[[nodiscard]] static OpenResult open(PackageArchiveSource& source);
+	[[nodiscard]] static OpenResult open(PackageArchiveSource& source,
+			std::span<const std::byte> key = {});
 
 	/// @brief Source the reader was opened on.
 	[[nodiscard]] PackageArchiveSource& source() const noexcept { return *source_; }
+	/// @brief Container major version from the header (`1` plain, `2` extended header).
+	[[nodiscard]] std::uint16_t majorVersion() const noexcept { return majorVersion_; }
+	/// @brief True when the chunks and the TOC are AEAD-encrypted.
+	[[nodiscard]] bool encrypted() const noexcept { return encrypted_; }
+	/// @brief The salt a major-2 header carries (zeroes for major 1).
+	[[nodiscard]] const std::array<std::byte, PackageArchiveSaltBytes>& salt() const noexcept
+	{
+		return salt_;
+	}
+	/**
+	 * @brief Decodes one chunk of the chunk table into @p out, from @p source.
+	 *
+	 * This is what `readEntry` and `PackageArchiveEntryDevice` both call: it reads the chunk,
+	 * decrypts it with the reader's key when the archive is encrypted (nonce = `salt[0..4]` and
+	 * the chunk's u64 table index), then decompresses or copies it.
+	 * @param source Bytes to read from (the archive's, or an open handle's own).
+	 * @param chunkIndex Index into the archive's chunk table.
+	 * @param out Destination; its size is the expected uncompressed length.
+	 * @param message Optional reason sink.
+	 * @return `Ok`, `BadChunk` (an AEAD or Zstd failure, or a wrong length) or `DeviceError`.
+	 */
+	[[nodiscard]] PackageArchiveStatus decodeChunk(PackageArchiveSource& source,
+			std::uint32_t chunkIndex, std::span<std::byte> out, std::string* message = nullptr) const;
 	/// @brief Package name from the embedded manifest.
 	[[nodiscard]] const std::string& packageName() const noexcept { return packageName_; }
 	/// @brief The manifest's own (package) minor version, not the container's.
@@ -253,8 +312,12 @@ public:
 
 private:
 	PackageArchiveSource* source_ = nullptr;
+	std::uint16_t majorVersion_ = PackageArchiveMajor;
 	std::uint16_t minorVersion_ = 0;
 	std::uint32_t chunkSize_ = PackageArchiveChunkSize;
+	bool encrypted_ = false;
+	std::array<std::byte, PackageArchiveSaltBytes> salt_ {};
+	std::array<std::byte, PackageArchiveKeyBytes> key_ {};
 	std::string packageName_;
 	std::uint16_t packageMinorVersion_ = 0;
 	std::vector<Elv::Io::ArchiveDependency> dependencies_;
@@ -350,6 +413,34 @@ public:
 	PackageArchiveWriter& operator=(const PackageArchiveWriter&) = delete;
 	~PackageArchiveWriter();
 
+	/**
+	 * @brief Encrypts every chunk and the TOC with a 256-bit ChaCha20-Poly1305 key.
+	 *
+	 * Turns the archive into major 2: the header gains a 16-byte salt, each chunk carries a
+	 * 16-byte tag (inside its stored length) and the TOC is a tagged frame too. The manifest
+	 * stays clear, so a mod loader reads a package's name and dependencies without the key.
+	 * Call before the first `addFile`: the header is written when the first file arrives.
+	 * @param key Exactly `PackageArchiveKeyBytes` bytes.
+	 * @return False on a wrong length or after the archive has started.
+	 */
+	bool setEncryptionKey(std::span<const std::byte> key);
+	/**
+	 * @brief Sets the salt instead of drawing a random one.
+	 * @param salt Exactly `PackageArchiveSaltBytes` bytes.
+	 * @return False on a wrong length, when encryption is off, or after the archive has started.
+	 * @note Only for a reproducible test: a reused salt with one key reuses nonces.
+	 */
+	bool setEncryptionSalt(std::span<const std::byte> salt);
+	/// @brief True when @ref setEncryptionKey was called.
+	[[nodiscard]] bool encrypted() const noexcept { return encrypted_; }
+	/// @brief The salt the header carries (`setEncryptionSalt`, or random once encryption is on).
+	[[nodiscard]] const std::array<std::byte, PackageArchiveSaltBytes>& salt() const noexcept
+	{
+		return salt_;
+	}
+	/// @brief Container major version this writer produces: 1 plain, 2 when encrypted.
+	[[nodiscard]] std::uint16_t majorVersion() const noexcept { return encrypted_ ? 2 : 1; }
+
 	/// @brief Sets the manifest bytes; they are written at @ref finish. Required before it.
 	bool setManifest(std::span<const std::byte> manifest);
 	/**
@@ -357,7 +448,9 @@ public:
 	 * @param path Normalised archive path; a duplicate is refused.
 	 * @param bytes The file's bytes.
 	 * @param modTime Unix seconds; 0 (the default) keeps the pack deterministic.
-	 * @return False on a bad path, a duplicate or a device failure; see @ref status.
+	 * @return False on a bad path, a duplicate or a device failure. A bad path or a duplicate is
+	 *         the caller's mistake and leaves @ref status `Ok`, so the writer stays usable; a
+	 *         device or compression failure reports through it.
 	 */
 	bool addFile(std::string_view path, std::span<const std::byte> bytes, std::int64_t modTime = 0);
 	/// @brief Writes the chunk table, the manifest, the TOC and the footer.
@@ -366,6 +459,8 @@ public:
 	[[nodiscard]] PackageArchiveStatus status() const noexcept { return status_; }
 	/// @brief Files added so far.
 	[[nodiscard]] std::size_t fileCount() const noexcept { return entries_.size(); }
+	/// @brief Files whose bytes repeated an earlier file's, so they share its chunks.
+	[[nodiscard]] std::size_t deduplicatedFiles() const noexcept { return deduplicatedFiles_; }
 	/// @brief Logical bytes added so far.
 	[[nodiscard]] std::uint64_t uncompressedBytes() const noexcept { return uncompressedBytes_; }
 	/// @brief Bytes the chunks took on disk (the tables not counted).
@@ -377,6 +472,8 @@ public:
 	}
 
 private:
+	/// @brief Writes the header once: the first time a file or the finish arrives.
+	bool start();
 	Elv::Io::Device* device_ = nullptr;
 	void* context_ = nullptr;            ///< One `ZSTD_CCtx`, hidden from this header.
 	std::uint32_t chunkSize_ = PackageArchiveChunkSize;
@@ -388,6 +485,14 @@ private:
 	std::vector<std::uint32_t> chunkLengths_;
 	std::uint64_t uncompressedBytes_ = 0;
 	std::uint64_t compressedBytes_ = 0;
+	std::size_t deduplicatedFiles_ = 0;
+	/// @brief Content identity of each added file: 128-bit FNV-1a plus the size (dedupe key).
+	std::unordered_map<std::uint64_t, std::vector<std::size_t>> dedupeBuckets_;
+	std::vector<std::uint64_t> contentHashHigh_;
+	bool encrypted_ = false;
+	bool started_ = false;
+	std::array<std::byte, PackageArchiveSaltBytes> salt_ {};
+	std::array<std::byte, PackageArchiveKeyBytes> key_ {};
 	PackageArchiveStatus status_ = PackageArchiveStatus::Ok;
 	bool finished_ = false;
 };

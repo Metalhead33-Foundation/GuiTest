@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include <set>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,9 @@ public:
 		return got == static_cast<PHYSFS_sint64>(bytes);
 	}
 };
+
+/// @brief The key provider the archiver calls for an encrypted archive (empty: none installed).
+PackageArchiveKeyProvider keyProvider;
 
 /// @brief One mounted archive: its index, its directories and the `PHYSFS_Io` it was opened on.
 struct ArchiveState {
@@ -171,7 +175,6 @@ bool ioReadAt(PHYSFS_Io* io, PHYSFS_uint64 offset, void* data, std::size_t bytes
 
 void* packageOpenArchive(PHYSFS_Io* io, const char* name, int forWrite, int* claimed)
 {
-	(void)name;
 	if (claimed != nullptr)
 		*claimed = 0;
 	if (forWrite != 0 || io == nullptr || io->length == nullptr)
@@ -196,9 +199,18 @@ void* packageOpenArchive(PHYSFS_Io* io, const char* name, int forWrite, int* cla
 	auto state = std::make_unique<ArchiveState>();
 	state->io = io;
 	state->source.io = io;
-	PackageArchiveReader::OpenResult result = PackageArchiveReader::open(state->source);
+	// An encrypted archive asks the installed provider for its key; nothing else can carry one.
+	std::array<std::byte, PackageArchiveKeyBytes> key {};
+	std::span<const std::byte> keySpan;
+	if (keyProvider != nullptr) {
+		if (keyProvider(name == nullptr ? std::string() : std::string(name), key))
+			keySpan = key;
+	}
+	PackageArchiveReader::OpenResult result = PackageArchiveReader::open(state->source, keySpan);
 	if (!result.ok()) {
-		PHYSFS_setErrorCode(PHYSFS_ERR_CORRUPT);
+		PHYSFS_setErrorCode(result.status == PackageArchiveStatus::KeyRequired
+				? PHYSFS_ERR_BAD_PASSWORD
+				: PHYSFS_ERR_CORRUPT);
 		return nullptr;
 	}
 	state->archive = std::move(result.archive);
@@ -344,6 +356,12 @@ bool registerPackageArchiveArchiver()
 bool unregisterPackageArchiveArchiver()
 {
 	return PHYSFS_deregisterArchiver("epak") != 0;
+}
+
+bool setPackageArchiveKeyProvider(PackageArchiveKeyProvider provider)
+{
+	keyProvider = std::move(provider);
+	return true;
 }
 
 } // namespace Io

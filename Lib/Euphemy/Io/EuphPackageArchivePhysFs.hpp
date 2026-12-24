@@ -24,9 +24,28 @@
  * | module mounting and override priority | PhysicsFS (`PhysFS::System::mount`) | a VFS |
  */
 #include <Euphemy/Config/EuphLib.hpp>
+#include <Euphemy/Io/EuphPackageArchive.hpp>
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <string>
 
 namespace Euph {
 namespace Io {
+
+/**
+ * @brief Supplies the 256-bit key for an encrypted `.epak`; called once per mount.
+ *
+ * `PHYSFS_Archiver` has no `userdata` parameter (`docs/ASSET_STREAMING.md` §4), so the key
+ * cannot be passed into `mount()`: the game installs this callback instead. It receives the
+ * archive's name as PhysicsFS knows it (the path it was mounted from) and fills @p key.
+ * @param archiveName Path or name the archive is being mounted from.
+ * @param key Receives @ref PackageArchiveKeyBytes bytes; the callback returns false to refuse.
+ * @return True when @p key holds a usable key.
+ */
+using PackageArchiveKeyProvider
+	= std::function<bool(const std::string& archiveName,
+			std::array<std::byte, PackageArchiveKeyBytes>& key)>;
 
 /**
  * @brief Registers the `epak` archiver with PhysicsFS.
@@ -39,6 +58,13 @@ namespace Io {
  * @return False when PhysicsFS reports a failure.
  */
 [[nodiscard]] MH_EUPH_API bool unregisterPackageArchiveArchiver();
+/**
+ * @brief Installs the key provider the archiver calls for an encrypted archive.
+ * @param provider Callback; an empty function clears it, so encrypted archives fail to mount.
+ * @note Without a provider an encrypted archive fails with `PHYSFS_ERR_BAD_PASSWORD`; a provider
+ *       that refuses, or returns a wrong key, fails the same way.
+ */
+[[nodiscard]] MH_EUPH_API bool setPackageArchiveKeyProvider(PackageArchiveKeyProvider provider);
 
 } // namespace Io
 } // namespace Euph

@@ -2,12 +2,18 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 24 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 25 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
 pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
+
+Revision 25 completes `.epak`: optional ChaCha20-Poly1305 encryption as major 2 (per chunk and the
+TOC, the manifest left clear, key from `setPackageArchiveKeyProvider` or `AssetPacker
+--password`/`--key`), chunk sharing for identical files, zip64 and `.tar.gz`/`.tar.zst` inputs in
+`Tools/AssetPacker`, and the `[epak]` tests that pin each of them plus the byte order. The shape
+table of [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4 carries the rules.
 
 Revision 24 lands revision 22's container. `.epak` is implemented: `Lib/Euphemy/Io/EuphPackageArchive.hpp/.cpp`
 (`PackageArchiveWriter`/`Reader`, `PackageArchiveEntryDevice`, the chunk table, the embedded

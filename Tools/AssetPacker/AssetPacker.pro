@@ -10,7 +10,7 @@ CONFIG -= qt
 include($$PWD/../../Lib/Euphemy/Euphemy.pri)
 include($$PWD/../../Lib/Elvavena/Elvavena.pri)
 
-LIBS += -lz -lzstd
+LIBS += -lz -lzstd -lcrypto
 
 SOURCES += \
     main.cpp \

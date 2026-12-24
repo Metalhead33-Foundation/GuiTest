@@ -2,10 +2,12 @@
 
 *Where the engine's responsibility for assets ends and a game's world begins*
 
-Status: boundary study (revision 4 — 2026-12-24). This note answers one design question:
+Status: boundary study (revision 5 — 2026-12-24). This note answers one design question:
 should a generic engine own a *world-data format*? It records the boundary the tree follows,
 the runtime pieces that already cross it, what a game owns instead, and why the question of
 serialising a scene graph is deliberately deferred.
+
+Revision 5 completes the container. **Encryption** is in as major 2 (`PackageArchiveWriter::setEncryptionKey`/`setEncryptionSalt`, `PackageArchiveReader::open(source, key)`, the `KeyRequired` status, `setPackageArchiveKeyProvider` for PhysicsFS, `AssetPacker --password`/`--key`); **identical files share their chunks** (128-bit FNV-1a plus size, `deduplicatedFiles()`); the packer reads **zip64** and `.tar.gz`/`.tar.zst`; and `[epak]` grew to eleven cases - the encrypted round trip and its refusals, dedupe, a counting source that proves a read touches one chunk, path validation, the big-endian header/footer bytes with a pinned hash of a whole container, a Lotte `.lvis` payload inside an archive, and two threads reading one mounted archive. The nonce uses the chunk-table index rather than the sketched `(fileIndex, chunkIndex)`: a shared chunk has no unique file index.
 
 Revision 4 lands the container §4 described. `Lib/Euphemy/Io/EuphPackageArchive.hpp/.cpp` is
 the reader and writer, `EuphPackageArchivePhysFs.hpp/.cpp` the `epak` `PHYSFS_Archiver` that
@@ -160,12 +162,13 @@ is what those headers implement, in the shape [`BINARY_FORMATS.md`](BINARY_FORMA
 | Byte order | every container scalar big-endian through `DataStream<Endian::Big>`; the manifest inside keeps its own big-endian framing and is copied as a byte region |
 | Hashes | `Elv::Util::fnv1a64` for the per-entry path and content hashes and `Elv::Util::crc32c` for the footer - both already exist in `ElvChecksum.hpp`; no new hash is introduced |
 | Chunk integrity | the Zstd frames carry their frame content checksum (`ZSTD_c_checksumFlag`), so the decoder verifies every chunk; there is no second per-chunk CRC field |
-| Random access | the on-disk offset of a chunk is the prefix sum of the lengths before it from offset 16; the reader computes the whole array once at open, so no `dataOffset` is stored twice |
+| Random access | the on-disk offset of a chunk is the prefix sum of the lengths before it from the end of the header (16 bytes, or 32 in major 2); the reader computes the whole array once at open, so no `dataOffset` is stored twice |
 | Entry | `pathHash`, `uncompressedHash`, `uncompressedSize`, `modTime` (0 = unspecified, so a pack is deterministic), `pathOffset`, `pathLength`, `firstChunkIndex`, `chunkCount` - 48 bytes, and the TOC's own `entryBytes` stride is what a later minor grows |
 | Raw fallback | a chunk whose compressed form is not smaller is stored raw (bit 31 of its length word): PNG, Opus and BC7 are already compressed |
+| Dedupe | two files with identical bytes share one run of chunks (identity: 128-bit FNV-1a plus the size, settled in memory by the writer), so `firstChunkIndex` is not a file id |
 | Reader order | header, footer (magic, CRC, the size identities that also reject trailing garbage), the manifest slice through `VersionedArchiveReader`, the chunk table, then the TOC; the manifest alone answers "which package, which version, which dependencies" without decompressing anything |
-| Read-only | `openWrite`, `openAppend`, `remove` and `mkdir` are `nullptr`; each opened file gets `io->duplicate()`, its own Zstd decompression context and one `chunkSize` buffer, and `seek` only moves a cursor |
-| Encryption | none in v1 - [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §5 gives a payload no flag, cipher id or key id, and an open-source engine's embedded key is spoiler protection at best. Per-chunk AEAD over ChaCha20-Poly1305 (OpenSSL, already linked) with a salt in the header and a nonce from `(salt, fileIndex, chunkIndex)` is the shape a later major would take |
+| Read-only | `openWrite`, `openAppend`, `remove` and `mkdir` refuse with `PHYSFS_ERR_READ_ONLY` (PhysicsFS wants the pointers to exist); each opened file gets `io->duplicate()`, its own Zstd decompression context and one `chunkSize` buffer, and `seek` only moves a cursor |
+| Encryption (major 2) | `flags` bit 0 and a 32-byte header (a 16-byte salt after the 16-byte one): every chunk and the TOC are ChaCha20-Poly1305 AEAD frames, the 16-byte tag appended and counted in the stored length, the nonce `salt[0..4]` plus the chunk's u64 chunk-table index (the TOC uses `~0ull`). The manifest stays clear, so a package's name and dependencies read without a key. No cipher id, IV or key id in the file ([`BINARY_FORMATS.md`](BINARY_FORMATS.md) §5): the key is the host's - `PackageArchiveKeyProvider` under PhysicsFS (the archiver has no `userdata`), `--password` (PBKDF2-HMAC-SHA256 with the header salt) or `--key` in `AssetPacker` |
 | Where the code lives | `ZSTD_*` and `PHYSFS_*` are Euphemy's dependencies - `Lib/Elvavena/Elvavena.pro` links nothing - so the container codec, the archiver and the bounded `Elv::Io::Device` slice that feeds `VersionedArchiveReader` belong in `Lib/Euphemy/Io`, next to `EuphZstd.hpp` and `PhysFS.hpp`; the manifest is the shipped Elvavena type, unchanged; the packer is a tool |
 
 Two consequences are worth naming. **The container is the one place allowed to name a codec**:

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <set>
 #include <zlib.h>
+#include <zstd.h>
 
 namespace AssetPacker {
 
@@ -20,6 +21,11 @@ std::uint32_t u32le(const std::uint8_t* data)
 {
 	return std::uint32_t(data[0]) | (std::uint32_t(data[1]) << 8)
 		| (std::uint32_t(data[2]) << 16) | (std::uint32_t(data[3]) << 24);
+}
+
+std::uint64_t u64le(const std::uint8_t* data)
+{
+	return std::uint64_t(u32le(data)) | (std::uint64_t(u32le(data + 4)) << 32);
 }
 
 std::string normalise(std::string path)
@@ -93,39 +99,85 @@ bool readZip(const std::filesystem::path& path, std::vector<InputFile>& output, 
 		error = "'" + path.string() + "' has no zip central directory";
 		return false;
 	}
-	const std::uint32_t count = u16le(file.data() + eocd + 10);
-	const std::uint32_t directoryOffset = u32le(file.data() + eocd + 16);
-	std::size_t cursor = directoryOffset;
-	for (std::uint32_t index = 0; index < count; ++index) {
+	std::uint64_t count = u16le(file.data() + eocd + 10);
+	std::uint64_t directoryOffset = u32le(file.data() + eocd + 16);
+	if (count == 0xFFFFu || directoryOffset == 0xFFFFFFFFu) {
+		// Zip64 end of central directory: a 20-byte locator right before the EOCD names it.
+		if (eocd < 20u || u32le(file.data() + eocd - 20) != 0x07064B50u) {
+			error = "'" + path.string() + "' claims zip64 but has no locator";
+			return false;
+		}
+		const std::uint64_t record = u64le(file.data() + eocd - 20 + 8);
+		if (record + 56u > file.size() || u32le(file.data() + record) != 0x06064B50u) {
+			error = "'" + path.string() + "' has a malformed zip64 end record";
+			return false;
+		}
+		count = u64le(file.data() + record + 32);
+		directoryOffset = u64le(file.data() + record + 48);
+	}
+	std::size_t cursor = static_cast<std::size_t>(directoryOffset);
+	for (std::uint64_t index = 0; index < count; ++index) {
 		if (cursor + 46u > file.size() || u32le(file.data() + cursor) != 0x02014B50u) {
 			error = "'" + path.string() + "' has a malformed central directory";
 			return false;
 		}
 		const std::uint32_t method = u16le(file.data() + cursor + 10);
-		const std::uint32_t compressedSize = u32le(file.data() + cursor + 20);
-		const std::uint32_t uncompressedSize = u32le(file.data() + cursor + 24);
+		std::uint64_t compressedSize = u32le(file.data() + cursor + 20);
+		std::uint64_t uncompressedSize = u32le(file.data() + cursor + 24);
 		const std::uint32_t nameLength = u16le(file.data() + cursor + 28);
 		const std::uint32_t extraLength = u16le(file.data() + cursor + 30);
 		const std::uint32_t commentLength = u16le(file.data() + cursor + 32);
-		const std::uint32_t localOffset = u32le(file.data() + cursor + 42);
+		std::uint64_t localOffset = u32le(file.data() + cursor + 42);
+		std::string name(reinterpret_cast<const char*>(file.data() + cursor + 46), nameLength);
 		if (compressedSize == 0xFFFFFFFFu || uncompressedSize == 0xFFFFFFFFu
 				|| localOffset == 0xFFFFFFFFu) {
-			error = "'" + path.string() + "' is zip64, which this packer does not read";
-			return false;
+			// Zip64 extended information: the fields that overflowed, in fixed order.
+			const std::uint8_t* extra = file.data() + cursor + 46u + nameLength;
+			std::size_t remaining = extraLength;
+			bool found = false;
+			while (remaining >= 4u) {
+				const std::uint16_t id = u16le(extra);
+				const std::uint16_t size = u16le(extra + 2);
+				if (4u + size > remaining)
+					break;
+				if (id == 0x0001u) {
+					std::size_t at = 0;
+					if (uncompressedSize == 0xFFFFFFFFu && at + 8u <= size) {
+						uncompressedSize = u64le(extra + 4 + at);
+						at += 8u;
+					}
+					if (compressedSize == 0xFFFFFFFFu && at + 8u <= size) {
+						compressedSize = u64le(extra + 4 + at);
+						at += 8u;
+					}
+					if (localOffset == 0xFFFFFFFFu && at + 8u <= size)
+						localOffset = u64le(extra + 4 + at);
+					found = true;
+					break;
+				}
+				extra += 4u + size;
+				remaining -= 4u + size;
+			}
+			if (!found || compressedSize == 0xFFFFFFFFu || uncompressedSize == 0xFFFFFFFFu
+					|| localOffset == 0xFFFFFFFFu) {
+				error = "zip entry '" + name + "' is zip64 without its sizes";
+				return false;
+			}
 		}
-		std::string name(reinterpret_cast<const char*>(file.data() + cursor + 46), nameLength);
 		cursor += 46u + nameLength + extraLength + commentLength;
 		InputFile entry;
 		entry.path = normalise(name);
 		if (entry.path.empty() || name.back() == '/')
 			continue; // a directory
-		if (localOffset + 30u > file.size() || u32le(file.data() + localOffset) != 0x04034B50u) {
+		if (localOffset + 30u > file.size()
+				|| u32le(file.data() + static_cast<std::size_t>(localOffset)) != 0x04034B50u) {
 			error = "zip entry '" + name + "' has no local header";
 			return false;
 		}
 		const std::uint32_t localName = u16le(file.data() + localOffset + 26);
 		const std::uint32_t localExtra = u16le(file.data() + localOffset + 28);
-		const std::size_t dataAt = localOffset + 30u + localName + localExtra;
+		const std::size_t dataAt = static_cast<std::size_t>(localOffset) + 30u + localName
+			+ localExtra;
 		if (dataAt + compressedSize > file.size()) {
 			error = "zip entry '" + name + "' runs past the file";
 			return false;
@@ -134,8 +186,8 @@ bool readZip(const std::filesystem::path& path, std::vector<InputFile>& output, 
 			entry.bytes.assign(reinterpret_cast<const std::byte*>(file.data() + dataAt),
 					reinterpret_cast<const std::byte*>(file.data() + dataAt + compressedSize));
 		} else if (method == 8) {
-			if (!inflateRaw(file.data() + dataAt, compressedSize, uncompressedSize, entry.bytes,
-						error))
+			if (!inflateRaw(file.data() + dataAt, static_cast<std::size_t>(compressedSize),
+						static_cast<std::size_t>(uncompressedSize), entry.bytes, error))
 				return false;
 		} else {
 			error = "zip entry '" + name + "' uses compression method " + std::to_string(method);
@@ -191,13 +243,70 @@ std::string paxPath(const std::uint8_t* data, std::size_t size)
 	return {};
 }
 
-bool readTar(const std::filesystem::path& path, std::vector<InputFile>& output, std::string& error)
+/// @brief Inflates a whole gzip stream (`.tar.gz`).
+bool gunzip(const std::vector<std::uint8_t>& file, std::vector<std::uint8_t>& out, std::string& error)
 {
-	std::vector<std::uint8_t> file;
-	if (!readWholeFile(path, file)) {
-		error = "cannot read '" + path.string() + "'";
+	z_stream stream {};
+	if (inflateInit2(&stream, 15 + 16) != Z_OK) {
+		error = "zlib will not start";
 		return false;
 	}
+	stream.next_in = const_cast<Bytef*>(file.data());
+	stream.avail_in = static_cast<uInt>(file.size());
+	std::vector<std::uint8_t> buffer(65536);
+	out.clear();
+	for (;;) {
+		stream.next_out = buffer.data();
+		stream.avail_out = static_cast<uInt>(buffer.size());
+		const int result = inflate(&stream, Z_NO_FLUSH);
+		if (result != Z_OK && result != Z_STREAM_END) {
+			inflateEnd(&stream);
+			error = "a .tar.gz stream does not inflate";
+			return false;
+		}
+		out.insert(out.end(), buffer.begin(),
+				buffer.begin() + (buffer.size() - stream.avail_out));
+		if (result == Z_STREAM_END || (stream.avail_in == 0 && stream.avail_out != 0))
+			break;
+	}
+	inflateEnd(&stream);
+	return true;
+}
+
+/// @brief Decompresses a whole Zstd stream (`.tar.zst`).
+bool unzstd(const std::vector<std::uint8_t>& file, std::vector<std::uint8_t>& out, std::string& error)
+{
+	ZSTD_DStream* stream = ZSTD_createDStream();
+	if (stream == nullptr) {
+		error = "no Zstd decoder context";
+		return false;
+	}
+	ZSTD_initDStream(stream);
+	ZSTD_inBuffer input { file.data(), file.size(), 0 };
+	std::vector<std::uint8_t> buffer(65536);
+	out.clear();
+	std::size_t pending = 0;
+	while (input.pos < input.size) {
+		ZSTD_outBuffer produced { buffer.data(), buffer.size(), 0 };
+		pending = ZSTD_decompressStream(stream, &produced, &input);
+		if (ZSTD_isError(pending)) {
+			ZSTD_freeDStream(stream);
+			error = "a .tar.zst stream does not decompress";
+			return false;
+		}
+		out.insert(out.end(), buffer.begin(), buffer.begin() + produced.pos);
+	}
+	ZSTD_freeDStream(stream);
+	if (pending != 0) {
+		error = "a .tar.zst stream ends inside its frame";
+		return false;
+	}
+	return true;
+}
+
+bool parseTar(const std::vector<std::uint8_t>& file, std::vector<InputFile>& output,
+		std::string& error)
+{
 	std::size_t at = 0;
 	std::string pendingName;
 	std::string pendingPaxPath;
@@ -249,6 +358,31 @@ bool readTar(const std::filesystem::path& path, std::vector<InputFile>& output, 
 	return true;
 }
 
+/// @brief Reads a `.tar`, `.tar.gz` (also `.tgz`) or `.tar.zst` into the file list.
+bool readTar(const std::filesystem::path& path, std::vector<InputFile>& output, std::string& error)
+{
+	std::vector<std::uint8_t> file;
+	if (!readWholeFile(path, file)) {
+		error = "cannot read '" + path.string() + "'";
+		return false;
+	}
+	const std::string name = path.filename().string();
+	const std::string suffix = name.size() > 3 ? name.substr(name.size() - 3) : std::string();
+	if (suffix == ".gz") {
+		std::vector<std::uint8_t> inflated;
+		if (!gunzip(file, inflated, error))
+			return false;
+		return parseTar(inflated, output, error);
+	}
+	if (name.size() > 4 && name.substr(name.size() - 4) == ".zst") {
+		std::vector<std::uint8_t> inflated;
+		if (!unzstd(file, inflated, error))
+			return false;
+		return parseTar(inflated, output, error);
+	}
+	return parseTar(file, output, error);
+}
+
 bool readDirectory(const std::filesystem::path& root, std::vector<InputFile>& output,
 		std::string& error)
 {
@@ -291,11 +425,13 @@ bool collectInputFiles(const std::filesystem::path& input, std::vector<InputFile
 		if (extension == ".zip") {
 			if (!readZip(input, output, error))
 				return false;
-		} else if (extension == ".tar") {
+		} else if (extension == ".tar" || extension == ".gz" || extension == ".tgz"
+				|| extension == ".zst") {
 			if (!readTar(input, output, error))
 				return false;
 		} else {
-			error = "'" + input.string() + "' is neither a directory nor a .zip or .tar file";
+			error = "'" + input.string()
+				+ "' is neither a directory nor a .zip, .tar, .tar.gz or .tar.zst file";
 			return false;
 		}
 	} else {

@@ -8,18 +8,19 @@
 
 `Tools/AssetPacker` is the packaging stage of [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md)
 §1 and the packer half of [`docs/ASSET_STREAMING.md`](../../docs/ASSET_STREAMING.md) §4: it reads
-whatever a modder already has (a folder, or its zip/tar export) and writes the engine's package
-container through `Euph::Io::PackageArchiveWriter`. The container's manifest is an ordinary
-`Elv::Io::VersionedArchive` stream - package name, version, dependencies - so the game reads it
-with the existing `VersionedArchiveReader` and orders mounts with `Elv::Io::PackageResolver`.
-Runtime mounting is `Euph::Io::registerPackageArchiveArchiver()` (`EuphPackageArchivePhysFs.hpp`).
+whatever a modder already has (a folder, or its zip/tar export, plain or compressed) and writes
+the engine's package container through `Euph::Io::PackageArchiveWriter`. The container's manifest
+is an ordinary `Elv::Io::VersionedArchive` stream - package name, version, dependencies - so the
+game reads it with the existing `VersionedArchiveReader` and orders mounts with
+`Elv::Io::PackageResolver`. Runtime mounting is `Euph::Io::registerPackageArchiveArchiver()`
+(`EuphPackageArchivePhysFs.hpp`).
 
 ## Build and consumption
 
 | Fact | Value |
 |---|---|
 | qmake target | `AssetPacker.pro` (`console`, no Qt) |
-| Links | Euphemy (`EuphPackageArchive.cpp`, hence libzstd), Elvavena (`VersionedArchive`, `ElvChecksum`), zlib for zip deflate |
+| Links | Euphemy (`EuphPackageArchive.cpp`, hence libzstd and libcrypto), Elvavena (`VersionedArchive`, `ElvChecksum`), zlib for zip deflate and `.tar.gz` |
 | Consumer hook | `Project.pro` subdir `AssetPacker`, `depends = Euphemy` - a tool, never in `libLotte` |
 | Status | build-time only: the engine ships the reader and the archiver, not the packer |
 
@@ -27,8 +28,8 @@ Runtime mounting is `Euph::Io::registerPackageArchiveArchiver()` (`EuphPackageAr
 
 | File | What it holds |
 |---|---|
-| `main.cpp` | The command line: options, manifest construction, `PackageArchiveWriter` loop, the report, `--verify` |
-| `InputSources.hpp` / `.cpp` | Reading the inputs: recursive directory walk, zip (central directory, stored + deflate, zip64 refused), tar (ustar prefix, GNU long names, PAX `path=`); paths normalised and sorted, duplicates refused |
+| `main.cpp` | The command line: options, manifest construction, the `--password`/`--key` key derivation, the `PackageArchiveWriter` loop, the report, `--verify` |
+| `InputSources.hpp` / `.cpp` | Reading the inputs: recursive directory walk; zip (central directory, stored + deflate, zip64 end record and extended information); tar (ustar prefix, GNU long names, PAX `path=`), also `.tar.gz`/`.tgz` (zlib) and `.tar.zst` (libzstd); paths normalised and sorted, duplicates refused |
 
 ```sh
 AssetPacker <input> <output.epak> [options]
@@ -38,20 +39,22 @@ AssetPacker <input> <output.epak> [options]
   --level <n>            Zstd level (default: the maximum, ZSTD_maxCLevel())
   --chunk-size <bytes>   uncompressed bytes per chunk (default 65536)
   --mtime <seconds>      modTime stored per entry (default 0: a deterministic pack)
+  --password <text>      encrypt (major 2); key = PBKDF2-HMAC-SHA256, 100000 rounds, header salt
+  --key <64 hex>         encrypt (major 2) with a 256-bit key given directly
   --verify               re-open the archive and check every file's fnv1a64
 ```
 
 Two packs of the same tree produce the same bytes on one tool build: entries are sorted by path,
-`modTime` defaults to 0, and the compression level is fixed. `AssetPacker` reports the file and
-chunk counts and the uncompressed/on-disk sizes; `--verify` reads the archive back through the
-runtime reader and compares each entry's hash.
+`modTime` defaults to 0, and the compression level is fixed. Files with identical bytes share
+their chunks (the report counts them as `duplicate file(s) shared`). `--password`/`--key` produce
+a major-2 archive - every chunk and the TOC sealed with ChaCha20-Poly1305, the manifest left clear
+- and `--verify` takes the same option to open it again. `AssetPacker` reports the file and chunk
+counts and the uncompressed/on-disk sizes.
 
 ## TODOs and known gaps
 
-- [ ] Zip64 inputs (an archive over 4 GiB, or one with more than 65535 entries) are refused with a
-      sentence rather than read.
 - [ ] No incremental or patch archive: an `.epak` is written once from its inputs. A game that wants
       delta packages would extend `PackageArchiveWriter`, not a second container.
-- [ ] `.tar.gz`/`.tar.zst` are not decompressed; the input is a plain `.tar`.
-- [ ] Encryption is not in the container at all (see [`ASSET_STREAMING.md`](../../docs/ASSET_STREAMING.md)
-      §4); a game that wants spoiler protection would need the container's next major version.
+- [ ] `--password` is a key derivation, not a memory-hard one: a weak password on a shipped archive
+      is only as strong as 100000 PBKDF2 rounds make it (see `ASSET_STREAMING.md` §4 on what
+      encryption here is and is not).
