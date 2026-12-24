@@ -3,8 +3,8 @@
  * @brief The voice analyser's command line (`docs/ASSET_PIPELINE.md` §2.4).
  *
  * ```text
- * VoiceAnalyser <voice> <out.lvis> [--name <track>] [--window <ms>] [--floor <0..1>]
- *               [--closed <0..1>]
+ * VoiceAnalyser <voice> <out.lvis> [--name <track>] [--mode spectral|amplitude]
+ *               [--window <ms>] [--floor <0..1>] [--closed <0..1>]
  * VoiceAnalyser --version
  * ```
  *
@@ -36,6 +36,7 @@ void usage(std::ostream& out)
 {
 	out << "usage: VoiceAnalyser <voice> <out.lvis> [options]\n"
 		   "  --name <track>      track identity (default: the voice file's stem)\n"
+		   "  --mode <m>          spectral (default: formant bands) or amplitude (RMS only)\n"
 		   "  --window <ms>       RMS window and key spacing in milliseconds (default: 40)\n"
 		   "  --floor <0..1>      below this normalised level the mouth is silent (default: 0.10)\n"
 		   "  --closed <0..1>     below this the viseme is the closed one (default: 0.40)\n"
@@ -69,12 +70,15 @@ int main(int argc, char** argv)
 
 	VoiceAnalysis::AnalysisOptions options;
 	std::string trackName;
+	std::string mode = "spectral";
 	std::vector<std::string> positional;
 	for (std::size_t index = 0; index < arguments.size(); ++index) {
 		const std::string& argument = arguments[index];
 		float number = 0.0f;
 		if (argument == "--name" && index + 1 < arguments.size()) {
 			trackName = arguments[++index];
+		} else if (argument == "--mode" && index + 1 < arguments.size()) {
+			mode = arguments[++index];
 		} else if (argument == "--window" && index + 1 < arguments.size()
 				   && parseNumber(arguments[index + 1], number) && number > 0.0f) {
 			options.windowSeconds = number / 1000.0f;
@@ -107,10 +111,16 @@ int main(int argc, char** argv)
 		std::cerr << "VoiceAnalyser: " << error << '\n';
 		return 1;
 	}
+	if (mode != "spectral" && mode != "amplitude") {
+		std::cerr << "VoiceAnalyser: unknown mode '" << mode << "' (spectral or amplitude)\n";
+		return 1;
+	}
 	const std::string name = trackName.empty() ? voice.stem().string() : trackName;
-	const Lotte::Asset::VisemeTrack track = VoiceAnalysis::analyseEnvelope(
-		audio.samples, audio.sampleRate, audio.durationSeconds, name, voice.filename().string(),
-		options);
+	const Lotte::Asset::VisemeTrack track = mode == "spectral"
+		? VoiceAnalysis::analyseSpectrum(audio.samples, audio.sampleRate, audio.durationSeconds,
+										   name, voice.filename().string(), options)
+		: VoiceAnalysis::analyseEnvelope(audio.samples, audio.sampleRate, audio.durationSeconds,
+										   name, voice.filename().string(), options);
 
 	Euph::Io::MemoryDevice device(Elv::Io::Mode::WRITE);
 	const Lotte::Asset::RecordWriteResult written
@@ -132,10 +142,14 @@ int main(int argc, char** argv)
 		std::cerr << "VoiceAnalyser: cannot write '" << output.string() << "'\n";
 		return 1;
 	}
-	std::cout << "wrote " << output.string() << " (" << track.keys.size() << " key(s), "
-			  << track.duration << " s, vocabulary";
-	for (const std::string& viseme : track.vocabulary)
-		std::cout << ' ' << viseme;
+	std::cout << "wrote " << output.string() << " (" << mode << ", " << track.keys.size()
+			  << " key(s), " << track.duration << " s, vocabulary";
+	for (const std::string& viseme : track.vocabulary) {
+		std::size_t count = 0;
+		for (const Lotte::Asset::VisemeKey& key : track.keys)
+			count += key.viseme == viseme ? 1u : 0u;
+		std::cout << ' ' << viseme << '=' << count;
+	}
 	std::cout << ", analysed from " << track.audioAsset << ")\n";
 	return 0;
 }

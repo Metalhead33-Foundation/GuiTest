@@ -704,9 +704,10 @@ struct AssimpNode {
 	std::vector<std::uint32_t> children; ///< Child indices.
 };
 
-/// @brief A column-vector matrix from an Assimp one (Assimp stores row-vector transforms).
+/// @brief An Assimp matrix as a `glm::mat4`.
 /// @param source Assimp matrix.
-/// @return The transposed matrix.
+/// @return The same matrix: Assimp multiplies as `m * v` with the translation in the fourth
+///         column (`aiMatrix4x4 * aiVector3D`), so no transpose is involved.
 glm::mat4 columnMatrix(const aiMatrix4x4& source)
 {
 	glm::mat4 result(1.0f);

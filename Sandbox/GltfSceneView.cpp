@@ -450,16 +450,18 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 	waterViewer.waterViewer = true;
 	scenes.push_back(std::move(waterViewer));
 
-	// The two head demos of docs/ASSET_PIPELINE.md §2.4. Both documents come from the
-	// tooling: the female head is the Sketchfab `.glb` as-is (419 unnamed morph targets and its
-	// own 17.5 s weights clip), the male head is `/converted/male/male_head.gltf`, written by
-	// `AssetConverter to-gltf` from the converted records plus the `.lanim` clips that
-	// `AssetConverter expand-visemes` expanded out of `Tools/VoiceAnalyser`'s `.lvis` track and
-	// the face's `.lvmap` map. The voice is the line the clips were analysed from.
+	// The two head demos of docs/ASSET_PIPELINE.md §2.4. Both documents come from the tooling:
+	// `/converted/female/female_head.gltf` (7 meshes, 419 unnamed morph targets each on the five
+	// that have them, the `.glb`'s own 17.5 s weights clip) and `/converted/male/male_head.gltf`
+	// (the MetaHuman head whose `.lanim` clips `AssetConverter expand-visemes` expanded out of
+	// `Tools/VoiceAnalyser`'s `.lvis` track and the face's `.lvmap` map). Both are
+	// `AssetConverter to-gltf` output: the source `.glb`/`.fbx` embed or bury their textures,
+	// while a converted document references the PNGs the converter extracted next to it (the
+	// Sandbox's texture path binds file-URI images only).
 	SceneDescription dollHead;
 	dollHead.name = "Doll Head Demo";
-	dollHead.sources.push_back(SceneSource{ "Doll Head", "/",
-		"/doll_ramen_arkit_facial_rig_test.glb", {} });
+	dollHead.sources.push_back(SceneSource{ "Doll Head", "/converted/female/",
+		"/converted/female/female_head.gltf", { "/converted/female/female_head.bin" } });
 	scenes.push_back(std::move(dollHead));
 
 	SceneDescription lipSync;
@@ -468,6 +470,8 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		"/converted/male/male_head.gltf", { "/converted/male/male_head.bin" } });
 	lipSync.voice = "/voices/Dorn_Il-Khan/"
 					"ElevenLabs_2024-03-24T16 08 11_Dorn Il-Khan_ivc_s45_sb85_se48_b_m2.mp3";
+	// The voice line plays once, so the lip-sync clips must not loop.
+	lipSync.loopAnimations = false;
 	scenes.push_back(std::move(lipSync));
 
 	std::string base = root;
@@ -604,6 +608,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
 	view->waterViewer_ = scene.waterViewer;
+	view->loopAnimations_ = scene.loopAnimations;
 	if (view->textureLimit_ > 1024u) {
 		// 2K+ textures are 4x the decoded bytes. Raise the scene budgets so the quality setting
 		// actually loads instead of stopping at the 768 MiB default with a missing-texture frame.
@@ -1978,7 +1983,7 @@ void GltfSceneView::initializeAnimations()
 		for (const Lotte::Asset::GltfAnimationClip& clip : source.asset.animationClips) {
 			auto animation = std::make_shared<Lotte::Scene::SceneAnimation>();
 			animation->name = clip.name;
-			animation->loop = true;
+			animation->loop = loopAnimations_;
 			for (const Lotte::Asset::GltfAnimationChannel& channel : clip.channels) {
 				if (channel.node == Lotte::Material::NoIndex)
 					continue;

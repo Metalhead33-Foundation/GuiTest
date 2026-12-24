@@ -11,27 +11,42 @@ amounts - written as a canonical `.lvis` record. A face's
 `ClipRecord` whose `Weights` track the existing morph sampler already plays
 (`expandVisemeTrack`, no new sampler).
 
-**Status: implemented (amplitude path).** It moves the mouth with the voice's envelope - RMS per
-40 ms window, normalised against the clip's own peak, three bands (`sil`, `M`, `AA`) with an
-attack/release smoother. That is enough to see a head talk in time and it needs no FFT. It does
-not classify phonemes and cannot tell vowels apart; the spectral path and speech-synthesis
-timings of §2.4 write the same record later.
+**Status: implemented (both paths).**
+
+| Mode | What it reads | Vocabulary |
+|---|---|---|
+| `spectral` (default) | the **formants**: Hann-windowed FFT per 40 ms key (`Elv::Util::fft1D`), spectrum smoothed over 150 Hz, each frame's envelope divided by the clip's long-term average (that removes the voice's fixed tilt) and two peaks picked - `F1` in 250..1000 Hz, `F2` above it to 2800 Hz | `sil`, `M`, `AA`, `E`, `O`, `U` |
+| `amplitude` | the **envelope**: RMS per 40 ms window against the clip's peak, with an attack/release smoother | `sil`, `M`, `AA` |
+
+Both paths share the key grid (one key per 40 ms, centred on its hop), the gate (`floor`
+silent, `floor..closedBand` the closed viseme `M`) and the smoothing weights, so the two can be
+compared key for key. The level is measured in the voice band only (350..5000 Hz), so a
+bass-heavy music bed under a pause does not open the mouth the way it does in the amplitude
+path. The vowel chart thresholds are documented in `VoiceAnalysis.hpp`: `F2 >= 1700` is `E`,
+`F1 >= 600` is `AA`, `F1 >= 420` or `F2 >= 1000` is `O`, otherwise `U`.
+
+Still not a phoneme recogniser: it reads two formant frequencies, so `I` lands in `E`, `U` is
+rare, and a consonant closure is the level dipping rather than a stop. Speech-synthesis or
+forced-alignment timings would write the same `.lvis` record with exact visemes.
 
 ## 1. Commands
 
 ```text
-VoiceAnalyser <voice> <out.lvis> [--name <track>] [--window <ms>] [--floor <0..1>] [--closed <0..1>]
+VoiceAnalyser <voice> <out.lvis> [--name <track>] [--mode spectral|amplitude]
+              [--window <ms>] [--floor <0..1>] [--closed <0..1>]
 VoiceAnalyser --version
 ```
 
 | Option | Meaning |
 |---|---|
 | `--name <track>` | The track's identity; the default is the voice file's stem |
+| `--mode <m>` | `spectral` (default) or `amplitude` |
 | `--window <ms>` | RMS window, and the spacing of the keys (default 40) |
 | `--floor <0..1>` | Normalised level below which the mouth is closed (default 0.10) |
 | `--closed <0..1>` | Normalised level below which the viseme is `M` rather than `AA` (default 0.40) |
 
-The tool prints what it wrote and exits non-zero on the first failure - the same contract
+It prints the mode, the key count, the duration and the per-viseme key counts, and exits
+non-zero on the first failure - the same contract
 [`ShaderGen`](../ShaderGen/README.md) and [`AssetConverter`](../AssetConverter/README.md) follow,
 so a build rule can call it.
 
@@ -44,8 +59,11 @@ samples.
 
 ## 3. What is lossy, and what is reported
 
-- **Phonemes**: the amplitude path sees loudness, not articulation. A loud window is `AA`, a
-  quiet one `M`, nothing below the floor - a plausible mouth, not a correct one.
+- **Phonemes**: neither path classifies phones. The amplitude path sees loudness only; the
+  spectral path reads `F1`/`F2` peaks and folds six visemes out of them - a plausible mouth,
+  not a transcript.
+- **A music bed**: the spectral level is the voice band (350..5000 Hz), so a bass-only bed is
+  gated; music with energy in the formant range is still read as voice.
 - **Provenance**: source text, phoneme timings and the analyser version are not in `.lvis`
   ([`docs/BINARY_FORMATS.md`](../../docs/BINARY_FORMATS.md) §6 forbids time-dependent fields).
 - **`audioAsset`**: the file name as given; keeping it resolvable is the caller's job.
@@ -59,8 +77,8 @@ decode - the permitted case of the licence policy in
 
 ## 5. TODO
 
-- **The spectral path**: `Elv::Util::fft1D` per frame and a band classification into phonemes
-  collapsed to visemes (§2.4).
+- **Speech timings**: a speech synthesiser or forced alignment writing the same `.lvis`
+  record with exact visemes.
 - **Text or phoneme timings**: a third input to the same `.lvis` record.
 - **The `.lvmap` and expansion stages** for the tool side: the records exist and
   `Lotte::Asset::parseVisemeMap` / `expandVisemeTrack` implement them; a converter stage that

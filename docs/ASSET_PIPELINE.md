@@ -2,40 +2,56 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 12 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study (revision 13 — 2026-12-24). This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
 graphics, written from SVG) through **FontPacker** (§2, §3.1.2), and the shipped mesh/material
-pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1). Revision 9 records that all four records are frozen **and written**:
+pair `.lmesh`/`.lss` through `Tools/AssetConverter` (\ref mod_assetconverter, §3.1).
 
-Revision 11 implements the lip-sync pair and tests it on real heads and voice lines:
-`.lvis` is frozen at `major = 1` and written by `Tools/VoiceAnalyser` (the amplitude path,
-libsndfile decode through `Euph::Media::Audio::SoundFile`), `.lvmap` is parsed and written
-by `Asset/LteVisemeMap.hpp`, `expandVisemeTrack` turns track + map into a `Weights` clip
-and `AssetConverter expand-visemes` writes it as `.lanim`. Three things the real assets
-found: the record payload ceiling had to rise to 512 MiB (a 96k-vertex, 52-target head
-record is 117 MB), Assimp shape-key names arrive as `<key>.<object>` and are normalised to
-`<key>` (and an Assimp anim mesh carries no rest-pose weight, so targets are exported at 0),
-and `SoundFile`'s virtual-IO seek tested `Device::seek` the wrong way round, which made
-every MP3 fail to decode. Revision 10 drafted the lip-sync pair in code: `Asset/LteVisemeFormat.hpp` and
-`Asset/LteVisemeMap.hpp` hold the `.lvis`/`.lvmap` record types, their magics and the
-expansion seam `expandVisemeTrack`, and every entry point reports `RecordStatus::NotImplemented`
-until the first voice line freezes the layout.
+Revision 13 adds the **spectral path** to `Tools/VoiceAnalyser` (now the default): per-key FFT,
+the power spectrum smoothed over 150 Hz, each frame's envelope divided by the clip's long-term
+average so the voice's fixed tilt drops out, then `F1`/`F2` peak picking against a vowel chart -
+six visemes (`sil`, `M`, `AA`, `E`, `O`, `U`) and the level measured in the voice band
+(350..5000 Hz), so a bass-heavy music bed under a pause stays closed. The male head's `.lvmap`s
+gained the three new visemes. Revision 12 puts two speaking heads in the Sandbox
+(\ref mod_sandbox): **Doll Head Demo** (the female document with its own 17.5 s weights clip)
+and **MetaHuman Lip-Sync Demo** (the male head whose mouth the `.lanim` clips `expand-visemes`
+wrote, with the Dorn voice line playing beside it); the converted assets live under
+`/home/legacy/blenda/converted` and the Sandbox mounts `/home/legacy/voices/SavedVoices` at
+`/voices`. It also fixed the two things the demos showed: an Assimp mesh now has its node's
+world transform baked in (a Z-up MetaHuman FBX arrived lying down), and a demo can ask for
+non-looping clips (`SceneDescription::loopAnimations`) so a voice line's lip-sync plays once.
+
+Revision 11 implemented the lip-sync pair and tested it on real heads and voice lines: `.lvis`
+is frozen at `major = 1` and written by `Tools/VoiceAnalyser` (the amplitude path, libsndfile
+decode through `Euph::Media::Audio::SoundFile`), `.lvmap` is parsed and written by
+`Asset/LteVisemeMap.hpp`, `expandVisemeTrack` turns track + map into a `Weights` clip and
+`AssetConverter expand-visemes` writes it as `.lanim`. Three things the real assets found: the
+record payload ceiling had to rise to 512 MiB (a 96k-vertex, 52-target head record is 117 MB),
+Assimp shape-key names arrive as `<key>.<object>` and are normalised to `<key>` (and an Assimp
+anim mesh carries no rest-pose weight, so targets are exported at 0), and `SoundFile`'s
+virtual-IO seek tested `Device::seek` the wrong way round, which made every MP3 fail to decode.
+Revision 10 drafted the lip-sync pair in code: `Asset/LteVisemeFormat.hpp` and
+`Asset/LteVisemeMap.hpp` hold the `.lvis`/`.lvmap` record types, their magics and the expansion
+seam `expandVisemeTrack`.
+
+Revision 9 recorded that all four records are frozen **and written**:
 `Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp` and
 `Asset/LteClipFormat.hpp` carry the readers and writers, `Tools/AssetConverter` converts them in
 both directions (glTF and Assimp), and the `.lmorph` questions of revision 8 are answered -
-dense, per primitive, a per-target weight range and an FNV-1a base hash. Revision 8
-recorded the freeze state of §2.3.5: `.lskel`, `.lskin` and `.lanim` are frozen at `major = 1`
-(append-only minors) and `.lmorph` waits on two layout choices and the weight-range clamp.
-Revision 7 recorded the palette's last two pieces - the `RGBA32F` texture-fallback vertex modules
-and the dual-quaternion payload - beside the joint-to-palette bridge `Scene::SceneSkinNode`
+dense, per primitive, a per-target weight range and an FNV-1a base hash. Revision 8 recorded the
+freeze state of §2.3.5: `.lskel`, `.lskin` and `.lanim` are frozen at `major = 1` (append-only
+minors) and `.lmorph` waited on two layout choices and the weight-range clamp. Revision 7
+recorded the palette's last two pieces - the `RGBA32F` texture-fallback vertex modules and the
+dual-quaternion payload - beside the joint-to-palette bridge `Scene::SceneSkinNode`
 (`Lib/Lotte/Scene/LteSceneSkin.hpp`) that lets a rigged glTF model animate in the Sandbox.
+
 §2.3.1 and §2.3.5 read differently for it, while §2.3.6's names, magics and layouts stay drafts
-- no extension here is read by code. Three independent reviews of the §2.3 and §2.4 studies are compared in §2.3.6;
-§2.4's provenance row follows [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6. It opens no
-implementation by itself: the current contracts stay in the headers and the module pages, and
-the speculative items in §4 are **to be interpreted in spirit, rather than letter**.
+- no extension here is read by code. Three independent reviews of the §2.3 and §2.4 studies are
+compared in §2.3.6; §2.4's provenance row follows [`BINARY_FORMATS.md`](BINARY_FORMATS.md) §6.
+It opens no implementation by itself: the current contracts stay in the headers and the module
+pages, and the speculative items in §4 are **to be interpreted in spirit, rather than letter**.
 
 ## 1. The pipeline in one page
 
@@ -630,14 +646,15 @@ three ARKit heads in hand, the pair is no longer a field study:
 |---|---|---|
 | `.lvis` record | `Lib/Lotte/Asset/LteVisemeFormat.hpp/.cpp` | `VisemeTrack`/`VisemeKey`, `LVIS` magic, frozen layout, `readVisemeTrack`/`writeVisemeTrack`, and `expandVisemeTrack` |
 | `.lvmap` record | `Lib/Lotte/Asset/LteVisemeMap.hpp/.cpp` | `VisemeMap`/`VisemeBinding`/`VisemeWeight`, `parseVisemeMap`/`writeVisemeMap` (text, `#` comments, `Material::ScriptDiagnostic` with a line) |
-| Analyser | `Tools/VoiceAnalyser` | the amplitude path: RMS per 40 ms window against the clip's peak, three bands (`sil`, `M`, `AA`) with attack/release smoothing; libsndfile decodes MP3/WAV/OGG |
+| Analyser | `Tools/VoiceAnalyser` | two paths on one 40 ms key grid: **spectral** (default) - per-key FFT, the envelope smoothed over 150 Hz and divided by the clip's long-term average, `F1`/`F2` peaks against a vowel chart -> `sil`, `M`, `AA`, `E`, `O`, `U`, with the level measured in the voice band (350..5000 Hz); and **amplitude** - RMS against the peak -> `sil`, `M`, `AA`. libsndfile decodes MP3/WAV/OGG |
 | Expansion | `AssetConverter expand-visemes` | track + map + `.lmorph` -> a `Weights` `ClipRecord` written as `.lanim` (`ClipPath::Weights`, the path `SceneAnimationPath::MorphWeights` samples) |
 
 The two demos are in the Sandbox (`Doll Head Demo` and `MetaHuman Lip-Sync Demo`; captures
 in `Sandbox/headless/head_doll.json` and `head_lipsync.json`), with the converted assets in
 `/home/legacy/blenda/converted` and the voice started by `SceneDescription::voice` on the
-scene's first playing frame. What is *not* done is the spectral path and speech-timing
-input: they write the same `.lvis` record later. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
+scene's first playing frame. Both analyser paths are in; what is *not* done is speech-
+synthesis or forced-alignment timings, which would write the same `.lvis` record with exact
+visemes. The `.lvmap` binds one morph set (`face`), so a multi-mesh head has one map per
 mesh (a head, its teeth, its eyes) and one expanded clip per map.
 
 ## 3. Tooling first, runtime plugins second

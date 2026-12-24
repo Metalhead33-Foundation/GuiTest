@@ -30,6 +30,29 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// @brief A source-filter vowel: a 120 Hz harmonic series shaped by two formant peaks.
+/// @param f1 First formant in Hz.
+/// @param f2 Second formant in Hz.
+/// @param seconds Length in seconds.
+/// @param rate Sample rate.
+/// @return The mono signal.
+std::vector<float> vowel(double f1, double f2, double seconds, double rate = 16000.0)
+{
+std::vector<float> samples(static_cast<std::size_t>(seconds * rate), 0.0f);
+for (std::size_t index = 0; index < samples.size(); ++index) {
+const double time = static_cast<double>(index) / rate;
+double value = 0.0;
+for (int harmonic = 1; harmonic * 120.0 < 5000.0; ++harmonic) {
+const double frequency = harmonic * 120.0;
+const double peak1 = 1.0 / (1.0 + std::pow((frequency - f1) / 120.0, 2.0));
+const double peak2 = 0.7 / (1.0 + std::pow((frequency - f2) / 200.0, 2.0));
+value += 0.15 * (peak1 + peak2) * std::sin(6.28318530718 * frequency * time);
+}
+samples[index] = static_cast<float>(value);
+}
+return samples;
+}
+
 /// @brief One second at 8 kHz: silence, 0.3 s loud, then 0.3 s quiet.
 std::vector<float> speechLikeEnvelope()
 {
@@ -85,6 +108,91 @@ TEST_CASE("The amplitude path opens the mouth with the voice and closes it in si
 		= VoiceAnalysis::analyseEnvelope({}, 8000.0, 0.0, "empty", "");
 	CHECK(empty.keys.empty());
 	CHECK(empty.name == "empty");
+}
+
+TEST_CASE("The spectral path tells an open vowel from a front vowel", "[voice][asset]")
+{
+// 0.2 s silence, 0.3 s of an /a/-like vowel (F1 750, F2 1150), 0.3 s of an /e/-like one
+// (F1 400, F2 2200), at 16 kHz. The vowel chart's two formants are what separates them:
+	// `F1` open and `F2` low is `AA`, `F2` high is `E`.
+	std::vector<float> samples(static_cast<std::size_t>(0.2 * 16000.0), 0.0f);
+	const std::vector<float> open = vowel(750.0, 1150.0, 0.3);
+	const std::vector<float> front = vowel(400.0, 2200.0, 0.3);
+	samples.insert(samples.end(), open.begin(), open.end());
+	samples.insert(samples.end(), front.begin(), front.end());
+
+	const Lotte::Asset::VisemeTrack track = VoiceAnalysis::analyseSpectrum(
+samples, 16000.0, 0.8, "vowels", "vowels.wav");
+	CHECK(track.vocabulary == VoiceAnalysis::spectralVocabulary());
+	REQUIRE(track.vocabulary.size() == 6);
+	CHECK(track.name == "vowels");
+	REQUIRE(track.keys.size() == 20);
+	float previous = -1.0f;
+	for (const Lotte::Asset::VisemeKey& key : track.keys) {
+		CHECK(key.time > previous);
+		CHECK(key.amount >= 0.0f);
+		CHECK(key.amount <= 1.0f);
+		previous = key.time;
+	}
+	// Keys 0-4 are the lead-in.
+	for (std::size_t index = 0; index < 4; ++index) {
+		CHECK(track.keys[index].viseme == "sil");
+		CHECK(track.keys[index].amount == Catch::Approx(0.0f));
+	}
+	// Keys 8-11 sit inside the open vowel (0.32-0.48 s).
+	std::size_t openCount = 0;
+	for (std::size_t index = 8; index <= 11; ++index)
+		openCount += track.keys[index].viseme == "AA" ? 1u : 0u;
+	CHECK(openCount >= 3);
+	// Keys 15-18 sit inside the front vowel (0.60-0.76 s).
+	std::size_t frontCount = 0;
+	for (std::size_t index = 15; index <= 18; ++index)
+		frontCount += track.keys[index].viseme == "E" ? 1u : 0u;
+	CHECK(frontCount >= 3);
+
+	// An empty signal and an impossible frame size are empty tracks, not crashes.
+	CHECK(VoiceAnalysis::analyseSpectrum({}, 16000.0, 0.0, "empty", "").keys.empty());
+	VoiceAnalysis::AnalysisOptions odd;
+	odd.fftSize = 1000;
+	CHECK(VoiceAnalysis::analyseSpectrum(samples, 16000.0, 0.8, "odd", "", odd).keys.empty());
+}
+
+TEST_CASE("The spectral path keeps the mouth closed under a bass-only bed", "[voice][asset]")
+{
+	// 0.3 s vowel (/a/), then 0.3 s of a low hum: 110 + 220 + 330 Hz, the band a music bed's
+// bass lives in. The spectral path measures its level in the voice band (350-5000 Hz), so
+// the hum is silence even though its RMS is comparable to the vowel's - the amplitude path
+	// would open the mouth on it.
+	std::vector<float> samples = vowel(750.0, 1150.0, 0.3);
+	const std::size_t humStart = samples.size();
+	samples.resize(samples.size() + static_cast<std::size_t>(0.3 * 16000.0), 0.0f);
+	for (std::size_t index = humStart; index < samples.size(); ++index) {
+		const double time = static_cast<double>(index - humStart) / 16000.0;
+		samples[index] = static_cast<float>(0.3 * (std::sin(6.28318530718 * 110.0 * time)
+   + std::sin(6.28318530718 * 220.0 * time)
+   + std::sin(6.28318530718 * 330.0 * time)) / 3.0);
+	}
+	const Lotte::Asset::VisemeTrack spectral = VoiceAnalysis::analyseSpectrum(
+samples, 16000.0, 0.6, "hum", "hum.wav");
+	const Lotte::Asset::VisemeTrack amplitude = VoiceAnalysis::analyseEnvelope(
+samples, 16000.0, 0.6, "hum", "hum.wav");
+	REQUIRE(spectral.keys.size() == 15);
+	REQUIRE(amplitude.keys.size() == 15);
+	// The vowel half opens in both paths.
+	CHECK(spectral.keys[3].viseme != "sil");
+	// The hum half is the closed viseme or silence in the spectral path, and only barely open:
+	// the 330 Hz harmonic leaks into the voice band, so its level is a small fraction of the
+	// vowel's rather than the vowel's own.
+	for (std::size_t index = 10; index < 15; ++index) {
+		CHECK(spectral.keys[index].viseme != "AA");
+		CHECK(spectral.keys[index].viseme != "E");
+		CHECK(spectral.keys[index].viseme != "O");
+		CHECK(spectral.keys[index].viseme != "U");
+	}
+	CHECK(spectral.keys[12].amount < 0.25f);
+	// The amplitude path has no way to tell the hum from voice: its mouth is still wide open.
+	CHECK(amplitude.keys[12].amount > 0.25f);
+	CHECK(amplitude.keys[12].amount > spectral.keys[12].amount * 2.0f);
 }
 
 TEST_CASE("decodeToMono reads a WAV into mono float samples", "[voice][asset]")

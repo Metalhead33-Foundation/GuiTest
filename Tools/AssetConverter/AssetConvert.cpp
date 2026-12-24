@@ -17,7 +17,9 @@
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <fstream>
 #include <map>
@@ -362,6 +364,95 @@ bool importGltf(const fs::path& source, const fs::path& outputDirectory, Convers
 	return writeRecords(outputDirectory, stem, records, report);
 }
 
+/// @brief The world transform of every mesh in an Assimp scene, by mesh index.
+/// @param scene Scene to walk.
+/// @return One matrix per mesh; identity for a mesh no node references.
+///
+/// Assimp hands a mesh in its node's space (`aiMesh` carries no transform), so a source that
+/// keeps its Z-up-to-Y-up conversion on the node tree - a MetaHuman FBX does - arrives lying on
+/// its back unless the node's world transform is baked into the vertices. `world` is
+/// `parent * node->mTransformation`, the order `aiMatrix4x4 * aiVector3D` uses.
+std::vector<glm::mat4> meshWorldTransforms(const aiScene& scene)
+{
+	std::vector<glm::mat4> worlds(scene.mNumMeshes, glm::mat4(1.0f));
+	std::vector<bool> seen(scene.mNumMeshes, false);
+	const aiMatrix4x4 identity;
+	const auto visit = [&](auto&& self, const aiNode& node, const aiMatrix4x4& parent) -> void {
+		const aiMatrix4x4 world = parent * node.mTransformation;
+		for (unsigned index = 0; index < node.mNumMeshes; ++index) {
+			const unsigned mesh = node.mMeshes[index];
+			if (mesh >= worlds.size() || seen[mesh])
+				continue;
+			seen[mesh] = true;
+			glm::mat4 matrix(1.0f);
+			for (int row = 0; row < 4; ++row) {
+				for (int column = 0; column < 4; ++column)
+					matrix[column][row] = world[row][column];
+			}
+			worlds[mesh] = matrix;
+		}
+		for (unsigned child = 0; child < node.mNumChildren; ++child) {
+			if (node.mChildren[child] != nullptr)
+				self(self, *node.mChildren[child], world);
+		}
+	};
+	if (scene.mRootNode != nullptr)
+		visit(visit, *scene.mRootNode, identity);
+	return worlds;
+}
+
+/// @brief Whether a matrix is close enough to the identity to skip transforming by it.
+/// @param matrix Matrix to test.
+/// @return True when every element is within 1e-5 of the identity's.
+bool isIdentityMatrix(const glm::mat4& matrix) noexcept
+{
+	for (glm::length_t column = 0; column < 4; ++column) {
+		for (glm::length_t row = 0; row < 4; ++row) {
+			if (std::abs(matrix[column][row] - (column == row ? 1.0f : 0.0f)) > 1e-5f)
+				return false;
+		}
+	}
+	return true;
+}
+
+/// @brief Applies a world transform to a built mesh's positions, normals and tangents in place.
+/// @param mesh Mesh to transform.
+/// @param world Column-vector world transform.
+void transformMesh(Lotte::Gfx::MeshData& mesh, const glm::mat4& world)
+{
+	const glm::mat3 linear(world);
+	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
+	float value[4] {};
+	for (std::uint32_t vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
+		using Lotte::Gfx::VertexChannel;
+		if (mesh.vertexChannel(vertex, VertexChannel::Position, std::span<float>(value, 3)) == 3) {
+			const glm::vec3 position
+				= glm::vec3(world * glm::vec4(value[0], value[1], value[2], 1.0f));
+			const float moved[3] { position.x, position.y, position.z };
+			mesh.setVertexChannel(vertex, VertexChannel::Position,
+								  std::span<const float>(moved, 3));
+		}
+		if (mesh.vertexChannel(vertex, VertexChannel::Normal, std::span<float>(value, 3)) == 3) {
+			glm::vec3 normal = normalMatrix * glm::vec3(value[0], value[1], value[2]);
+			const float length = glm::length(normal);
+			if (length > 1e-12f)
+				normal /= length;
+			const float rotated[3] { normal.x, normal.y, normal.z };
+			mesh.setVertexChannel(vertex, VertexChannel::Normal,
+								  std::span<const float>(rotated, 3));
+		}
+		if (mesh.vertexChannel(vertex, VertexChannel::Tangent, std::span<float>(value, 4)) >= 3) {
+			glm::vec3 tangent = linear * glm::vec3(value[0], value[1], value[2]);
+			const float length = glm::length(tangent);
+			if (length > 1e-12f)
+				tangent /= length;
+			const float rotated[4] { tangent.x, tangent.y, tangent.z, value[3] };
+			mesh.setVertexChannel(vertex, VertexChannel::Tangent,
+								  std::span<const float>(rotated, 4));
+		}
+	}
+}
+
 /// @brief Converts one Assimp-readable file.
 bool importAssimp(const fs::path& source, const fs::path& outputDirectory,
 				  ConversionReport& report)
@@ -390,12 +481,21 @@ bool importAssimp(const fs::path& source, const fs::path& outputDirectory,
 
 	std::vector<Lotte::Gfx::MeshData> meshes;
 	meshes.reserve(scene->mNumMeshes);
+	const std::vector<glm::mat4> meshWorlds = meshWorldTransforms(*scene);
 	for (unsigned index = 0; index < scene->mNumMeshes; ++index) {
 		const aiMesh* sourceMesh = scene->mMeshes[index];
 		Lotte::Gfx::MeshData mesh
 			= Lotte::Asset::buildMesh(*sourceMesh, static_cast<std::uint32_t>(sourceMesh->mMaterialIndex));
 		const std::string name = stem + "_" + std::to_string(index);
 		mesh.setName(name);
+		if (!isIdentityMatrix(meshWorlds[index])) {
+			// The source keeps its orientation on the node tree (a Z-up MetaHuman FBX rotates -90
+			// degrees about X on its nodes); a `.lmesh` has no node transform, so the world
+			// transform is baked into the vertices here instead of being dropped.
+			transformMesh(mesh, meshWorlds[index]);
+			report.lines.push_back("mesh '" + name
+				+ "': the scene node's world transform was baked into the vertices");
+		}
 		const fs::path file = outputDirectory / (name + ".lmesh");
 		std::string error;
 		if (!saveMesh(file, mesh, error)) {

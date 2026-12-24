@@ -132,6 +132,14 @@ public:
 		 * starts at the same moment, so the mouth and the sound line up.
 		 */
 		std::string voice;
+		/**
+		 * @brief Whether the document's animation clips loop (the default).
+		 *
+		 * A voice line's lip-sync clips must not: the line plays once, so the mouth has to close
+		 * and stay closed rather than start over. Loop is playback state and glTF has no place
+		 * for it, so the host (this entry) decides.
+		 */
+		bool loopAnimations = true;
 	};
 
 	/**
@@ -446,6 +454,8 @@ private:
 	bool sponza_ = true;
 	/// @brief Built-in water viewer (`SceneDescription::waterViewer`): no glTF sources.
 	bool waterViewer_ = false;
+	/// @brief Whether the clips loop; false for a demo whose voice plays once.
+	bool loopAnimations_ = true;
 	float moveSpeed_ = 16.0f;
 	float nearPlane_ = 0.1f;
 	float farPlane_ = 16384.0f;

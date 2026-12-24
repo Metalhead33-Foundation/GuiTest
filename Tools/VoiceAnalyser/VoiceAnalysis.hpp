@@ -17,6 +17,7 @@
  */
 #include <Lotte/Asset/LteVisemeFormat.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -28,6 +29,12 @@ namespace VoiceAnalysis {
 inline constexpr const char* OpenViseme = "AA";
 /// @brief The less-open viseme for a quiet but not silent window.
 inline constexpr const char* ClosedViseme = "M";
+/// @brief Front vowel (`E`, `I`): a low first formant and a high second one.
+inline constexpr const char* FrontViseme = "E";
+/// @brief Open back vowel (`O`): first and second formants both low.
+inline constexpr const char* RoundViseme = "O";
+/// @brief Close back vowel (`U`): the lowest second formant of the vowels.
+inline constexpr const char* BackViseme = "U";
 /// @brief The viseme for a window under the floor; its amount is always 0.
 inline constexpr const char* SilenceViseme = "sil";
 
@@ -43,6 +50,15 @@ struct AnalysisOptions {
 	float attack = 0.65f;
 	/// @brief Smoothing weight when the level falls.
 	float release = 0.30f;
+	/// @brief Spectral frame length; 0 picks the next power of two at about 46 ms.
+	std::uint32_t fftSize = 0;
+	/// @brief Lower edge of the voice band in Hz (below it is rumble, bass, a music bed).
+	float speechBandLow = 350.0f;
+	/// @brief Upper edge of the voice band in Hz (above it is air and hiss).
+	float speechBandHigh = 5000.0f;
+	/// @brief Spectral-envelope half width in Hz; the formant peaks are read from the smoothed
+	///        power spectrum, so harmonics blur into one peak per formant.
+	float formantSmoothing = 150.0f;
 };
 
 /// @brief Decoded audio: mono samples at the file's own sample rate.
@@ -78,6 +94,53 @@ struct DecodedAudio {
  * with the voice and closes between words instead of flickering per window.
  */
 [[nodiscard]] Lotte::Asset::VisemeTrack analyseEnvelope(std::span<const float> monoSamples,
+		double sampleRate, double durationSeconds, const std::string& trackName,
+		const std::string& audioAsset, const AnalysisOptions& options = {});
+
+/// @brief The viseme vocabulary the spectral path emits, in declaration order.
+/// @return `sil`, `M`, `AA`, `E`, `O`, `U`.
+[[nodiscard]] std::vector<std::string> spectralVocabulary();
+
+/**
+ * @brief Analyses a mono signal's formants into a viseme track (the spectral path).
+ * @param monoSamples Samples in `[-1, 1]`.
+ * @param sampleRate Frames per second.
+ * @param durationSeconds Length of the clip; the track's `duration`.
+ * @param trackName Identity of the track (the `.lvis` `trackName`).
+ * @param audioAsset Name of the audio the track was analysed from.
+ * @param options Thresholds, hop length (`windowSeconds`) and FFT size.
+ * @return The track: vocabulary `sil`, `M`, `AA`, `E`, `O`, `U`; one key per hop, the same
+ *         grid @ref analyseEnvelope produces so the two paths can be compared key for key.
+ *
+ * Each key's frame is a Hann-windowed `fftSize` slice of the signal centred on the key
+ * (`Elv::Util::fft1D`). The *level* the gate and the amount use is the energy of the voice
+ * band only (`speechBandLow .. speechBandHigh`), so a bass-heavy music bed under a pause does
+ * not open the mouth.
+ *
+ * The vowel is read from the **formants**: the power spectrum is smoothed over
+ * `formantSmoothing` Hz (harmonics blur into the spectral envelope), every frame's envelope is
+ * normalised to a sum of one and divided by the clip's long-term average envelope - the
+ * division is what removes the voice's and the microphone's fixed spectral tilt - and then two
+ * peaks are picked: `F1` as the strongest point of the 250..1000 Hz range and `F2` as the
+ * strongest point above `F1 + 200 Hz` up to 2800 Hz.
+ *
+ * | Formant reading | Viseme |
+ * |---|---|
+ * | `F2 >= 1700 Hz` | `E` (front vowel: `E`, `I`) |
+ * | `F1 >= 600 Hz` | `AA` (open) |
+ * | `F1 >= 420 Hz` or `F2 >= 1000 Hz` | `O` (mid-open back) |
+ * | otherwise | `U` (close back) |
+ *
+ * A frame between `floor` and `closedBand` is @ref ClosedViseme (`M`), as in the amplitude
+ * path. The level and the two formant frequencies are smoothed with `attack` / `release`
+ * before the class is picked (the formants only while the frame is voiced), so a class does
+ * not flicker between neighbouring frames.
+ *
+ * This is still a coarse classifier: it reads two formant *frequencies*, not phonemes, and a
+ * consonant closure comes out as the level dipping rather than as a stop. It is §2.4's second
+ * analyser, and it writes the same `.lvis` record.
+ */
+[[nodiscard]] Lotte::Asset::VisemeTrack analyseSpectrum(std::span<const float> monoSamples,
 		double sampleRate, double durationSeconds, const std::string& trackName,
 		const std::string& audioAsset, const AnalysisOptions& options = {});
 
