@@ -620,6 +620,16 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		scene.buildRoot = "/duke/";
 		scenes.push_back(std::move(scene));
 	}
+
+	// The Elder Scrolls II: Daggerfall streaming 2D cell-grid world (`Plugins/Daggerfall`,
+	// `Sandbox/DaggerfallScene`) when `ARENA2/WOODS.WLD` is mounted at `/daggerfall`.
+	if (io.exists("/daggerfall/WOODS.WLD")) {
+		SceneDescription scene;
+		scene.name = "daggerfall_iliac_bay";
+		scene.daggerfall = true;
+		scene.daggerfallRoot = "/daggerfall/";
+		scenes.push_back(std::move(scene));
+	}
 	return scenes;
 }
 

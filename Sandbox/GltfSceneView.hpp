@@ -181,6 +181,13 @@ public:
 		/** @brief Virtual root directory of the mounted `.GRP` archive (e.g. `/duke/`). */
 		std::string buildRoot;
 		/**
+		 * @brief True for the Daggerfall `WOODS.WLD` streaming 2D cell-grid world
+		 *        (`Sandbox/DaggerfallScene`).
+		 */
+		bool daggerfall = false;
+		/** @brief Virtual root directory of `ARENA2` (e.g. `/daggerfall/`). */
+		std::string daggerfallRoot;
+		/**
 		 * @brief Viseme tracks the runtime expands into morph-weight animation itself.
 		 *
 		 * No `expand-visemes` stage and no `.lanim` here: the track and the face's maps are

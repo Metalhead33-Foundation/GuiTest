@@ -48,6 +48,7 @@ include($$PWD/../Plugins/Procedural/Procedural.pri)
 include($$PWD/../Plugins/Bsp/Bsp.pri)
 include($$PWD/../Plugins/Jkl/Jkl.pri)
 include($$PWD/../Plugins/Build/Build.pri)
+include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
 # `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
@@ -495,6 +496,7 @@ SOURCES += \
     tests/asset/BspTests.cpp \
     tests/asset/JklTests.cpp \
     tests/asset/BuildTests.cpp \
+    tests/asset/DaggerfallTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
@@ -693,6 +695,7 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
     $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
     $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
-    $$OUT_PWD/../Plugins/Build/libLotteBuild.so
+    $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
+    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so
 
     shaders/provenance/rust/src/lib.rs

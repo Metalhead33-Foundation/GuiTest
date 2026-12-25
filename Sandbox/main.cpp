@@ -146,6 +146,9 @@ int main(int argc, char *argv[])
 			// The Build Engine 2.5D sector-portal archive (`Plugins/Build`, `Sandbox/BuildScene`):
 			// PhysFS mounts `.GRP` natively, so only `DUKE3D.GRP` is mounted.
 			{ "/home/legacy/Games/DukeNukem3D/c/DUKE3D/DUKE3D.GRP",                "/duke"        },
+			// The Elder Scrolls II: Daggerfall streaming 2D cell-grid world (`Plugins/Daggerfall`,
+			// `Sandbox/DaggerfallScene`): mounts ARENA2 for on-demand `WOODS.WLD` streaming.
+			{ "/home/metalhead33/steamapps/common/The Elder Scrolls Daggerfall/DF/DAGGER/ARENA2", "/daggerfall" },
 		};
 		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
 

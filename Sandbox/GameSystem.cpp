@@ -1,6 +1,7 @@
 #include "GameSystem.hpp"
 #include "BspScene.hpp"
 #include "BuildScene.hpp"
+#include "DaggerfallScene.hpp"
 #include "JklScene.hpp"
 #include <cstdio>
 #include <Euphemy/Io/EuphFile.hpp>
@@ -2045,6 +2046,10 @@ bool GameSystem::startScene(const std::string& sceneName)
 			// A Build Engine 2.5D sector-portal level (`Plugins/Build`, `Sandbox/BuildScene`).
 			sceneView = Sandbox::BuildScene::create(*kaldi, iosys, scene.buildPath, scene.buildRoot,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		} else if (scene.daggerfall) {
+			// Daggerfall `WOODS.WLD` streaming 2D cell-grid world (`Plugins/Daggerfall`).
+			sceneView = Sandbox::DaggerfallScene::create(*kaldi, iosys, scene.daggerfallRoot,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
 		} else {
 			sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
@@ -2076,7 +2081,8 @@ bool GameSystem::startScene(const std::string& sceneName)
 	Sandbox::log("Scene: loading '%s'%s", sceneTitle_.c_str(),
 		scene.bsp ? " (BSP level)"
 		: (scene.jkl ? " (JKL sector/portal level)"
-		: (scene.build ? " (Build 2.5D sector/portal level)" : " through the asset runtime")));
+		: (scene.build ? " (Build 2.5D sector/portal level)"
+		: (scene.daggerfall ? " (Daggerfall 2D cell-grid world)" : " through the asset runtime"))));
 	return true;
 }
 

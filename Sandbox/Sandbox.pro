@@ -26,6 +26,7 @@ include($$PWD/../Plugins/Procedural/Procedural.pri)
 include($$PWD/../Plugins/Bsp/Bsp.pri)
 include($$PWD/../Plugins/Jkl/Jkl.pri)
 include($$PWD/../Plugins/Build/Build.pri)
+include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -61,6 +62,7 @@ SOURCES += main.cpp sandbox.cpp \
     BspScene.cpp \
     JklScene.cpp \
     BuildScene.cpp \
+    DaggerfallScene.cpp \
     RenderSurfaceView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
@@ -103,6 +105,7 @@ HEADERS += sandbox.hpp \
     BspScene.hpp \
     JklScene.hpp \
     BuildScene.hpp \
+    DaggerfallScene.hpp \
     RenderSurfaceView.hpp \
     AudioLock.hpp \
     SoundPrepare.hpp \
@@ -252,4 +255,5 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
     $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
     $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
-    $$OUT_PWD/../Plugins/Build/libLotteBuild.so
+    $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
+    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so
