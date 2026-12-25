@@ -548,6 +548,16 @@ The camera starts at the level's player entity: the entity's origin is at the pl
 the view is lifted by `kEyeHeight` (26 level units), and the level's `angle` (degrees
 counter-clockwise from +X, Z-up) becomes the engine yaw `90 - angle`.
 
+Two things the level's data does not hand the pass for free. The surface pass reads its per-slot
+UV transforms from a material-surface block that is all zeros unless a material fills it, and
+zero rows collapse the base-colour UV to `(0, 0)` - every surface drawn as one flat texel - so
+the scene sets one from a default `MaterialDescription` (identity, coordinate set 0). And the
+format's vertex colour is a *light* value (the lightmap sampled at the vertex), while the pass
+multiplies vertex colour into the albedo: written as-is it made the map's wood read as flat
+near-black, so the channel goes in white, the parsed colour stays in `BspMap::vertices` for a
+real lightmap path, and the ambient term stands in for the missing lightmap at about unit
+brightness.
+
 Still open in the scene view, and listed in `Plugins/Bsp/README.md` as plugin gaps: picking
 (`select` is a stub, so a click does not hit the level), lightmaps (the pass has no lightmap
 binding yet, so the ambient term carries what the sun does not reach), patches, flares and

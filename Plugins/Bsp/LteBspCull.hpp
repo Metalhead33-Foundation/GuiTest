@@ -17,7 +17,13 @@
  *
  * 1. Find the leaf the eye is in by descending the tree (`leafAt`) and take its cluster.
  * 2. From the root, visit both children of every node whose bounds touch the frustum (an
- *    explicit stack, so a deep tree cannot overflow the call stack).
+ *    explicit stack, so a deep tree cannot overflow the call stack). The boxes the traversal
+ *    tests are **grown**, not the ones the file stores: a leaf's box is the spatial partition's
+ *    cell, while a surface the leaf lists can be a wall that reaches far past it (the reference
+ *    renderer never frustum-culls a leaf's surfaces by the leaf's own box either). `build`
+ *    therefore stores, per leaf, its box joined with the boxes of every surface it lists, and
+ *    per node, its box joined with its children's - so a frustum verdict can only drop a leaf
+ *    whose *surfaces* are all outside the view.
  * 3. At a leaf: skip it when the visibility matrix says the camera's cluster cannot see the
  *    leaf's cluster. A leaf with no cluster (`cluster == -1`) is never skipped - it has no row
  *    to refuse it, and drawing one leaf too many is the safe direction.
@@ -167,6 +173,10 @@ private:
 	std::vector<Drawable> drawables_;
 	std::vector<std::uint32_t> triangleIndices_;
 	std::vector<std::uint32_t> leafDrawables_;
+	/// @brief Per-leaf bounds joined with the surfaces the leaf lists (see the traversal note).
+	std::vector<Elv::Util::Aabb> leafBounds_;
+	/// @brief Per-node bounds joined with its children's grown bounds.
+	std::vector<Elv::Util::Aabb> nodeBounds_;
 	std::string error_;
 
 	// Scratch, reused across frames; see the note about threading in the file block.

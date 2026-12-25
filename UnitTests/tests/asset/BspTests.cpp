@@ -149,6 +149,12 @@ struct Chamber {
 	bool visibility = true;
 	/// @brief Whether the tree (planes, nodes, leafs, leaf surfaces) is written.
 	bool tree = true;
+	/// @brief Whether the two triangles reach far outside the leaf boxes that list them.
+	///
+	/// A real level is shaped this way: a leaf's box is the spatial partition's cell, while a
+	/// surface the leaf lists can be a wall spanning many cells. With this on, the triangles sit
+	/// at `z = +-400` and the leaf boxes end at `z = +-1`.
+	bool wideSurfaces = false;
 };
 
 /// @brief Builds a two-leaf chamber: one triangle in front of the splitting plane, one behind.
@@ -191,7 +197,7 @@ Archive makeChamber(const Chamber& options = {})
 			const bool front = index < 3;
 			Vertex& vertex = vertices[index];
 			vertex.position[0] = front ? float(index * 8) : float((index - 3) * 8);
-			vertex.position[2] = front ? 16.0f : -16.0f;
+			vertex.position[2] = options.wideSurfaces ? (front ? 400.0f : -400.0f) : (front ? 16.0f : -16.0f);
 			vertex.uv[0] = float(index);
 			vertex.uv[1] = 0.25f;
 			vertex.lightmapUv[0] = 0.5f;
@@ -284,6 +290,21 @@ Archive makeChamber(const Chamber& options = {})
 			leafs[1].maxs[2] = 0;
 			leafs[1].firstSurface = 1;
 			leafs[1].surfaceCount = 1;
+			if (options.wideSurfaces) {
+				// The boxes no longer contain the triangles they list.
+				leafs[0].mins[0] = -1;
+				leafs[0].mins[1] = -1;
+				leafs[0].mins[2] = 0;
+				leafs[0].maxs[0] = 16;
+				leafs[0].maxs[1] = 1;
+				leafs[0].maxs[2] = 1;
+				leafs[1].mins[0] = -1;
+				leafs[1].mins[1] = -1;
+				leafs[1].mins[2] = -1;
+				leafs[1].maxs[0] = 16;
+				leafs[1].maxs[1] = 1;
+				leafs[1].maxs[2] = 0;
+			}
 			std::vector<std::byte> data(leafs.size() * kLeafBytes, std::byte { 0 });
 			for (std::size_t index = 0; index < leafs.size(); ++index) {
 				const std::size_t at = index * kLeafBytes;
@@ -560,6 +581,49 @@ TEST_CASE("The frustum prunes a leaf its bounds miss", "[bsp]")
 	CHECK(list.visibleSurfaces == 1u);
 }
 
+
+TEST_CASE("A surface reaching past its leaf's box is drawn, not culled with the box", "[bsp]")
+{
+	// Real levels are shaped like this: a leaf's box is the partition cell, while a surface the
+	// leaf lists can be a wall that spans many cells. Culling on the leaf's own box dropped the
+	// wall while it was still in view, which reads as geometry popping in and out as the camera
+	// moves. The culler tests the leaf's box joined with the boxes of the surfaces it lists.
+	const Archive archive = makeChamber(Chamber { 46, false, true, true });
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	const BspCuller culler(map);
+	REQUIRE(culler.isValid());
+	// An orthographic view looking down +Z showing z in [380, 420]: the front leaf's box (z 0..1)
+	// is entirely outside it, the triangle at z = 400 is inside.
+	const glm::mat4 view = glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+			glm::vec3(0.0f, 1.0f, 0.0f));
+	const Elv::Util::Frustum frustum = Elv::Util::Frustum::fromViewProjection(
+			glm::ortho(-64.0f, 64.0f, -64.0f, 64.0f, 380.0f, 420.0f) * view,
+			Elv::Util::ClipDepthRange::MinusOneToOne);
+	REQUIRE(frustum.isValid());
+	BspDrawList list;
+	// The eye at z = 400 is in the front leaf: the plane at z = 0 decides, not the box.
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 400.0f), list);
+	CHECK(list.visibleLeafs == 1u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u });
+	// The same view of the far half draws the back triangle instead.
+	const glm::mat4 backView = glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+			glm::vec3(0.0f, 1.0f, 0.0f));
+	const Elv::Util::Frustum backFrustum = Elv::Util::Frustum::fromViewProjection(
+			glm::ortho(-64.0f, 64.0f, -64.0f, 64.0f, 380.0f, 420.0f) * backView,
+			Elv::Util::ClipDepthRange::MinusOneToOne);
+	culler.cull(backFrustum, glm::vec3(0.0f, 0.0f, -400.0f), list);
+	CHECK(list.visibleLeafs == 1u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 3u, 4u, 5u });
+	// A view of the empty space between the box and the triangle still keeps the leaf: its grown
+	// box reaches into the view, and a surface is emitted with its leaf rather than by its own box.
+	const Elv::Util::Frustum between = Elv::Util::Frustum::fromViewProjection(
+			glm::ortho(-64.0f, 64.0f, -64.0f, 64.0f, 100.0f, 200.0f) * view,
+			Elv::Util::ClipDepthRange::MinusOneToOne);
+	culler.cull(between, glm::vec3(0.0f, 0.0f, 150.0f), list);
+	CHECK(list.visibleLeafs == 1u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u });
+}
 
 TEST_CASE("leafAt finds the leaf a point is in", "[bsp]")
 {

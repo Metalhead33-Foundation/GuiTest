@@ -10,6 +10,7 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteImageDecode.hpp>
 #include <Lotte/GFX/LteKaldiContext.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -124,6 +125,12 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 		std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
 		layout.stride());
 	view->pass_ = Lotte::Gfx::ForwardPass::create(*view->factory_, pipeline);
+	// The pass's material-surface block carries the per-slot UV transforms, and `uvFor` reads them
+	// for every texture sample: zero rows collapse the base colour UV to (0, 0), which reads as a
+	// flat, untextured surface. A level has no material description, so the level gets one at the
+	// identity default (no transform, texture coordinate set 0).
+	view->pass_.setMaterialSurface(
+		Lotte::Gfx::materialSurfaceUniforms(Lotte::Material::MaterialDescription {}));
 
 	view->buildVertexBuffer();
 	view->loadTextures(io, textureRoot);
@@ -137,12 +144,14 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 	view->camera_.position = toEngine(start) + glm::vec3(0.0f, kEyeHeight, 0.0f);
 	view->camera_.yaw = glm::radians(90.0f - view->map_.startYawDegrees);
 	view->camera_.pitch = 0.0f;
-	// A level's own lightmaps are not sampled yet (`Plugins/Bsp/README.md` lists that as open),
-	// so the ambient term carries every surface the sun does not reach; without it a wall in
-	// its own shade reads as black.
+	// A level's own lightmaps are not sampled yet (`Plugins/Bsp/README.md` lists that as open).
+	// The ambient term stands in for them, and it is set so a surface shows its texture at about
+	// its authored brightness - the pass decodes the base colour from sRGB, so the irradiance
+	// that returns it unchanged is about one. `ambient * (0.75 + 0.35 * n.y)` gives a wall 0.75
+	// and a floor 1.1; the sun then lights what faces it.
 	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.35f, 0.85f, 0.35f, 0.0f));
-	view->frame_.lightColour = glm::fvec4(1.5f, 1.45f, 1.35f, 0.0f);
-	view->frame_.ambient = glm::fvec4(0.42f, 0.44f, 0.48f, 0.0f);
+	view->frame_.lightColour = glm::fvec4(1.2f, 1.16f, 1.08f, 0.0f);
+	view->frame_.ambient = glm::fvec4(1.0f, 1.02f, 1.06f, 0.0f);
 	view->frame_.shadowParameters = glm::fvec4(0.0f);
 	view->surface_.baseColour = glm::fvec4(1.0f);
 	Sandbox::log("Bsp: %s, %u vertices in %u drawable surfaces, %zu textures unresolved",
@@ -164,8 +173,12 @@ void BspScene::buildVertexBuffer()
 		const glm::vec3 normal = toEngine(vertex.normal);
 		const float p[3] { position.x, position.y, position.z };
 		const float n[3] { normal.x, normal.y, normal.z };
-		const float c[4] { float(vertex.colour.r) / 255.0f, float(vertex.colour.g) / 255.0f,
-			float(vertex.colour.b) / 255.0f, float(vertex.colour.a) / 255.0f };
+		// The format's vertex colour is a *light* value (the lightmap sampled at the vertex; the
+		// reference only uses it for `nolightmap` surfaces), while the surface pass multiplies its
+		// vertex colour into the *albedo*. Writing it as-is darkens and flattens every texture -
+		// the map's wood reads as flat near-black - so the channel goes in white; the parsed
+		// colour stays in `BspMap::vertices` for a real lightmap/vertex-light path.
+		const float c[4] { 1.0f, 1.0f, 1.0f, 1.0f };
 		const float uv[2] { vertex.uv.x, vertex.uv.y };
 		// The format carries no tangents; a constant one keeps the surface pass's channel list.
 		const float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };

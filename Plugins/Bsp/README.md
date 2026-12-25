@@ -68,6 +68,15 @@ copies the values unchanged. `BspMap::indices` keeps them as the file holds them
 consumer uploads as it stands. A surface whose relative indices leave the vertex array is
 skipped rather than clamped.
 
+**The frustum test uses surface-inclusive boxes.** A leaf's box in the file is the spatial
+partition's cell, while a surface the leaf lists can be a wall that reaches far past it - and the
+reference renderer never frustum-culls a leaf's surfaces by the leaf's own box either. Culling on
+that box dropped walls that were still in view, which reads as geometry popping in and out as the
+camera moves: on `mp_trenchtoast`, 10% of the leaves rejected by their own box had a listed
+surface inside the frustum. `build` therefore grows every leaf's box with the boxes of the
+surfaces it lists, and every node's box with its children's, so a frustum verdict can only drop a
+leaf whose *surfaces* are all out of view.
+
 ## TODOs and known gaps
 
 - [ ] **Patches and flares are counted, not drawn.** `BspSurfaceKind::Patch` is a Bezier control

@@ -23,6 +23,8 @@ bool BspCuller::build(const BspMap& map)
 	drawables_.clear();
 	triangleIndices_.clear();
 	leafDrawables_.clear();
+	leafBounds_.clear();
+	nodeBounds_.clear();
 	error_.clear();
 	if (!map.isValid()) {
 		error_ = "the map did not parse";
@@ -99,6 +101,73 @@ bool BspCuller::build(const BspMap& map)
 	leafDrawables_.assign(map.leafSurfaces.size(), kNoDrawable);
 	for (std::size_t index = 0; index < map.leafSurfaces.size(); ++index)
 		leafDrawables_[index] = surfaceToDrawable[map.leafSurfaces[index]];
+
+	// The traversal's boxes: a leaf's own box is the partition cell, and a surface it lists can
+	// reach far past it (a wall anchored to a small leaf). Culling on the cell alone drops the
+	// surface while it is still in view, which shows up as geometry that pops in and out as the
+	// camera moves. So each leaf's box is joined with the boxes of every surface it lists, and
+	// each node's box with its children's - see the traversal note in the header.
+	std::vector<Elv::Util::Aabb> surfaceBounds(map.surfaces.size());
+	for (std::uint32_t index = 0; index < map.surfaces.size(); ++index) {
+		const BspSurface& surface = map.surfaces[index];
+		Elv::Util::Aabb& box = surfaceBounds[index];
+		for (std::uint32_t at = 0; at < surface.vertexCount; ++at) {
+			const std::size_t vertex = std::size_t(surface.firstVertex) + at;
+			if (vertex >= map.vertices.size())
+				break;
+			const glm::vec3& point = map.vertices[vertex].position;
+			box.minimum = glm::min(box.minimum, point);
+			box.maximum = glm::max(box.maximum, point);
+		}
+	}
+	leafBounds_.resize(map.leafs.size());
+	for (std::size_t index = 0; index < map.leafs.size(); ++index) {
+		const BspLeaf& leaf = map.leafs[index];
+		Elv::Util::Aabb& box = leafBounds_[index];
+		box = leaf.bounds;
+		const std::size_t last = std::min(std::size_t(leaf.firstSurface) + leaf.surfaceCount,
+				map.leafSurfaces.size());
+		for (std::size_t at = leaf.firstSurface; at < last; ++at) {
+			const Elv::Util::Aabb& surfaceBox = surfaceBounds[map.leafSurfaces[at]];
+			if (surfaceBox.isEmpty())
+				continue;
+			box.minimum = glm::min(box.minimum, surfaceBox.minimum);
+			box.maximum = glm::max(box.maximum, surfaceBox.maximum);
+		}
+	}
+	nodeBounds_.resize(map.nodes.size());
+	for (std::size_t index = 0; index < map.nodes.size(); ++index)
+		nodeBounds_[index] = map.nodes[index].bounds;
+	// Bottom-up: each pass lifts one level of children into their parents, and the loop stops as
+	// soon as a pass changes nothing. A malformed tree that points at its own ancestors cannot
+	// loop here: the boxes only ever grow and the pass count is bounded by the node count.
+	bool changed = true;
+	for (std::size_t pass = 0; changed && pass <= map.nodes.size(); ++pass) {
+		changed = false;
+		for (std::size_t index = 0; index < map.nodes.size(); ++index) {
+			const BspNode& node = map.nodes[index];
+			Elv::Util::Aabb& box = nodeBounds_[index];
+			for (const std::int32_t child : node.children) {
+				const Elv::Util::Aabb* other = nullptr;
+				if (child < 0) {
+					const std::size_t leaf = static_cast<std::size_t>(-child - 1);
+					if (leaf < leafBounds_.size())
+						other = &leafBounds_[leaf];
+				} else if (static_cast<std::size_t>(child) < nodeBounds_.size()) {
+					other = &nodeBounds_[static_cast<std::size_t>(child)];
+				}
+				if (other == nullptr || other->isEmpty())
+					continue;
+				const glm::vec3 minimum = glm::min(box.minimum, other->minimum);
+				const glm::vec3 maximum = glm::max(box.maximum, other->maximum);
+				if (minimum != box.minimum || maximum != box.maximum) {
+					box.minimum = minimum;
+					box.maximum = maximum;
+					changed = true;
+				}
+			}
+		}
+	}
 	return true;
 }
 
@@ -181,7 +250,11 @@ void BspCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye, Bs
 				if (leafIndex >= map_->leafs.size())
 					continue;
 				const BspLeaf& leaf = map_->leafs[leafIndex];
-				if (frustum.isValid() && frustum.classify(leaf.bounds) == Elv::Util::Visibility::Outside)
+				// The grown box, not the leaf's own: a surface the leaf lists can reach far past
+				// the partition cell (see the traversal note in the header).
+				const Elv::Util::Aabb& bounds =
+					leafIndex < leafBounds_.size() ? leafBounds_[leafIndex] : leaf.bounds;
+				if (frustum.isValid() && frustum.classify(bounds) == Elv::Util::Visibility::Outside)
 					continue;
 				if (pvs && leaf.cluster >= 0 &&
 					!map_->visibility.visible(eyeCluster, static_cast<std::uint32_t>(leaf.cluster)))
@@ -199,7 +272,9 @@ void BspCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye, Bs
 			if (out.visitedNodes > map_->nodes.size())
 				break;
 			const BspNode& node = map_->nodes[nodeIndex];
-			if (frustum.isValid() && frustum.classify(node.bounds) == Elv::Util::Visibility::Outside)
+			const Elv::Util::Aabb& nodeBounds =
+				nodeIndex < nodeBounds_.size() ? nodeBounds_[nodeIndex] : node.bounds;
+			if (frustum.isValid() && frustum.classify(nodeBounds) == Elv::Util::Visibility::Outside)
 				continue;
 			stack_.push_back(node.children[1]);
 			stack_.push_back(node.children[0]);
