@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 54 — 2026-12-25). **Documentation only.** It plans the feature
+Status: roadmap note (revision 55 — 2026-12-25). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -57,6 +57,7 @@ the contract moved. `Lib/Lotte/README.md` has the module-level detail.
 | 52 | 3D radiance-cascade tier (`RadianceCascadeDomain::Volume`, `VoxelRadianceField`, the vector overloads, `radiance_cascade3d.comp`, `Material::cubemapFaceUv`/`cubemapFaceDirection`) |
 | 53 | cascade producer, specular read-out, cost model, temporal blend and the `IrradianceField` adapter (`voxeliseRadianceVolume`, `specularRadiance`, `radianceCascadeCost`, `blendRadianceCascades`, `radiance_cascade_temporal.comp`) |
 | 54 | screen-space cascade producer and the forward pass read-out (`traceScreenRadianceInterval`, `buildScreenRadianceChain`, `RadianceCascadeProducerPass`, `radiance_cascade_producer.comp`, `radiance_cascade.hlsl`, `ForwardPass::setCascadeBuffer`, `radianceCascadeReadout`) |
+| 55 | research-study status audit (Filament and ten other studies refreshed against the tree); the Filament leftovers recorded in §10's not-rendering-work list |
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
