@@ -2,134 +2,58 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 50 — 2026-12-25). **Documentation only.** It plans the feature
+Status: roadmap note (revision 51 — 2026-12-25). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
 
-Revisions 4-11 recorded the built tiers and their proofs: the skinned draw, the shadow maps and
-cascades, the frame graph's barrier/alias/cull plan, the tier-2 HDR chain (bloom, tonemap + CLUT,
-one-pass AA), the per-family seams of §5 with a CPU reference and a test each, the shadow-stability
-metrics, the LOD and KTX2 gates, the status audit that corrected every "planned" line the tree
-already rendered, the instanced forward pass (`ForwardPass::createInstanced`,
-`lambert_instanced.vert.hlsl`, `GltfNode::instancing`, rendered through `SimpleInstancing`) and
-the SSAO estimator variants in `ssao.comp.hlsl` (`SsaoSettings::variant`, Sandbox `uSsaoVariant`).
-**Revision 12** landed the weighted-blended OIT emit stage - `WboitPass::setEmitPipelines`,
-`recordClear` and `recordEmit`, the `wboit_accumulate.frag`/`wboit_revealage.frag` pair over
-`lambert.vert`, and the Sandbox's `bWboit` transparent-queue run - closing the WBOIT accumulate item
-of §10.1. **Revision 13** closes the two follow-ups that entry named: the emit targets attach the
-opaque scene depth (`RenderTargetDescription::externalDepth`) so transparent fragments behind
-opaque geometry are hardware-rejected, and layered/stochastic WBOIT is un-deferred - up to three
-stochastic layers (`WboitPass::layerCount`, `wboit_resolve_layered.comp`, the CPU
-`LayeredWeightedBlendedBuffer`, `HdrChainDescription::wboitLayers`, Sandbox `uWboitLayers`) with
-per-layer depth moments and a back-to-front composite. **Revision 14** closes the
-instanced-shadow-casters item of §10.1:
-`ShadowPass::createInstanced` and `shadow_instanced.vert.hlsl` (sharing `instance_common.hlsl`
-with `lambert_instanced.vert.hlsl`) let an `EXT_mesh_gpu_instancing` node cast every instance in
-the directional cascades, the spot map and the point atlas, with the instanced `record` overloads
-validating the range against the `InstanceBuffer`. **Revision 15** closes the selection-outline
-item: `GFX/LteOutlinePass.hpp` (`OutlinePass::recordMask`, `record`, `outlineMaskEdge`/`outlinePixel`)
-renders the picked geometry into an `RGBA8U` mask depth-tested against the shared scene depth and
-composites its inner silhouette boundary with `outline.comp`, chained through
-`HdrChainDescription::outlineEnabled`; the Sandbox lets a click select an item (`GltfSceneView::select`).
-**Revision 16** closes the Hi-Z box-occlusion consumer: `HiZOcclusionConsumer`
-(`GFX/LteHiZTrace.hpp`) owns the trace pass, catches its `ReadBuffer` callback into a per-candidate
-verdict table and filters candidates through the new `cullBoxes` verdict overload
-(`GFX/LteOcclusion.hpp`), so occluded boxes are dropped before the draws are recorded.
-**Revision 17** closes the area-light LTC specular item: `LtcTable` (`Material/LteLtc.hpp`/`.cpp`)
-decodes the offline 64 x 64 Heitz GGX table (`LteLtcTableData.inc`), `areaLightLtcSpecular` and
-`shadeAreaLtc` evaluate the transformed-cosine polygon integral, `ltc_quad.hlsl` is the forward
-shader's twin and `ForwardPass` binds the table as the storage buffer at slot 3 of set 3 (the
-32-sampler table is full). **Revision 18** closes the per-binding sampler selection item:
-`ForwardPass::materialSamplerDescriptions` resolves `Material::samplerFor` into the 16 sampler
-binding slots the forward shader declares (0 shadow, 6 environment/IBL/portal, 14 material
-channels), `ResourceFactory::createSampler(SamplerDescription)` creates and the pass caches one
-sampler per distinct description, and `lambert.frag.hlsl` samples each material channel with its
-own sampler (`[forwardpass][sampler]`). **Revision 19** closes the full SMAA item:
-`SmaaPass` now records three compute dispatches (luma edge detection, blending weights from the
-canonical AreaTex/SearchTex LUTs in `GFX/LteSmaaTableData.inc`, neighbourhood blending), the CPU
-reference `smaaResolveImage`/`smaaResolve` runs the same LUT-driven chain, and the shaders
-`smaa.edge`/`smaa.weights`/`smaa.resolve` share `smaa_common.hlsl` (`[smaa]`, `[postchain]`).
-**Revision 20** closes the IBL GPU-prefilter item: `Gfx::IblPrefilterPass`
-(`GFX/LteIblPrefilter.hpp`) records `ibl.irradiance`, `ibl.prefilter` and `ibl.brdf` into
-six-layer `StorageTextureArray`s and a `StorageTarget` BRDF LUT, `StorageTextureArray::bindStorageMip`
-addresses each roughness mip, `ForwardPass::setEnvironmentIbl` binds arrays at slots 12/13 and
-`ibl_common.hlsl` shares the face mapping with `lambert.frag.hlsl` (`[ibl][prefilter]`,
-`[forwardpass]`). `Material/LteAtmosphere` now ray-marches single and multiple scattering with
-transmittance/sun shadowing (`[atmosphere]`).
-**Revision 21** adds storage-capable 3D textures across every Kaldi backend:
-`OpCreateTexture3D::usage` (`IMAGE_USAGE_STORAGE`) and `StorageTexture3D` make a 3D volume
-compute-writable as `RWTexture3D` and sampleable as `Texture3D` (Vulkan adds a 3D mip storage
-view, GL records storage usage, D3D11 creates a `TEXTURE3D` UAV, D3D12 emits a
-`D3D12_UAV_DIMENSION_TEXTURE3D` descriptor). `FroxelFogPass` now fills a cluster-grid 3D storage
-volume in `fog.fill` and integrates the bounded view ray through it in `fog.comp`, with
-`integrateFroxelVolume` as the CPU reference (`[fog]`, `[rendertarget][volume]`).
-**Revision 22** closes the decal material-binding item: `bindDecalMaterials`/`DecalMaterialBinding`
-resolve each decal material's `TextureSlot::BaseColour` GPU handle and `Material::samplerFor`
-sampler; `DecalMeshPass` binds those per batch, caching distinct samplers and ordering
-overlapping batches by `RenderState::queue`/`queueOffset`, and `DecalPass` has a material-aware
-overload with a second decal sampler (`[decals][material]`, `[decals][mesh]`).
-The macro-variation layer (`TextureSlot::Macro`, `lambert.frag` slot 31) was already landed in
-the detail work. **Revision 23** closes the portals-and-mirrors item: `PortalChildView` now carries
-the split view/projection and clip depth range, `portalClipViewProjection` applies the clip plane as
-an oblique near plane, `portalViewFrustum`/`portalBoundsVisible`/`cullPortalScene` cull scene boxes
-per child view, and `recordPortalChildViews` clears each `PortalViewTargets` depth target and hands
-culled draws a `PortalChildPass` (with `portalChildFrame` deriving child `FrameUniforms` for
-`ForwardPass`) (`[portal][clip][cull]`, `[portal][targets][record]`). **Revision 24** closes the
-shadow-arrays-and-tiers item: `SpotShadowArray` packs four spot maps into a 2x2 atlas and
-`PointShadowArray` packs four point maps into a 6x4 multi-light face atlas, both filling the
-per-slot `FrameUniforms` arrays the shader loops over; `CascadeShadowAtlas` packs the three
-cascades into one 3x1 depth target (`FrameUniforms::shadowAtlas` remaps the cascade lookup); and
-`ShadowQualityTier`/`shadowTierSettings`/`applyShadowTier` provide 512/2x2, 1024/3x3 and 2048/5x5
-resolution/bias/PCF presets carried by `FrameUniforms::shadowQuality` (`[shadow][arrays]`,
-`[shadow][atlas][cascades]`, `[shadow][tiers]`). **Revision 25** closes the shadow follow-ups:
-`shadowFrustumIntersectsBounds`/`spotShadowIntersectsBounds`/`cullPointShadowFaces` cull caster
-bounds per light tile/face before the pass record, `ShadowFilterMode` (`Pcf`/`Pcss`/`Vsm`) drives
-the shader-side PCSS blocker/variable-penumbra and VSM moment branches in
-`shadow_visibility.hlsl`, and `[Graphics] uShadowQuality`/`uShadowFilter` plus
-`headless/shadow_quality_{low,medium,high}.json` and `headless/shadow_filter_{pcf,pcss,vsm}.json`
-script the capture matrix (`[shadow][culling]`, `[shadow][filters]`).
-**Revision 29** lands the multisampled `RenderTarget` seam: `RenderTargetDescription::samples`
-creates multisampled colour/depth attachments through `ResourceFactory::createMultisampledImage2D`,
-keeps one single-sample resolve image per colour attachment for sampling (`colorImage()`), and
-`RenderTarget::resolve` records colour-only `ResolveImage2D` commands; the command stream is pinned
-by `[rendertarget][msaa][gfx]`. **Revision 30** resolves depth as well:
-`OpResolveImage2D` now covers depth/stencil (GL depth blit, D3D whole-subresource resolve,
-Vulkan `VK_KHR_depth_stencil_resolve` when advertised), `RenderTarget::resolve` records the
-single-sample depth resolve and `HdrChainDescription::sceneSamples` opts the scene target into
-MSAA with `HdrChain::resolve` resolving before every post stage. This revision also lands
-screen-space god rays (`GodRaysPass`, `god_rays.comp.hlsl`, `HdrChain::godRays()`), the grass
-strand mask and terrain height binding, the clustering LOD simplifier, the 3D azimuth
-atmosphere sky-view LUT and the `SurfaceMaterial` bake path. **Revision 31** re-opens §10.1 with
-the rendering gaps that the current design studies of the material model, transparency,
-shading-language habits, scene graph and screen-effect families recorded, together with the
-emissive-radiance/bright-pass unit mismatch (planned only - no code moved), and records the
-landed scene core in §10.2. **Revision 32** makes the render-pass load/store intent act:
-`RenderPassOptions::storeColor`/`storeDepth` record `DontCare` stores, and the Vulkan backend
-selects and caches a render-pass variant per attachment policy (a `Clear` maps to a `DONT_CARE`
-load; pipelines stay keyed on the base pass) - the load/store half of the render-pass item that revision 34 closes. **Revision 33** closes the specular multiscatter item:
-`Material::specularMultiscatterScale` (`1 + f0 (1/r - 1)`, `r` from `integrateBrdf` or
-`EnvironmentLight::specularEnergy`) scales the direct and split-sum lobes, the shader twins live
-in `pbr_shading.hlsl`, and the `[ibl]` white furnace returns the environment at `F0 = 1`,
-roughness 1; §10.1 is renumbered after the closed row. **Revision 34** closes the render-pass metadata item: `RenderPassDescriptor` carries a
-subpass list (`RenderPassSubpass`, colour indices plus a depth flag) and a dependency list
-(`RenderPassDependency`), `OpCreatePipeline::subpass` picks the subpass a pipeline is built
-for, and `OpNextSubpass` advances inside the pass. Vulkan builds one `VkRenderPass` per
-policy signature (attachments, subpasses, dependencies) with `vkCmdNextSubpass` and a
-default subpass chain; GL/GLES switch `glDrawBuffers`, D3D11/D3D12 switch
-`OMSetRenderTargets`, over the shared `Kld::RenderPassPlan`. Lotte exposes it as
-`RenderTarget::beginPass(..., subpasses)` and `RenderPassScope::nextSubpass`;
-`[rendertarget][gfx]` pins the descriptor and the op. Input-attachment *sampling* (a
-subpass reading an earlier subpass's attachment as a texture) stays out of reach of the
-HLSL authoring path; the layered WBOIT emit, the row's original motivation, moves to the
-WBOIT bandwidth row, because one pass over all layers needs 3 colour attachments per
-layer and exceeds the guaranteed attachment count. **Revision 35** lands logarithmic cluster
-depth slices: `ClusterGrid::slices` (`ClusterSliceDistribution::Linear` default and
-`Logarithmic` with `nearPlane`/`farPlane`) plus `clusterSliceCoordinate`,
-`clusterSliceViewDepth` and `clusterViewDepth` (`GFX/LteLightClusters.hpp`/`.cpp`, where
-`clusterRangeFor` now maps Z through the slice coordinate), the WGSL compute twin
-(`ClusterComputeSettings::logarithmicSlices`/`slicePlanes`, `clipDepthToSlice`), the forward
-shader's `clusterSliceDepth` block and `clusterSliceCoordinate`, and the Sandbox grid. **Revision 36** closes that row: `FogSettings` gained `slices`/`nearPlane`/`farPlane` (recorded on `FroxelVolume`), `buildFroxelVolume` gives logarithmic slice `k` the thickness `n (f/n)^((k+1)/z) - n (f/n)^(k/z)` from `clusterSliceViewDepth`, `integrateFroxelVolume` maps distance through `z ln(d/n) / ln(f/n)` (coordinate 0 below the near plane), and the fog constants block (now 192 bytes) carries `sliceDepth` with both fog shaders following it; `[fog][gfx]` pins the thickness ladder and the march. **Revision 37** closes the light-unit row: `Material/LteLighting.hpp` gained `PhotometricUnit` with the nit convention, `coneSolidAngle`/`lumenToCandela`/`photometricIntensity`/`lightIntensity`, and `PunctualLight::unit` (default `Radiance`, so every existing light keeps its meaning); `GltfLight::photometricUnit` names what KHR_lights_punctual already delivers; `GFX/LteAutoExposure.*` gained `ev100Luminance` (`2^(EV100-3)`), `ev100ForLuminance`, `exposureForEv100`, `ev100HistogramRange` and `ExposureState::ev100`, and its default histogram range is now EV100 -4 .. 18; the probe packer reads `lightIntensity`. The Sandbox rig stays unitless with its hand-tuned exposure: the EV camera and the photometric boundary are a caller's opt-in. **Revision 38** closes the WBOIT bandwidth row: the depth weight is normalised over the camera's view-depth range (`WboitWeightRange`, `kWboitWeightFloorSpan`) and fed view-space depth (`WboitPass::setWeightRange`); a layer is one target - `RGBA16F` weighted colour with the revealage in `a`, `R16F` weight sum, and a third `R16F` depth moment only when layered - ten bytes per pixel for one layer instead of twenty-four; one `OpSetBlendState` (`(One, One)` colour, `(Zero, OneMinusSrcAlpha)` alpha) makes the emit one pass per layer, with `wboit_accumulate.frag` / `wboit_accumulate_layered.frag` replacing the accumulate/revealage pair; a one-pass-over-all-layers subpass layout stays blocked by GLES 3.2's four-attachment guarantee, because subpasses do not raise a framebuffer's attachment limit, and that limit is recorded in §5.6. **Revision 39** closes the hashed-alpha row: `hashedAlphaObjectSpace`/`objectSpaceNoise` (a two-scale lattice hash over `Euph::Util::Noise::cellRandom3D`, the shader twin `procObjectSpaceNoise`) hash the fragment's object-space position - carried to the fragment at location 6 by the five Lambert vertex stages - so the stipple is stable with no temporal history; `BlendState::alphaToCoverage` reaches `OpSetBlendState` and `resolveRenderState` turns it on for a masked material; the forward shader writes the cut-out coverage into the colour alpha alpha-to-coverage reads. **Revision 40** closes the stochastic-transparency probe row: `Material::stochasticCoverageMask`/`stochasticCoverage` is the coverage reference (a sample subset rotated per pixel, count `floor(alpha * samples + noise)`), `Shaders/coverage_probe.frag.hlsl` is the forward surface fragment that runs per sample under `SV_SampleIndex` and writes the mask through `SV_Coverage`, and KaldiGL reflects `spirvUsesSampleVariables` out of the SPIR-V to turn `GL_SAMPLE_SHADING` on while such a program is bound - desktop GL needs that state, GLES 3.2 derives per-sample execution from the builtins, and Vulkan already enabled `sampleRateShading` with the rest of the supported core features. **Revision 42** closes the moment-based OIT row: `Material/LteTransparency.hpp` gained the absorbance-moment reference (`MomentTransmittanceBuffer`, `momentDepth`, `accumulateMomentTransmittance`, `reconstructMomentTransmittance` via the two-atom moment match, `momentFragmentContribution`, `resolveMomentTransmittance`), `WboitPass` gained `WboitTier::Moment` with `setMomentPipelines`, a moment target and the two additive geometry passes (`moment_emit.frag` / `moment_composite.frag`), the `moment.resolve` module and the renormalising composite, and `HdrChainDescription::wboitTier` selects it. **Revision 45** closes the multi-bounce-AO/SH-irradiance row: `Material::multiBounceAO` (the Jimenez cubic, HLSL twin in `pbr_shading.hlsl`) replaces the scalar AO in `lambert.frag`'s ambient combine; `Material/LteSphericalHarmonics.hpp` introduces `ShIrradiance`, `shBasis` and `kShIrradianceProjection`, `IrradianceProbeGrid` stores a band per probe (interpolated through the new `trilinearCell`), `updateProbeGrid`/`probe_update.comp` project the lights onto it, `lambert.frag` evaluates it along the shading normal, and the GPU probe buffer is `ShProbeFloat4s` `float4`s per probe (`ProbeUpdatePass::probeBufferBytes`, `ForwardPassProbeLimit * ShProbeFloat4s` bytes of fallback). **Revision 46** closes the detail-normal/skinned-decal row: `DetailNormalBlend` and `blendDetailNormal` (`LteShading.hpp`, HLSL twin), `TextureSlot::DetailNormal` sharing the detail unit 30 (`SurfaceUnits` flag bit 2 + `detail.w`, `.lss` `detailNormal`), `DecalSkin`/`decalSkinAt` and the barycentric clip, `DecalMeshPass::createSkinned` with the four `decal_mesh_skinned_*` modules and the palette `record` overloads. **Revision 47** closes the exposure-readback/filmic-curve row: `ToneMap::Uchimura` with the `uchimura` CPU twin and `tonemapUchimura` in `grading.comp.hlsl`, and the Sandbox as the readback consumer (`bAutoExposure` -> `HdrChainDescription::autoExposure`, `recordExposureReadback` after the resolve, `decodeExposureReadback` into `GltfSceneView::exposureState()`, the HUD `hud_exposure` line). **Revision 48** closes the scene-producers row: `ScenePager`/`ScenePagePolicy`/`ScenePageResidency` residency and eviction, `SceneTerrainNode::recordMaterial` (recipe + elevation field over `TerrainMaterialPass`), `SceneParticleNode` pass binding, `Gfx::VolumePass` with `volumeSegment`/`integrateVolume` and `volume.comp` plus `SceneVolumeNode::volumeSettings`/`recordVolume`, `SceneManipulatorConstraints`/`SceneManipulatorHistory` with the `SceneTransform::setLocalMatrix` decomposition, `SceneAnimation` priority/weight/additive blending, `ForwardPass::createInstancedMorphed` over `lambert_instanced_morph.vert`, and `MorphTargetSet::previousWeights`/`motionDelta` with `Gfx::MorphPreviousWeights`. **Revision 49** closes the last §10.1 row (emissive radiance versus the bright-pass threshold): the emissive unit contract (`Material::EmissiveReferenceNits` = 100 nits, `MinEmitterNits`, `emissiveRadiance`, `isEmitter`; `lambert.frag` and `wboit_common.hlsl` apply the 100-nit factor) and the exposure-relative bright pass (`bloomPrefilter(hdr, settings, exposure)`, `BloomPyramid::build(..., exposure)`, `BloomPass::record(scene, exposure, exposureImage)` with the 1x1 exposure image at slot 1 and `HdrChain::resolve` handing it `grade.exposure` + the auto-exposure state). **Revision 50** lands the 2D radiance-cascade tier: `GFX/LteRadianceCascades.hpp/.cpp` (the radiance interval algebra, the cascade ladder and its texel budget, a flatland CPU reference that traces cascade 0 once and derives the rest by the shift, the merged and diffuse read-outs, and `RadianceCascadePass`) with `Shaders/radiance_cascade.comp.hlsl` (`[gi][cascades]`). **Revision 44** closes the refraction-mode row: `RefractionMode` (`ScreenSpace` / `Cubemap`) and `RefractionType` (`Solid` / `Thin`) on `MaterialDescription` with `MaterialFeature::RefractionCubemap`/`RefractionThin`, `refractionOffsetLength` and `refractionAbsorptionLength` in `Material/LteMaterialSurface.hpp`, the `.lss` directives `refractionMode`/`refractionType`, the environment-only refraction tier in `lambert.frag`, and the transmission pass reading the shell flag off `volumeData.a` and marching `transmissionData.b` with no 0.05 floor. **Revision 43** closes the specular-occlusion row: `Material::specularOcclusion` (Lagarde's factor) and `Material::horizonFade` (Russell's `saturate(1 + R.N)^2`) live in `Material/LteLighting.hpp` with their HLSL twins in `pbr_shading.hlsl`; `shadeEnvironment` takes an optional `ambientOcclusion` (default 1, so every earlier result is unchanged); `lambert.frag` folds the horizon fade into the indirect specular against the geometric normal and writes the roughness into `normal.a` and the specular share of the indirect term into `ambient.a` (both alphas were free); `ssao.comp` splits the ambient attachment and scales the reflection by `specularOcclusion(N.V, ao, roughness)` - no format change.
+Revisions 4-11 recorded the built tiers and their proofs; from revision 12 every row below is
+one closed item. The log is the log, not the record: what a row landed is the *Done* bullet of
+its §5 family and the §10.2 line that carries the owning header and the tag that would fail if
+the contract moved. `Lib/Lotte/README.md` has the module-level detail.
+
+| Rev | Landed |
+|---|---|
+| 4-11 | the built tiers and their proofs: skinned draw, shadow maps and cascades, the frame graph, the tier-2 HDR chain, the §5 family seams (CPU reference and a test each), shadow stability, the LOD/KTX2 gates, the status audit, the instanced forward pass, the SSAO variants |
+| 12 | WBOIT emit stage (`WboitPass::setEmitPipelines`, `wboit_accumulate.frag`) |
+| 13 | external scene depth on the emit targets; layered/stochastic WBOIT (`WboitPass::layerCount`, up to three) |
+| 14 | instanced shadow casters (`ShadowPass::createInstanced`, `shadow_instanced.vert`) |
+| 15 | selection outline (`OutlinePass`, `outline.comp`) |
+| 16 | Hi-Z box-occlusion consumer (`HiZOcclusionConsumer`, `cullBoxes`) |
+| 17 | area-light LTC specular (`LtcTable`, `ltc_quad.hlsl`) |
+| 18 | per-binding sampler selection (16 forward sampler slots) |
+| 19 | full SMAA 1x (`smaa.edge`/`smaa.weights`/`smaa.resolve`) |
+| 20 | IBL GPU prefilter (`IblPrefilterPass`) and the multi-scattering atmosphere |
+| 21 | compute-writable 3D textures (`StorageTexture3D`); froxel fog (`fog.fill`/`fog.comp`) |
+| 22 | decal material binding (`DecalMaterialBinding`, `DecalMeshPass`) |
+| 23 | portals and mirrors: oblique clip plane, child views, per-view culling |
+| 24 | shadow arrays (`SpotShadowArray`, `PointShadowArray`, `CascadeShadowAtlas`) and quality tiers |
+| 25 | shadow caster culling per light tile/face; `ShadowFilterMode` PCF/PCSS/VSM and the `headless/shadow_*` captures |
+| 26 | probe update for several punctual lights and multi-bounce diffuse |
+| 27 | SPOM extras: silhouette and curved-horizon clipping |
+| 28 | lens-flare look: noise-mask streak, chromatic ghosts, Sandbox sprite |
+| 29 | MSAA `RenderTarget` seam (`samples`, resolve, `ResolveImage2D`) |
+| 30 | depth resolve and `sceneSamples`; god rays, grass mask, terrain height, cluster LOD, the sky-view LUT, the `SurfaceMaterial` bake |
+| 31 | §10.1 re-opened from the design studies, the scene core recorded in §10.2 |
+| 32 | render-pass load/store (`DontCare` stores, per-policy Vulkan pass variants) |
+| 33 | specular multiscatter energy compensation |
+| 34 | render-pass metadata: subpasses, dependencies, `OpNextSubpass` |
+| 35 | logarithmic cluster depth slices |
+| 36 | fog on logarithmic slices (`FogSettings`) |
+| 37 | physical light units and an EV camera |
+| 38 | WBOIT bandwidth: view-depth weight, 10-byte layout, one pass per layer |
+| 39 | hashed alpha without a temporal resolve; alpha-to-coverage |
+| 40 | stochastic transparency coverage probe |
+| 42 | moment-based OIT tier (`WboitTier::Moment`) |
+| 43 | specular occlusion and horizon fade |
+| 44 | refraction mode and thickness semantics |
+| 45 | multi-bounce AO and spherical-harmonic irradiance |
+| 46 | detail-normal blending and skinned decals |
+| 47 | exposure readback and the Uchimura filmic curve |
+| 48 | scene nodes with producers (paging, terrain material, particles, volume, manipulator, morph) |
+| 49 | emissive radiance versus the bright-pass threshold (unit contract, exposure-relative pass) |
+| 50 | 2D radiance-cascade tier (`GFX/LteRadianceCascades`, `radiance_cascade.comp`) |
+| 51 | this log compacted to one table row per revision; the detail lives in the record it points at |
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
