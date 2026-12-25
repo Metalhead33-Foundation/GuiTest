@@ -46,6 +46,14 @@ resource layer uploads the bindings, and the pipeline cache keys on the state. A
 that only changes its blend mode must not invalidate a pipeline that differs in nothing
 else, and a material with no script at all still gets a complete, deterministic state.
 
+That cache is `Gfx::MaterialPipelineCache` (`GFX/LtePipelineCache.hpp`): it keys a backend
+pipeline on the shader, the layout *and* the state, and creates it with the state baked in
+(`Kld::OpCreatePipeline::state`, additive on the HAL and without a version tag), so the draw
+binds one pipeline and records no `OpSet*State`; `Gfx::pipelineStateFor` is the single
+`RenderState` -> `Kld::GraphicsPipelineState` mapping (the dynamic `applyMaterialState` uses it
+too) and `Gfx::RenderStateCache` stays as the dynamic path for the passes that record state ops
+per draw. `[graphics][pipeline][cache][material]` pins both halves.
+
 Stages (`std::vector<MaterialStage>`) are in the model although glTF never needs more than
 one, because the *other* dialect does: an additive glow over a base pass is two passes, and
 that is the single most common Quake-era material idiom. A glTF material fills stage 0 and

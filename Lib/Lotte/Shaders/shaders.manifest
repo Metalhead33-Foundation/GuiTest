@@ -101,6 +101,7 @@ ocean_fft.comp      hlsl      compute    main   ocean_fft.comp.hlsl
 ocean_assemble.comp hlsl      compute    main   ocean_assemble.comp.hlsl
 ocean_foam.comp     hlsl      compute    main   ocean_foam.comp.hlsl
 probe_update.comp   hlsl      compute    main   probe_update.comp.hlsl
+radiance_cascade.comp hlsl     compute    main   radiance_cascade.comp.hlsl
 decal.comp          hlsl      compute    main   decal.comp.hlsl
 procedural_material.comp hlsl compute    main   procedural_material.comp.hlsl
 procedural_material_pack.comp hlsl compute main procedural_material_pack.comp.hlsl

@@ -528,8 +528,9 @@ private:
 	double animationTime_ = 0.0;
 	std::vector<std::unique_ptr<MaterialAnimationRuntime>> materialAnimations_;
 	bool animationsInitialized_ = false;
-	/// @brief Coalesces repeated material fixed-function state within a frame.
-	Lotte::Gfx::RenderStateCache renderStateCache_;
+	/// @brief Material-to-pipeline cache: one backend pipeline per (shader, layout, material state),
+	///        with the fixed-function state baked into the pipeline at creation.
+	Lotte::Gfx::MaterialPipelineCache materialPipelineCache_;
 	/// @brief Coalesces the low-visible-primitive diagnostic to one line per episode.
 	bool lowVisibilityLogged_ = false;
 	std::size_t buildCursor_ = 0;

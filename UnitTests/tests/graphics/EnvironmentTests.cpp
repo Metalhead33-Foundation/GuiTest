@@ -5,6 +5,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteIblPrefilter.hpp>
+#include <Lotte/GFX/LteRadianceCascades.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/Material/LteEnvironment.hpp>
 #include <Lotte/Material/LteProbeGrid.hpp>
@@ -282,3 +283,262 @@ TEST_CASE("A probe grid holds L2 spherical harmonics and answers a bent normal",
 	CHECK(grid.probeSh(glm::uvec3(5u)).evaluate(glm::vec3(0.0f, 1.0f, 0.0f)) == glm::vec3(0.0f));
 }
 
+TEST_CASE("The radiance interval merge is the paper's algebra", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	const RadianceInterval nearInterval { glm::fvec3(1.0f, 0.5f, 0.0f), 0.5f };
+	const RadianceInterval farInterval { glm::fvec3(2.0f, 0.0f, 4.0f), 0.25f };
+	const RadianceInterval merged = mergeRadianceIntervals(nearInterval, farInterval);
+	// L[a,c] = L[a,b] + T[a,b] * L[b,c]; T[a,c] = T[a,b] * T[b,c].
+	CHECK(merged.radiance.x == Catch::Approx(1.0f + 0.5f * 2.0f));
+	CHECK(merged.radiance.y == Catch::Approx(0.5f));
+	CHECK(merged.radiance.z == Catch::Approx(0.5f * 4.0f));
+	CHECK(merged.transmittance == Catch::Approx(0.125f));
+	// Merging vacuum (`radiance 0, transmittance 1`) on either side is the identity.
+	const RadianceInterval vacuum;
+	CHECK(mergeRadianceIntervals(nearInterval, vacuum).radiance.x == Catch::Approx(1.0f));
+	CHECK(mergeRadianceIntervals(nearInterval, vacuum).transmittance == Catch::Approx(0.5f));
+	CHECK(mergeRadianceIntervals(vacuum, nearInterval).radiance.x == Catch::Approx(1.0f));
+	CHECK(mergeRadianceIntervals(vacuum, nearInterval).transmittance == Catch::Approx(0.5f));
+
+	// Merging is associative: three intervals merge left or right to the same pair.
+	const RadianceInterval third { glm::fvec3(0.25f, 0.0f, 0.0f), 0.5f };
+	const RadianceInterval left = mergeRadianceIntervals(merged, third);
+	const RadianceInterval right = mergeRadianceIntervals(nearInterval,
+		mergeRadianceIntervals(farInterval, third));
+	CHECK(left.radiance.x == Catch::Approx(right.radiance.x));
+	CHECK(left.transmittance == Catch::Approx(right.transmittance));
+
+	// Extend is merge with the interval shifted by its own length.
+	const RadianceInterval shifted { glm::fvec3(3.0f, 0.0f, 0.0f), 0.5f };
+	const RadianceInterval extended = extendRadianceInterval(nearInterval, shifted);
+	CHECK(extended.radiance.x == Catch::Approx(1.0f + 0.5f * 3.0f));
+	CHECK(extended.transmittance == Catch::Approx(0.25f));
+}
+
+TEST_CASE("The cascade ladder doubles the span and quarters the probes", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	RadianceCascadeSettings settings;
+	settings.cascadeCount = 4;
+	settings.angularCount = 4;
+	settings.probeSpacing = 16.0f;
+	settings.baseRange = 4.0f;
+	settings.angularGrowth = 2.0f;
+	const std::vector<RadianceCascadeLevel> ladder = radianceCascadeLadder(settings, 1024u, 1024u);
+	REQUIRE(ladder.size() == 4u);
+	CHECK(ladder[0].probeSpacing == Catch::Approx(16.0f));
+	CHECK(ladder[1].probeSpacing == Catch::Approx(32.0f));
+	CHECK(ladder[2].probeSpacing == Catch::Approx(64.0f));
+	CHECK(ladder[3].probeSpacing == Catch::Approx(128.0f));
+	CHECK(ladder[0].angularCount == 4u);
+	CHECK(ladder[1].angularCount == 8u);
+	CHECK(ladder[2].angularCount == 16u);
+	CHECK(ladder[3].angularCount == 32u);
+	// Ranges tile `[0, +inf)` with doubling spans: 4, 8, 16, 32.
+	CHECK(ladder[0].rangeStart == Catch::Approx(0.0f));
+	CHECK(ladder[0].rangeEnd == Catch::Approx(4.0f));
+	CHECK(ladder[1].rangeStart == Catch::Approx(4.0f));
+	CHECK(ladder[1].rangeEnd == Catch::Approx(12.0f));
+	CHECK(ladder[2].rangeStart == Catch::Approx(12.0f));
+	CHECK(ladder[2].rangeEnd == Catch::Approx(28.0f));
+	CHECK(ladder[3].rangeStart == Catch::Approx(28.0f));
+	CHECK(ladder[3].rangeEnd == Catch::Approx(60.0f));
+	// Probes quarter per level in 2D (1024/16 = 64, then 32, 16, 8).
+	CHECK(ladder[0].probesX == 64u);
+	CHECK(ladder[1].probesX == 32u);
+	CHECK(ladder[2].probesX == 16u);
+	CHECK(ladder[3].probesX == 8u);
+	CHECK(ladder[0].texels() == 64u * 64u * 4u);
+
+	// The paper's memory bound: every level after the first is half the previous, so the chain
+	// stays under twice cascade 0.
+	const RadianceCascadeBudget budget = radianceCascadeBudget(ladder);
+	CHECK(budget.texels0 == 64u * 64u * 4u);
+	CHECK(budget.totalTexels == 16384u + 8192u + 4096u + 2048u);
+	CHECK(budget.withinMemoryBound);
+	CHECK(budget.ratio == Catch::Approx(1.875f));
+
+	// Radiant 2D's 4x angular growth makes every level the same size, which breaks the bound -
+	// which is what the flag reports (the chain still runs).
+	settings.angularGrowth = 4.0f;
+	const RadianceCascadeBudget quadruple = radianceCascadeBudget(
+		radianceCascadeLadder(settings, 1024u, 1024u));
+	CHECK(quadruple.totalTexels == 4u * 16384u);
+	CHECK_FALSE(quadruple.withinMemoryBound);
+	settings.angularGrowth = 2.0f;
+	// An empty ladder has no cascade 0 and reports not-within-bound rather than dividing by zero.
+	const RadianceCascadeBudget empty = radianceCascadeBudget({});
+	CHECK(empty.texels0 == 0u);
+	CHECK(empty.ratio == Catch::Approx(0.0f));
+	CHECK_FALSE(empty.withinMemoryBound);
+	// A field smaller than the probe spacing still gets one probe per axis.
+	settings.cascadeCount = 2;
+	const std::vector<RadianceCascadeLevel> small = radianceCascadeLadder(settings, 8u, 8u);
+	REQUIRE(small.size() == 2u);
+	CHECK(small[0].probesX == 1u);
+	CHECK(small[1].probesX == 1u);
+}
+
+TEST_CASE("A flatland trace accumulates emission in front of the cell's opacity", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	FlatlandRadianceField field = FlatlandRadianceField::create(8u, 1u, 1.0f);
+	// Cell 2 emits, cell 3 is opaque, cell 4 emits behind the barrier.
+	field.setCell(2u, 0u, glm::fvec3(1.0f, 0.0f, 0.0f), 0.0f);
+	field.setCell(3u, 0u, glm::fvec3(0.0f), 1.0f);
+	field.setCell(4u, 0u, glm::fvec3(0.0f, 1.0f, 0.0f), 0.0f);
+	// A ray from the left sees cell 2 (red) but nothing behind the opaque cell 3.
+	const RadianceInterval seen = traceRadianceInterval(field, glm::vec2(0.5f, 0.5f),
+		glm::vec2(1.0f, 0.0f), 0.0f, 8.0f, 8u);
+	CHECK(seen.radiance.x == Catch::Approx(1.0f));
+	CHECK(seen.radiance.y == Catch::Approx(0.0f));
+	CHECK(seen.transmittance == Catch::Approx(0.0f));
+	// From the right the same barrier hides the red cell and the green one shows.
+	const RadianceInterval fromRight = traceRadianceInterval(field, glm::vec2(7.5f, 0.5f),
+		glm::vec2(-1.0f, 0.0f), 0.0f, 8.0f, 8u);
+	CHECK(fromRight.radiance.y == Catch::Approx(1.0f));
+	CHECK(fromRight.radiance.x == Catch::Approx(0.0f));
+	CHECK(fromRight.transmittance == Catch::Approx(0.0f));
+	// A ray that misses the field entirely is vacuum; a zero direction is too.
+	const RadianceInterval vacuum = traceRadianceInterval(field, glm::vec2(0.5f, 100.0f),
+		glm::vec2(1.0f, 0.0f), 0.0f, 8.0f, 8u);
+	CHECK(vacuum.radiance == glm::fvec3(0.0f));
+	CHECK(vacuum.transmittance == Catch::Approx(1.0f));
+	CHECK(traceRadianceInterval(field, glm::vec2(0.5f), glm::vec2(0.0f), 0.0f, 8.0f, 8u).radiance
+		== glm::fvec3(0.0f));
+	// A half-opaque cell: its emission is seen in front of its own attenuation.
+	FlatlandRadianceField translucent = FlatlandRadianceField::create(4u, 1u, 1.0f);
+	translucent.setCell(1u, 0u, glm::fvec3(0.5f), 0.5f);
+	const RadianceInterval through = traceRadianceInterval(translucent, glm::vec2(0.5f, 0.5f),
+		glm::vec2(1.0f, 0.0f), 0.0f, 4.0f, 4u);
+	CHECK(through.radiance.x == Catch::Approx(0.5f));
+	CHECK(through.transmittance == Catch::Approx(0.5f));
+	// Sampling outside the field is vacuum; setCell clamps opacity and ignores bad cells.
+	CHECK(field.emissionAt(glm::vec2(2.5f, 0.5f)).x == Catch::Approx(1.0f));
+	CHECK(field.emissionAt(glm::vec2(-1.0f, 0.5f)) == glm::fvec3(0.0f));
+	CHECK(field.opacityAt(glm::vec2(3.5f, 0.5f)) == Catch::Approx(1.0f));
+	CHECK(field.opacityAt(glm::vec2(0.5f, 99.0f)) == Catch::Approx(0.0f));
+	field.setCell(2u, 0u, glm::fvec3(1.0f), 5.0f);
+	CHECK(field.opacityAt(glm::vec2(2.5f, 0.5f)) == Catch::Approx(1.0f));
+	field.setCell(99u, 99u, glm::fvec3(1.0f), 1.0f);
+	CHECK(field.extent() == glm::vec2(8.0f, 1.0f));
+}
+
+TEST_CASE("A radiance cascade chain traces level 0 and derives the rest by shifting", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	FlatlandRadianceField field = FlatlandRadianceField::create(32u, 32u, 1.0f);
+	// A uniformly emissive, non-opaque field: every direction sees the same emission per cell, so
+	// the trace has a closed form - the chain is checked against it rather than against itself.
+	for (std::uint32_t y = 0; y < field.height; ++y) {
+		for (std::uint32_t x = 0; x < field.width; ++x) {
+			field.setCell(x, y, glm::fvec3(0.25f), 0.0f);
+		}
+	}
+	RadianceCascadeSettings settings;
+	settings.cascadeCount = 3;
+	settings.angularCount = 4;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	const RadianceCascadeChain chain = buildRadianceCascadeChain(field, settings);
+	REQUIRE(chain.ladder.size() == 3u);
+	REQUIRE(chain.levels.size() == 3u);
+	// Level 0: 4 probes per axis (32/8) x 4 directions. A 4-unit span with 4 steps samples four
+	// cells; the probe at (4, 4) looking along +x stays inside the field, so it reads 4 * 0.25.
+	const std::vector<RadianceInterval>& level0 = chain.levels[0];
+	REQUIRE(level0.size() == 16u * 4u);
+	const RadianceInterval traced = level0[(1u * 4u + 0u) * 4u + 0u];
+	CHECK(traced.radiance.x == Catch::Approx(1.0f));
+	CHECK(traced.transmittance == Catch::Approx(1.0f));
+	// Every direction sees the same cells of a uniform field: the fan agrees.
+	for (std::uint32_t k = 0; k < 4u; ++k) {
+		CHECK(level0[(1u * 4u + 0u) * 4u + k].radiance.x == Catch::Approx(1.0f));
+	}
+	// Higher levels are derived (no second trace): the shifted sample of a uniform, unoccluded
+	// field is the same interval again, and each level quarters its probes.
+	REQUIRE(chain.levels[1].size() == 2u * 2u * 8u);
+	CHECK(chain.ladder[1].probesX == 2u);
+	CHECK(chain.ladder[2].probesX == 1u);
+	for (const RadianceInterval& interval : chain.levels[1]) {
+		CHECK(interval.radiance.x == Catch::Approx(1.0f));
+		CHECK(interval.transmittance == Catch::Approx(1.0f));
+	}
+	// The read-out merges every level: three levels of 1.0 each = 3.0 along one direction, and
+	// the diffuse fan averages to the same value in a uniform field.
+	const RadianceInterval merged = mergeRadianceCascades(chain, glm::vec2(4.0f, 4.0f), 0.0f);
+	CHECK(merged.radiance.x == Catch::Approx(3.0f));
+	CHECK(merged.transmittance == Catch::Approx(1.0f));
+	const glm::fvec3 diffuse = diffuseRadiance(chain, glm::vec2(4.0f, 4.0f));
+	CHECK(diffuse.x == Catch::Approx(3.0f));
+	CHECK(diffuse.y == Catch::Approx(diffuse.x));
+
+	// An opaque wall between the probe and the far cells cuts both the radiance and the
+	// transmittance, and the coarser cascades see it too because they derive from the finer one.
+	FlatlandRadianceField walled = FlatlandRadianceField::create(32u, 32u, 1.0f);
+	for (std::uint32_t x = 0; x < walled.width; ++x) {
+		walled.setCell(x, 4u, glm::fvec3(0.0f), 1.0f);
+	}
+	const RadianceCascadeChain occluded = buildRadianceCascadeChain(walled, settings);
+	const RadianceInterval behind = occluded.levels[0][(0u * 4u + 0u) * 4u + 1u]; // probe (4,4), +y
+	CHECK(behind.transmittance == Catch::Approx(0.0f));
+	// Integrating the merged chain at that probe sees no emission from the empty half.
+	CHECK(diffuseRadiance(occluded, glm::vec2(4.0f, 4.0f)).x == Catch::Approx(0.0f));
+
+	// Sampling out of range is vacuum; clamping keeps an off-grid position finite.
+	CHECK(sampleRadianceCascade(chain, 9u, glm::vec2(1.0f), 0.0f).transmittance
+		== Catch::Approx(1.0f));
+	CHECK(sampleRadianceCascade(chain, 0u, glm::vec2(1.0f), 0.0f).radiance.x
+		== Catch::Approx(1.0f));
+	CHECK(sampleRadianceCascade(chain, 0u, glm::vec2(10000.0f), 1.0f).radiance.x
+		== Catch::Approx(1.0f));
+	// An empty settings chain builds nothing and reads vacuum.
+	RadianceCascadeSettings none;
+	none.cascadeCount = 0;
+	const RadianceCascadeChain empty = buildRadianceCascadeChain(field, none);
+	CHECK(empty.levels.empty());
+	CHECK(diffuseRadiance(empty, glm::vec2(20.0f)) == glm::fvec3(0.0f));
+}
+
+TEST_CASE("The radiance cascade pass records one dispatch per cascade", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	FlatlandRadianceField field = FlatlandRadianceField::create(32u, 32u, 1.0f);
+	field.setCell(4u, 4u, glm::fvec3(1.0f), 0.0f);
+	RadianceCascadeSettings settings;
+	settings.cascadeCount = 3;
+	settings.angularCount = 4;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	RadianceCascadePass pass = RadianceCascadePass::create(factory, field, settings);
+	REQUIRE(pass.isValid());
+	CHECK(pass.cascadeCount() == 3u);
+	const RadianceCascadeBudget budget = radianceCascadeBudget(pass.ladder());
+	CHECK(pass.cascadeTexels() == budget.totalTexels);
+	CHECK(pass.cascadeBuffer() != 0);
+	const std::size_t before = writeOps(commands).size();
+	pass.record(commands);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(ops.size() > before);
+	// Three dispatches; each binds the pipeline, the three storage buffers and dispatches once.
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 9u);
+	// The first dispatch covers cascade 0's texels, 4 x 4 probes x 4 directions = 64 -> one group.
+	const auto firstDispatch = std::find_if(ops.begin() + static_cast<std::ptrdiff_t>(before),
+		ops.end(), [](const Kld::GfxOp& op) {
+			return op.opcode == Kld::Opcode::DispatchCompute;
+		});
+	REQUIRE(firstDispatch != ops.end());
+	CHECK(firstDispatch->opt.opDispatchCompute.groupCountX == 1u);
+	// Degenerate inputs are refused, not silently accepted.
+	FlatlandRadianceField emptyField;
+	CHECK_THROWS_AS(RadianceCascadePass::create(factory, emptyField, settings),
+		std::invalid_argument);
+	RadianceCascadeSettings noCascade = settings;
+	noCascade.cascadeCount = 0u;
+	CHECK_THROWS_AS(RadianceCascadePass::create(factory, field, noCascade),
+		std::invalid_argument);
+}

@@ -1316,6 +1316,22 @@ struct StreamOutputVarying {
 };
 
 /**
+ * @brief Fixed-function state a graphics pipeline can carry from creation.
+ *
+ * The three blocks are the same structs @ref OpSetBlendState,
+ * @ref OpSetDepthStencilState and @ref OpSetRasterizerState record, so there is one definition
+ * per state and no translation between a dynamic and a baked form.
+ *
+ * A pipeline created with a non-null @ref OpCreatePipeline::state behaves as if those three
+ * operations had been recorded right before the pipeline is bound: the backend starts its current
+ * state from them, and an `OpSet*State` recorded afterwards still overrides the matching part. A
+ * stream that leaves the pointer null keeps the dynamic state every pipeline had before - the
+ * field is additive and carries **no** `HalVersion` tag: a backend that does not read it simply
+ * keeps the dynamic path.
+ */
+struct GraphicsPipelineState;
+
+/**
  * @brief Creates a graphics pipeline from engine-supplied SPIR-V binaries.
  *
  * @warning The optional name, shader array, shader words, vertex descriptor,
@@ -1379,6 +1395,20 @@ struct OpCreatePipeline {
 	 * keeps the pre-subpass behaviour.
 	 */
 	uint32_t subpass;
+	/**
+	 * @brief Fixed-function state the pipeline carries, or null for the dynamic state.
+	 *
+	 * A non-null value makes the backend treat the three blocks as recorded immediately before
+	 * every bind of this pipeline (@ref GraphicsPipelineState); null leaves every `OpSet*State`
+	 * as the only source of state, which is what every pre-existing stream does.
+	 *
+	 * Unlike @ref patchControlPoints, @ref streamOutputVaryings and @ref subpass, this field is
+	 * not a workaround for one API: a material-to-pipeline cache wants the state in the pipeline
+	 * *object*, so that a Vulkan variant or a Direct3D 12 PSO is created for one material state
+	 * instead of being re-specialised per draw. The pointer is externally owned, like the shader
+	 * and descriptor pointers: the backend copies it while processing the command queue.
+	 */
+	const GraphicsPipelineState* state;
 };
 
 /** @brief Destroys a graphics pipeline. */
@@ -1936,6 +1966,23 @@ struct OpSetRasterizerState {
 	 * because a backend that emulates it needs the decision at draw time.
 	 */
 	bool rasterizerOrderedViews;
+};
+
+/**
+ * @brief Fixed-function state a graphics pipeline can carry from creation.
+ *
+ * The blocks are the dynamic state's own structs: `OpSetBlendState`,
+ * `OpSetDepthStencilState` and `OpSetRasterizerState` all have the shape a backend maps to its
+ * blend/depth-stencil/rasterizer objects, so a bakeable state and a dynamic one are the same
+ * three values. See @ref OpCreatePipeline::state for how a backend applies them.
+ */
+struct GraphicsPipelineState {
+	/** @brief Colour blend, write mask and alpha-to-coverage. */
+	OpSetBlendState blend;
+	/** @brief Depth test/write/compare and the two stencil faces. */
+	OpSetDepthStencilState depthStencil;
+	/** @brief Cull mode, front face, polygon mode, depth bias and the mode flags. */
+	OpSetRasterizerState rasterizer;
 };
 
 /** @brief Resource class used by transition commands. */

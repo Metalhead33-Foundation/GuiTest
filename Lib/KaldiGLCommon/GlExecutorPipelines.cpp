@@ -435,6 +435,13 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 	if (!status.ok()) {
 		return status;
 	}
+	// Fixed-function state the pipeline carries (`OpCreatePipeline::state`): `bindPipeline`
+	// re-applies it through the same three handlers the dynamic ops use. Validation happens on
+	// the first bind, where a backend that cannot express the state reports it.
+	if (op.state != nullptr) {
+		object.fixedState = *op.state;
+		object.hasFixedState = true;
+	}
 	if (debugLabelsEnabled_ && glObjectLabel != nullptr && !object.name.empty()) {
 		glObjectLabel(GL_PROGRAM, object.program, -1, object.name.c_str());
 	}
@@ -529,6 +536,21 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	boundPipeline_ = op.id;
 	boundComputePipeline_ = 0;
 	computePipelineActive_ = false;
+	// A pipeline created with fixed state (`OpCreatePipeline::state`) applies it here, exactly as
+	// the three `OpSet*State` handlers would - "as if recorded right before the bind". A later
+	// state op still overrides the matching part.
+	if (object->hasFixedState) {
+		const Kld::GraphicsPipelineState& fixed = object->fixedState;
+		if (const Kld::HalStatus state = setBlendState(fixed.blend); !state.ok()) {
+			return state;
+		}
+		if (const Kld::HalStatus state = setDepthStencilState(fixed.depthStencil); !state.ok()) {
+			return state;
+		}
+		if (const Kld::HalStatus state = setRasterizerState(fixed.rasterizer); !state.ok()) {
+			return state;
+		}
+	}
 	// Vertex and index buffer bindings are VAO state, so a pipeline switch has to
 	// reapply what the stream recorded.
 	reapplyVertexState();

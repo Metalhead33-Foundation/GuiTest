@@ -257,6 +257,14 @@ struct GlPipelineObject {
 	 * that writes `SV_Coverage` (`gl_SampleMask`) runs once per sample.
 	 */
 	bool usesSampleVariables = false;
+	/**
+	 * @brief Fixed-function state the pipeline carries from creation (`OpCreatePipeline::state`).
+	 *
+	 * When set, `bindPipeline` applies it the way the three `OpSet*State` handlers would, so one
+	 * `OpBindPipeline` carries the material's state. False keeps the dynamic state.
+	 */
+	bool hasFixedState = false;
+	Kld::GraphicsPipelineState fixedState {};
 };
 
 /** @brief A `GLsync` plus the timeline value it represents. */

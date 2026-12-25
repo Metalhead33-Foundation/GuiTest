@@ -146,13 +146,14 @@ Lotte::Pipeline ResourceFactory::createPipeline(const char* name,
 						const Kld::ShaderBinaryDescriptor* shaderBinaries,
 						std::uint32_t shaderBinaryCount,
 						const Kld::VertexDescriptor* vertexInput,
-						const Kld::PipelineBindingLayout* bindingLayout)
+						const Kld::PipelineBindingLayout* bindingLayout,
+						const Kld::GraphicsPipelineState* state)
 {
 	if (name == nullptr || shaderBinaries == nullptr || shaderBinaryCount == 0) {
 		throw std::invalid_argument("ResourceFactory: a pipeline needs a name and shaders");
 	}
 	return KldOopDetail::createPipeline(*commands_, name, shaderBinaries, shaderBinaryCount,
-					    vertexInput, bindingLayout);
+					    vertexInput, bindingLayout, state);
 }
 
 Lotte::ComputePipeline ResourceFactory::createComputePipeline(

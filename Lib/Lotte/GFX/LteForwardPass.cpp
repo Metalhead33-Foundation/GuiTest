@@ -499,14 +499,18 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	factory.retain(layout);
 
 	if (cache != nullptr) {
-		pass.cachedPipeline_ = cache->acquire(factory, "LotteForwardPass", pass.pipeline_,
+		pass.borrowedPipeline_ = cache->acquire(factory, "LotteForwardPass", pass.pipeline_,
 						      &layout->binding, 0, skinned);
+		pass.cachedPipeline_ = pass.borrowedPipeline_;
 	} else {
 		pass.pipelineHandle_ = factory.createPipeline(
 			"LotteForwardPass", layout->binaries.data(),
 			static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
 			&layout->binding);
 	}
+	// `setRenderState` acquires a state-baked pipeline with the same binding layout, so the pass
+	// keeps the layout block it created (already retained by the factory).
+	pass.layout_ = layout;
 	// Nearest for the depth comparison - a filtered depth fetch would average the stored depths and
 	// turn every caster's silhouette into a ramp the bias was never tuned for.
 	pass.shadowSampler_ =
@@ -626,6 +630,25 @@ void ForwardPass::setLights(const PunctualLightBlock& lights)
 void ForwardPass::setMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
 {
 	uploadMaterialSurface(materialSurface);
+}
+
+Kld::HandleId ForwardPass::setRenderState(MaterialPipelineCache& cache,
+					  const Material::RenderState& state,
+					  Kld::FrontFace frontFace)
+{
+	if (!isValid() || layout_ == nullptr || factory_ == nullptr) {
+		throw std::logic_error("ForwardPass: the pass is invalid");
+	}
+	// One backend pipeline per (shader, layout, state) - the cache returns the same handle for the
+	// same material state, and the bind alone carries that state from then on.
+	cachedPipeline_ = cache.acquire(*factory_, "LotteForwardPass", pipeline_, state, frontFace,
+					&layout_->binding, 0, skinning_);
+	return cachedPipeline_;
+}
+
+void ForwardPass::clearRenderState() noexcept
+{
+	cachedPipeline_ = borrowedPipeline_;
 }
 
 void ForwardPass::setObjectUniforms(const ObjectUniforms& object)

@@ -98,7 +98,7 @@ experiment (what it measured, deleted and kept) and
 | `VectorGraphic/LteStoredVectorImage.hpp` | FontPacker-compatible `WODI` stored-vector-image format with mip levels, encoding flags and stream import/export, plus the `readStoredVectorImage`/`writeStoredVectorImage` wrappers a caller of a `.wodi` file actually uses. The format is the icon pipeline's asset container in both directions: `Procedural::toStoredVectorImage` writes one, `Procedural::iconSdfFromStoredVectorImage` reads one back as an icon payload |
 | `Conf/LteBackendConfig.hpp` / `.cpp` | Bridge between `Kld::ConfigProvider` and `Euph::Conf::Configuration`: writes a backend's field defaults into an `.ini`, serializes/parses the text, loads/saves through `Elv::Io::System`, and applies the file back through a `Kld::ConfigReader` (which clamps every value) |
 | `GFX/LtePipeline.hpp` / `.cpp` | `ShaderBinary` (owning SPIR-V blob + its `Kld::ShaderBinaryDescriptor` view), `Pipeline` (the stages and vertex input of one pipeline, plus `shaderDescriptors()` for the create command) and `shaderStageName()`. **No compiler**: this file stopped compiling shaders on `offline-shaders-experiment` - it owns data the offline step produced. |
-| `GFX/LtePipelineCache.hpp` / `.cpp` | `PipelineKey`/`pipelineKeyFor` content-derived keys, `GraphicsPipelineCache` (reuses equal shader/vertex/binding layouts and owns backend handles), `applyMaterialState` (dynamic rasterizer/depth-stencil/blend ops) and `RenderStateCache` (records only changed material state). `ForwardPass`/`ShadowPass` accept an optional cache; `[graphics][pipeline][cache]` pins reuse and state coalescing |
+| `GFX/LtePipelineCache.hpp` / `.cpp` | `PipelineKey`/`pipelineKeyFor` content-derived keys, `GraphicsPipelineCache` (reuses equal shader/vertex/binding layouts and owns backend handles), `pipelineStateFor`/`pipelineStateHash` (the one `Material::RenderState` -> `Kld::GraphicsPipelineState` mapping and its key), `applyMaterialState`/`RenderStateCache` (the dynamic ops), and `MaterialPipelineCache` (pipelines keyed by shader, layout *and* state, created with `OpCreatePipeline::state`). `ForwardPass`/`ShadowPass` accept an optional cache and `ForwardPass::setRenderState` binds a state-baked pipeline; `[graphics][pipeline][cache]` pins reuse, state coalescing and the baked state |
 | `GFX/LteEmbeddedShader.hpp` / `.cpp` | The shader modules compiled into this library at build time: `EmbeddedShader` (name, stage, entry point, language, words), `embeddedShaders()`, `findEmbeddedShader()`, `embeddedShader()` (throws with the available names) and `embeddedShaderToolchainTag()`. Backed by the table `ShaderGen` generates into the build tree, so a shipped Lotte needs no shader file and no compiler. |
 | `Shaders/` | The HLSL sources of Lotte's own pipelines - the GUI (`gui_colour.*`, `gui_textured.*`), text (`text.*`), the surface pass (`lambert.*`, `lambert_instanced.vert`, `lambert_skinned.vert`), the shadow pass (`shadow.*`, `shadow_instanced.vert`), mesh and tessellation passes, and the compute framebuffer effects (`skybox.comp`, `ssao.comp`, `grading.comp`, `bloom_*.comp`, `smaa.comp`, `fxaa.comp`, `blur.comp`, `taa.comp`, `ssr.comp`, `fog.comp`, `fog_fill.comp`, `transmission.comp`, `decal.comp`, `dof.comp`, `motion_blur.comp`, `wboit_resolve.comp`, `wboit_resolve_layered.comp`, `wboit_accumulate.frag`, `wboit_accumulate_layered.frag`, `coverage_probe.frag`, `moment_emit.frag`, `moment_composite.frag`, `moment.resolve`, `outline.comp`, `outline.frag`, `dual_kawase.comp`) - their `shaders.manifest`, and nothing else. The manifest is what the `ShaderGen` subproject compiles, validates, optimizes and embeds; editing a `.hlsl` file rebuilds them. |
 
@@ -373,6 +373,7 @@ context.endFrame();
 | `GFX/LteOcean.hpp` / `.cpp` | The FFT ocean: the reference pair (`buildOceanSpectrum`, `inverseDftHeights`, `forwardDft`, `OceanComputePass` over `ocean.comp.hlsl`) and the Acerola-model FFT path - `OceanSpectrumSettings`, extended `OceanSettings`, `oceanCascadePatchSize`, `tmaCorrection`, `jonswapSpectrum`, `directionalSpread`, `shortWavesFade`, `dispersion`, `dispersionDerivative`, `quantisedDispersion`, `initialSpectrumCoefficient`, `evolveSpectrum`, `assembleOceanMaps`, `oceanHeightAt` (the radix-2 FFT is `Elv::Util::fft2D` in `Lib/Elvavena/Util/Math/ElvFft.hpp`), and `OceanWindSea`/`oceanCascadeSpectra` (one wind sea partitioned across the cascades: peaks at `peakFactor * omega(2 pi / patch_c)`, short-wave fade at `shortWavesFade / k_nyquist`); `OceanFftPass` (`ocean_spectrum.comp`, `ocean_evolve.comp`, `ocean_fft.comp`, `ocean_assemble.comp`, `ocean_foam.comp`, `ocean_common.hlsl`) writes a `RGBA32F` displacement array, an `RG32F` slope array, an `R32F` buoyancy target and the diffused `R32F` foam array (`diffuseOceanFoam`, an extension: the reference `CS_AccumulateFoam` is a stub); the three arrays carry a mip chain (`StorageTextureArray::generateMipmaps`, `OpGenerateTextureMipmaps`); `[ocean]`, `[ocean][fft]`, `[ocean][spectrum]`, `[ocean][assemble]`, `[ocean][pass]`, `[ocean][foam]` |
 | `GFX/LteWaterPass.hpp` / `.cpp`, `Material/LteWater.hpp` | The water surface: `WaterConstants` (160 B)/`WaterDrawOptions`/`WaterPass` (`water.vert`/`water.frag`, `water_common.hlsl`, sampling the cascade `Texture2DArray`s at slots 14/15 - mip-filtered: the vertex stage at `cascade + vertexLodBias`, the fragment stage at `surfaceXZ`, the undisplaced parameter coordinates, through `Sample` - the diffused foam array at slot 16, the screen-space reflection target at slot 17 and the shadow maps through `shadow_visibility.hlsl`), `WaterPass::recordSurface` (`water_surface.frag.hlsl`: encoded meso normal + depth for `ScreenSpaceReflectionPass`), `waterGridMesh`, and the CPU twins `WaterSettings` (the reference scene's scatter/bubble tints, roughness and foam colour), `waterNormalFromSlopes`, `waterFresnel`, `waterFoam`, `waterFoamCombine` (the coverage union a cascade's foam is folded into), `waterSubsurface`, `waterRadiance` (with the reflection overload), `waterDisplacementFade` (`[ocean][material]`, `[ocean][water]`) |
 | `GFX/LteProbeUpdate.hpp` / `.cpp` | `updateProbeGrid` CPU reference and `ProbeUpdatePass` HLSL compute fill: direct fill from `Material::PunctualLight`/`incidentLight` (legacy point fallback), `bounces` Jacobi diffuse ping-pong passes with `bounceAlbedo`, `ProbeBudget` (`maxProbes`/`maxBounces`) and final `probeBuffer()`; each probe is its L2 spherical-harmonic irradiance (`ShProbeFloat4s` `float4`s, `probeBufferBytes()`), and the pass is bound by `ForwardPass::setProbeBuffer` at storage slot 5, where `lambert.frag.hlsl`'s `sampleProbeIrradiance(worldPosition, shadingN)` reads it (`[gi][probes]`, `[forwardpass][probes]`) |
+| `GFX/LteRadianceCascades.hpp` / `.cpp` | The 2D radiance-cascade tier (`docs/graphics/RENDERING_ROADMAP.md` §5.5): `RadianceInterval` with `mergeRadianceIntervals`/`extendRadianceInterval`, `RadianceCascadeSettings`/`RadianceCascadeLevel`/`radianceCascadeLadder`/`radianceCascadeBudget` (doubling spans, quartering probes, `Q = Q_0 * growth^i`, the `< 2 M_0` flag), `FlatlandRadianceField` + `traceRadianceInterval`, `buildRadianceCascadeChain` (level 0 traced, the rest derived by the shift), `sampleRadianceCascade`/`mergeRadianceCascades`/`diffuseRadiance`, and `RadianceCascadePass` over `radiance_cascade.comp` (one dispatch per cascade); `[gi][cascades]` |
 | `GFX/LteDecals.hpp` / `.cpp` | Bounded projected `DecalProjection`, `decalLocal` and `DecalPass` (`decal.comp.hlsl`, including the material-aware sampler overload), plus the world-decal clip/batch CPU layer: `DecalSurfaceTriangle`, `DecalTriangle`, `DecalFragment`, `DecalBatch`, `clipDecalToSurface` (rejects invalid projections, `noMarks` and back-facing surfaces, clips a triangle against the decal box in local space with Sutherland-Hodgman, fans the polygon back to world space with UVs `0.5*local+0.5`), `batchDecalFragments` (merge by non-empty material in first-seen order) and `bindDecalMaterials`/`DecalMaterialBinding` (resolve each decal material's `TextureSlot::BaseColour` handle, `Material::samplerFor` sampler and `RenderState::queue`/`queueOffset`); pinned by `[decals][clip]`, `[decals][material]`. `DecalSkin` and `decalSkinAt` blend the clipped vertex's skinning from its barycentric in the source triangle (four strongest influences, largest first), and `DecalSurfaceTriangle`/`DecalTriangle` carry the per-corner `DecalSkin` so a decal clipped from a skinned mesh copies its weights (`[decals][clip][skin]`) |
 | `GFX/LteBezier.hpp` / `.cpp` | Bicubic `BezierPatch`/`evaluateBezierPatch`/`bezierNormal` and `recordBezierDraw` over `OpDrawPatches`, plus `BezierTopology` (a `(3*pu+1)x(3*pv+1)` shared control lattice, `patchAt`), `BezierDisplacementSettings`/`displaceBezierTopology`, `bezierPatchLevel` (adaptive level from the row/column chord error over view distance and tolerance) and `tessellateBezierSurface` (per-patch grid mesh with normals/UVs, seam stitching by raising adjacent patches to the larger level so shared edges match); `BezierPatchStream`/`buildBezierPatchStream` turn `MeshData::patches()` into the control-point vertex and patch-index streams the tessellation pass draws; pinned by `[bezier][tessellation]`, `[detail][tessellation]`, `[bezier][pipeline]` |
 | `Asset/LteAnimationMetadata.hpp` / `.cpp` | `AnimationNotify`/`AnimationClipMetadata` with `advanceAnimationNotifies` (non-loop `(prev, cur]`, loop wrap `(prev, 1]` then `[0, cur]`), and `MeshLodLevel`/`MeshTag`/`MeshMetadata` with `selectMeshLod`, `findMeshTag` and `meshTagTransform`; `[asset][anim]`, `[asset][metadata]` |
@@ -544,9 +545,10 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         node identity across a source reset, the shared `SelectionModel` and `SelectionScope` across
         proxy sorts, animated label frame tables and branching `LabelAnimationGraph` states,
         indeterminate progress bars and nine-sliced framed controls.
-  - [ ] Grid/form-specific layouts are now available as an **opt-in**: `GroupBox::setGridLayout()`
-        and `setFormLayout()` place measured child widgets inside the frame; absolute rectangles
-        remain the default.
+  - [x] Grid/form-specific layouts are an **opt-in**: `GroupBox::setGridLayout()` and
+        `setFormLayout()` place measured child widgets inside the frame (`layoutChildren()`), while
+        absolute rectangles remain the default (`[gui][groupbox][layout]`,
+        `GuiGroupBoxTests`; `LayoutPanel` owns the dock/row arithmetic).
   - [x] A focus router, and with it keyboard activation (Space/Enter on a focused button) and
         Tab traversal.
   - [x] Display and text scale: `Gui/Core/LteDpiScale` (`DpiScale`, normalisation, logical-pixel
@@ -571,11 +573,21 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         position through the host's `TextMeasurer`, and the painter's selection plate.
   - [x] Text-editor refinements: word/paragraph selection on a double click, Control+arrow movement,
         hover cursors, and the right-click Copy/Paste menu.
-- [ ] **The renderer is partial**. A camera, a render target with a scoped pass, the forward
-      surface pass and a skinned variant exist; the Sandbox 3D frame now runs three cascaded
-      shadow maps, one spot map, the GPU cluster assignment and a state-keyed material cache.
-      A reusable material-to-pipeline cache is still missing because Kaldi's graphics-pipeline
-      creation does not carry rasterizer state; the portable layer is the dynamic state cache.
+- [x] **The renderer exists as a working 3D frame**, with its seams and tiers written down:
+      a camera, a render target with a scoped pass, the forward surface pass and a skinned
+      variant; the Sandbox 3D frame runs three cascaded shadow maps, one spot map, the GPU
+      cluster assignment and the material state path below. **The material-to-pipeline cache
+      exists now**: Kaldi's `OpCreatePipeline` carries an optional `Kld::GraphicsPipelineState`
+      (the three `OpSet*State` blocks, additive and carrying no `HalVersion` tag) which every
+      backend applies as if the state ops had been recorded right before the bind, and
+      `Gfx::MaterialPipelineCache` keys a backend pipeline on shader, layout *and* material
+      state (`pipelineStateFor` is the one `Material::RenderState` -> HAL mapping,
+      `pipelineStateHash` the state key). `ForwardPass::setRenderState` binds the state-baked
+      pipeline, so one `OpBindPipeline` carries the whole material state; `RenderStateCache`
+      stays as the dynamic alternative for the passes that record `OpSet*State` per draw
+      (`[graphics][pipeline][cache][material]`, `[graphics][pipeline][cache][forwardpass]`).
+      The state mapping also carries `RenderState::polygonOffset` into the rasterizer
+      block's depth bias, which the dynamic path had dropped.
       A **material system exists**
       (`Material/LteMaterialModel`, the `.lss` surface scripts and the opt-in glTF importer, see
       [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md)) and so does the whole CPU mesh
@@ -654,7 +666,8 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       sampling binding) and the `RGBA16F` chain (`GFX/LtePostChain`: bloom, tonemap + CLUT, full
       three-pass SMAA 1x, TAA, MSAA scene resolve and the optional screen-space god rays) are in.
       `GFX/LteLightClusters` and `ClusterPass` feed the cluster-grid consumer in the forward
-      shader; `RenderStateCache` owns fixed-function state and `GltfSceneView` is the Sandbox
+      shader; `MaterialPipelineCache` bakes the material's fixed-function state into the pipeline
+      (with `RenderStateCache` as the dynamic alternative) and `GltfSceneView` is the Sandbox
       scene/frame loop. Above tier 2, the roadmap families have their seams, tests and notes in
       [`docs/graphics/RENDERING_ROADMAP.md`](../../docs/graphics/RENDERING_ROADMAP.md); radiance
       cascades remain the deliberately deferred GI experiment.
@@ -748,9 +761,17 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         the box-occlusion test.
   - [~] **Global illumination**: the irradiance probe grid, multi-bounce `ProbeUpdatePass` and
         forward-shader probe sampling are in (`[gi][probes]`, `[forwardpass][probes]`);
-        radiance cascades (2D first, probes later) remain the flagship compute experiment, with
-        DDGI-style probes and baked lightmaps as the honest alternatives. It is the one family
-        that must wait for a frame-cost baseline (§5.5).
+        **the 2D radiance cascade tier landed** - `GFX/LteRadianceCascades` has the radiance
+        interval algebra (`mergeRadianceIntervals`/`extendRadianceInterval`), the cascade ladder
+        (`radianceCascadeLadder`/`radianceCascadeBudget`: `dp ~ 2^i`, `Q ~ growth^i`, doubling
+        spans, the `< 2 M_0` bound), a flatland CPU reference (`buildRadianceCascadeChain` traces
+        cascade 0 once and derives the rest by the paper's shift, `mergeRadianceCascades` /
+        `diffuseRadiance` read it out) and `RadianceCascadePass` over
+        `radiance_cascade.comp` (one dispatch per cascade, modes trace/merge)
+        (`[gi][cascades]`). What stays open is the 3D probe cascade form, a screen-space producer
+        (a real depth/emissive buffer instead of the flatland field), the specular cone read-out
+        and the frame-cost baseline the family waits for (§5.5); DDGI-style probes and baked
+        lightmaps remain the honest alternatives.
   - [x] **Transparency**: sorted blending and alpha test from the existing `RenderState`,
         hashed alpha testing (needs TAA to look right), weighted blended OIT as the default
         answer, and layered/stochastic WBOIT as the quality tier (`uWboitLayers`). `WboitPass`'s
@@ -877,9 +898,6 @@ box, a combo box and a dialog will all agree on typography without knowing what 
 - [x] Kaldi `Swapchain`/`RenderPass` RAII proxies now exist in `Kld::oop_detail` and are aliased
       from `LteKld.hpp`; the raw opcode vocabulary remains available, and `createSwapchainRaw`
       is the explicit opt-out.
-- [ ] The GPU command sequences recorded by `MeshBuilder`, `GuiGeometryBatch` and
-      `KaldiGuiRenderer` are only smoke-tested: the Sandbox renders a cursor every frame
-      through the Vulkan backend, but nothing asserts the resulting pixels yet.
 - [x] Text and geometry are covered by `testTextPipeline()` and `testGeometryBatches()` in
       `Sandbox`; the font and vector-image formats by `testFontParser()` and
       `testFontRoundTrip()`. `UnitTests/tests/text/FontRoundTripTests.cpp` additionally checks
@@ -987,11 +1005,12 @@ Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro`
 - Portal consumer slot: `MaterialTextureHandles::portal` binds slot 32, `MaterialSurfaceUniforms::portal` carries enable/reciprocal-size, `portalChildFrame` rebases a parent frame onto the child view's oblique projection and virtual eye, and `lambert.frag.hlsl` samples the portal target in screen space for mirror/portal materials; `[detail][forward]`.
 - Occluder depth pass: `GFX/LteOccluderPass.*` (`OccluderDepthPass`, `occluder.vert.hlsl`/`occluder.frag.hlsl`) records depth-only occluder draws and `recordReadback` for the depth image; `[occlusion][occluder][pass]`.
 - Text shaping: cross-run kerning, runtime ligature rules, width-based line wrapping and bidi resolution (`LteBidi`); `[text][layout]`, `[text][bidi]`.
-- Pipeline/state cache: content-keyed `GraphicsPipelineCache` shared by `ForwardPass`/`ShadowPass`, and `RenderStateCache` coalescing dynamic material state; `[graphics][pipeline][cache]`.
+- Pipeline/state cache: content-keyed `GraphicsPipelineCache` shared by `ForwardPass`/`ShadowPass`, `MaterialPipelineCache` keying on the material state with `OpCreatePipeline::state`, and `RenderStateCache` coalescing dynamic material state; `[graphics][pipeline][cache]`.
 - Height/parallax binding: `TextureSlot::HeightMap` reaches forward binding 33 with a black fallback, `MaterialSurfaceUniforms::surface.w` carries `heightScale`, and `MaterialSurfaceUniforms::parallax`/`curvature` carry the SPOM silhouette/curved-horizon switches, self-shadow strength, step bound and per-axis curvature; `lambert.frag.hlsl` runs the bounded march, discards clipped fragments, applies the self-shadow factor and writes the marched hit depth through `SV_Depth`; `[material][height]`.
 - Sampler budget: the point-light shadows are one multi-light 6x4 face atlas (`Gfx::PointShadowArrayColumns`/`Rows`, `Gfx::pointShadowArrayAtlasTile`, `ShadowPass::record` with a tile) and the spot shadows one 2x2 atlas, so the forward fragment shader declares `ForwardPassSampledTextureSlotCount` = 32 sampled textures, at the limit every GL profile imposes (`ForwardPassSampledTextureSlotLimit`; the layout carries a `static_assert`); `[forwardpass][atlas]`.
 - Icon-set JSON loader: `Sandbox/IconSetJson.*` parses/serialises `lotte.icon-set` and builds renderable catalogue entries; `[procedural][icon][json]`.
 - Query occlusion recording: `QueryOcclusionGate::createPool`/`resetRange`/`begin`/`end`/`readResults` and callback resolution; `[occlusion][query]`.
+- Radiance cascades (2D tier): `RadianceInterval`/`mergeRadianceIntervals`/`extendRadianceInterval`, `radianceCascadeLadder`/`radianceCascadeBudget`, `FlatlandRadianceField` + `traceRadianceInterval`, `buildRadianceCascadeChain`/`sampleRadianceCascade`/`mergeRadianceCascades`/`diffuseRadiance`, `RadianceCascadePass` (`radiance_cascade.comp`); `[gi][cascades]`.
 - Spatial broad phase: `Elv::Util::SpatialHash` uniform grid over `Aabb`s with deterministic candidate queries; `[elvavena][spatial]`.
 - Surface detail references: `bumpNormal`/`bumpNormalFromHeights`, bounded `parallaxOcclusion` (SPOM with silhouette clipping, curved-horizon clipping, self-shadowing and marched depth), `ShellSettings`/`shellOffset`/`shellOpacity`, `MeshPatch` topology in `MeshData` and `displaceBezierTopology`; `[material][detail][surface]`, `[extensions][parallax]`, `[bezier][tessellation][mesh]`.
 - Lighting references: `shadeBlinnPhong`, `shadePunctual`, `shadeArea`, `LtcTable`/`areaLightLtc`; `[material][lighting][ltc]`.

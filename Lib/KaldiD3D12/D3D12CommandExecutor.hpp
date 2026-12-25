@@ -237,6 +237,14 @@ struct PipelineObject {
 	bool compute = false;
 	/** @brief True for a mesh-shader pipeline (PSO stream, `OpDispatchMesh`). */
 	bool mesh = false;
+	/**
+	 * @brief Fixed-function state the pipeline carries from creation (`OpCreatePipeline::state`).
+	 *
+	 * When set, `bindPipeline` applies it through the same three handlers the dynamic ops use, so
+	 * the PSO is specialised for the material's state. False keeps the dynamic state.
+	 */
+	bool hasFixedState = false;
+	Kld::GraphicsPipelineState fixedState {};
 	/** @brief Graphics PSOs, keyed by attachment formats and state. */
 	std::map<PipelineKey, ID3D12PipelineState*, PipelineKeyLess> variants;
 	/** @brief Compute PSO, or null. */

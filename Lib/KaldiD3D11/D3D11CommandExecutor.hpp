@@ -161,6 +161,14 @@ struct PipelineObject {
 	std::uint32_t streamOutputStride = 0;
 	/** @brief True for a compute pipeline. */
 	bool compute = false;
+	/**
+	 * @brief Fixed-function state the pipeline carries from creation (`OpCreatePipeline::state`).
+	 *
+	 * When set, `bindPipeline` applies it through the same three handlers the dynamic ops use, so
+	 * one `OpBindPipeline` carries the material's state. False keeps the dynamic state.
+	 */
+	bool hasFixedState = false;
+	Kld::GraphicsPipelineState fixedState {};
 	/** @brief Optional debug name from the create command. */
 	std::string name;
 };

@@ -141,6 +141,7 @@ namespace Lotte {
 namespace Gfx {
 
 class GraphicsPipelineCache;
+class MaterialPipelineCache;
 
 /**
  * @brief The five material texture handles one draw binds.
@@ -775,6 +776,27 @@ public:
 	void setObjectUniforms(const ObjectUniforms& object);
 	/** @brief The current per-object block (identity unless set). */
 	[[nodiscard]] const ObjectUniforms& objectUniforms() const noexcept { return lastObject_; }
+	/**
+	 * @brief Bakes @p state into the pipeline the next draws bind.
+	 * @param cache Material-to-pipeline cache the handle is acquired from (must outlive the pass).
+	 * @param state Material fixed-function state (`Material::RenderState`).
+	 * @param frontFace Winding the backend calls front-facing (`ClipSpaceConventions::frontFace`).
+	 * @return The handle @ref pipeline reports; the same value for equal shader, layout and state.
+	 *
+	 * The pass's alternative to `RenderStateCache`: instead of recording three `OpSet*State`
+	 * operations before the draw, it binds a pipeline the material-to-pipeline cache created with
+	 * the state baked in (`OpCreatePipeline::state`), so one `OpBindPipeline` carries the whole
+	 * material state and a backend that specialises a pipeline per state gets the specialised one.
+	 * The two paths are alternatives for a draw - a stream that calls this must not also record
+	 * the dynamic state for the same draw, because a recorded `OpSet*State` still overrides the
+	 * baked value. @ref clearRenderState returns the pass to its own pipeline.
+	 * @throws std::logic_error When the pass is invalid.
+	 */
+	[[nodiscard]] Kld::HandleId setRenderState(MaterialPipelineCache& cache,
+						   const Material::RenderState& state,
+						   Kld::FrontFace frontFace);
+	/** @brief Drops a state-baked pipeline; the pass binds the pipeline it was built with again. */
+	void clearRenderState() noexcept;
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -1021,6 +1043,11 @@ private:
 	Pipeline pipeline_;
 	Lotte::Pipeline pipelineHandle_;
 	Kld::HandleId cachedPipeline_ = 0;
+	/// @brief The handle the build gave the pass (`cachedPipeline_` when shared, else 0) so
+	///        @ref clearRenderState can drop a state-baked pipeline again.
+	Kld::HandleId borrowedPipeline_ = 0;
+	/// @brief The binding layout the pipeline was created with; @ref setRenderState reuses it.
+	std::shared_ptr<Layout> layout_;
 	Buffer frameBuffer_;
 	Buffer surfaceBuffer_;
 	/// @brief Payload of @ref frameBuffer_; `createBuffer` retains it until submission.

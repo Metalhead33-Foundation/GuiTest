@@ -365,6 +365,15 @@ struct VkPipelineObject {
 	std::uint32_t patchControlPoints = 0;
 	/** @brief Subpass the pipeline is created for (`OpCreatePipeline::subpass`). */
 	std::uint32_t subpass = 0;
+	/**
+	 * @brief Fixed-function state the pipeline carries from creation (`OpCreatePipeline::state`).
+	 *
+	 * When set, `bindPipeline` copies it into the executor's current state, so one
+	 * `OpBindPipeline` carries the material's state and a variant is created for it. False keeps
+	 * the dynamic state every `OpSet*State` records.
+	 */
+	bool hasFixedState = false;
+	VkPipelineState fixedState;
 	VkPipeline computePipeline = VK_NULL_HANDLE;
 	/** @brief True for a compute pipeline (selects the descriptor bind point). */
 	bool compute = false;
@@ -599,6 +608,15 @@ private:
 	Kld::HalStatus setBlendState(const Kld::OpSetBlendState&);
 	Kld::HalStatus setDepthStencilState(const Kld::OpSetDepthStencilState&);
 	Kld::HalStatus setRasterizerState(const Kld::OpSetRasterizerState&);
+	/// @brief Converts @p op into @p target, shared by the dynamic setter and pipeline creation.
+	Kld::HalStatus applyBlendState(const Kld::OpSetBlendState& op, VkPipelineState& target);
+	/// @brief Converts @p op into @p target; see @ref applyBlendState.
+	Kld::HalStatus applyDepthStencilState(const Kld::OpSetDepthStencilState& op,
+					      VkPipelineState& target);
+	/// @brief Converts @p op into @p target; the dynamic shading-rate side effect stays in
+	///        @ref setRasterizerState (a fixed state cannot carry one).
+	Kld::HalStatus applyRasterizerState(const Kld::OpSetRasterizerState& op,
+					    VkPipelineState& target);
 	Kld::HalStatus transitionResource(const Kld::OpTransitionResource&);
 	Kld::HalStatus bufferBarrier(const Kld::OpBufferBarrier&);
 	Kld::HalStatus imageBarrier(const Kld::OpImageBarrier&);

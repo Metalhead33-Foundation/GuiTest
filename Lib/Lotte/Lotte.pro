@@ -124,6 +124,7 @@ SOURCES += \
     GFX/LteGpuCulling.cpp \
     GFX/LteOcean.cpp \
     GFX/LteProbeUpdate.cpp \
+    GFX/LteRadianceCascades.cpp \
     GFX/LteDecals.cpp \
     GFX/LteBezier.cpp \
     GFX/LteLensFlare.cpp \
@@ -336,6 +337,7 @@ HEADERS += \
     GFX/LteGpuCulling.hpp \
     GFX/LteOcean.hpp \
     GFX/LteProbeUpdate.hpp \
+    GFX/LteRadianceCascades.hpp \
     GFX/LteDecals.hpp \
     GFX/LteBezier.hpp \
     GFX/LteLensFlare.hpp \

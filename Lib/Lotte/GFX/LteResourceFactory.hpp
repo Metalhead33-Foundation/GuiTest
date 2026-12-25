@@ -216,12 +216,16 @@ public:
 	 * @param shaderBinaryCount Number of entries in @p shaderBinaries.
 	 * @param vertexInput Vertex layout, or @c nullptr for a vertex-less pipeline.
 	 * @param bindingLayout Optional resource layout metadata.
+	 * @param state Optional fixed-function state the pipeline carries from creation
+	 *        (`Kld::GraphicsPipelineState`, `OpCreatePipeline::state`); null keeps the dynamic
+	 *        state every `OpSet*State` records. Must stay alive until @ref submit().
 	 */
 	Lotte::Pipeline createPipeline(const char* name,
 				      const Kld::ShaderBinaryDescriptor* shaderBinaries,
 				      std::uint32_t shaderBinaryCount,
 				      const Kld::VertexDescriptor* vertexInput,
-				      const Kld::PipelineBindingLayout* bindingLayout = nullptr);
+				      const Kld::PipelineBindingLayout* bindingLayout = nullptr,
+				      const Kld::GraphicsPipelineState* state = nullptr);
 
 	/**
 	 * @brief Records a compute pipeline creation.

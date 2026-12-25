@@ -3347,9 +3347,8 @@ void GltfSceneView::render()
 	blendState.logicalOpEnabled = false;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
 	// The scene pass is opaque; the GUI's own flush sets its blend state again afterwards.
-
-	// The frame's initial state is not a material state; the first material always applies its own.
-	renderStateCache_.reset();
+	// The material draws below carry their own state in their pipeline
+	// (`MaterialPipelineCache`), so there is no per-frame state cache to reset.
 
 	// The graph and the drawing both use the camera frustum, so it is computed once.
 	const Elv::Util::Frustum frustum = camera.frustum();
@@ -3738,9 +3737,15 @@ void GltfSceneView::render()
 			instancedPass_.setMaterialSurface(draw.materialSurface);
 		else
 			pass_.setMaterialSurface(draw.materialSurface);
-		renderStateCache_.record(commands, draw.state,
-			context_->resources().conventions().frontFace(
-				Kld::FrontFace::CounterClockwise));
+		// The material's fixed-function state is baked into the pipeline the draw binds
+		// (`MaterialPipelineCache`, `OpCreatePipeline::state`), so one `OpBindPipeline` carries the
+		// whole state and no `OpSet*State` is recorded per draw.
+		const Kld::FrontFace frontFace = context_->resources().conventions().frontFace(
+			Kld::FrontFace::CounterClockwise);
+		if (instancedItem)
+			instancedPass_.setRenderState(materialPipelineCache_, draw.state, frontFace);
+		else
+			pass_.setRenderState(materialPipelineCache_, draw.state, frontFace);
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;

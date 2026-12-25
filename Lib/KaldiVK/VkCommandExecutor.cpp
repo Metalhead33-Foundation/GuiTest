@@ -832,7 +832,8 @@ Kld::HalStatus CommandExecutor::setScissor(const Kld::OpSetScissor& op)
 	return Kld::HalOk;
 }
 
-Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
+Kld::HalStatus CommandExecutor::applyBlendState(const Kld::OpSetBlendState& op,
+											 VkPipelineState& target)
 {
 	const auto factor = [](Kld::BlendFactor value) {
 		switch (value) {
@@ -870,22 +871,22 @@ Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
 		}
 		return VK_LOGIC_OP_COPY;
 	};
-	state_.blendEnabled = op.enabled;
-	state_.srcColor = factor(op.srcColor);
-	state_.dstColor = factor(op.dstColor);
-	state_.srcAlpha = factor(op.srcAlpha);
-	state_.dstAlpha = factor(op.dstAlpha);
-	state_.colorOp = operation(op.colorOp);
-	state_.alphaOp = operation(op.alphaOp);
+	target.blendEnabled = op.enabled;
+	target.srcColor = factor(op.srcColor);
+	target.dstColor = factor(op.dstColor);
+	target.srcAlpha = factor(op.srcAlpha);
+	target.dstAlpha = factor(op.dstAlpha);
+	target.colorOp = operation(op.colorOp);
+	target.alphaOp = operation(op.alphaOp);
 	VkColorComponentFlags mask = 0;
 	if ((op.colorWriteMask & Kld::COLOR_WRITE_RED) != 0) mask |= VK_COLOR_COMPONENT_R_BIT;
 	if ((op.colorWriteMask & Kld::COLOR_WRITE_GREEN) != 0) mask |= VK_COLOR_COMPONENT_G_BIT;
 	if ((op.colorWriteMask & Kld::COLOR_WRITE_BLUE) != 0) mask |= VK_COLOR_COMPONENT_B_BIT;
 	if ((op.colorWriteMask & Kld::COLOR_WRITE_ALPHA) != 0) mask |= VK_COLOR_COMPONENT_A_BIT;
-	state_.colorMask = mask;
+	target.colorMask = mask;
 	// Alpha-to-coverage is a multisample-state flag in Vulkan, so it becomes part of the variant
 	// key rather than of the attachment blend state.
-	state_.alphaToCoverage = op.alphaToCoverage;
+	target.alphaToCoverage = op.alphaToCoverage;
 	if (op.logicalOpEnabled) {
 		// `VkPhysicalDeviceFeatures::logicOp` is an *optional* core feature: without it a pipeline
 		// with a logical op is invalid, so the refusal happens here instead of at draw time.
@@ -893,13 +894,20 @@ Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
 			return failUnsupported("this Vulkan device has no logical blend (the core `logicOp` "
 					       "feature is not enabled)");
 		}
-		state_.logicOp = logical(op.logicalOp);
+		target.logicOp = logical(op.logicalOp);
 	}
-	state_.logicOpEnable = op.logicalOpEnabled;
+	target.logicOpEnable = op.logicalOpEnabled;
 	return Kld::HalOk;
 }
 
-Kld::HalStatus CommandExecutor::setDepthStencilState(const Kld::OpSetDepthStencilState& op)
+
+Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
+{
+	return applyBlendState(op, state_);
+}
+
+Kld::HalStatus CommandExecutor::applyDepthStencilState(
+		const Kld::OpSetDepthStencilState& op, VkPipelineState& target)
 {
 	const auto comparison = [](Kld::CompareOp value) {
 		switch (value) {
@@ -914,16 +922,23 @@ Kld::HalStatus CommandExecutor::setDepthStencilState(const Kld::OpSetDepthStenci
 		}
 		return VK_COMPARE_OP_ALWAYS;
 	};
-	state_.depthTest = op.depthTestEnabled;
-	state_.depthWrite = op.depthWriteEnabled;
-	state_.depthCompare = comparison(op.depthCompare);
-	state_.stencilTest = op.stencilTestEnabled;
-	state_.front = toStencilState(op.front);
-	state_.back = toStencilState(op.back);
+	target.depthTest = op.depthTestEnabled;
+	target.depthWrite = op.depthWriteEnabled;
+	target.depthCompare = comparison(op.depthCompare);
+	target.stencilTest = op.stencilTestEnabled;
+	target.front = toStencilState(op.front);
+	target.back = toStencilState(op.back);
 	return Kld::HalOk;
 }
 
-Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerState& op)
+
+Kld::HalStatus CommandExecutor::setDepthStencilState(const Kld::OpSetDepthStencilState& op)
+{
+	return applyDepthStencilState(op, state_);
+}
+
+Kld::HalStatus CommandExecutor::applyRasterizerState(const Kld::OpSetRasterizerState& op,
+											  VkPipelineState& target)
 {
 	const auto cull = [](Kld::CullMode value) {
 		switch (value) {
@@ -934,14 +949,14 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 		}
 		return VK_CULL_MODE_NONE;
 	};
-	state_.cullMode = cull(op.cullMode);
-	state_.frontFace = op.frontFace == Kld::FrontFace::Clockwise ? VK_FRONT_FACE_CLOCKWISE
+	target.cullMode = cull(op.cullMode);
+	target.frontFace = op.frontFace == Kld::FrontFace::Clockwise ? VK_FRONT_FACE_CLOCKWISE
 								    : VK_FRONT_FACE_COUNTER_CLOCKWISE;
-	state_.depthClamp = op.depthClampEnabled;
-	state_.depthBias = op.depthBiasEnabled;
-	state_.biasConstant = op.depthBiasConstantFactor;
-	state_.biasClamp = op.depthBiasClamp;
-	state_.biasSlope = op.depthBiasSlopeFactor;
+	target.depthClamp = op.depthClampEnabled;
+	target.depthBias = op.depthBiasEnabled;
+	target.biasConstant = op.depthBiasConstantFactor;
+	target.biasClamp = op.depthBiasClamp;
+	target.biasSlope = op.depthBiasSlopeFactor;
 	// Vulkan 1.0 has no dynamic polygon mode; the pipeline variants always fill.
 	if (op.polygonMode != Kld::PolygonMode::Fill) {
 		return failUnsupported("Vulkan 1.0 (without VK_EXT_extended_dynamic_state) cannot switch polygon mode");
@@ -950,7 +965,7 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 	// so the mode becomes part of the variant key instead of an enable bit.
 	switch (op.conservativeRaster) {
 		case Kld::ConservativeRasterMode::Off:
-			state_.conservativeRaster = VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
+			target.conservativeRaster = VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
 			break;
 		case Kld::ConservativeRasterMode::Overestimate:
 		case Kld::ConservativeRasterMode::Underestimate:
@@ -959,7 +974,7 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 						       "VK_EXT_conservative_rasterization, which this device does "
 						       "not expose");
 			}
-			state_.conservativeRaster =
+			target.conservativeRaster =
 				op.conservativeRaster == Kld::ConservativeRasterMode::Overestimate
 				? VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT
 				: VK_CONSERVATIVE_RASTERIZATION_MODE_UNDERESTIMATE_EXT;
@@ -971,25 +986,16 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 		return failUnsupported("Vulkan takes the sample count from the render pass; there is no "
 				       "forced sample count for target-less rasterisation");
 	}
-	// Per-draw shading rate is *dynamic* state in Vulkan (`vkCmdSetFragmentShadingRateKHR`), so it is
-	// recorded with the draw rather than baked into the pipeline.
-	shadingRateActive_ = op.shadingRate != Kld::ShadingRate::Default;
-	if (shadingRateActive_) {
-		if (!context_.hasDeviceExtension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)
-		    || context_.fragmentShadingRateFeatures().pipelineFragmentShadingRate != VK_TRUE
-		    || vkCmdSetFragmentShadingRateKHR == nullptr) {
-			return failUnsupported("per-draw shading rate needs VK_KHR_fragment_shading_rate with "
-					       "the pipelineFragmentShadingRate feature, which this device "
-					       "does not expose");
-		}
-	}
-	switch (op.shadingRate) {
-		case Kld::ShadingRate::Default:
-		case Kld::ShadingRate::Rate1x1: shadingRateExtent_ = { 1, 1 }; break;
-		case Kld::ShadingRate::Rate1x2: shadingRateExtent_ = { 1, 2 }; break;
-		case Kld::ShadingRate::Rate2x1: shadingRateExtent_ = { 2, 1 }; break;
-		case Kld::ShadingRate::Rate2x2: shadingRateExtent_ = { 2, 2 }; break;
-		case Kld::ShadingRate::Rate4x4: shadingRateExtent_ = { 4, 4 }; break;
+	// Per-draw shading rate is *dynamic* state in Vulkan (`vkCmdSetFragmentShadingRateKHR`), so the
+	// feature is only validated here: `setRasterizerState` records the rate with the draw, and
+	// `createPipeline` refuses a fixed state that asks for one.
+	if (op.shadingRate != Kld::ShadingRate::Default
+	    && (!context_.hasDeviceExtension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)
+		|| context_.fragmentShadingRateFeatures().pipelineFragmentShadingRate != VK_TRUE
+		|| vkCmdSetFragmentShadingRateKHR == nullptr)) {
+		return failUnsupported("per-draw shading rate needs VK_KHR_fragment_shading_rate with "
+				       "the pipelineFragmentShadingRate feature, which this device "
+				       "does not expose");
 	}
 	// Rasterizer-ordered views: the *ordering* is declared by the fragment shader
 	// (`layout(pixel_interlock_ordered)`), and the HAL flag is the backend-side half of that
@@ -1000,6 +1006,27 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 		|| context_.fragmentShaderInterlockFeatures().fragmentShaderPixelInterlock != VK_TRUE)) {
 		return failUnsupported("rasterizer-ordered views need VK_EXT_fragment_shader_interlock with "
 				       "fragmentShaderPixelInterlock, which this device does not expose");
+	}
+	return Kld::HalOk;
+}
+
+
+Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerState& op)
+{
+	const Kld::HalStatus status = applyRasterizerState(op, state_);
+	if (!status.ok()) {
+		return status;
+	}
+	// Per-draw shading rate is *dynamic* state in Vulkan (`vkCmdSetFragmentShadingRateKHR`), so it
+	// is recorded with the draw rather than baked into the pipeline.
+	shadingRateActive_ = op.shadingRate != Kld::ShadingRate::Default;
+	switch (op.shadingRate) {
+		case Kld::ShadingRate::Default:
+		case Kld::ShadingRate::Rate1x1: shadingRateExtent_ = { 1, 1 }; break;
+		case Kld::ShadingRate::Rate1x2: shadingRateExtent_ = { 1, 2 }; break;
+		case Kld::ShadingRate::Rate2x1: shadingRateExtent_ = { 2, 1 }; break;
+		case Kld::ShadingRate::Rate2x2: shadingRateExtent_ = { 2, 2 }; break;
+		case Kld::ShadingRate::Rate4x4: shadingRateExtent_ = { 4, 4 }; break;
 	}
 	return Kld::HalOk;
 }
