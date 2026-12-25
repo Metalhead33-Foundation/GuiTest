@@ -1,0 +1,217 @@
+/**
+ * @file LteBspCull.cpp
+ * @brief The drawable surface table, the tree traversal and the per-frame index list.
+ */
+#include <Bsp/LteBspCull.hpp>
+#include <algorithm>
+#include <numeric>
+
+namespace Lotte {
+namespace Bsp {
+namespace {
+
+/// @brief Marks a leaf-surface entry that has no drawable surface behind it.
+constexpr std::uint32_t kNoDrawable = 0xFFFFFFFFu;
+/// @brief A leaf-surface index with no cluster is never PVS-culled.
+constexpr std::uint32_t kNoCluster = 0xFFFFFFFFu;
+
+} // namespace
+
+bool BspCuller::build(const BspMap& map)
+{
+	map_ = nullptr;
+	drawables_.clear();
+	triangleIndices_.clear();
+	leafDrawables_.clear();
+	error_.clear();
+	if (!map.isValid()) {
+		error_ = "the map did not parse";
+		return false;
+	}
+	map_ = &map;
+
+	std::vector<std::uint32_t> surfaceToDrawable(map.surfaces.size(), kNoDrawable);
+	for (std::uint32_t index = 0; index < map.surfaces.size(); ++index) {
+		const BspSurface& surface = map.surfaces[index];
+		if (surface.kind != BspSurfaceKind::Planar && surface.kind != BspSurfaceKind::TriangleSoup)
+			continue;
+		const std::uint32_t first = static_cast<std::uint32_t>(triangleIndices_.size());
+		if (surface.indexCount >= 3u) {
+			const std::uint32_t count = surface.indexCount - surface.indexCount % 3u;
+			triangleIndices_.insert(triangleIndices_.end(), map.indices.begin() + surface.firstIndex,
+									map.indices.begin() + surface.firstIndex + count);
+		} else if (surface.vertexCount >= 3u) {
+			for (std::uint32_t corner = 1; corner + 1u < surface.vertexCount; ++corner) {
+				triangleIndices_.push_back(surface.firstVertex);
+				triangleIndices_.push_back(surface.firstVertex + corner);
+				triangleIndices_.push_back(surface.firstVertex + corner + 1u);
+			}
+		} else {
+			continue;
+		}
+		if (triangleIndices_.size() - first < 3u) {
+			triangleIndices_.resize(first);
+			continue;
+		}
+		Drawable drawable;
+		drawable.texture = surface.texture;
+		drawable.lightmap = surface.lightmap;
+		drawable.firstIndex = first;
+		drawable.indexCount = static_cast<std::uint32_t>(triangleIndices_.size()) - first;
+		surfaceToDrawable[index] = static_cast<std::uint32_t>(drawables_.size());
+		drawables_.push_back(drawable);
+	}
+	if (drawables_.empty()) {
+		error_ = "the map has no drawable surfaces";
+		map_ = nullptr;
+		return false;
+	}
+
+	// One stable order over the whole level: the per-frame sort then only orders what is visible,
+	// and two frames with the same visible set produce the same index list.
+	std::vector<std::uint32_t> order(drawables_.size());
+	std::iota(order.begin(), order.end(), 0u);
+	std::stable_sort(order.begin(), order.end(), [this](std::uint32_t left, std::uint32_t right) {
+		const Drawable& a = drawables_[left];
+		const Drawable& b = drawables_[right];
+		if (a.texture != b.texture)
+			return a.texture < b.texture;
+		return a.lightmap < b.lightmap;
+	});
+	for (std::uint32_t rank = 0; rank < order.size(); ++rank)
+		drawables_[order[rank]].rank = rank;
+
+	// Leaf surface -> drawable surface, in the same order the leaf ranges describe.
+	leafDrawables_.assign(map.leafSurfaces.size(), kNoDrawable);
+	for (std::size_t index = 0; index < map.leafSurfaces.size(); ++index)
+		leafDrawables_[index] = surfaceToDrawable[map.leafSurfaces[index]];
+	return true;
+}
+
+std::int32_t BspCuller::leafAt(const glm::vec3& point) const noexcept
+{
+	if (!map_ || map_->nodes.empty())
+		return -1;
+	std::uint32_t node = 0u;
+	for (std::size_t guard = 0; guard <= map_->nodes.size(); ++guard) {
+		const BspNode& current = map_->nodes[node];
+		if (current.plane >= map_->planes.size())
+			return -1;
+		const float distance = map_->planes[current.plane].signedDistance(point);
+		const std::int32_t child = distance >= 0.0f ? current.children[0] : current.children[1];
+		if (child < 0) {
+			const std::int32_t leaf = -(child + 1);
+			return leaf >= 0 && static_cast<std::size_t>(leaf) < map_->leafs.size() ? leaf : -1;
+		}
+		if (static_cast<std::size_t>(child) >= map_->nodes.size())
+			return -1;
+		node = static_cast<std::uint32_t>(child);
+	}
+	return -1;
+}
+
+void BspCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye, BspDrawList& out) const
+{
+	out.clear();
+	if (!map_ || drawables_.empty())
+		return;
+	if (seen_.size() != drawables_.size())
+		seen_.assign(drawables_.size(), 0u);
+	if (++frame_ == 0u) {
+		std::fill(seen_.begin(), seen_.end(), 0u);
+		frame_ = 1u;
+	}
+	const auto markVisible = [this, &out](std::uint32_t drawable) {
+		if (drawable == kNoDrawable || drawable >= drawables_.size())
+			return;
+		if (seen_[drawable] == frame_)
+			return;
+		seen_[drawable] = frame_;
+		visible_.push_back(drawable);
+	};
+	const auto collectLeaf = [this, &out, &markVisible](std::uint32_t leafIndex) {
+		if (leafIndex >= map_->leafs.size())
+			return;
+		const BspLeaf& leaf = map_->leafs[leafIndex];
+		const std::size_t first = leaf.firstSurface;
+		const std::size_t last = std::min(first + leaf.surfaceCount, leafDrawables_.size());
+		for (std::size_t at = first; at < last; ++at)
+			markVisible(leafDrawables_[at]);
+	};
+
+	visible_.clear();
+
+	// Which cluster the eye is in, and so which visibility row applies (none when the map has no
+	// matrix or the eye falls outside the tree).
+	std::uint32_t eyeCluster = kNoCluster;
+	if (const std::int32_t eyeLeaf = leafAt(eye); eyeLeaf >= 0) {
+		const std::int32_t cluster = map_->leafs[static_cast<std::size_t>(eyeLeaf)].cluster;
+		if (cluster >= 0)
+			eyeCluster = static_cast<std::uint32_t>(cluster);
+	}
+	const bool pvs = map_->visibility.hasData() && eyeCluster != kNoCluster;
+
+	if (map_->nodes.empty()) {
+		// No tree to walk: everything is visible, and the batch order is still the level's.
+		for (std::uint32_t drawable = 0; drawable < drawables_.size(); ++drawable)
+			markVisible(drawable);
+		out.visibleLeafs = static_cast<std::uint32_t>(map_->leafs.size());
+	} else {
+		stack_.clear();
+		stack_.push_back(0);
+		while (!stack_.empty()) {
+			const std::int32_t entry = stack_.back();
+			stack_.pop_back();
+			if (entry < 0) {
+				const std::uint32_t leafIndex = static_cast<std::uint32_t>(-entry - 1);
+				if (leafIndex >= map_->leafs.size())
+					continue;
+				const BspLeaf& leaf = map_->leafs[leafIndex];
+				if (frustum.isValid() && frustum.classify(leaf.bounds) == Elv::Util::Visibility::Outside)
+					continue;
+				if (pvs && leaf.cluster >= 0 &&
+					!map_->visibility.visible(eyeCluster, static_cast<std::uint32_t>(leaf.cluster)))
+					continue;
+				++out.visibleLeafs;
+				collectLeaf(leafIndex);
+				continue;
+			}
+			const std::uint32_t nodeIndex = static_cast<std::uint32_t>(entry);
+			if (nodeIndex >= map_->nodes.size())
+				continue;
+			++out.visitedNodes;
+			// A node may only be expanded once: a malformed tree that points back at one of its
+			// own ancestors is stopped here instead of looping forever.
+			if (out.visitedNodes > map_->nodes.size())
+				break;
+			const BspNode& node = map_->nodes[nodeIndex];
+			if (frustum.isValid() && frustum.classify(node.bounds) == Elv::Util::Visibility::Outside)
+				continue;
+			stack_.push_back(node.children[1]);
+			stack_.push_back(node.children[0]);
+		}
+	}
+
+	// Batch order: the level's own stable rank, so the index list depends only on what is visible.
+	std::sort(visible_.begin(), visible_.end(), [this](std::uint32_t left, std::uint32_t right) {
+		return drawables_[left].rank < drawables_[right].rank;
+	});
+	for (const std::uint32_t index : visible_) {
+		const Drawable& drawable = drawables_[index];
+		if (drawable.indexCount == 0u)
+			continue;
+		if (!out.batches.empty() && out.batches.back().texture == drawable.texture &&
+			out.batches.back().lightmap == drawable.lightmap) {
+			out.batches.back().indexCount += drawable.indexCount;
+		} else {
+			out.batches.push_back(BspBatch{drawable.texture, drawable.lightmap,
+										   static_cast<std::uint32_t>(out.indices.size()), drawable.indexCount});
+		}
+		out.indices.insert(out.indices.end(), triangleIndices_.begin() + drawable.firstIndex,
+						   triangleIndices_.begin() + drawable.firstIndex + drawable.indexCount);
+		++out.visibleSurfaces;
+	}
+}
+
+} // namespace Bsp
+} // namespace Lotte

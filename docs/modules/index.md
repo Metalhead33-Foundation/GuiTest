@@ -47,6 +47,7 @@ fixed ([`../DOCUMENTATION.md`](../DOCUMENTATION.md) §3): **Implemented**, **Par
 | \subpage mod_gltf | Implemented | The glTF 2.0 import plugin (`Plugins/Gltf`): `GltfAsset` from glTF/GLB - materials, textures, geometry metadata, cameras, skins, animation channel metadata, scenes - and the accessor half that builds `Gfx::MeshData`, morph targets and skin palettes. Links fastgltf/simdjson/simdutf itself; Lotte links none of them. |
 | \subpage mod_assimp | Implemented | The Assimp bridge plugin (`Plugins/Assimp`): an `IOSystem` over Elvavena's device abstraction, the `AI_MATKEY_*` material bridge and the `aiMesh` to `Gfx::MeshData` builder. Links `-lassimp` itself; Lotte links none. |
 | \subpage mod_procedural | Implemented | The procedural-material plugin (`Plugins/Procedural`): the world-material recipe library, the CPU evaluation of the packed compute block (`proceduralParams`, `evaluateProceduralMaterial`, the terrain pair), the `MaterialDescription` bridge and the GPU pack pass. Lotte keeps the atlas helpers, SDF, surface canvas, GUI palette, icon pipeline and the packed block with its passes. |
+| \subpage mod_bsp | Implemented | The IBSP level plugin (`Plugins/Bsp`): a clean-room reader for revisions 46 and 47 (lumps, entities, lightmaps, the visibility matrix), and `BspCuller`: the BSP-tree traversal that culls a frame against the frustum and the PVS and writes the frame's index list in `(texture, lightmap)` batch order. No third-party dependency. |
 
 **The harnesses**
 

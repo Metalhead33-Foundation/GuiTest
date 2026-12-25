@@ -19,7 +19,7 @@ starting points for manual experiments (graphics work especially).
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Lib/Haruka:Lib/KaldiVK:Lib/KaldiGL:Lib/KaldiGLES ./Sandbox/Sandbox
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka:Lib/KaldiVK:Lib/KaldiGL:Lib/KaldiGLES ./Sandbox/Sandbox
 ```
 
 The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_PATH` prefix is
@@ -525,19 +525,19 @@ before `GuiScene::render()` and restores the default framebuffer/depth state aft
 view's own `render()` only submits the sampled image. `headless/nested.json` presses `F3` twice and
 captures both states.
 
-### The BSP reader is still here
+### The BSP reader moved to its plugin
 
-`BspLevel.cpp` - a reader for one legacy BSP flavour - is kept in the tree, unused, together with
-its `UnitTests "[bsp]"` cases. Nothing in the application path touches it: the scene above needs no
-archive at all. It is retained only because it may be wanted again; when it is not, deleting the
-three files and the test has no other consequence.
+The demonstration reader that used to live here (`BspLevel.cpp`, one legacy BSP flavour, unused)
+is gone: the format is read by the BSP plugin now ([`Plugins/Bsp`](../Plugins/Bsp/README.md),
+`[bsp]`), which reads both revisions and walks the tree. The sandbox does not mount a level
+archive yet, so nothing in the application path touches it.
 
 ## Scripted runs (`--headless`)
 
 ```sh
 cd build/Desktop-Debug/Sandbox
 rm -f overwrite/config.ini                 # start from the default 640x480 window
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Lib/Haruka:../Lib/KaldiGL:../Lib/Kaldi \
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka:../Lib/KaldiGL:../Lib/Kaldi \
     ../Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
 ```
 
@@ -629,7 +629,7 @@ written.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Lib/Haruka ../Sandbox --audio-devices
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --audio-devices
 ```
 
 `Hrk::PortAudioDevice` does not trust `Pa_GetDefaultOutputDevice()`. A default answer can be a
@@ -668,7 +668,7 @@ opening a window, a GPU or the graph.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Lib/Haruka ../Sandbox --theme
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --theme
 ```
 
 This path needs no window, no GPU and no audio device, which is what makes it usable from a
@@ -734,9 +734,9 @@ name tables instead of a string map. The rules are recorded in
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Lib/Haruka ../Sandbox --icons
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Lib/Haruka ../Sandbox --icons /tmp/icon_out
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Lib/Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --icons
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --icons /tmp/icon_out
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
 ```
 
 The icon port's smoke test, and the same kind of terminal-only path as `--theme`: it reads

@@ -1,12 +1,13 @@
 # Plugins {#doc_plugins}
 
-*Optional modules that plug into Lotte's types through the shared headers - the layout, the build wiring and the first three*
+*Optional modules that plug into Lotte's types through the shared headers - the layout, the build wiring and the first four*
 
 Status: note (revision 1 — 2026-12-25). A plugin is a shared library under `Plugins/` that
 Lotte does **not** link: it links Lotte, converges on Lotte's own types and is linked by
-whoever wants it (a harness, a tool, a game). The first three are the glTF importer, the
-Assimp bridge and the procedural-material recipe library, all moved out of
-`Lib/Lotte` to make the library leaner.
+whoever wants it (a harness, a tool, a game). The first four are the glTF importer, the
+Assimp bridge, the procedural-material recipe library and the BSP level reader. The first three
+moved out of `Lib/Lotte` to make the library leaner; the fourth was a Sandbox demonstration that
+became a plugin because it is a format the engine deliberately does not own.
 
 ## 1. What a plugin is, and what it is not
 
@@ -23,13 +24,14 @@ run time, and no manifest names it. It is a shared library with a small, documen
 and a build order in `Project.pro`, exactly like `Haruka` or `Sepha` - the word "plugin" says
 *optional for Lotte*, not *loaded at run time*.
 
-## 2. The first three
+## 2. The first four
 
 | Plugin | Library | Was | Linked by |
 |---|---|---|---|
 | [`Plugins/Gltf`](../Plugins/Gltf/README.md) (`mod_gltf`) | `LotteGltf` | `Lib/Lotte/Asset/LteGltfIO.*`, `LteGltfMesh.*`; the fastgltf/simdjson/simdutf link on `Lotte.pro` | `Sandbox` (runtime import), `Tools/AssetConverter`, `UnitTests` |
 | [`Plugins/Assimp`](../Plugins/Assimp/README.md) (`mod_assimp`) | `LotteAssimp` | `Lib/Lotte/Asset/LteAssimpIO.*`, `LteAssimpMaterial.*`, `LteAssimpMesh.*`; `-lassimp` on `Lotte.pro` | `Tools/AssetConverter`, `UnitTests`, `Sandbox` |
 | [`Plugins/Procedural`](../Plugins/Procedural/README.md) (`mod_procedural`) | `LotteProcedural` | `Lib/Lotte/Procedural/LteMaterialLibrary.*`, `Material/LteProceduralMaterial.*`, `GFX/LteProceduralMaterialTextures.*`, and the recipe half of `Procedural/LteMaterialGpu.cpp` | `Sandbox`, `UnitTests` |
+| [`Plugins/Bsp`](../Plugins/Bsp/README.md) (`mod_bsp`) | `LotteBsp` | the demonstration reader that lived in `Sandbox/BspLevel.*`; no library was ever linked for it | `UnitTests` (`[bsp]`); `Sandbox` links it for the level archive it will mount |
 
 What **stayed** in Lotte is what the engine shares: the atlas helpers (`LteRectPacking`,
 `LteShelfPack`, `LteAtlasAllocator`, `LteGuiAtlas`), the SDF and the surface canvas
@@ -88,6 +90,6 @@ tool, not a plugin-layout question.
   plugins: the direction the glTF and Assimp plugins follow.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) §3 and §11 - the module-page shape and the checks.
 - [`PROCEDURAL.md`](PROCEDURAL.md) - the design of the procedural-material library.
-- [`modules/index.md`](modules/index.md) - the module pages, including the three plugins.
+- [`modules/index.md`](modules/index.md) - the module pages, including the four plugins.
 - `Project.pro`, `Lib/Lotte/Lotte.pro` - the build order and what Lotte links (no glTF, no
   Assimp, no recipe library).

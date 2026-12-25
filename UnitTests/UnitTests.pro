@@ -44,6 +44,8 @@ LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
 include($$PWD/../Plugins/Gltf/Gltf.pri)
 include($$PWD/../Plugins/Assimp/Assimp.pri)
 include($$PWD/../Plugins/Procedural/Procedural.pri)
+# The BSP plugin (`[bsp]`): the level format reader and the tree culler.
+include($$PWD/../Plugins/Bsp/Bsp.pri)
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
 # `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
@@ -93,9 +95,6 @@ SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
 SOURCES += ../Sandbox/RenderSurfaceView.cpp
-# The demonstration level reader is a parser like the theme and localization loaders: it is
-# compiled in so "[bsp]" can check it, and it is the only part of the viewer with no GPU in it.
-SOURCES += ../Sandbox/BspLevel.cpp
 # The icon catalogue behind `Sandbox --icons`: rendering claude's and grok's sheets is a
 # smoke test of the icon port, and compiling the real catalogue here means
 # "[procedural][icon][catalogue]" exercises the demo's own data instead of a copy of it.
@@ -491,7 +490,7 @@ SOURCES += \
     tests/kaldi/BufferDeviceTests.cpp \
     tests/graphics/CompressedTextureTests.cpp \
     tests/graphics/Ktx2Tests.cpp \
-    tests/game/BspLevelTests.cpp \
+    tests/asset/BspTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
@@ -687,6 +686,7 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Lib/Sepha/libSepha.so \
     $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
     $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
-    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so
+    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
+    $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so
 
     shaders/provenance/rust/src/lib.rs

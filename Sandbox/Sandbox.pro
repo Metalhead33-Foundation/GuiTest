@@ -21,6 +21,9 @@ include($$PWD/../Lib/Sepha/Sepha.pri)
 include($$PWD/../Plugins/Gltf/Gltf.pri)
 include($$PWD/../Plugins/Assimp/Assimp.pri)
 include($$PWD/../Plugins/Procedural/Procedural.pri)
+# The BSP plugin: the sandbox lists the `.bsp` levels a mounted archive carries and draws one
+# through the per-frame index list its culler writes.
+include($$PWD/../Plugins/Bsp/Bsp.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -51,7 +54,6 @@ INCLUDEPATH += $$PWD/..
 
 SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
-    BspLevel.cpp \
     SceneView.cpp \
     GltfSceneView.cpp \
     RenderSurfaceView.cpp \
@@ -90,7 +92,6 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/Util/JsRandom.cpp
 HEADERS += sandbox.hpp \
     AppSystem.hpp \
-    BspLevel.hpp \
     SceneView.hpp \
     GltfSceneView.hpp \
     RenderSurfaceView.hpp \
@@ -239,4 +240,5 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Lib/Sepha/libSepha.so \
     $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
     $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
-    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so
+    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
+    $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so
