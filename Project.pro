@@ -11,7 +11,7 @@ TEMPLATE = subdirs
 # `WasmJIT` project stay at the root. The subdir *names* are kept flat (`Elvavena`, not `Lib/Elvavena`) because every
 # `depends` and qmake variable below is keyed by the name; `.subdir` is what carries the
 # path.
-SUBDIRS = ShaderGen Elvavena Euphemy Lotte Gltf Assimp Procedural Bsp Jkl Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm AssetConverter AssetPacker VoiceAnalyser UnitTests Sandbox WasmJIT
+SUBDIRS = ShaderGen Elvavena Euphemy Lotte Gltf Assimp Procedural Bsp Jkl Build Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm AssetConverter AssetPacker VoiceAnalyser UnitTests Sandbox WasmJIT
 
 ShaderGen.subdir = Tools/ShaderGen
 AssetConverter.subdir = Tools/AssetConverter
@@ -33,6 +33,7 @@ Assimp.subdir = Plugins/Assimp
 Procedural.subdir = Plugins/Procedural
 Bsp.subdir = Plugins/Bsp
 Jkl.subdir = Plugins/Jkl
+Build.subdir = Plugins/Build
 
 KaldiGL.depends = Kaldi Elvavena
 KaldiGLES.depends = Kaldi Elvavena
@@ -50,6 +51,7 @@ Assimp.depends = Lotte
 Procedural.depends = Lotte
 Bsp.depends = Lotte
 Jkl.depends = Lotte
+Build.depends = Lotte
 # The converter links the built Lotte plus the two importer plugins: it converts glTF and
 # Assimp-readable files, so it is the tool that needs `Plugins/Gltf` and `Plugins/Assimp`.
 AssetConverter.depends = Lotte Gltf Assimp
@@ -64,8 +66,8 @@ Sepha.depends = Elvavena Euphemy
 
 # UnitTests is the automated (Catch2) suite; Sandbox is the manual playground.
 # UnitTests also links the KaldiVK stub to exercise VkUtil's format tables.
-UnitTests.depends = Euphemy Elvavena Lotte Gltf Assimp Procedural Bsp Jkl Haruka KaldiVK SpirvAsm Sepha
-Sandbox.depends = Euphemy Elvavena Lotte Gltf Assimp Procedural Bsp Jkl Haruka Sepha
+UnitTests.depends = Euphemy Elvavena Lotte Gltf Assimp Procedural Bsp Jkl Build Haruka KaldiVK SpirvAsm Sepha
+Sandbox.depends = Euphemy Elvavena Lotte Gltf Assimp Procedural Bsp Jkl Build Haruka Sepha
 # WasmJIT is a nested subdirs project; its own subprojects depend on Elvavena/Euphemy.
 WasmJIT.depends = Elvavena Euphemy
 

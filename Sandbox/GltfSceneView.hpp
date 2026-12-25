@@ -173,6 +173,14 @@ public:
 		/** @brief Virtual paths of `.gob` archives searched for `.cmp` and `.mat` resources. */
 		std::vector<std::string> jklResourceArchives;
 		/**
+		 * @brief True for a Build Engine `.MAP` v7 2.5D sector-portal level (`Sandbox/BuildScene`).
+		 */
+		bool build = false;
+		/** @brief Virtual path of the `.MAP` file when @ref build is set. */
+		std::string buildPath;
+		/** @brief Virtual root directory of the mounted `.GRP` archive (e.g. `/duke/`). */
+		std::string buildRoot;
+		/**
 		 * @brief Viseme tracks the runtime expands into morph-weight animation itself.
 		 *
 		 * No `expand-visemes` stage and no `.lanim` here: the track and the face's maps are

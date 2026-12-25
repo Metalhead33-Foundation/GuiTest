@@ -143,6 +143,9 @@ int main(int argc, char *argv[])
 			// only the Episode and Resource folders holding `.gob` archives are mounted.
 			{ "/home/metalhead33/steamapps/common/Star Wars Jedi Knight/Episode",  "/jk/episode"  },
 			{ "/home/metalhead33/steamapps/common/Star Wars Jedi Knight/Resource", "/jk/resource" },
+			// The Build Engine 2.5D sector-portal archive (`Plugins/Build`, `Sandbox/BuildScene`):
+			// PhysFS mounts `.GRP` natively, so only `DUKE3D.GRP` is mounted.
+			{ "/home/legacy/Games/DukeNukem3D/c/DUKE3D/DUKE3D.GRP",                "/duke"        },
 		};
 		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
 

@@ -604,6 +604,22 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		} catch (const std::exception&) {
 		}
 	}
+
+	// Build Engine `.MAP` v7 2.5D sector-portal levels (`Plugins/Build`, `Sandbox/BuildScene`)
+	// mounted from `DUKE3D.GRP` at `/duke`.
+	for (const std::string& file : listDirectory(io, "/duke")) {
+		if (extensionOf(file) != "map")
+			continue;
+		std::string stem = file.substr(0, file.size() - 4u);
+		for (char& ch : stem)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		SceneDescription scene;
+		scene.name = "duke_" + stem;
+		scene.build = true;
+		scene.buildPath = "/duke/" + file;
+		scene.buildRoot = "/duke/";
+		scenes.push_back(std::move(scene));
+	}
 	return scenes;
 }
 

@@ -1,5 +1,6 @@
 #include "GameSystem.hpp"
 #include "BspScene.hpp"
+#include "BuildScene.hpp"
 #include "JklScene.hpp"
 #include <cstdio>
 #include <Euphemy/Io/EuphFile.hpp>
@@ -2040,6 +2041,10 @@ bool GameSystem::startScene(const std::string& sceneName)
 			sceneView = Sandbox::JklScene::create(*kaldi, iosys, scene.jklArchive, scene.jklEntry,
 				scene.jklResourceArchives,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		} else if (scene.build) {
+			// A Build Engine 2.5D sector-portal level (`Plugins/Build`, `Sandbox/BuildScene`).
+			sceneView = Sandbox::BuildScene::create(*kaldi, iosys, scene.buildPath, scene.buildRoot,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
 		} else {
 			sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
@@ -2069,7 +2074,9 @@ bool GameSystem::startScene(const std::string& sceneName)
 	if (nestedPanel)
 		nestedPanel->setHidden(true);
 	Sandbox::log("Scene: loading '%s'%s", sceneTitle_.c_str(),
-		scene.bsp ? " (BSP level)" : (scene.jkl ? " (JKL sector/portal level)" : " through the asset runtime"));
+		scene.bsp ? " (BSP level)"
+		: (scene.jkl ? " (JKL sector/portal level)"
+		: (scene.build ? " (Build 2.5D sector/portal level)" : " through the asset runtime")));
 	return true;
 }
 
