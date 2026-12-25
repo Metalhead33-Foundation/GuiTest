@@ -107,6 +107,7 @@ SOURCES += \
     GFX/LtePostChain.cpp \
     GFX/LteReflection.cpp \
     GFX/LteFroxelFog.cpp \
+    GFX/LteVolume.cpp \
     GFX/LteTaa.cpp \
     GFX/LteBlur.cpp \
     GFX/LteDualKawase.cpp \
@@ -123,6 +124,7 @@ SOURCES += \
     GFX/LteGpuCulling.cpp \
     GFX/LteOcean.cpp \
     GFX/LteProbeUpdate.cpp \
+    GFX/LteRadianceCascades.cpp \
     GFX/LteDecals.cpp \
     GFX/LteBezier.cpp \
     GFX/LteLensFlare.cpp \
@@ -317,6 +319,7 @@ HEADERS += \
     GFX/LtePostChain.hpp \
     GFX/LteReflection.hpp \
     GFX/LteFroxelFog.hpp \
+    GFX/LteVolume.hpp \
     GFX/LteTaa.hpp \
     GFX/LteBlur.hpp \
     GFX/LteDualKawase.hpp \
@@ -334,6 +337,7 @@ HEADERS += \
     GFX/LteGpuCulling.hpp \
     GFX/LteOcean.hpp \
     GFX/LteProbeUpdate.hpp \
+    GFX/LteRadianceCascades.hpp \
     GFX/LteDecals.hpp \
     GFX/LteBezier.hpp \
     GFX/LteLensFlare.hpp \

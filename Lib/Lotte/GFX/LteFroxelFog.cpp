@@ -150,16 +150,36 @@ FroxelVolume buildFroxelVolume(std::uint32_t width, std::uint32_t height, std::u
 	volume.width = width;
 	volume.height = height;
 	volume.depth = depth;
+	volume.slices = settings.slices;
+	volume.nearPlane = settings.nearPlane;
+	volume.farPlane = settings.farPlane;
 	const std::size_t count = std::size_t(width) * height * depth;
 	volume.transmittance.resize(count, 1.0f);
 	volume.inscatter.resize(count, glm::fvec3(0.0f));
-	const float cellThickness = std::max(settings.maxDistance, 0.0f) / float(depth);
-	const float transmittance = fogTransmittance(settings.density, cellThickness);
-	const glm::fvec3 inscatter = settings.scattering * settings.lightColour
-		* (1.0f - transmittance);
-	for (std::size_t index = 0; index < count; ++index) {
-		volume.transmittance[index] = transmittance;
-		volume.inscatter[index] = inscatter;
+	// The logarithmic slices are the cluster grid's: the boundary of slice k is
+	// `clusterSliceViewDepth` on the same planes, and the slab's thickness is the gap to the next.
+	ClusterGrid sliceGrid;
+	sliceGrid.z = depth;
+	sliceGrid.slices = settings.slices;
+	sliceGrid.nearPlane = settings.nearPlane;
+	sliceGrid.farPlane = settings.farPlane;
+	const bool logarithmic = settings.slices == ClusterSliceDistribution::Logarithmic
+		&& settings.nearPlane > 0.0f && settings.farPlane > settings.nearPlane;
+	const float linearThickness = std::max(settings.maxDistance, 0.0f) / float(depth);
+	const std::size_t planeSize = std::size_t(width) * height;
+	for (std::uint32_t slice = 0; slice < depth; ++slice) {
+		const float cellThickness = logarithmic
+			? clusterSliceViewDepth(sliceGrid, float(slice + 1u))
+				- clusterSliceViewDepth(sliceGrid, float(slice))
+			: linearThickness;
+		const float transmittance = fogTransmittance(settings.density, cellThickness);
+		const glm::fvec3 inscatter = settings.scattering * settings.lightColour
+			* (1.0f - transmittance);
+		const std::size_t base = std::size_t(slice) * planeSize;
+		for (std::size_t index = base; index < base + planeSize; ++index) {
+			volume.transmittance[index] = transmittance;
+			volume.inscatter[index] = inscatter;
+		}
 	}
 	return volume;
 }
@@ -175,7 +195,20 @@ glm::fvec3 integrateFroxelVolume(const glm::fvec3& sceneColor, const glm::fvec3&
 		? glm::clamp(distance, 0.0f, maxDistance) : 0.0f;
 	if (clampedDistance <= 0.0f || maxDistance <= 1e-6f)
 		return sceneColor;
-	const float sliceCoordinate = clampedDistance / maxDistance * float(volume.depth);
+	// The slice coordinate follows the distribution the volume was built with: linear over
+	// `maxDistance`, or the grid's `n (f/n)^(k/z)` ladder over its planes. Under the logarithmic
+	// distribution a ray shorter than the near plane integrates no slices (coordinate 0) - the
+	// same rule the composite shader applies.
+	float sliceCoordinate = clampedDistance / maxDistance * float(volume.depth);
+	if (volume.slices == ClusterSliceDistribution::Logarithmic && volume.nearPlane > 0.0f
+		&& volume.farPlane > volume.nearPlane) {
+		const float logRatio = std::log(volume.farPlane / volume.nearPlane);
+		if (logRatio > 1e-6f) {
+			const float clamped = std::clamp(clampedDistance, volume.nearPlane, volume.farPlane);
+			sliceCoordinate =
+				float(volume.depth) * std::log(clamped / volume.nearPlane) / logRatio;
+		}
+	}
 	float totalTransmittance = 1.0f;
 	glm::fvec3 totalInscatter(0.0f);
 	for (std::uint32_t z = 0; z < volume.depth; ++z) {
@@ -223,7 +256,7 @@ FroxelFogPass FroxelFogPass::create(ResourceFactory& factory, ClipSpaceConventio
 	struct FillLayout {
 		Kld::ShaderBinaryDescriptor shader {};
 		std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-			Kld::UniformBufferBindingLayout { 0, 176, Kld::ShaderStage::Compute },
+			Kld::UniformBufferBindingLayout { 0, 192, Kld::ShaderStage::Compute },
 		} };
 		std::array<Kld::StorageImageBindingLayout, 1> images { {
 			Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
@@ -245,7 +278,7 @@ FroxelFogPass FroxelFogPass::create(ResourceFactory& factory, ClipSpaceConventio
 			Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 		} };
 		std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-			Kld::UniformBufferBindingLayout { 0, 176, Kld::ShaderStage::Compute },
+			Kld::UniformBufferBindingLayout { 0, 192, Kld::ShaderStage::Compute },
 		} };
 		std::array<Kld::StorageImageBindingLayout, 1> images { {
 			Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
@@ -312,6 +345,8 @@ void FroxelFogPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 		height > 0 ? 1.0f / float(height) : 0.0f,
 		conventions_.yDown() ? 0.0f : 1.0f, 0.0f);
 	uniformData_->froxelGrid = glm::uvec4(grid_.x, grid_.y, grid_.z, 0u);
+	uniformData_->sliceDepth = glm::fvec4(settings.nearPlane, settings.farPlane,
+		settings.slices == ClusterSliceDistribution::Logarithmic ? 1.0f : 0.0f, 0.0f);
 	uniforms_.update(0, static_cast<std::uint32_t>(sizeof(Uniforms)), uniformData_.get());
 	CommandBuffer& commands = factory_->commands();
 

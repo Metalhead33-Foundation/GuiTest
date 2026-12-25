@@ -77,11 +77,31 @@ public:
 	double duration = 0.0;
 	double speed = 1.0;
 	bool loop = true;
+	/// @brief Application order: lower priority first, so a higher-priority clip blends over it.
+	int priority = 0;
+	/**
+	 * @brief Blend weight clamped to `[0, 1]`: `1` overrides the node's value, `0` leaves it alone.
+	 *
+	 * Between the two the sampled value is blended towards the node's current one - `lerp` for
+	 * translation and scale, `slerp` for rotation, a weighted sum for morph weights, and a
+	 * majority switch (at `0.5`) for the discrete visibility path. With @ref additive the blend
+	 * is a sum instead: the sampled amount is scaled by the weight and added (translation), or
+	 * multiplied in (rotation and scale), or added to the morph weights.
+	 */
+	float weight = 1.0f;
+	/// @brief Add the sampled value onto the node's current value instead of replacing it.
+	bool additive = false;
 	std::vector<SceneAnimationTrack> tracks;
 	/// @brief Optional named notify events at normalised clip times.
 	std::vector<Asset::AnimationNotify> notifies;
 
-	/** @brief Applies all tracks at @p time (seconds) to @p graph. */
+	/**
+	 * @brief Applies all tracks at @p time (seconds) to @p graph, blended by @ref weight and
+	 *        @ref additive.
+	 *
+	 * A clip with @ref weight `<= 0` does nothing at all, which is what lets a manager keep a
+	 * faded-out clip registered without it touching the nodes.
+	 */
 	void update(SceneGraph& graph, double time) const;
 	/**
 	 * @brief Reports notifies crossed between two clip times (seconds).
@@ -101,7 +121,14 @@ public:
 	void remove(const SceneAnimation* animation);
 	void clear() noexcept { animations_.clear(); }
 	[[nodiscard]] std::size_t size() const noexcept { return animations_.size(); }
-	/** @brief Applies every active clip at the context's simulation time. */
+	/**
+	 * @brief Applies every active clip at the context's simulation time.
+	 *
+	 * Clips apply in ascending @ref SceneAnimation::priority with a stable sort, so a higher
+	 * priority blends over what the lower ones wrote and equal priorities keep the order the
+	 * clips were added in. Each clip blends by its own @ref SceneAnimation::weight and
+	 * @ref SceneAnimation::additive.
+	 */
 	void update(SceneGraph& graph, const SceneUpdateContext& context) const;
 	/** @brief Collects notifies from every active clip between two simulation times. */
 	[[nodiscard]] std::vector<Asset::FiredNotify> advanceNotifies(double previousTime,

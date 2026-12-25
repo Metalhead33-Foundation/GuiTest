@@ -756,9 +756,9 @@ OOP_DETAIL_HEADER struct oop_detail {
 		d.push({ Opcode::CreateFramebuffer, { .opCreateFramebuffer = { id, width, height, attachments, attachmentCount } } });
 		return Framebuffer(id, &d);
 	}
-	static inline Pipeline createPipeline(Dispatcher& d, const char* name, const ShaderBinaryDescriptor* shaderBinaries, uint32_t shaderBinaryCount, const VertexDescriptor* vertexInput, const PipelineBindingLayout* bindingLayout = nullptr) {
+	static inline Pipeline createPipeline(Dispatcher& d, const char* name, const ShaderBinaryDescriptor* shaderBinaries, uint32_t shaderBinaryCount, const VertexDescriptor* vertexInput, const PipelineBindingLayout* bindingLayout = nullptr, const GraphicsPipelineState* state = nullptr) {
 		const HandleId id = d.acquireId(ResourceHandleKind::Pipeline);
-		d.push({ Opcode::CreatePipeline, { .opCreatePipeline = { id, name, shaderBinaries, shaderBinaryCount, vertexInput, bindingLayout } } });
+		d.push({ Opcode::CreatePipeline, { .opCreatePipeline = { .id = id, .name = name, .shaderBinaries = shaderBinaries, .shaderBinaryCount = shaderBinaryCount, .vertexInput = vertexInput, .bindingLayout = bindingLayout, .state = state } } });
 		return Pipeline(id, &d);
 	}
 	static inline ComputePipeline createComputePipeline(Dispatcher& d, const char* name, const ShaderBinaryDescriptor* shader, const PipelineBindingLayout* bindingLayout = nullptr) {
@@ -810,6 +810,7 @@ OOP_DETAIL_HEADER struct oop_detail {
 	static inline void beginRenderPass(Dispatcher& d, const RenderPassDescriptor* descriptor)  { d.push({ Opcode::BeginRenderPass, { .opBeginRenderPass = { descriptor } } }); }
 	static inline RenderPass beginRenderPassScope(Dispatcher& d, const RenderPassDescriptor* descriptor) { return RenderPass(d, descriptor); }
 	static inline void endRenderPass(Dispatcher& d)                                            { d.push({ Opcode::EndRenderPass,   { .opEndRenderPass   = { 0 } } }); }
+	static inline void nextSubpass(Dispatcher& d)                                              { d.push({ Opcode::NextSubpass,    { .opNextSubpass    = { 0 } } }); }
 	static inline void drawTriangles(Dispatcher& d, uint32_t vertexOffset, uint32_t vertexCount) { d.push({ Opcode::DrawTriangles, { .opDrawTriangles = { vertexOffset, vertexCount } } }); }
 	static inline void drawIndexedTriangles(Dispatcher& d, uint32_t indexOffset, uint32_t indexCount, uint32_t vertexOffset) { d.push({ Opcode::DrawIndexedTriangles, { .opDrawIndexedTriangles = { indexOffset, indexCount, vertexOffset } } }); }
 	static inline void drawLines(Dispatcher& d, uint32_t vertexOffset, uint32_t vertexCount, float thickness) { d.push({ Opcode::DrawLines, { .opDrawLines = { vertexOffset, vertexCount, thickness } } }); }

@@ -384,6 +384,7 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 	KALDI_GL_HANDLER(PresentSwapchain, presentSwapchain)
 	KALDI_GL_HANDLER(BeginRenderPass, beginRenderPass)
 	KALDI_GL_HANDLER(EndRenderPass, endRenderPass)
+	KALDI_GL_HANDLER(NextSubpass, nextSubpass)
 	KALDI_GL_HANDLER(DrawPatches, drawPatches)
 	KALDI_GL_HANDLER(BindTile, bindTile)
 	KALDI_GL_HANDLER(DispatchMesh, dispatchMesh)
@@ -913,12 +914,74 @@ Kld::HalStatus CommandExecutor::beginRenderPass(const Kld::OpBeginRenderPass& op
 	// AttachmentStoreOp::DontCare is not acted on: GL cannot discard a window
 	// system attachment, and for textures the write-back is deferred by the
 	// driver anyway. Correctness is unaffected.
+	passPlan_.begin(*descriptor);
+	if (passPlan_.hasSubpasses()) {
+		const Kld::HalStatus applied = applySubpassDrawBuffers();
+		if (!applied.ok()) {
+			return applied;
+		}
+	}
 	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::endRenderPass(const Kld::OpEndRenderPass&)
 {
+	if (passPlan_.hasSubpasses()) {
+		passPlan_.reset();
+		restoreFramebufferDrawBuffers();
+	}
 	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::nextSubpass(const Kld::OpNextSubpass&)
+{
+	if (!passPlan_.next()) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "NextSubpass beyond the render pass's subpass list");
+	}
+	return applySubpassDrawBuffers();
+}
+
+Kld::HalStatus CommandExecutor::applySubpassDrawBuffers()
+{
+	const std::span<const std::uint32_t> colors = passPlan_.colorAttachmentIndices();
+	std::vector<GLenum> buffers;
+	buffers.reserve(colors.size());
+	for (const std::uint32_t index : colors) {
+		buffers.push_back(GL_COLOR_ATTACHMENT0 + index);
+	}
+	if (buffers.empty()) {
+		const GLenum none = GL_NONE;
+		glDrawBuffers(1, &none);
+	} else {
+		glDrawBuffers(static_cast<GLsizei>(buffers.size()), buffers.data());
+	}
+	return Kld::HalOk;
+}
+
+void CommandExecutor::restoreFramebufferDrawBuffers()
+{
+	if (boundFramebuffer_ == Kld::DefaultFramebuffer) {
+		const GLenum back = GL_BACK;
+		glDrawBuffers(1, &back);
+		return;
+	}
+	GlFramebufferObject* target = framebuffer(boundFramebuffer_);
+	if (target == nullptr) {
+		return;
+	}
+	std::vector<GLenum> buffers;
+	for (const GlFramebufferAttachment& attachment : target->attachments) {
+		if (attachment.role == Kld::FramebufferAttachmentRole::Color) {
+			buffers.push_back(GL_COLOR_ATTACHMENT0 + attachment.index);
+		}
+	}
+	if (buffers.empty()) {
+		const GLenum none = GL_NONE;
+		glDrawBuffers(1, &none);
+	} else {
+		glDrawBuffers(static_cast<GLsizei>(buffers.size()), buffers.data());
+	}
 }
 
 }

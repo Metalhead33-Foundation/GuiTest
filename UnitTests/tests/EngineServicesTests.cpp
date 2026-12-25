@@ -571,6 +571,63 @@ TEST_CASE("Mesh-decals draw one indexed batch per material with the mesh shaders
 	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
 }
 
+TEST_CASE("A skinned mesh-decal pass draws with the joint palette it is given",
+  "[decals][mesh][skin]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DecalMeshPass pass = DecalMeshPass::createSkinned(factory);
+	REQUIRE(pass.isValid());
+	REQUIRE(pass.isSkinnedValid());
+	CHECK(pass.paletteForm() == SkinPaletteForm::Matrix);
+	CHECK(pass.paletteBinding() == SkinPaletteBinding::StorageBuffer);
+	// The four palette permutations are embedded, like the forward pass's own skinned stages.
+	REQUIRE_NOTHROW(embeddedShader("decal_mesh_skinned.vert"));
+	REQUIRE_NOTHROW(embeddedShader("decal_mesh_skinned_tex.vert"));
+	REQUIRE_NOTHROW(embeddedShader("decal_mesh_skinned_dq.vert"));
+	REQUIRE_NOTHROW(embeddedShader("decal_mesh_skinned_dq_tex.vert"));
+
+	DecalBatch batch;
+	batch.material = "stone";
+	DecalTriangle triangle;
+	triangle.a = glm::vec3(0.0f);
+	triangle.b = glm::vec3(1.0f, 0.0f, 0.0f);
+	triangle.c = glm::vec3(0.0f, 0.0f, 1.0f);
+	triangle.skin[0] = DecalSkin { glm::uvec4(1u, 0u, 0u, 0u), glm::vec4(1.0f, 0.0f, 0.0f, 0.0f) };
+	batch.triangles.push_back(triangle);
+	const std::array<DecalBatch, 1> batches { batch };
+
+	UploadedSkinPalette palette(2);
+	palette.recordCreate(commands);
+	CHECK(pass.record(commands, glm::mat4(1.0f), batches, 7u, palette, 0.5f) == 1u);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
+	// The palette storage buffer is bound at slot 0 beside the decal texture.
+	bool paletteBound = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindStorageBuffer
+			&& op.opt.opBindStorageBuffer.slot == 0u) {
+			paletteBound = true;
+			CHECK(op.opt.opBindStorageBuffer.buffer == palette.bufferHandle());
+			CHECK(op.opt.opBindStorageBuffer.size == palette.sizeBytes());
+		}
+	}
+	CHECK(paletteBound);
+
+	// A texture-form palette on a storage-buffer pass is refused, and a plain pass has no skinned
+	// pipeline to draw one with.
+	UploadedSkinPaletteTexture texturePalette(2);
+	texturePalette.recordCreate(commands);
+	CHECK_THROWS(pass.record(commands, glm::mat4(1.0f), batches, 7u, texturePalette, 0.5f));
+	DecalMeshPass plain = DecalMeshPass::create(factory);
+	REQUIRE(plain.isValid());
+	CHECK_FALSE(plain.isSkinnedValid());
+	CHECK_THROWS(plain.record(commands, glm::mat4(1.0f), batches, 7u, palette, 0.5f));
+}
+
 TEST_CASE("Decal material bindings select base-colour textures and order overlaps",
   "[decals][material][mesh]")
 {

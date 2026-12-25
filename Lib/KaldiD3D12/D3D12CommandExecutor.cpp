@@ -834,6 +834,7 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 	KALDI_D3D12_HANDLER(PresentSwapchain, presentSwapchain)
 	KALDI_D3D12_HANDLER(BeginRenderPass, beginRenderPass)
 	KALDI_D3D12_HANDLER(EndRenderPass, endRenderPass)
+	KALDI_D3D12_HANDLER(NextSubpass, nextSubpass)
 	KALDI_D3D12_HANDLER(DrawPatches, drawPatches)
 	KALDI_D3D12_HANDLER(BindTile, bindTile)
 	KALDI_D3D12_HANDLER(DispatchMesh, dispatchMesh)
@@ -1480,11 +1481,54 @@ Kld::HalStatus CommandExecutor::beginRenderPass(const Kld::OpBeginRenderPass& op
 			}
 		}
 	}
+	// The subpass list is copied now: `NextSubpass` needs it for as long as the pass is open.
+	passPlan_.begin(*descriptor);
+	if (passPlan_.hasSubpasses()) {
+		const Kld::HalStatus applied = applySubpassRenderTargets();
+		if (!applied.ok()) {
+			return applied;
+		}
+	}
 	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::endRenderPass(const Kld::OpEndRenderPass&)
 {
+	if (passPlan_.hasSubpasses()) {
+		passPlan_.reset();
+		return applyRenderTargets();
+	}
+	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::nextSubpass(const Kld::OpNextSubpass&)
+{
+	if (!passPlan_.next()) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "NextSubpass beyond the render pass's subpass list");
+	}
+	return applySubpassRenderTargets();
+}
+
+Kld::HalStatus CommandExecutor::applySubpassRenderTargets()
+{
+	FramebufferObject* target = boundFramebuffer_ == Kld::DefaultFramebuffer
+		? nullptr : framebuffer(boundFramebuffer_);
+	if (target == nullptr) {
+		return applyRenderTargets();
+	}
+	const std::span<const std::uint32_t> colors = passPlan_.colorAttachmentIndices();
+	std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> views;
+	views.reserve(colors.size());
+	for (const std::uint32_t index : colors) {
+		if (index < target->colorViews.size()) {
+			views.push_back(target->colorViews[index]);
+		}
+	}
+	const bool hasDepth = passPlan_.usesDepthStencil() && target->depthView.ptr != 0;
+	slot().list->OMSetRenderTargets(static_cast<UINT>(views.size()),
+			views.empty() ? nullptr : views.data(), FALSE,
+			hasDepth ? &target->depthView : nullptr);
 	return Kld::HalOk;
 }
 

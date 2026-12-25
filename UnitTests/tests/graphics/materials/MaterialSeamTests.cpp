@@ -10,6 +10,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/Material/LteLighting.hpp>
 #include <Lotte/Material/LteLtc.hpp>
 #include <Lotte/Material/LteMaterialSurface.hpp>
@@ -17,6 +18,7 @@
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
 #include <array>
 #include <cmath>
 #include <span>
@@ -325,6 +327,80 @@ TEST_CASE("A spot light is full inside its cone and empty outside", "[lighting]"
 	CHECK(spotConeFactor(point, glm::vec3(1.0f, 0.0f, 0.0f)) == Catch::Approx(1.0f));
 }
 
+TEST_CASE("Photometric units convert once and land in the renderer's nit scale",
+		"[lighting][punctual]")
+{
+	// A cone of half angle pi is the whole sphere, pi/2 a hemisphere; the formula is 2*pi*(1-cos).
+	CHECK(coneSolidAngle(kPi) == Catch::Approx(4.0f * kPi));
+	CHECK(coneSolidAngle(kPi * 0.5f) == Catch::Approx(2.0f * kPi));
+	CHECK(coneSolidAngle(0.0f) == Catch::Approx(0.0f));
+	CHECK(coneSolidAngle(-1.0f) == Catch::Approx(0.0f));
+
+	// 1000 lm from a bare bulb is 1000/(4*pi) cd; the same flux squeezed into a narrow cone is
+	// far more intense - that is the whole reason lumen needs the solid angle.
+	const float bulbCandela = 1000.0f / (4.0f * kPi);
+	CHECK(lumenToCandela(1000.0f, 4.0f * kPi) == Catch::Approx(bulbCandela));
+	const float narrowCandela = 1000.0f / coneSolidAngle(0.2f);
+	CHECK(narrowCandela > 10.0f * bulbCandela);
+	CHECK(lumenToCandela(1000.0f, 0.0f) == 0.0f);
+
+	// Lux, candela, nit and the historical unitless radiance are the renderer's own numbers.
+	for (const PhotometricUnit unit : { PhotometricUnit::Lux, PhotometricUnit::Candela,
+			PhotometricUnit::Nit, PhotometricUnit::Radiance }) {
+		CHECK(photometricIntensity(3.5f, unit, 1.0f) == Catch::Approx(3.5f));
+	}
+	CHECK(photometricIntensity(1000.0f, PhotometricUnit::Lumen, 4.0f * kPi)
+		== Catch::Approx(bulbCandela));
+
+	// A light authored in lumens lights a surface exactly as its candela equivalent does.
+	PunctualLight base;
+	base.position = glm::vec3(0.0f, 10.0f, 0.0f);
+	base.range = 0.0f; // no cut-off, so the falloff is exactly 1/d^2
+	base.colour = glm::vec3(1.0f);
+	const glm::vec3 surface(0.0f, 8.0f, 0.0f); // two metres below the light
+	PunctualLight candelas = base;
+	candelas.unit = PhotometricUnit::Candela;
+	candelas.intensity = bulbCandela;
+	PunctualLight lumens = base;
+	lumens.unit = PhotometricUnit::Lumen;
+	lumens.intensity = 1000.0f;
+	CHECK(lightIntensity(lumens) == Catch::Approx(lightIntensity(candelas)));
+	const IncidentLight fromLumens = incidentLight(lumens, surface);
+	const IncidentLight fromCandelas = incidentLight(candelas, surface);
+	CHECK(fromLumens.radiance.x == Catch::Approx(fromCandelas.radiance.x));
+	CHECK(fromLumens.radiance.x == Catch::Approx(bulbCandela * 0.25f));
+	// The default unit is the historical one: intensity 1 stays 1.
+	PunctualLight plain;
+	CHECK(plain.unit == PhotometricUnit::Radiance);
+	CHECK(lightIntensity(plain) == Catch::Approx(1.0f));
+
+	// A spot divides by its own cone, not by the sphere.
+	PunctualLight spot = base;
+	spot.kind = LightKind::Spot;
+	spot.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	spot.innerConeRadians = 0.1f;
+	spot.outerConeRadians = 0.2f;
+	spot.unit = PhotometricUnit::Lumen;
+	spot.intensity = 1000.0f;
+	CHECK(lightIntensity(spot) == Catch::Approx(narrowCandela));
+	CHECK(incidentLight(spot, surface).radiance.x == Catch::Approx(narrowCandela * 0.25f));
+}
+
+TEST_CASE("KHR_lights_punctual intensity is already photometric and names its unit", "[lighting][gltf]")
+{
+	Lotte::Asset::GltfLight light;
+	light.kind = Lotte::Asset::GltfLightKind::Directional;
+	CHECK(light.photometricUnit() == PhotometricUnit::Lux);
+	light.kind = Lotte::Asset::GltfLightKind::Point;
+	CHECK(light.photometricUnit() == PhotometricUnit::Candela);
+	light.kind = Lotte::Asset::GltfLightKind::Spot;
+	CHECK(light.photometricUnit() == PhotometricUnit::Candela);
+	// Lux and candela pass through the boundary 1:1: the document's number is the renderer's.
+	light.intensity = 500.0f;
+	CHECK(photometricIntensity(light.intensity, light.photometricUnit(), 4.0f * kPi)
+		== Catch::Approx(500.0f));
+}
+
 TEST_CASE("A rectangle's solid angle grows with its area and shrinks with distance",
 		  "[lighting][area]")
 {
@@ -373,8 +449,9 @@ TEST_CASE("The split-sum fit is a mirror at zero roughness and loses energy when
 	const glm::fvec2 mirror = integrateBrdf(1.0f, 0.0f);
 	CHECK(mirror.x + mirror.y == Catch::Approx(1.0f).margin(0.01f));
 
-	// The known error the header documents: single-scattering GGX loses energy at high roughness,
-	// and the fit follows it. Pinning the number keeps the day it is fixed visible.
+	// The single-scatter lobe loses energy at high roughness and the fit follows it. This is the
+	// `r` the multiscatter compensation divides by (`[shading]` pins that `r * scale == 1` at
+	// F0 = 1), so the lost fraction stays pinned here on purpose.
 	const glm::fvec2 rough = integrateBrdf(1.0f, 1.0f);
 	CHECK(rough.x + rough.y == Catch::Approx(0.45f).margin(0.05f));
 	CHECK(rough.x + rough.y < 1.0f);
@@ -413,9 +490,111 @@ TEST_CASE("A white furnace environment returns white", "[ibl]")
 	metal.roughness = 0.0f;
 	CHECK(shadeEnvironment(surface, metal, environment).x == Catch::Approx(1.0f).margin(0.03f));
 
+	// The multiscattering end of the same furnace (§5.2 item 6): at roughness 1 the
+	// single-scatter lobe reflects only about 0.45 of the energy, and the compensation
+	// `1 + f0 (1/r - 1)` puts the rest back, so the white metal still returns the environment.
+	MaterialSample roughMetal;
+	roughMetal.metallic = 1.0f;
+	roughMetal.roughness = 1.0f;
+	CHECK(shadeEnvironment(surface, roughMetal, environment).x == Catch::Approx(1.0f).margin(0.03f));
+
 	// A black environment returns nothing.
 	const ConstantEnvironment dark(glm::vec3(0.0f));
 	CHECK(shadeEnvironment(surface, metal, dark).x == Catch::Approx(0.0f));
+}
+
+TEST_CASE("Specular occlusion and the horizon fade keep reflections out of AO shadows",
+  "[shading][occlusion]")
+{
+	// ao == 1 is exactly 1 and ao == 0 is exactly 0, for every view angle and roughness.
+	for (float roughness = 0.0f; roughness <= 1.0f; roughness += 0.25f) {
+		for (float nDotV = 0.0f; nDotV <= 1.0f; nDotV += 0.25f) {
+			CHECK(specularOcclusion(nDotV, 1.0f, roughness) == Catch::Approx(1.0f).margin(1e-5f));
+			CHECK(specularOcclusion(nDotV, 0.0f, roughness) == Catch::Approx(0.0f).margin(1e-5f));
+		}
+	}
+	// At roughness 0 the exponent is 0.5: the factor is `sqrt(N.V + ao) - 1 + ao`.
+	CHECK(specularOcclusion(0.5f, 0.5f, 0.0f)
+== Catch::Approx(std::sqrt(0.5f + 0.5f) - 1.0f + 0.5f).margin(1e-4f));
+	// Grazing angles keep more of the reflection than normal incidence.
+	CHECK(specularOcclusion(0.9f, 0.4f, 0.2f) > specularOcclusion(0.2f, 0.4f, 0.2f));
+	// A rough reflection is occluded like the diffuse term; a smooth one keeps more than ao at
+	// grazing angles (where the reflection leaves sideways) and less at normal incidence.
+	CHECK(specularOcclusion(0.5f, 0.4f, 1.0f) == Catch::Approx(0.4f).margin(0.02f));
+	CHECK(specularOcclusion(0.9f, 0.4f, 0.0f) > 0.4f);
+	CHECK(specularOcclusion(0.5f, 0.4f, 0.0f) < 0.4f);
+
+	// The horizon fade: 1 inside the geometric hemisphere, 0 for a reflection straight down, and
+	// 0.25 when the reflection dips to dot(R, N) = -0.5.
+	const glm::vec3 up(0.0f, 1.0f, 0.0f);
+	CHECK(horizonFade(up, up) == Catch::Approx(1.0f));
+	CHECK(horizonFade(glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f)), up) == Catch::Approx(1.0f));
+	CHECK(horizonFade(glm::vec3(0.0f, -0.5f, 0.0f), up) == Catch::Approx(0.25f).margin(1e-4f));
+	CHECK(horizonFade(glm::vec3(0.0f, -1.0f, 0.0f), up) == Catch::Approx(0.0f));
+	// An unbent normal never fades: dot(reflect(-v, n), n) is n.v >= 0.
+	const glm::vec3 view = glm::normalize(glm::vec3(0.3f, 0.8f, 0.5f));
+	CHECK(horizonFade(glm::reflect(-view, up), up) == Catch::Approx(1.0f));
+
+	// `shadeEnvironment` applies both: the diffuse scales with ao, the specular with
+	// specularOcclusion - so an occluded pixel keeps more of a smooth reflection than of the
+	// diffuse term.
+	const ConstantEnvironment environment(glm::vec3(1.0f));
+	SurfaceInputs surface = whiteSurface();
+	surface.albedo = glm::vec3(1.0f);
+	MaterialSample metal;
+	metal.metallic = 1.0f;
+	metal.roughness = 0.1f;
+	const glm::vec3 open = shadeEnvironment(surface, metal, environment);
+	const glm::vec3 occluded = shadeEnvironment(surface, metal, environment, 0.4f);
+	CHECK(open.x == Catch::Approx(1.0f).margin(0.03f));
+	const float nDotV = glm::dot(surface.geometricNormal, glm::normalize(surface.viewDirection));
+	CHECK(occluded.x
+== Catch::Approx(open.x * specularOcclusion(nDotV, 0.4f, 0.1f)).margin(0.02f));
+	MaterialSample diffuse;
+	diffuse.metallic = 0.0f;
+	diffuse.dielectricF0 = glm::vec3(0.0f);
+	diffuse.roughness = 0.9f;
+	const glm::vec3 openDiffuse = shadeEnvironment(surface, diffuse, environment);
+	const glm::vec3 occludedDiffuse = shadeEnvironment(surface, diffuse, environment, 0.4f);
+	CHECK(occludedDiffuse.x < openDiffuse.x);
+	CHECK(occludedDiffuse.x > 0.39f * openDiffuse.x);
+
+	// A normal map that bends the shading normal more than 45 degrees puts the reflection below
+	// the geometric horizon (R.N = cos 2 theta < 0): the fade takes the reflection away and the
+	// diffuse term is untouched.
+	SurfaceInputs bent = surface;
+	bent.normalSample = glm::normalize(glm::vec3(0.9f, 0.0f, 0.44f));
+	const glm::vec3 bentNormal = shadingNormal(bent);
+	const glm::vec3 bentReflection = glm::reflect(-glm::normalize(bent.viewDirection), bentNormal);
+	CHECK(horizonFade(bentReflection, bent.geometricNormal) < 0.5f);
+	CHECK(shadeEnvironment(bent, metal, environment).x
+< shadeEnvironment(surface, metal, environment).x);
+	const glm::vec3 bentDiffuse = shadeEnvironment(bent, diffuse, environment);
+	CHECK(bentDiffuse.x == Catch::Approx(openDiffuse.x).margin(5e-3f));
+}
+
+TEST_CASE("Multi-bounce AO lifts a cavity by the albedo it bounces", "[shading][occlusion]")
+{
+	// The endpoints are exact: no occlusion is no change, full occlusion is black.
+	for (const glm::vec3 albedo : { glm::vec3(0.0f), glm::vec3(0.5f), glm::vec3(1.0f) }) {
+		CHECK(multiBounceAO(1.0f, albedo) == glm::vec3(1.0f));
+		CHECK(multiBounceAO(0.0f, albedo) == glm::vec3(0.0f));
+	}
+	// A white cavity keeps more than the scalar AO - the light bounces off its own walls - while a
+	// black one keeps less, because it absorbs what it bounces.
+	const glm::vec3 whiteCavity = multiBounceAO(0.2f, glm::vec3(1.0f));
+	const glm::vec3 blackCavity = multiBounceAO(0.2f, glm::vec3(0.0f));
+	CHECK(whiteCavity.x > 0.5f);
+	CHECK(blackCavity.x < 0.2f);
+	// The factor is coloured: a red albedo lifts the red channel only, so a red wall's crevice
+	// picks up the red bounce instead of only darkening.
+	const glm::vec3 redWall = multiBounceAO(0.3f, glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(redWall.r > redWall.g);
+	CHECK(redWall.g == Catch::Approx(redWall.b));
+	// A brighter cavity bounces more at the same occlusion.
+	CHECK(multiBounceAO(0.5f, glm::vec3(0.9f)).x > multiBounceAO(0.5f, glm::vec3(0.1f)).x);
+	// It is a factor on the ambient term: a material without an occlusion map multiplies by 1.
+	CHECK(multiBounceAO(1.0f, glm::vec3(0.7f, 0.2f, 0.1f)) == glm::vec3(1.0f));
 }
 
 TEST_CASE("A probe field's diffuse term is albedo times irradiance", "[gi]")
@@ -434,6 +613,283 @@ TEST_CASE("A probe field's diffuse term is albedo times irradiance", "[gi]")
 	CHECK(shadeIrradiance(surface, sample, field) == glm::vec3(0.0f));
 }
 
+
+TEST_CASE("Hashed alpha in object space is stable with no history", "[transparency][taa]")
+{
+	// Always on at 1 and always off at 0, whatever the position, cell size or seed.
+	const glm::fvec3 probe(0.13f, -2.7f, 5.1f);
+	CHECK(hashedAlphaObjectSpace(1.0f, probe, 0.05f, 3u));
+	CHECK_FALSE(hashedAlphaObjectSpace(0.0f, probe, 0.05f, 3u));
+
+	// The coverage contract is the screen-space one: a block of object-space positions keeps the
+	// alpha, because the two-scale noise is uniform.
+	const float alpha = 0.25f;
+	const float cellSize = 0.05f;
+	std::size_t kept = 0;
+	std::size_t total = 0;
+	for (int z = 0; z < 8; ++z) {
+		for (int y = 0; y < 32; ++y) {
+			for (int x = 0; x < 32; ++x) {
+				const glm::fvec3 position(float(x) * cellSize, float(y) * cellSize,
+float(z) * cellSize);
+				const float noise = objectSpaceNoise(position, cellSize);
+				CHECK(noise >= 0.0f);
+				CHECK(noise < 1.0f);
+				if (hashedAlphaObjectSpace(alpha, position, cellSize)) {
+					++kept;
+				}
+				++total;
+			}
+		}
+	}
+	CHECK(float(kept) / float(total) == Catch::Approx(alpha).margin(0.03f));
+
+	// Stable with no history: the same object point answers the same every time and nothing in
+	// the hash reads a frame index or a screen position.
+	const bool keptFirst = hashedAlphaObjectSpace(0.5f, probe, cellSize, 5u);
+	for (int repeat = 0; repeat < 4; ++repeat) {
+		CHECK(hashedAlphaObjectSpace(0.5f, probe, cellSize, 5u) == keptFirst);
+	}
+	// The screen-space hash, by contrast, is a function of the frame - the property that makes it
+	// need TAA and makes this one not.
+	bool screenChanged = false;
+	for (int y = 0; y < 16 && !screenChanged; ++y) {
+		for (int x = 0; x < 16 && !screenChanged; ++x) {
+			const glm::fvec2 pixel { float(x), float(y) };
+			if (hashedAlpha(0.5f, pixel, 0u) != hashedAlpha(0.5f, pixel, 1u)) {
+				screenChanged = true;
+			}
+		}
+	}
+	CHECK(screenChanged);
+
+	// Two instances of one mesh get two stipples: the seed is in the hash.
+	std::size_t differences = 0;
+	for (int y = 0; y < 16; ++y) {
+		for (int x = 0; x < 16; ++x) {
+			const glm::fvec3 position(float(x) * cellSize, float(y) * cellSize, 0.0f);
+			if (hashedAlphaObjectSpace(0.5f, position, cellSize, 0u)
+				!= hashedAlphaObjectSpace(0.5f, position, cellSize, 9u)) {
+				++differences;
+			}
+		}
+	}
+	CHECK(differences > 0);
+
+	// Two scales: the noise is the fine cell's random plus the coarse cell's, modulo one. Inside
+	// one fine cell it is constant; the coarse cell is one 4x4x4 block of fine cells.
+	const glm::ivec3 fineCell(7, 3, -2);
+	const glm::fvec3 finePosition((glm::fvec3(fineCell) + 0.5f) * cellSize);
+	const float fine = Euph::Util::Noise::cellRandom3D(fineCell.x, fineCell.y, fineCell.z, 0u);
+	const glm::ivec3 coarseCell = glm::ivec3(
+glm::floor((glm::fvec3(fineCell) + 0.5f) / kHashedAlphaCoarseRatio));
+	const float coarse = Euph::Util::Noise::cellRandom3D(coarseCell.x, coarseCell.y,
+coarseCell.z, kHashedAlphaCoarseSeed);
+	const float sum = fine + coarse;
+	CHECK(objectSpaceNoise(finePosition, cellSize)
+== Catch::Approx(sum - std::floor(sum)).margin(1e-6f));
+	const glm::fvec3 sameCell(finePosition.x + cellSize * 0.25f, finePosition.y,
+finePosition.z + cellSize * 0.25f);
+	CHECK(objectSpaceNoise(sameCell, cellSize)
+== Catch::Approx(objectSpaceNoise(finePosition, cellSize)));
+	// The fine octave varies inside one coarse cell - the pattern is not one lattice.
+	const glm::fvec3 coarseOrigin((glm::fvec3(coarseCell) * kHashedAlphaCoarseRatio) * cellSize);
+	const float coarseAt = objectSpaceNoise(coarseOrigin, cellSize);
+	bool variesInCoarse = false;
+	for (int step = 1; step < 4; ++step) {
+		const glm::fvec3 position = coarseOrigin + glm::fvec3(float(step) * cellSize, 0.0f, 0.0f);
+		if (objectSpaceNoise(position, cellSize) != Catch::Approx(coarseAt)) {
+			variesInCoarse = true;
+		}
+	}
+	CHECK(variesInCoarse);
+}
+
+TEST_CASE("Alpha-to-coverage is the masked material's MSAA answer", "[transparency][msaa]")
+{
+	// The renderer's opt-in for a masked material: the state carries it, and nothing turns it on
+	// for opaque or blended materials.
+	CHECK_FALSE(resolveRenderState(AlphaMode::Mask, false, 0.5f).blend.alphaToCoverage);
+	CHECK(resolveRenderState(AlphaMode::Mask, false, 0.5f, true).blend.alphaToCoverage);
+	CHECK_FALSE(resolveRenderState(AlphaMode::Opaque, false, 0.5f, true).blend.alphaToCoverage);
+	CHECK_FALSE(resolveRenderState(AlphaMode::Blend, false, 0.5f, true).blend.alphaToCoverage);
+	// The cut-out itself is unaffected: the reference is still the cutoff.
+	const RenderState masked = resolveRenderState(AlphaMode::Mask, false, 0.35f, true);
+	CHECK(masked.alphaTest.enabled);
+	CHECK(masked.alphaTest.reference == Catch::Approx(0.35f));
+}
+
+TEST_CASE("Stochastic coverage claims the alpha's share of the samples", "[transparency][msaa]")
+{
+	// 0 is the empty mask and 1 the full one, whatever the pixel or the frame.
+	CHECK(stochasticCoverageMask(1.0f, 4u, glm::fvec2(3.0f, 7.0f), 0u) == 0xFu);
+	CHECK(stochasticCoverageMask(0.0f, 4u, glm::fvec2(3.0f, 7.0f), 0u) == 0u);
+	CHECK(stochasticCoverageMask(1.0f, 32u, glm::fvec2(1.0f, 2.0f), 5u) == 0xFFFFFFFFu);
+	// A zero sample count is clamped to one sample, not a shift by 32.
+	CHECK(stochasticCoverageMask(1.0f, 0u, glm::fvec2(0.0f), 0u) <= 0x1u);
+
+	// The count is `floor(alpha * samples + noise)`: never off the expectation by more than one
+	// sample, and its average over pixels and frames is exactly alpha - the property that makes
+	// the multisampled resolve average the surface in proportion to its alpha.
+	const std::uint32_t samples = 4u;
+	const float alpha = 0.4f;
+	const float expected = alpha * float(samples);
+	std::size_t claimed = 0;
+	std::size_t total = 0;
+	for (std::uint32_t frame = 0; frame < 16u; ++frame) {
+		for (int y = 0; y < 16; ++y) {
+			for (int x = 0; x < 16; ++x) {
+				const glm::fvec2 pixel { float(x), float(y) };
+				const std::uint32_t mask = stochasticCoverageMask(alpha, samples, pixel, frame);
+				std::uint32_t bits = 0u;
+				for (std::uint32_t index = 0u; index < samples; ++index) {
+					bits += (mask >> index) & 1u;
+					// The per-sample twin the shader runs agrees with the mask bit for bit.
+					CHECK(stochasticCoverage(alpha, index, samples, pixel, frame)
+== (((mask >> index) & 1u) != 0u));
+				}
+				CHECK(float(bits) >= expected - 1.0f);
+				CHECK(float(bits) <= expected + 1.0f);
+				claimed += bits;
+				total += samples;
+			}
+		}
+	}
+	CHECK(float(claimed) / float(total) == Catch::Approx(alpha).margin(0.02f));
+
+	// Samples past the target's count are never claimed.
+CHECK_FALSE(stochasticCoverage(alpha, samples, samples, glm::fvec2(0.0f), 0u));
+CHECK_FALSE(stochasticCoverage(1.0f, 7u, 4u, glm::fvec2(0.0f), 0u));
+
+// The subset is rotated by a per-pixel constant, so the same count takes more than one shape
+// across pixels (a low-bits-only mask would bias the resolved centroid towards the sample
+// positions of the first samples).
+std::array<std::uint32_t, 16> seen {};
+std::size_t distinct = 0;
+for (int y = 0; y < 8; ++y) {
+for (int x = 0; x < 8; ++x) {
+const std::uint32_t mask =
+stochasticCoverageMask(0.5f, 4u, glm::fvec2(float(x), float(y)), 0u);
+bool known = false;
+for (std::size_t index = 0; index < distinct; ++index) {
+if (seen[index] == mask) {
+known = true;
+}
+}
+if (!known && distinct < seen.size()) {
+seen[distinct++] = mask;
+}
+}
+}
+CHECK(distinct > 2u);
+// The frame rotates the leftover partial sample: two frames can disagree at one pixel.
+bool frameChanged = false;
+for (int y = 0; y < 8 && !frameChanged; ++y) {
+for (int x = 0; x < 8 && !frameChanged; ++x) {
+const glm::fvec2 pixel { float(x), float(y) };
+if (stochasticCoverageMask(0.4f, 4u, pixel, 0u)
+!= stochasticCoverageMask(0.4f, 4u, pixel, 1u)) {
+frameChanged = true;
+}
+}
+}
+CHECK(frameChanged);
+}
+
+TEST_CASE("Moment-based OIT is exact for two layers and additive in any order", "[transparency][moment]")
+{
+	// The log warp: near -> -1, far -> +1, clamped outside, geometric middle at 0.
+	const float nearPlane = 0.5f;
+	const float farPlane = 50.0f;
+	CHECK(momentDepth(nearPlane, nearPlane, farPlane) == Catch::Approx(-1.0f));
+	CHECK(momentDepth(farPlane, nearPlane, farPlane) == Catch::Approx(1.0f));
+	CHECK(momentDepth(0.0f, nearPlane, farPlane) == Catch::Approx(-1.0f));
+	CHECK(momentDepth(1000.0f, nearPlane, farPlane) == Catch::Approx(1.0f));
+	CHECK(momentDepth(1.0f, nearPlane, farPlane) < momentDepth(5.0f, nearPlane, farPlane));
+	CHECK(momentDepth(std::sqrt(nearPlane * farPlane), nearPlane, farPlane)
+== Catch::Approx(0.0f).margin(1e-4f));
+
+	// One fragment: the absorbance is -ln(1 - a), the total transmittance 1 - a, the lit side of
+	// it sees no attenuation at all.
+	const glm::fvec3 background(0.1f, 0.2f, 0.3f);
+	MomentTransmittanceBuffer one;
+	const float nearDepth = momentDepth(2.0f, nearPlane, farPlane);
+	accumulateMomentTransmittance(one, 0.5f, nearDepth);
+	CHECK(one.moments[0] == Catch::Approx(momentAbsorbance(0.5f)));
+	CHECK(momentTotalTransmittance(one) == Catch::Approx(0.5f).margin(1e-5f));
+	CHECK(reconstructMomentTransmittance(one, nearDepth) == Catch::Approx(0.5f).margin(1e-4f));
+	const glm::fvec4 single = momentFragmentContribution(one, glm::fvec3(1.0f), 0.5f, nearDepth);
+	CHECK(single.r == Catch::Approx(0.5f).margin(1e-4f));
+	CHECK(single.a == Catch::Approx(0.5f).margin(1e-4f));
+	// With one layer the weight sum and the total transmittance add to one, so the resolve is the
+	// exact sorted blend: c * a + background * (1 - a).
+	CHECK(single.a + momentTotalTransmittance(one) == Catch::Approx(1.0f).margin(1e-4f));
+	const glm::fvec3 singleResolved = resolveMomentTransmittance(background, single, one);
+	CHECK(singleResolved.r == Catch::Approx(0.5f + 0.1f * 0.5f).margin(1e-4f));
+	CHECK(singleResolved.b == Catch::Approx(0.5f + 0.3f * 0.5f).margin(1e-4f));
+
+	// Two fragments: the moments are additive in any order and the composite is exactly the
+	// back-to-front alpha blend, because four moments determine a two-atom measure.
+	const float farDepth = momentDepth(20.0f, nearPlane, farPlane);
+	const glm::fvec3 red(1.0f, 0.0f, 0.0f);
+	const glm::fvec3 blue(0.0f, 0.0f, 1.0f);
+	const float alpha = 0.4f;
+	MomentTransmittanceBuffer moments;
+	accumulateMomentTransmittance(moments, alpha, nearDepth);
+	accumulateMomentTransmittance(moments, alpha, farDepth);
+	MomentTransmittanceBuffer reversed;
+	accumulateMomentTransmittance(reversed, alpha, farDepth);
+	accumulateMomentTransmittance(reversed, alpha, nearDepth);
+	for (std::uint32_t index = 0; index < kMomentCount; ++index) {
+		CHECK(moments.moments[index] == Catch::Approx(reversed.moments[index]));
+	}
+	const float keep = 1.0f - alpha;
+	CHECK(momentTotalTransmittance(moments) == Catch::Approx(keep * keep).margin(1e-4f));
+	CHECK(reconstructMomentTransmittance(moments, nearDepth) == Catch::Approx(keep).margin(1e-4f));
+	CHECK(reconstructMomentTransmittance(moments, farDepth) == Catch::Approx(keep * keep).margin(1e-4f));
+	const glm::fvec4 nearContribution =
+		momentFragmentContribution(moments, red, alpha, nearDepth);
+	const glm::fvec4 farContribution = momentFragmentContribution(moments, blue, alpha, farDepth);
+	// The near layer is unattenuated, the far one sits behind (1 - alpha).
+	CHECK(nearContribution.a == Catch::Approx(alpha).margin(1e-4f));
+	CHECK(farContribution.a == Catch::Approx(alpha * keep).margin(1e-4f));
+	glm::fvec4 accumulated = nearContribution + farContribution;
+	CHECK(accumulated.a + momentTotalTransmittance(moments) == Catch::Approx(1.0f).margin(1e-4f));
+	const glm::fvec3 expected = red * alpha + blue * (alpha * keep) + background * (keep * keep);
+	const glm::fvec3 resolved = resolveMomentTransmittance(background, accumulated, moments);
+	CHECK(resolved.r == Catch::Approx(expected.r).margin(1e-4f));
+	CHECK(resolved.g == Catch::Approx(expected.g).margin(1e-4f));
+	CHECK(resolved.b == Catch::Approx(expected.b).margin(1e-4f));
+
+	// An empty stack resolves to the background, and a zero-opacity fragment adds nothing.
+	const MomentTransmittanceBuffer empty;
+	CHECK(resolveMomentTransmittance(background, glm::fvec4(0.0f), empty) == background);
+	MomentTransmittanceBuffer untouched;
+	accumulateMomentTransmittance(untouched, 0.0f, nearDepth);
+	for (std::uint32_t index = 0; index < kMomentCount; ++index) {
+		CHECK(untouched.moments[index] == 0.0f);
+	}
+
+	// A deeper stack is approximated by two atoms, but the total transmittance is exact (it is
+	// exp(-b0), never reconstructed) and the reconstructed transmittance still falls with depth.
+	MomentTransmittanceBuffer stack;
+	float expectedTotal = 1.0f;
+	for (int layer = 0; layer < 5; ++layer) {
+		const float layerDepth = momentDepth(1.0f + 3.0f * float(layer), nearPlane, farPlane);
+		accumulateMomentTransmittance(stack, 0.3f, layerDepth);
+		expectedTotal *= 1.0f - 0.3f;
+	}
+	CHECK(momentTotalTransmittance(stack) == Catch::Approx(expectedTotal).margin(1e-4f));
+	float previous = 1.0f;
+	for (float depth = -1.0f; depth <= 1.0f; depth += 0.05f) {
+		const float transmittance = reconstructMomentTransmittance(stack, depth);
+		CHECK(transmittance <= previous + 1e-4f);
+		CHECK(transmittance >= 0.0f);
+		CHECK(transmittance <= 1.0f);
+		previous = transmittance;
+	}
+	CHECK(reconstructMomentTransmittance(stack, 1.0f) == Catch::Approx(expectedTotal).margin(1e-3f));
+}
 
 TEST_CASE("The transparency queue sorts back to front and keeps ties stable", "[transparency]")
 {
@@ -521,6 +977,41 @@ TEST_CASE("Weighted blended OIT does not depend on the order", "[transparency]")
 	accumulateWeightedBlended(none, glm::fvec3(1.0f), 0.0f, nearDepth);
 	CHECK(none.accumulation == glm::fvec4(0.0f));
 	CHECK(none.revealage == Catch::Approx(1.0f));
+}
+
+TEST_CASE("The WBOIT weight is normalised over the view-depth range", "[transparency][wboit]")
+{
+// The un-normalised curve reached its floor at about ten world units, so every farther fragment
+// weighed the same; the normalised one puts the floor on the far plane and keeps the ordering
+// over the whole scene span.
+const WboitWeightRange range { 0.0f, 100.0f };
+CHECK(weightedBlendedWeight(0.0f, range) == Catch::Approx(kWboitWeightCeiling));
+CHECK(weightedBlendedWeight(1.0f, range) == Catch::Approx(kWboitWeightCeiling));
+CHECK(weightedBlendedWeight(10.0f, range) == Catch::Approx(10.0f).margin(1e-3f));
+CHECK(weightedBlendedWeight(50.0f, range) == Catch::Approx(0.08f).margin(1e-4f));
+CHECK(weightedBlendedWeight(100.0f, range) == Catch::Approx(kWboitWeightFloor));
+CHECK(weightedBlendedWeight(150.0f, range) == Catch::Approx(kWboitWeightFloor));
+float previous = weightedBlendedWeight(0.0f, range);
+for (float depth = 1.0f; depth <= 120.0f; depth += 1.0f) {
+const float weight = weightedBlendedWeight(depth, range);
+CHECK(weight <= previous);
+previous = weight;
+}
+// The near plane shifts the curve: a scene that starts at 10 puts the floor on 110.
+const WboitWeightRange shifted { 10.0f, 110.0f };
+CHECK(weightedBlendedWeight(10.0f, shifted) == Catch::Approx(kWboitWeightCeiling));
+CHECK(weightedBlendedWeight(110.0f, shifted) == Catch::Approx(kWboitWeightFloor));
+CHECK(weightedBlendedWeight(60.0f, shifted)
+== Catch::Approx(weightedBlendedWeight(50.0f, range)));
+// A degenerate span is clamped by the ceiling rather than dividing by zero.
+CHECK(weightedBlendedWeight(3.0f, WboitWeightRange { 3.0f, 3.0f })
+== Catch::Approx(kWboitWeightCeiling));
+// The accumulation folds the range into the buffer: two identical view depths give the same sum.
+WeightedBlendedBuffer first;
+WeightedBlendedBuffer second;
+accumulateWeightedBlended(first, glm::fvec3(1.0f), 0.5f, 25.0f, range);
+accumulateWeightedBlended(second, glm::fvec3(1.0f), 0.5f, 25.0f, range);
+CHECK(first.accumulation == second.accumulation);
 }
 
 TEST_CASE("Layered weighted blended OIT sorts layers by mean depth", "[transparency][wboit]")
@@ -956,3 +1447,28 @@ TEST_CASE("Punctual lights shade as a set and ignore the sun's shadow",
 		== glm::vec3(0.0f));
 }
 
+
+TEST_CASE("An authored emissive is measured in reference whites of 100 nits",
+"[material][emissive][lighting]")
+{
+	// The unit contract: `emissiveFactor * emissiveStrength` is in `EmissiveReferenceNits`.
+	CHECK(EmissiveReferenceNits == Catch::Approx(100.0f));
+	CHECK(MinEmitterNits == Catch::Approx(EmissiveReferenceNits));
+	const glm::vec3 white(1.0f);
+	const glm::vec3 radiance = emissiveRadiance(white, 1.0f);
+	CHECK(radiance.x == Catch::Approx(100.0f));
+	CHECK(emissiveRadiance(glm::vec3(0.5f, 0.25f, 0.0f), 2.0f).g == Catch::Approx(50.0f));
+	// An authored white 1.0 at strength 1 is an emitter and clears the default bright-pass
+	// threshold at exposure 1 (an unexposed scene), so it glows.
+	CHECK(isEmitter(white, 1.0f));
+	Lotte::Gfx::BloomSettings bloom;
+	CHECK(Lotte::Gfx::bloomPrefilter(radiance, bloom, 1.0f).x > 0.0f);
+	// In a scene metered at 100 nits the adapted exposure is 0.18 / 100: the same emitter lands
+	// on middle grey and does not glow - an object as bright as the scene is not a light.
+	const float adaptedExposure = 0.18f / 100.0f;
+	CHECK(Lotte::Gfx::bloomPrefilter(radiance, bloom, adaptedExposure).x == Catch::Approx(0.0f));
+	// Below the floor: a 0.005 white is half a nit - a tint on a surface, not a light.
+	CHECK_FALSE(isEmitter(white, 0.005f));
+	CHECK_FALSE(isEmitter(white, 1.0f, 200.0f));
+	CHECK(isEmitter(white, 50.0f));
+}

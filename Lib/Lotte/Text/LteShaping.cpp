@@ -11,9 +11,28 @@
 namespace Lotte {
 namespace Text {
 
+std::vector<hb_variation_t> harfBuzzVariations(const PreprocessedFontFace& face,
+		std::span<const VariationSetting> variations)
+{
+	std::vector<hb_variation_t> values;
+	const std::vector<VariationSetting> settings = face.clampedVariations(variations);
+	values.reserve(settings.size());
+	for (const VariationSetting& setting : settings) {
+		if (setting.tag.size() != 4) {
+			continue;
+		}
+		hb_variation_t value {};
+		value.tag = HB_TAG(setting.tag[0], setting.tag[1], setting.tag[2], setting.tag[3]);
+		value.value = setting.value;
+		values.push_back(value);
+	}
+	return values;
+}
+
 std::vector<ShapedGlyph> shapeText(const PreprocessedFontFace& face, std::u32string_view text,
 								   float referencePixelSize, TextDirection direction,
-								   std::string_view language)
+								   std::string_view language,
+								   std::span<const VariationSetting> variations)
 {
 	std::vector<ShapedGlyph> result;
 	if (text.empty() || !face.hasOpenTypeTables() || !(referencePixelSize > 0.0f)) {
@@ -30,6 +49,15 @@ std::vector<ShapedGlyph> shapeText(const PreprocessedFontFace& face, std::u32str
 		return result;
 	}
 	hb_ot_font_set_funcs(font);
+	// Variable-font coordinates: the face clamps each value to its axis range and drops the tags
+	// it does not declare, so a static face and a request for an unknown axis both leave HarfBuzz
+	// at the default instance. `hb_font_set_variations` takes user-space values, the same space
+	// `VariationAxis::defaultValue` and `NamedInstance::coordinates` use.
+	const std::vector<hb_variation_t> hbValues = harfBuzzVariations(face, variations);
+	if (!hbValues.empty()) {
+		hb_font_set_variations(font, hbValues.data(),
+							   static_cast<unsigned int>(hbValues.size()));
+	}
 	const int scale = std::max(1, static_cast<int>(std::lround(referencePixelSize * 64.0f)));
 	hb_font_set_scale(font, scale, scale);
 

@@ -174,6 +174,122 @@ void destroyImageObjects(VmaAllocator allocator, VkDevice device, VkTextureObjec
 	object = VkTextureObject {};
 }
 
+/** @brief Presentation of one policy word: zero keeps (Load/Store), one discards (DontCare). */
+constexpr std::uint32_t kPassOpKeep = 0u;
+constexpr std::uint32_t kPassOpDiscard = 1u;
+
+/**
+ * @brief Encodes a Kaldi attachment policy into the variant key.
+ *
+ * Narrowed to "keep" or "discard" because that is all Vulkan distinguishes once Lotte's clears
+ * are issued as clears: a `Clear` loads nothing, so it is the same render-pass variant as
+ * `DontCare`.
+ */
+std::uint32_t encodeLoadPolicy(Kld::AttachmentLoadOp op) noexcept
+{
+	return op == Kld::AttachmentLoadOp::Load ? kPassOpKeep : kPassOpDiscard;
+}
+
+/** @brief Encodes a Kaldi store policy into the variant key. */
+std::uint32_t encodeStorePolicy(Kld::AttachmentStoreOp op) noexcept
+{
+	return op == Kld::AttachmentStoreOp::Store ? kPassOpKeep : kPassOpDiscard;
+}
+
+/**
+ * @brief Appends the subpass list and the dependency list to a pass policy signature.
+ *
+ * A zero subpass count means "the implicit single subpass" and a zero dependency count "the
+ * default external-to-subpass-0 dependency", so a descriptor that states neither hashes the same
+ * as the base pass. Each list is count-prefixed; a subpass adds its colour indices and a
+ * `usesDepthStencil` flag, a dependency its two subpass indices and the four stage/access masks.
+ */
+void appendPassLayout(std::vector<std::uint32_t>& policy, const Kld::RenderPassDescriptor* descriptor)
+{
+	if (descriptor == nullptr || descriptor->subpasses == nullptr || descriptor->subpassCount == 0u) {
+		policy.push_back(0u);
+	} else {
+		policy.push_back(descriptor->subpassCount);
+		for (std::uint32_t index = 0; index < descriptor->subpassCount; ++index) {
+			const Kld::RenderPassSubpass& subpass = descriptor->subpasses[index];
+			policy.push_back(subpass.colorAttachmentCount);
+			for (std::uint32_t colour = 0; colour < subpass.colorAttachmentCount; ++colour) {
+				policy.push_back(subpass.colorAttachmentIndices[colour]);
+			}
+			policy.push_back(subpass.usesDepthStencil ? 1u : 0u);
+		}
+	}
+	if (descriptor == nullptr || descriptor->dependencies == nullptr || descriptor->dependencyCount == 0u) {
+		policy.push_back(0u);
+	} else {
+		policy.push_back(descriptor->dependencyCount);
+		for (std::uint32_t index = 0; index < descriptor->dependencyCount; ++index) {
+			const Kld::RenderPassDependency& dependency = descriptor->dependencies[index];
+			policy.push_back(dependency.srcSubpass);
+			policy.push_back(dependency.dstSubpass);
+			policy.push_back(dependency.srcStageMask);
+			policy.push_back(dependency.dstStageMask);
+			policy.push_back(dependency.srcAccessMask);
+			policy.push_back(dependency.dstAccessMask);
+		}
+	}
+}
+
+/**
+ * @brief The policy of the base pass: LOAD/STORE everywhere, one implicit subpass.
+ *
+ * A stencil-only depth attachment is the exception the base pass always had: its depth aspect
+ * is never loaded or stored (the stencil aspect is). The layout is two words per colour
+ * attachment in index order, then the depth attachment's depth and stencil load/store, then the
+ * implicit subpass and dependency lists.
+ */
+std::vector<std::uint32_t> basePassPolicy(const VkFramebufferObject& target)
+{
+	std::vector<std::uint32_t> policy(target.colorFormats.size() * 2u + 4u, kPassOpKeep);
+	if (target.stencilOnly) {
+		const std::size_t depth = target.colorFormats.size() * 2u;
+		policy[depth] = kPassOpDiscard;
+		policy[depth + 1u] = kPassOpDiscard;
+	}
+	appendPassLayout(policy, nullptr);
+	return policy;
+}
+
+/** @brief The full pass policy a `BeginRenderPass` descriptor asks for. */
+std::vector<std::uint32_t> descriptorPolicy(const VkFramebufferObject& target,
+		const Kld::RenderPassDescriptor& descriptor)
+{
+	std::vector<std::uint32_t> policy(target.colorFormats.size() * 2u + 4u, kPassOpKeep);
+	if (target.stencilOnly) {
+		const std::size_t depth = target.colorFormats.size() * 2u;
+		policy[depth] = kPassOpDiscard;
+		policy[depth + 1u] = kPassOpDiscard;
+	}
+	for (std::uint32_t index = 0; index < descriptor.colorAttachmentCount; ++index) {
+		const Kld::RenderPassColorAttachment& attachment = descriptor.colorAttachments[index];
+		if (attachment.colorAttachmentIndex >= target.colorFormats.size()) {
+			continue;
+		}
+		const std::size_t offset = attachment.colorAttachmentIndex * 2u;
+		policy[offset] = encodeLoadPolicy(attachment.loadOp);
+		policy[offset + 1u] = encodeStorePolicy(attachment.storeOp);
+	}
+	const Kld::RenderPassDepthStencilAttachment& depth = descriptor.depthStencilAttachment;
+	if (depth.enabled && target.depthFormat != VK_FORMAT_UNDEFINED) {
+		const std::size_t offset = target.colorFormats.size() * 2u;
+		if (!target.stencilOnly) {
+			policy[offset] = encodeLoadPolicy(depth.depthLoadOp);
+			policy[offset + 1u] = encodeStorePolicy(depth.depthStoreOp);
+		}
+		if (target.hasStencil) {
+			policy[offset + 2u] = encodeLoadPolicy(depth.stencilLoadOp);
+			policy[offset + 3u] = encodeStorePolicy(depth.stencilStoreOp);
+		}
+	}
+	appendPassLayout(policy, &descriptor);
+	return policy;
+}
+
 } // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1818,6 +1934,187 @@ Kld::HalStatus CommandExecutor::destroyImage(const Kld::OpDestroyImage& op)
 // Framebuffers
 // ─────────────────────────────────────────────────────────────────────────────
 
+VkRenderPass CommandExecutor::buildRenderPass(const VkFramebufferObject& target,
+		const std::vector<std::uint32_t>& policy,
+		const Kld::RenderPassDescriptor* descriptor, VkRenderPass base)
+{
+	std::vector<VkAttachmentDescription> attachments;
+	const std::size_t colorCount = target.colorFormats.size();
+	const bool hasDepthAttachment = target.depthFormat != VK_FORMAT_UNDEFINED;
+	attachments.reserve(colorCount + (hasDepthAttachment ? 1u : 0u));
+	for (std::size_t index = 0; index < colorCount; ++index) {
+		VkAttachmentDescription description {};
+		description.format = target.colorFormats[index];
+		description.samples = target.samples;
+		description.loadOp = policy[index * 2u] == kPassOpKeep ? VK_ATTACHMENT_LOAD_OP_LOAD
+								       : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		description.storeOp = policy[index * 2u + 1u] == kPassOpKeep
+			? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		description.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		description.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		description.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+		description.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+		attachments.push_back(description);
+	}
+	VkAttachmentReference depthRef { VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_GENERAL };
+	if (hasDepthAttachment) {
+		const std::size_t offset = colorCount * 2u;
+		VkAttachmentDescription description {};
+		description.format = target.depthFormat;
+		description.samples = target.samples;
+		description.loadOp = policy[offset] == kPassOpKeep ? VK_ATTACHMENT_LOAD_OP_LOAD
+								  : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		description.storeOp = policy[offset + 1u] == kPassOpKeep ? VK_ATTACHMENT_STORE_OP_STORE
+									 : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		description.stencilLoadOp = policy[offset + 2u] == kPassOpKeep
+			? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		description.stencilStoreOp = policy[offset + 3u] == kPassOpKeep
+			? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		description.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+		description.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+		depthRef.attachment = static_cast<std::uint32_t>(attachments.size());
+		attachments.push_back(description);
+	}
+	// Subpasses: an explicit list from the descriptor, or the classic single subpass over every
+	// colour attachment and the depth attachment. Attachment index == colour index, because the
+	// colour descriptions above are pushed in colour order.
+	const bool explicitSubpasses = descriptor != nullptr && descriptor->subpasses != nullptr
+		&& descriptor->subpassCount > 0u;
+	const std::uint32_t subpassCount = explicitSubpasses ? descriptor->subpassCount : 1u;
+	std::vector<std::vector<VkAttachmentReference>> colorRefs(subpassCount);
+	std::vector<VkSubpassDescription> subpasses(subpassCount);
+	if (explicitSubpasses) {
+		for (std::uint32_t index = 0; index < subpassCount; ++index) {
+			const Kld::RenderPassSubpass& source = descriptor->subpasses[index];
+			std::vector<VkAttachmentReference>& refs = colorRefs[index];
+			refs.reserve(source.colorAttachmentCount);
+			for (std::uint32_t colour = 0; colour < source.colorAttachmentCount; ++colour) {
+				const std::uint32_t attachment = source.colorAttachmentIndices[colour];
+				if (attachment >= colorCount) {
+					return VK_NULL_HANDLE;
+				}
+				refs.push_back(VkAttachmentReference { attachment, VK_IMAGE_LAYOUT_GENERAL });
+			}
+			VkSubpassDescription& subpass = subpasses[index];
+			subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+			subpass.colorAttachmentCount = static_cast<std::uint32_t>(refs.size());
+			subpass.pColorAttachments = refs.empty() ? nullptr : refs.data();
+			subpass.pDepthStencilAttachment =
+				(source.usesDepthStencil && hasDepthAttachment) ? &depthRef : nullptr;
+		}
+	} else {
+		std::vector<VkAttachmentReference>& refs = colorRefs[0];
+		refs.reserve(colorCount);
+		for (std::size_t index = 0; index < colorCount; ++index) {
+			refs.push_back(VkAttachmentReference {
+				static_cast<std::uint32_t>(index), VK_IMAGE_LAYOUT_GENERAL });
+		}
+		VkSubpassDescription& subpass = subpasses[0];
+		subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+		subpass.colorAttachmentCount = static_cast<std::uint32_t>(colorCount);
+		subpass.pColorAttachments = refs.empty() ? nullptr : refs.data();
+		subpass.pDepthStencilAttachment = hasDepthAttachment ? &depthRef : nullptr;
+	}
+	// Dependencies: the descriptor's list, or the single external-to-subpass-0 edge every pass
+	// had before subpasses existed.
+	std::vector<VkSubpassDependency> dependencies;
+	if (descriptor != nullptr && descriptor->dependencies != nullptr
+	    && descriptor->dependencyCount > 0u) {
+		dependencies.reserve(descriptor->dependencyCount);
+		for (std::uint32_t index = 0; index < descriptor->dependencyCount; ++index) {
+			const Kld::RenderPassDependency& source = descriptor->dependencies[index];
+			VkSubpassDependency dependency {};
+			dependency.srcSubpass = source.srcSubpass == Kld::kRenderPassExternalSubpass
+				? VK_SUBPASS_EXTERNAL : source.srcSubpass;
+			dependency.dstSubpass = source.dstSubpass == Kld::kRenderPassExternalSubpass
+				? VK_SUBPASS_EXTERNAL : source.dstSubpass;
+			dependency.srcStageMask = toVkPipelineStageFlags(source.srcStageMask);
+			dependency.dstStageMask = toVkPipelineStageFlags(source.dstStageMask);
+			dependency.srcAccessMask = toVkAccessFlags(source.srcAccessMask);
+			dependency.dstAccessMask = toVkAccessFlags(source.dstAccessMask);
+			dependencies.push_back(dependency);
+		}
+	} else {
+		VkSubpassDependency dependency {};
+		dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+		dependency.dstSubpass = 0;
+		dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+			| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+		dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+			| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+		dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+			| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+			| VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+			| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+			| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		dependencies.push_back(dependency);
+		// A pass with subpasses and no stated dependencies still has to order them against each
+		// other: each subpass waits for the previous one's colour and depth work, which is what
+		// the subpass chain means by default.
+		for (std::uint32_t index = 0; index + 1u < subpassCount; ++index) {
+			VkSubpassDependency chain {};
+			chain.srcSubpass = index;
+			chain.dstSubpass = index + 1u;
+			chain.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+				| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+				| VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+			chain.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+				| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+				| VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+			chain.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+				| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			chain.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+				| VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+				| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+				| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			dependencies.push_back(chain);
+		}
+	}
+	VkRenderPassCreateInfo passInfo {};
+	passInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+	passInfo.attachmentCount = static_cast<std::uint32_t>(attachments.size());
+	passInfo.pAttachments = attachments.empty() ? nullptr : attachments.data();
+	passInfo.subpassCount = subpassCount;
+	passInfo.pSubpasses = subpasses.data();
+	passInfo.dependencyCount = static_cast<std::uint32_t>(dependencies.size());
+	passInfo.pDependencies = dependencies.data();
+	VkRenderPass pass = VK_NULL_HANDLE;
+	if (vkCreateRenderPass(context_.device(), &passInfo, nullptr, &pass) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	VkPassInfo info;
+	info.colorFormats = target.colorFormats;
+	info.depthFormat = target.depthFormat;
+	info.hasDepth = target.hasDepth;
+	info.hasStencil = target.hasStencil;
+	info.samples = target.samples;
+	info.subpassCount = subpassCount;
+	info.base = base;
+	passInfos_[pass] = info;
+	return pass;
+}
+
+Kld::HalStatus CommandExecutor::acquireRenderPass(VkFramebufferObject& target,
+		const Kld::RenderPassDescriptor& descriptor, VkRenderPass& pass)
+{
+	const std::vector<std::uint32_t> policy = descriptorPolicy(target, descriptor);
+	for (const VkPassVariant& variant : target.passVariants) {
+		if (variant.policy == policy) {
+			pass = variant.renderPass;
+			return Kld::HalOk;
+		}
+	}
+	const VkRenderPass created = buildRenderPass(target, policy, &descriptor, target.renderPass);
+	if (created == VK_NULL_HANDLE) {
+		return fail(Kld::HalStatusCode::BackendError,
+			    "vkCreateRenderPass failed for a pass variant");
+	}
+	target.passVariants.push_back(VkPassVariant { policy, created });
+	pass = created;
+	return Kld::HalOk;
+}
+
 Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer& op)
 {
 	if (op.id == 0 || isHandleInUse(op.id)) {
@@ -1871,14 +2168,9 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 				"Vulkan needs colour attachment indices that are contiguous from zero");
 		}
 	}
-	std::vector<VkAttachmentDescription> attachments;
-	std::vector<VkAttachmentReference> colorRefs;
-	attachments.reserve(colors.size() + (depth != nullptr ? 1 : 0));
-	colorRefs.reserve(colors.size());
-	// The render pass below declares GENERAL as the initial layout, so the
-	// attachments have to be there before the first pass begins. Creating an image
-	// does not transition it, and a framebuffer may be built from an image that no
-	// upload ever touched.
+	// The render pass declares GENERAL as the initial layout, so the attachments have to be
+	// there before the first pass begins. Creating an image does not transition it, and a
+	// framebuffer may be built from an image that no upload ever touched.
 	for (const auto& entry : colors) {
 		const Kld::HalStatus status = ensureImageLayout(*entry.second);
 		if (!status.ok()) {
@@ -1891,67 +2183,13 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 			return status;
 		}
 	}
-	for (const auto& entry : colors) {
-		VkAttachmentDescription description {};
-		description.format = entry.second->format;
-		description.samples = samples;
-		// Every image lives in GENERAL, so LOAD needs no transition and preserves
-		// whatever earlier commands (including a previous render pass) wrote.
-		description.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-		description.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-		description.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-		description.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-		description.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
-		description.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-		colorRefs.push_back(VkAttachmentReference {
-			static_cast<std::uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_GENERAL });
-		attachments.push_back(description);
-	}
-	VkAttachmentReference depthRef { VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_GENERAL };
-	if (depth != nullptr) {
-		VkAttachmentDescription description {};
-		description.format = depth->format;
-		description.samples = samples;
-		description.loadOp = stencilOnly ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
-						 : VK_ATTACHMENT_LOAD_OP_LOAD;
-		description.storeOp = stencilOnly ? VK_ATTACHMENT_STORE_OP_DONT_CARE
-						  : VK_ATTACHMENT_STORE_OP_STORE;
-		description.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-		description.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
-		description.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
-		description.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-		depthRef.attachment = static_cast<std::uint32_t>(attachments.size());
-		attachments.push_back(description);
-	}
-	VkSubpassDescription subpass {};
-	subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-	subpass.colorAttachmentCount = static_cast<std::uint32_t>(colorRefs.size());
-	subpass.pColorAttachments = colorRefs.empty() ? nullptr : colorRefs.data();
-	subpass.pDepthStencilAttachment = depth != nullptr ? &depthRef : nullptr;
-	VkSubpassDependency dependency {};
-	dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-	dependency.dstSubpass = 0;
-	dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-		| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-	dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-		| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-	dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-		| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-	dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
-		| VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
-		| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-	VkRenderPassCreateInfo passInfo {};
-	passInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-	passInfo.attachmentCount = static_cast<std::uint32_t>(attachments.size());
-	passInfo.pAttachments = attachments.empty() ? nullptr : attachments.data();
-	passInfo.subpassCount = 1;
-	passInfo.pSubpasses = &subpass;
-	passInfo.dependencyCount = 1;
-	passInfo.pDependencies = &dependency;
+	std::vector<VkImageView> views;
+	views.reserve(colors.size() + (depth != nullptr ? 1u : 0u));
 	VkFramebufferObject object;
 	object.width = op.width;
 	object.height = op.height;
 	object.hasDepth = depth != nullptr && !stencilOnly;
+	object.stencilOnly = stencilOnly;
 	object.samples = samples;
 	// Only a depth/stencil format carries a stencil aspect (`DEPTH_COMPONENT24` maps to
 	// `X8_D24`, which has none). Clearing or testing stencil on it is an invalid call that the
@@ -1959,12 +2197,6 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 	// once stayed uncleared.
 	object.hasStencil = depth != nullptr
 		&& (depth->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
-	if (vkCreateRenderPass(context_.device(), &passInfo, nullptr, &object.renderPass)
-	    != VK_SUCCESS) {
-		return fail(Kld::HalStatusCode::BackendError, "vkCreateRenderPass failed");
-	}
-	std::vector<VkImageView> views;
-	views.reserve(attachments.size());
 	for (const auto& entry : colors) {
 		views.push_back(entry.second->view);
 		object.colorFormats.push_back(entry.second->format);
@@ -1973,6 +2205,14 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 		views.push_back(depth->view);
 		object.depthFormat = depth->format;
 	}
+	const std::vector<std::uint32_t> baseOps = basePassPolicy(object);
+	object.renderPass = buildRenderPass(object, baseOps, nullptr, VK_NULL_HANDLE);
+	if (object.renderPass == VK_NULL_HANDLE) {
+		return fail(Kld::HalStatusCode::BackendError, "vkCreateRenderPass failed");
+	}
+	// The base pass is its own base; a variant records the base it was derived from.
+	passInfos_[object.renderPass].base = object.renderPass;
+	object.passVariants.push_back(VkPassVariant { baseOps, object.renderPass });
 	VkFramebufferCreateInfo frameInfo {};
 	frameInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
 	frameInfo.renderPass = object.renderPass;
@@ -1986,13 +2226,6 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 		vkDestroyRenderPass(context_.device(), object.renderPass, nullptr);
 		return fail(Kld::HalStatusCode::BackendError, "vkCreateFramebuffer failed");
 	}
-	VkPassInfo info;
-	info.colorFormats = object.colorFormats;
-	info.depthFormat = object.depthFormat;
-	info.hasDepth = object.hasDepth;
-	info.hasStencil = object.hasStencil;
-	info.samples = object.samples;
-	passInfos_[object.renderPass] = info;
 	framebuffers_.emplace(op.id, object);
 	return Kld::HalOk;
 }
@@ -2008,10 +2241,17 @@ Kld::HalStatus CommandExecutor::destroyFramebuffer(const Kld::OpDestroyFramebuff
 			    "framebuffer " + std::to_string(op.id)
 				    + " belongs to a swapchain; destroy the swapchain instead");
 	}
-	passInfos_.erase(found->second.renderPass);
+	std::vector<VkRenderPass> pendingRenderPasses;
+	for (const VkPassVariant& variant : found->second.passVariants) {
+		passInfos_.erase(variant.renderPass);
+		if (variant.renderPass != found->second.renderPass) {
+			pendingRenderPasses.push_back(variant.renderPass);
+		}
+	}
 	DeferredDestroy deferred {};
 	deferred.framebuffer_ = found->second.framebuffer;
 	deferred.renderPass_ = found->second.renderPass;
+	deferred.renderPasses_ = std::move(pendingRenderPasses);
 	defer(deferred);
 	if (boundFramebuffer_ == op.id) {
 		endActiveRenderPass();

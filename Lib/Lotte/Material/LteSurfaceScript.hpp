@@ -195,6 +195,10 @@ struct SurfaceScript {
 	float anisotropyRotation = 0.0f;
 	/// @brief Dispersion strength.
 	float dispersion = 0.0f;
+	/// @brief Where transmitted radiance comes from (`refractionMode` directive, §5.6).
+	RefractionMode refractionMode = RefractionMode::ScreenSpace;
+	/// @brief What `thicknessFactor` means (`refractionType` directive, §5.6).
+	RefractionType refractionType = RefractionType::Solid;
 	/// @brief Dielectric F0 multiplier.
 	float specularFactor = 1.0f;
 	/// @brief Dielectric F0 colour.
@@ -223,6 +227,10 @@ struct SurfaceScript {
 	float detailScale = 8.0f;
 	/// @brief Detail quality policy (`off`, `cheap`, `full`).
 	DetailQuality detailQuality = DetailQuality::Full;
+	/// @brief Detail normal layer strength (`detailNormal` directive, §5.1).
+	float detailNormalStrength = 0.0f;
+	/// @brief How the detail normal blends with the base normal (`detailNormal` directive).
+	DetailNormalBlend detailNormalBlend = DetailNormalBlend::Reoriented;
 	/// @brief Macro-variation strength in `[0, 1]`.
 	float macroStrength = 0.5f;
 	/// @brief Macro-variation tiling multiplier.

@@ -1,6 +1,14 @@
 // Direct + diffuse multi-bounce irradiance probe update, mirroring
 // `Gfx::updateProbeGrid`. The direct pass writes the output buffer; each bounce
 // pass reads the ping-pong previous buffer and adds one six-neighbour average.
+//
+// A probe holds its L2 spherical-harmonic irradiance (`Material::ShIrradiance`,
+// `Material/LteSphericalHarmonics.hpp`): `kShProbeFloat4s` `float4`s per probe, one per
+// coefficient. The ambient term is the mean band, each light is a delta light projected with
+// `kShIrradianceProjection` along the direction it arrives from, and a bounce averages the
+// coefficients of the six neighbours.
+#include "pbr_shading.hlsl"
+
 struct ProbeUpdateBlock {
     float4 boundsMin;
     float4 boundsMax;
@@ -65,44 +73,50 @@ float3 probeLightRadiance(const ProbeLight light, float3 position) {
         * (light.colourIntensity.w * attenuation * coneFactor);
 }
 
-float3 directIrradiance(const ProbeUpdateBlock block, float3 position) {
-    float3 irradiance = block.ambient.rgb;
-    const uint lightCount = block.lightInfo.x;
-    for (uint index = 0u; index < lightCount; ++index) {
-        irradiance += probeLightRadiance(lights[index], position);
+// `Material::ShIrradiance::addDirectionalLight`: a delta light of `radiance` arriving from
+// `direction` adds `kShIrradianceProjection[i] * radiance * B_i(direction)` to coefficient `i`.
+void addDirectionalLight(inout float3 sh[9], float3 direction, float3 radiance) {
+    const float lengthSquared = dot(direction, direction);
+    if (!(lengthSquared > 1e-12)) {
+        sh[0] += radiance * kShIrradianceProjection[0];
+        return;
     }
-    return irradiance;
+    const ShIrradianceBasis basis = shIrradianceBasis(direction / sqrt(lengthSquared));
+    [unroll] for (uint index = 0u; index < 9u; ++index) {
+        sh[index] += radiance
+            * (kShIrradianceProjection[index] * shIrradianceBasisTerm(basis, index));
+    }
 }
 
 uint probeIndex(uint x, uint y, uint z, uint cx, uint cy) {
     return (z * cy + y) * cx + x;
 }
 
-float3 neighbourAverage(uint x, uint y, uint z, uint cx, uint cy, uint cz) {
+float3 neighbourAverage(uint x, uint y, uint z, uint cx, uint cy, uint cz, uint coefficient) {
     float3 sum = float3(0.0, 0.0, 0.0);
     uint neighbours = 0u;
     if (x > 0u) {
-        sum += previousProbes[probeIndex(x - 1u, y, z, cx, cy)].rgb;
+        sum += previousProbes[probeIndex(x - 1u, y, z, cx, cy) * kShProbeFloat4s + coefficient].rgb;
         ++neighbours;
     }
     if (x + 1u < cx) {
-        sum += previousProbes[probeIndex(x + 1u, y, z, cx, cy)].rgb;
+        sum += previousProbes[probeIndex(x + 1u, y, z, cx, cy) * kShProbeFloat4s + coefficient].rgb;
         ++neighbours;
     }
     if (y > 0u) {
-        sum += previousProbes[probeIndex(x, y - 1u, z, cx, cy)].rgb;
+        sum += previousProbes[probeIndex(x, y - 1u, z, cx, cy) * kShProbeFloat4s + coefficient].rgb;
         ++neighbours;
     }
     if (y + 1u < cy) {
-        sum += previousProbes[probeIndex(x, y + 1u, z, cx, cy)].rgb;
+        sum += previousProbes[probeIndex(x, y + 1u, z, cx, cy) * kShProbeFloat4s + coefficient].rgb;
         ++neighbours;
     }
     if (z > 0u) {
-        sum += previousProbes[probeIndex(x, y, z - 1u, cx, cy)].rgb;
+        sum += previousProbes[probeIndex(x, y, z - 1u, cx, cy) * kShProbeFloat4s + coefficient].rgb;
         ++neighbours;
     }
     if (z + 1u < cz) {
-        sum += previousProbes[probeIndex(x, y, z + 1u, cx, cy)].rgb;
+        sum += previousProbes[probeIndex(x, y, z + 1u, cx, cy) * kShProbeFloat4s + coefficient].rgb;
         ++neighbours;
     }
     return neighbours > 0u ? sum / float(neighbours) : float3(0.0, 0.0, 0.0);
@@ -131,10 +145,25 @@ void main(uint3 id : SV_DispatchThreadID) {
         cy > 1u ? float(y) / float(cy - 1u) : 0.0,
         cz > 1u ? float(z) / float(cz - 1u) : 0.0);
     const float3 position = block.boundsMin.xyz + extent * coordinate;
-    float3 irradiance = directIrradiance(block, position);
-    if (block.lightInfo.y > 0u) {
-        irradiance += block.bounceAlbedo.rgb
-            * neighbourAverage(x, y, z, cx, cy, cz);
+    // The direct field: the ambient term is the mean band (coefficient 0) and each light is a
+    // delta light along the direction from the probe.
+    float3 sh[9];
+    [unroll] for (uint index = 0u; index < 9u; ++index) {
+        sh[index] = float3(0.0, 0.0, 0.0);
     }
-    probes[id.x] = float4(irradiance, 1.0);
+    sh[0] = block.ambient.rgb;
+    const uint lightCount = block.lightInfo.x;
+    for (uint index = 0u; index < lightCount; ++index) {
+        addDirectionalLight(sh, lights[index].positionRange.xyz - position,
+            probeLightRadiance(lights[index], position));
+    }
+    if (block.lightInfo.y > 0u) {
+        [unroll] for (uint index = 0u; index < 9u; ++index) {
+            sh[index] += block.bounceAlbedo.rgb
+                * neighbourAverage(x, y, z, cx, cy, cz, index);
+        }
+    }
+    [unroll] for (uint index = 0u; index < 9u; ++index) {
+        probes[id.x * kShProbeFloat4s + index] = float4(sh[index], 1.0);
+    }
 }

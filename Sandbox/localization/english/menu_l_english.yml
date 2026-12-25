@@ -62,3 +62,4 @@ l_english:
  models_remove_step:0 "Remove the + step"
  credits_thanks:0 "Thank you for playing."
  hud_fps:0 "$fps$ FPS"
+ hud_exposure:0 "EV100 $ev$  exposure $exposure$"

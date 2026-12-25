@@ -209,7 +209,8 @@ enum class Opcode : uint16_t {
 	BindTile,
 	DispatchMesh,
 	BeginStreamOutput,
-	EndStreamOutput
+	EndStreamOutput,
+	NextSubpass
 	// More to come later!
 };
 /**
@@ -1042,6 +1043,48 @@ struct RenderPassDepthStencilAttachment {
 };
 
 /**
+ * @brief One subpass of a render pass: the colour attachments it writes and whether it uses depth.
+ *
+ * A subpass is a phase of the pass whose draws see the attachments in their on-chip state: on a
+ * tile-based backend the tiles stay resident between subpasses, so an attachment a later subpass
+ * uses again (typically the depth the next subpass depth-tests against) is neither stored nor
+ * loaded in between. The fields name entries of the pass's own arrays: an entry of
+ * @ref colorAttachmentIndices is a @ref RenderPassColorAttachment::colorAttachmentIndex.
+ */
+struct RenderPassSubpass {
+	/** @brief Colour attachments this subpass writes (indices into the pass's colour list). */
+	const uint32_t* colorAttachmentIndices;
+	/** @brief Number of entries in @ref colorAttachmentIndices. */
+	uint32_t colorAttachmentCount;
+	/** @brief True when the subpass uses the pass's depth/stencil attachment. */
+	bool usesDepthStencil;
+};
+
+/** @brief One ordering edge between two subpasses, or between the outside and a subpass. */
+struct RenderPassDependency {
+	/** @brief Source subpass index, or @ref kRenderPassExternalSubpass for outside the pass. */
+	uint32_t srcSubpass;
+	/** @brief Destination subpass index, or @ref kRenderPassExternalSubpass for outside. */
+	uint32_t dstSubpass;
+	/** @brief `Kld::PipelineStageFlags` bits that have to finish on the source side. */
+	uint32_t srcStageMask;
+	/** @brief `Kld::PipelineStageFlags` bits the destination side waits at. */
+	uint32_t dstStageMask;
+	/** @brief `Kld::AccessFlags` bits the source side writes. */
+	uint32_t srcAccessMask;
+	/** @brief `Kld::AccessFlags` bits the destination side reads or writes. */
+	uint32_t dstAccessMask;
+};
+
+/**
+ * @brief Subpass index that names the world outside the pass in @ref RenderPassDependency.
+ *
+ * Vulkan spells this `VK_SUBPASS_EXTERNAL`; the value is fixed here so a caller can build a
+ * dependency list without including a Vulkan or Direct3D header.
+ */
+inline constexpr uint32_t kRenderPassExternalSubpass = 0xFFFFFFFFu;
+
+/**
  * @brief Externally owned render-pass attachment metadata.
  *
  * Render-pass metadata gives explicit/tile-based backends load and store
@@ -1058,6 +1101,28 @@ struct RenderPassDescriptor {
 	uint32_t colorAttachmentCount;
 	/** @brief Documents the depthStencilAttachment declaration. */
 	RenderPassDepthStencilAttachment depthStencilAttachment;
+	/**
+	 * @brief The subpass list, or null for the implicit single subpass.
+	 *
+	 * Null (or a zero @ref subpassCount) is the classic one-subpass pass: every colour
+	 * attachment written and the depth/stencil attachment (when enabled) in use, which is what
+	 * every pre-subpass caller records. A non-null list names each subpass's colour attachments
+	 * and whether it uses depth; @ref OpNextSubpass advances from one subpass to the next
+	 * inside the pass.
+	 */
+	const RenderPassSubpass* subpasses;
+	/** @brief Number of entries in @ref subpasses; zero means the implicit single subpass. */
+	uint32_t subpassCount;
+	/**
+	 * @brief Subpass dependencies, or null for the backend's default.
+	 *
+	 * Null (or a zero @ref dependencyCount) is the single external-to-subpass-0 dependency the
+	 * backends have always emitted. A list states the stages and accesses that order the
+	 * subpasses against each other or against the outside of the pass.
+	 */
+	const RenderPassDependency* dependencies;
+	/** @brief Number of entries in @ref dependencies; zero keeps the default dependency. */
+	uint32_t dependencyCount;
 };
 
 /**
@@ -1074,6 +1139,19 @@ struct OpBeginRenderPass {
 
 /** @brief Ends the current render pass. */
 struct OpEndRenderPass {
+	/** @brief Documents the reserved declaration. */
+	uint8_t reserved;
+};
+
+/**
+ * @brief Advances the active render pass to its next subpass.
+ *
+ * Only meaningful for a pass begun with a @ref RenderPassSubpass list: draws before the first
+ * `NextSubpass` belong to subpass 0, and every `NextSubpass` moves to the next entry. Vulkan
+ * records `vkCmdNextSubpass`; a backend without subpasses switches the bound colour attachments
+ * to the new subpass's set instead.
+ */
+struct OpNextSubpass {
 	/** @brief Documents the reserved declaration. */
 	uint8_t reserved;
 };
@@ -1238,6 +1316,22 @@ struct StreamOutputVarying {
 };
 
 /**
+ * @brief Fixed-function state a graphics pipeline can carry from creation.
+ *
+ * The three blocks are the same structs @ref OpSetBlendState,
+ * @ref OpSetDepthStencilState and @ref OpSetRasterizerState record, so there is one definition
+ * per state and no translation between a dynamic and a baked form.
+ *
+ * A pipeline created with a non-null @ref OpCreatePipeline::state behaves as if those three
+ * operations had been recorded right before the pipeline is bound: the backend starts its current
+ * state from them, and an `OpSet*State` recorded afterwards still overrides the matching part. A
+ * stream that leaves the pointer null keeps the dynamic state every pipeline had before - the
+ * field is additive and carries **no** `HalVersion` tag: a backend that does not read it simply
+ * keeps the dynamic path.
+ */
+struct GraphicsPipelineState;
+
+/**
  * @brief Creates a graphics pipeline from engine-supplied SPIR-V binaries.
  *
  * @warning The optional name, shader array, shader words, vertex descriptor,
@@ -1291,6 +1385,30 @@ struct OpCreatePipeline {
 	 * varying list; zero leaves the backend to sum the captured component widths.
 	 */
 	uint32_t streamOutputStride;
+	/**
+	 * @brief Which subpass of the active render pass the pipeline is created for.
+	 *
+	 * Vulkan bakes the subpass index and that subpass's attachment set into pipeline creation
+	 * (`VkGraphicsPipelineCreateInfo::subpass`), so a pipeline used in subpass 1 is a different
+	 * pipeline from the same state used in subpass 0. The other backends ignore the field.
+	 * Zero is the only legal value for a single-subpass pass, so a zero-initialised operation
+	 * keeps the pre-subpass behaviour.
+	 */
+	uint32_t subpass;
+	/**
+	 * @brief Fixed-function state the pipeline carries, or null for the dynamic state.
+	 *
+	 * A non-null value makes the backend treat the three blocks as recorded immediately before
+	 * every bind of this pipeline (@ref GraphicsPipelineState); null leaves every `OpSet*State`
+	 * as the only source of state, which is what every pre-existing stream does.
+	 *
+	 * Unlike @ref patchControlPoints, @ref streamOutputVaryings and @ref subpass, this field is
+	 * not a workaround for one API: a material-to-pipeline cache wants the state in the pipeline
+	 * *object*, so that a Vulkan variant or a Direct3D 12 PSO is created for one material state
+	 * instead of being re-specialised per draw. The pointer is externally owned, like the shader
+	 * and descriptor pointers: the backend copies it while processing the command queue.
+	 */
+	const GraphicsPipelineState* state;
 };
 
 /** @brief Destroys a graphics pipeline. */
@@ -1848,6 +1966,23 @@ struct OpSetRasterizerState {
 	 * because a backend that emulates it needs the decision at draw time.
 	 */
 	bool rasterizerOrderedViews;
+};
+
+/**
+ * @brief Fixed-function state a graphics pipeline can carry from creation.
+ *
+ * The blocks are the dynamic state's own structs: `OpSetBlendState`,
+ * `OpSetDepthStencilState` and `OpSetRasterizerState` all have the shape a backend maps to its
+ * blend/depth-stencil/rasterizer objects, so a bakeable state and a dynamic one are the same
+ * three values. See @ref OpCreatePipeline::state for how a backend applies them.
+ */
+struct GraphicsPipelineState {
+	/** @brief Colour blend, write mask and alpha-to-coverage. */
+	OpSetBlendState blend;
+	/** @brief Depth test/write/compare and the two stencil faces. */
+	OpSetDepthStencilState depthStencil;
+	/** @brief Cull mode, front face, polygon mode, depth bias and the mode flags. */
+	OpSetRasterizerState rasterizer;
 };
 
 /** @brief Resource class used by transition commands. */
@@ -2458,6 +2593,7 @@ struct GfxOp {
 		OpDispatchMesh opDispatchMesh;
 		OpBeginStreamOutput opBeginStreamOutput;
 		OpEndStreamOutput opEndStreamOutput;
+		OpNextSubpass opNextSubpass;
 		// More to come later!
 	} opt;
 };

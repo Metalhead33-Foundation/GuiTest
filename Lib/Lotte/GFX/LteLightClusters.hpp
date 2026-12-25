@@ -67,19 +67,39 @@ struct LightBounds {
 using ClipDepthRange = Elv::Util::ClipDepthRange;
 
 /**
- * @brief The cluster grid's dimensions and depth convention.
+ * @brief How the depth slices of a @ref ClusterGrid are distributed along the view direction.
+ *
+ * `ClusterSliceDistribution::Linear` spaces the slices uniformly in unit clip depth. A
+ * perspective projection is hyperbolic in view distance, so that puts many very thin slices on
+ * the near plane and a few enormous ones at the far end - the opposite of where light ranges and
+ * a fog march need them. `ClusterSliceDistribution::Logarithmic` spaces them uniformly in
+ * `log(view distance)` instead: the slice boundaries are `n * (f / n)^(k / z)`, which
+ * concentrates slices where the world is small on screen.
+ */
+enum class ClusterSliceDistribution : std::uint8_t {
+	Linear,      ///< Uniform in unit clip depth (the historical mapping).
+	Logarithmic, ///< Uniform in log view distance; uses the grid's near and far planes.
+};
+
+/**
+ * @brief The cluster grid's dimensions, depth convention and slice distribution.
  *
  * The grid is a regular lattice over the clip volume: `x` and `y` across the screen and `z`
- * along the view direction. Equal-sized cells in normalized device coordinates are *not*
- * equal-sized in world space (which is why production renderers use logarithmic slices), but
- * the assignment math is identical, so this port keeps the simple grid and documents the
- * trade-off rather than pretending it does not exist.
+ * along the view direction. The X and Y cells are square in NDC; the Z slices follow
+ * @ref slices, and @ref nearPlane / @ref farPlane are the projection planes the logarithmic
+ * distribution measures view distance between (`clusterViewDepth` inverts the projection).
  */
 struct ClusterGrid {
 	std::uint32_t x = 16; ///< Cells across the screen; must be non-zero.
 	std::uint32_t y = 8;  ///< Cells down the screen; must be non-zero.
 	std::uint32_t z = 24; ///< Cells along the view direction; must be non-zero.
 	ClipDepthRange depthRange = ClipDepthRange::MinusOneToOne; ///< Depth convention of the grid.
+	/** @brief Depth slice distribution; the default keeps the historical linear mapping. */
+	ClusterSliceDistribution slices = ClusterSliceDistribution::Linear;
+	/** @brief View distance of the near plane, for @ref ClusterSliceDistribution::Logarithmic. */
+	float nearPlane = 0.0f;
+	/** @brief View distance of the far plane, for @ref ClusterSliceDistribution::Logarithmic. */
+	float farPlane = 0.0f;
 
 	/**
 	 * @brief Number of cells in the grid.
@@ -222,6 +242,50 @@ private:
  */
 [[nodiscard]] MH_LOTTE_API ClipBounds projectBounds(const glm::mat4& viewProjection,
 													  const LightBounds& bounds);
+
+/**
+ * @brief View distance behind a unit clip depth under the grid's projection.
+ * @param grid Grid whose planes and depth convention are used.
+ * @param unitDepth Clip depth mapped to `[0, 1]` under @ref ClusterGrid::depthRange.
+ * @return The view distance: `near * far / (far - unitDepth * (far - near))`.
+ *
+ * This inverts the perspective projection's depth term, which is
+ * `u = far * (1 - near / z) / (far - near)` for both depth conventions once `u` is in `[0, 1]`.
+ * It is the bridge between the clip-space depth a voxel or a fragment has and the view distance
+ * the logarithmic slice distribution is uniform in.
+ */
+[[nodiscard]] MH_LOTTE_API float clusterViewDepth(const ClusterGrid& grid, float unitDepth) noexcept;
+
+/**
+ * @brief Continuous depth-slice coordinate in `[0, z]` for a clip-space depth.
+ * @param grid Grid to map into.
+ * @param clipDepth Clip-space depth under the grid's convention.
+ * @return `unitDepth * z` for @ref ClusterSliceDistribution::Linear, and
+ *         `z * ln(viewDepth / near) / ln(far / near)` for
+ *         @ref ClusterSliceDistribution::Logarithmic (with the unit depth clamped into `[0, 1]`,
+ *         so the ends land exactly on `0` and `z`).
+ *
+ * The value is continuous and *not* floored: @ref clusterRangeFor floors a start and ceils an
+ * end, and the forward shader truncates the same continuous value to pick its cell. A grid whose
+ * planes are unusable (`near <= 0` or `far <= near`) falls back to the linear mapping.
+ */
+[[nodiscard]] MH_LOTTE_API float clusterSliceCoordinate(const ClusterGrid& grid,
+		float clipDepth) noexcept;
+
+/**
+ * @brief View distance of a depth-slice boundary - the slice bounds a fog march needs.
+ * @param grid Grid whose distribution and planes are used.
+ * @param sliceCoordinate Continuous slice coordinate (`0` is the near plane, `z` the far plane).
+ * @return The view distance of the boundary: `n (f/n)^(k/z)` for the logarithmic distribution,
+ *         the inverse-projection depth `n f / (f - (k/z)(f - n))` for the linear one, and `0`
+ *         when the grid's planes are unusable.
+ *
+ * `clusterSliceViewDepth(grid, k)` and `clusterSliceViewDepth(grid, k + 1)` are the two ends of
+ * slice `k`: their difference is the slice thickness in world units, which the logarithmic
+ * distribution grows geometrically with `k`.
+ */
+[[nodiscard]] MH_LOTTE_API float clusterSliceViewDepth(const ClusterGrid& grid,
+		float sliceCoordinate) noexcept;
 
 /**
  * @brief Maps a clip-space box onto a half-open cluster index range.

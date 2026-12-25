@@ -262,6 +262,12 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 		releasePipeline(object);
 		return status;
 	}
+	// Fixed-function state the pipeline carries (`OpCreatePipeline::state`): `bindPipeline`
+	// re-applies it through the same three handlers the dynamic ops use.
+	if (op.state != nullptr) {
+		object.fixedState = *op.state;
+		object.hasFixedState = true;
+	}
 	pipelines_.emplace(op.id, object);
 	return Kld::HalOk;
 }
@@ -322,6 +328,21 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	context->HSSetShader(object->hullShader, nullptr, 0);
 	context->DSSetShader(object->domainShader, nullptr, 0);
 	context->CSSetShader(nullptr, nullptr, 0);
+	// A pipeline created with fixed state (`OpCreatePipeline::state`) applies it here, exactly as
+	// the three `OpSet*State` handlers would - "as if recorded right before the bind". A later
+	// state op still overrides the matching part.
+	if (object->hasFixedState) {
+		const Kld::GraphicsPipelineState& fixed = object->fixedState;
+		if (Kld::HalStatus state = setBlendState(fixed.blend); !state.ok()) {
+			return state;
+		}
+		if (Kld::HalStatus state = setDepthStencilState(fixed.depthStencil); !state.ok()) {
+			return state;
+		}
+		if (Kld::HalStatus state = setRasterizerState(fixed.rasterizer); !state.ok()) {
+			return state;
+		}
+	}
 	return Kld::HalOk;
 }
 

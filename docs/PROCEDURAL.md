@@ -204,6 +204,7 @@ noise:
 | Primitive | Answers | Used by |
 |---|---|---|
 | `cellRandom2D(x, y, seed)` | one random value per integer cell | brick hues, speckles, pores, stars |
+| `cellRandom3D(x, y, z, seed)` | one random value per integer 3D cell | object-space hashed-alpha stipples, volumetric speckle |
 | `checker2D(x, y, cellSize)` | 0/1 parity per cell, plus a fill overload | calibration, UV tests, tile masks |
 | `gridMask2D(x, y, cellSize, thickness)` | a soft line on the cell boundaries | mortar, seams, plating |
 | `waveform(kind, phase, duty)` and `sineWave`/`triangleWave`/`sawtoothWave`/`squareWave` | periodic shaping in **turns** | rings, veins, ripples, bands |

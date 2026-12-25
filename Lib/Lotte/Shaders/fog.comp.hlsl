@@ -14,6 +14,7 @@
     float4 lightColour;   // rgb
     float4 texelSize;     // x/y one texel, z y-flip flag
     uint4 froxelGrid;     // x/y/z volume dimensions, w reserved
+    float4 sliceDepth;    // x near plane, y far plane, z logarithmic flag
 };
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
@@ -55,7 +56,17 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     float totalTransmittance = 1.0;
     float3 totalInscatter = float3(0.0, 0.0, 0.0);
     if (maxDistance > 1e-6 && froxelGrid.z > 0u) {
-        const float sliceCoordinate = distance / maxDistance * float(froxelGrid.z);
+        // Slice coordinate: linear over `maxDistance`, or the cluster grid's `n (f/n)^(k/z)`
+        // ladder over its planes when `sliceDepth.z > 0.5`. A ray shorter than the near plane
+        // lands on coordinate 0, which integrates no slices.
+        float sliceCoordinate = distance / maxDistance * float(froxelGrid.z);
+        if (sliceDepth.z > 0.5 && sliceDepth.x > 0.0 && sliceDepth.y > sliceDepth.x) {
+            const float clamped = clamp(distance, sliceDepth.x, sliceDepth.y);
+            const float logRatio = log(sliceDepth.y / sliceDepth.x);
+            if (logRatio > 1e-6) {
+                sliceCoordinate = float(froxelGrid.z) * log(clamped / sliceDepth.x) / logRatio;
+            }
+        }
         const float2 uv = clamp(topLeftUv, float2(0.0, 0.0), float2(1.0, 1.0));
         [loop] for (uint z = 0u; z < froxelGrid.z; ++z) {
             const float weight = saturate(sliceCoordinate - float(z));

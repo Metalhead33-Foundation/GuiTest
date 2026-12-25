@@ -70,6 +70,14 @@ constexpr RequiredModule requiredModules[] = {
 	{ "lambert_morph_skinned_dq.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_morph_skinned_dq_tex.vert", Kld::ShaderStage::Vertex },
 	{ "lambert.frag", Kld::ShaderStage::Fragment },
+	// The stochastic transparency coverage probe: a forward surface fragment that writes the
+	// per-sample coverage mask (`SV_Coverage` / `gl_SampleMask`).
+	{ "coverage_probe.frag", Kld::ShaderStage::Fragment },
+	// The moment-based OIT tier: the absorbance-moment emit, the transmittance-weighted
+	// composite and the resolve.
+	{ "moment_emit.frag", Kld::ShaderStage::Fragment },
+	{ "moment_composite.frag", Kld::ShaderStage::Fragment },
+	{ "moment.resolve", Kld::ShaderStage::Compute },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_skinned_tex.vert", Kld::ShaderStage::Vertex },
@@ -237,6 +245,33 @@ TEST_CASE("The GL combined-sampler map keeps per-binding sampler units",
 	CHECK(unitsFor(11) == std::vector<std::uint32_t> { 26, 29 });
 	CHECK(unitsFor(13) == std::vector<std::uint32_t> { 30 });
 	CHECK(unitsFor(15) == std::vector<std::uint32_t> { 33 });
+}
+
+TEST_CASE("The coverage probe writes the sample mask and GL gates it on sample shading",
+		  "[shader][embedded][gl][msaa]")
+{
+	using namespace Lotte::Gfx;
+	const EmbeddedShader* probe = findEmbeddedShader("coverage_probe.frag");
+	REQUIRE(probe != nullptr);
+	CHECK(probe->stage == Kld::ShaderStage::Fragment);
+	// The reflection that drives `GL_SAMPLE_SHADING`: the probe uses the sample variables, the
+	// forward surface shader and its vertex stage do not.
+	CHECK(GL::spirvUsesSampleVariables(probe->descriptor()));
+	CHECK_FALSE(GL::spirvUsesSampleVariables(embeddedShader("lambert.frag").descriptor()));
+	CHECK_FALSE(GL::spirvUsesSampleVariables(embeddedShader("lambert.vert").descriptor()));
+	// Both GL dialects translate it with the sample mask and the sample index in place.
+	GL::GlslOptions desktop;
+	desktop.version = 430;
+	desktop.es = false;
+	const std::string glsl = GL::spirvToGlsl(probe->descriptor(), desktop);
+	CHECK(glsl.find("gl_SampleMask") != std::string::npos);
+	CHECK(glsl.find("gl_SampleID") != std::string::npos);
+	GL::GlslOptions es;
+	es.version = 320;
+	es.es = true;
+	const std::string essl = GL::spirvToGlsl(probe->descriptor(), es);
+	CHECK(essl.find("gl_SampleMask") != std::string::npos);
+	CHECK(essl.find("gl_SampleID") != std::string::npos);
 }
 
 TEST_CASE("A pipeline built from embedded modules keeps their words", "[shader][embedded]")

@@ -106,7 +106,7 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
-constexpr std::array<NameEntry<MaterialFeature>, 11> kMaterialFeatures { {
+constexpr std::array<NameEntry<MaterialFeature>, 14> kMaterialFeatures { {
 	{ "clearcoat", MaterialFeature::Clearcoat },
 	{ "sheen", MaterialFeature::Sheen },
 	{ "transmission", MaterialFeature::Transmission },
@@ -117,10 +117,23 @@ constexpr std::array<NameEntry<MaterialFeature>, 11> kMaterialFeatures { {
 	{ "specular", MaterialFeature::Specular },
 	{ "ior", MaterialFeature::Ior },
 	{ "scatter", MaterialFeature::Scatter },
-	{ "detail", MaterialFeature::Detail }
+	{ "detail", MaterialFeature::Detail },
+	{ "refractionCubemap", MaterialFeature::RefractionCubemap },
+	{ "refractionThin", MaterialFeature::RefractionThin },
+	{ "detailNormal", MaterialFeature::DetailNormal }
 } };
 
-constexpr std::array<NameEntry<TextureSlot>, 28> kTextureSlots { {
+constexpr std::array<NameEntry<RefractionMode>, 2> kRefractionModes { {
+	{ "screenspace", RefractionMode::ScreenSpace },
+	{ "cubemap", RefractionMode::Cubemap }
+} };
+
+constexpr std::array<NameEntry<RefractionType>, 2> kRefractionTypes { {
+	{ "solid", RefractionType::Solid },
+	{ "thin", RefractionType::Thin }
+} };
+
+constexpr std::array<NameEntry<TextureSlot>, 29> kTextureSlots { {
 	{ "baseColour", TextureSlot::BaseColour },
 	{ "metallicRoughness", TextureSlot::MetallicRoughness },
 	{ "normal", TextureSlot::Normal },
@@ -148,10 +161,11 @@ constexpr std::array<NameEntry<TextureSlot>, 28> kTextureSlots { {
 	{ "lightmap", TextureSlot::Lightmap },
 	{ "reflection", TextureSlot::Reflection },
 	{ "unknown", TextureSlot::Unknown },
-	{ "macro", TextureSlot::Macro }
+	{ "macro", TextureSlot::Macro },
+	{ "detailNormal", TextureSlot::DetailNormal }
 } };
 
-constexpr std::array<std::string_view, 28> kTextureSlotContracts { {
+constexpr std::array<std::string_view, 29> kTextureSlotContracts { {
 	"RGBA sRGB base colour (R,G,B colour, A opacity)",
 	"G roughness, B metallic (R/A unused)",
 	"RGB tangent-space normal",
@@ -180,7 +194,8 @@ constexpr std::array<std::string_view, 28> kTextureSlotContracts { {
 	"RGB reflection colour (legacy)",
 	"Unspecified texture stack (legacy)"
 ,
-	"RGB macro variation multiplier (white identity)"
+	"RGB macro variation multiplier (white identity)",
+	"RGB tangent-space detail normal, blended into the base normal (0.5, 0.5, 1 is flat)"
 } };
 
 constexpr std::array<NameEntry<ShadingModel>, 11> kShadingModels { {
@@ -372,7 +387,8 @@ const SamplerDescription& samplerFor(const MaterialDescription& material, Textur
 	return samplerFor(material, textureAt(material, slot));
 }
 
-RenderState resolveRenderState(AlphaMode mode, bool doubleSided, float alphaCutoff)
+RenderState resolveRenderState(AlphaMode mode, bool doubleSided, float alphaCutoff,
+		bool alphaToCoverage)
 {
 	RenderState state;
 	state.cull = doubleSided ? Kld::CullMode::NoCulling : Kld::CullMode::Back;
@@ -387,6 +403,9 @@ RenderState resolveRenderState(AlphaMode mode, bool doubleSided, float alphaCuto
 		state.alphaTest.enabled = true;
 		state.alphaTest.compare = Kld::CompareOp::GreaterOrEqual;
 		state.alphaTest.reference = alphaCutoff;
+		// Alpha-to-coverage is the masked material's other answer to the cut-out: the coverage goes
+		// to the hardware instead of a discard (`BlendState::alphaToCoverage`).
+		state.blend.alphaToCoverage = alphaToCoverage;
 		state.queue = RenderQueue::AlphaTest;
 		break;
 	case AlphaMode::Blend:
@@ -505,6 +524,26 @@ std::string_view shadingModelName(ShadingModel model)
 bool parseShadingModel(std::string_view name, ShadingModel& model)
 {
 	return valueFrom(kShadingModels, name, model);
+}
+
+std::string_view refractionModeName(RefractionMode mode)
+{
+	return nameFrom(kRefractionModes, mode, kUnknown);
+}
+
+bool parseRefractionMode(std::string_view name, RefractionMode& mode)
+{
+	return valueFrom(kRefractionModes, name, mode);
+}
+
+std::string_view refractionTypeName(RefractionType type)
+{
+	return nameFrom(kRefractionTypes, type, kUnknown);
+}
+
+bool parseRefractionType(std::string_view name, RefractionType& type)
+{
+	return valueFrom(kRefractionTypes, name, type);
 }
 
 std::string_view textureOpName(TextureOp op)

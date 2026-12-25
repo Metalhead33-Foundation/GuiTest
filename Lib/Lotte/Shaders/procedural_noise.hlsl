@@ -109,6 +109,13 @@ float procCellRandom2D(int cellX, int cellY, uint seed) {
     return procHashToUnit(procHashUints(uint(cellX), uint(cellY), seed));
 }
 
+// `Euph::Util::Noise::cellRandom3D`: the 3D sibling of `procCellRandom2D`. X and Z fold into one
+// hash word, Y is the other, the same fold the CPU function performs.
+float procCellRandom3D(int cellX, int cellY, int cellZ, uint seed) {
+    const uint folded = uint(cellX) * 0x9E3779B1u ^ uint(cellZ) * 0x85EBCA77u;
+    return procHashToUnit(procHashUints(folded, uint(cellY), seed));
+}
+
 float procCellHash(float2 position, float scale, uint seed) {
     const int cellX = int(floor(position.x * scale));
     const int cellY = int(floor(position.y * scale));
@@ -125,6 +132,53 @@ float procInterleavedGradientNoise(float2 screenPosition, uint frame) {
     const float wrapped = inner - floor(inner);
     const float value = 52.9829189 * wrapped;
     return value - floor(value);
+}
+
+// `Material::kHashedAlphaCoarseRatio` / `kHashedAlphaSeed` (`Lotte/Material/LteTransparency.hpp`).
+static const float kHashedAlphaCoarseRatio = 4.0;
+static const uint kHashedAlphaCoarseSeed = 0x9e3779b9u;
+
+// Object-space, two-scale hashed-alpha noise, the HLSL twin of `Material::objectSpaceNoise`:
+// a fine lattice at `cellSize` and a coarse one `kHashedAlphaCoarseRatio` times larger, summed
+// modulo one. Nothing reads the screen position or the frame index, so a static object's stipple
+// is stable with no temporal history - the hashed-alpha answer that needs no TAA.
+float procObjectSpaceNoise(float3 objectPosition, float cellSize) {
+    const float inverse = 1.0 / max(cellSize, 1e-6);
+    const float3 scaled = objectPosition * inverse;
+    const int3 fine = int3(floor(scaled));
+    const int3 coarse = int3(floor(scaled / kHashedAlphaCoarseRatio));
+    const float sum = procCellRandom3D(fine.x, fine.y, fine.z, 0u)
+        + procCellRandom3D(coarse.x, coarse.y, coarse.z, kHashedAlphaCoarseSeed);
+    return sum - floor(sum);
+}
+
+// `Material::kStochasticMaxSamples` (`Lotte/Material/LteTransparency.hpp`).
+static const uint kStochasticMaxSamples = 32u;
+
+// One sample's stochastic transparency coverage decision, the HLSL twin of
+// `Material::stochasticCoverage`: the probe (`coverage_probe.frag.hlsl`) runs once per sample and
+// asks this whether its sample is covered. `floor(alpha * samples + noise)` samples are claimed -
+// the expectation is exactly `alpha * samples` and never off by one - rotated by a per-pixel
+// constant so the subset is not always the low bits.
+bool procStochasticCoverageBit(float alpha, uint sampleIndex, uint sampleCount,
+                               float2 screenPosition, uint frame) {
+    const uint samples = clamp(sampleCount, 1u, kStochasticMaxSamples);
+    if (sampleIndex >= samples) {
+        return false;
+    }
+    const float coverage = saturate(alpha);
+    if (coverage >= 1.0) {
+        return true;
+    }
+    if (!(coverage > 0.0)) {
+        return false;
+    }
+    const float noise = procInterleavedGradientNoise(screenPosition, frame);
+    const uint count = min(samples, uint(coverage * float(samples) + noise));
+    const uint rotation = uint(procInterleavedGradientNoise(screenPosition, 0u) * float(samples))
+        % samples;
+    const uint offset = (sampleIndex + samples - rotation) % samples;
+    return offset < count;
 }
 
 float procSineWave(float phase) {

@@ -95,6 +95,22 @@ float texelClamp(float coordinate, std::uint32_t size, std::uint32_t& index) noe
 
 } // namespace
 
+void cubemapFaceUv(const glm::vec3& direction, std::uint32_t& face, glm::fvec2& uv) noexcept
+{
+	if (glm::dot(direction, direction) < 1e-24f) {
+		// A zero direction has no face; the `+Z` centre is the documented stand-in.
+		face = 4u;
+		uv = glm::fvec2(0.5f, 0.5f);
+		return;
+	}
+	directionToFaceUv(glm::normalize(direction), face, uv);
+}
+
+glm::vec3 cubemapFaceDirection(std::uint32_t face, glm::fvec2 uv) noexcept
+{
+	return faceUvDirection(face, uv);
+}
+
 CubemapImage CubemapImage::constant(std::uint32_t faceSize, const glm::vec3& radiance)
 {
 	CubemapImage cube;
@@ -354,6 +370,14 @@ glm::vec3 CubemapEnvironment::prefiltered(const glm::vec3& reflection, float rou
 glm::fvec2 CubemapEnvironment::brdf(float nDotV, float roughness) const noexcept
 {
 	return lut_.sample(nDotV, roughness);
+}
+
+float CubemapEnvironment::specularEnergy(float nDotV, float roughness) const noexcept
+{
+	// The LUT's two channels are the split-sum pair, and their sum is the `F0 = 1` directional
+	// albedo - the same quantity the shader reads as `brdf.x + brdf.y`.
+	const glm::fvec2 brdf = lut_.sample(nDotV, roughness);
+	return std::max(brdf.x + brdf.y, kMinSpecularEnergy);
 }
 
 } // namespace Material

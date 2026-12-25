@@ -100,6 +100,17 @@ Two observations that matter:
 - **The whole set is 5.9 KB** of read-only data in `libLotte.so`, against 4.7 KB for
   the Naga-produced set. 25 % larger and worth it: nothing has to run to obtain them.
 
+The byte columns were the first line, not the right one: the optimizer's own comment says
+the scarce resource is instruction count, so `ShaderGen` now prints a statistics line per
+module as well - instructions (counted from the optimized word stream), resource/binding and
+stage input/output counts (SPIRV-Cross reflection), the module length in words and the size
+of the GLSL and HLSL text the two backends will compile. The tool links SPIRV-Cross for that
+report only. `--write-stats <file>` saves a run and `--baseline <file>` prints each module's
+delta; the numbers are a review signal and never a build condition, because `spirv-opt`,
+SPIRV-Cross and the driver each produce their own final mix
+(`Tools/ShaderGen/README.md` §3.1). The current tree reports **139 modules, 1 596 132 bytes,
+87 171 instructions**.
+
 ## 5. What was removed, what stayed
 
 | Removed from the runtime | Where it went |

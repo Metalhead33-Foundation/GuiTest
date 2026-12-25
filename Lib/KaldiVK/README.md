@@ -157,6 +157,13 @@ and `alphaToCoverage` plus the logical blend operations
 `VkPipelineColorBlendStateCreateInfo::logicOp`, the latter gated on the device's optional core
 `logicOp` feature).
 
+Attachment load/store intent is honoured. A framebuffer's base render pass is created at
+LOAD/STORE; a `BeginRenderPass` whose attachments ask for something else selects (or lazily
+creates) a cached render-pass variant with the matching `loadOp`/`storeOp`, and a `Clear` maps to
+`VK_ATTACHMENT_LOAD_OP_DONT_CARE` because the clear is issued as a command right after the pass
+begins. Pipelines stay cached and created against the base pass: a variant differs only in
+attachment ops, which Vulkan's render-pass compatibility rule lets one pipeline serve.
+
 Vulkan consumes SPIR-V directly, so this backend needs no shader cross-compiler: it takes
 the words straight out of `Kld::ShaderBinaryDescriptor`.
 
@@ -178,7 +185,7 @@ the words straight out of `Kld::ShaderBinaryDescriptor`.
 | `VkCommandExecutor.hpp` / `.cpp` | The submission core: three frame slots with their own command pool, command buffer and fence, a per-slot descriptor ring and retirement list, handle registries, state tracking, barriers, fences and debug labels |
 | `VkExecutorFrames.cpp` | Default swapchain creation, render pass/framebuffers, acquire/present (with the layout transitions), render-pass scoping and clears |
 | `VkExecutorSwapchains.cpp` | Explicit swapchain objects: create/destroy/resize/acquire/present, backend-owned framebuffer handles from the reserved range, per-image views and render pass |
-| `VkExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, 2D and multisampled images, samplers, framebuffers (one render pass per attachment set), the per-slot staging ring, mip chains and blits |
+| `VkExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, 2D and multisampled images, samplers, framebuffers (a base render pass per attachment set plus the cached load/store variants a `BeginRenderPass` selects), the per-slot staging ring, mip chains and blits |
 | `VkExecutorPipelines.cpp` | SPIR-V shader modules, descriptor set layouts per binding kind, graphics pipeline variants, compute pipelines, resource bindings, every draw form (including tessellated patch draws) and compute dispatch |
 | `VkExecutorTransfer.cpp` | Occlusion/timestamp queries, buffer and image copies, and buffer/image readback through staging |
 | `VkCapabilities.hpp` / `.cpp` | `Vk::probeCapabilities(const Context&)`: maps `VkPhysicalDeviceLimits`, queue-family compute support and BC1/BC3 format support onto `Kld::HalCapabilities`; `supportsDebugLabels` stays false until the debug-marker extensions are enabled. HAL 1.4's `presentationFormat` and `supportsTenBitStorageImage` come from the surface formats (`Vk::chooseSurfaceFormat`, the rule `createSwapchainObjects` uses) and the `VK_FORMAT_A2B10G10R10_UNORM_PACK32` format features, gated by `ContextConfig::tenBitOutput` |

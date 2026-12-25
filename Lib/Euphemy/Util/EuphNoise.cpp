@@ -829,6 +829,17 @@ float cellRandom2D(std::int32_t cellX, std::int32_t cellY, std::uint32_t seed) n
 		hashUints(static_cast<std::uint32_t>(cellX), static_cast<std::uint32_t>(cellY), seed));
 }
 
+float cellRandom3D(std::int32_t cellX, std::int32_t cellY, std::int32_t cellZ,
+		std::uint32_t seed) noexcept
+{
+	// `hashUints` mixes two words: the X/Z cell pair folds into one, Y is the other. The shader
+	// twin `procCellRandom3D` (`Lotte/Shaders/procedural_noise.hlsl`) folds the same way, so a
+	// lattice cell and a hashed-alpha stencil agree.
+	const std::uint32_t folded = static_cast<std::uint32_t>(cellX) * 0x9E3779B1u
+		^ static_cast<std::uint32_t>(cellZ) * 0x85EBCA77u;
+	return hashToUnit(hashUints(folded, static_cast<std::uint32_t>(cellY), seed));
+}
+
 float checker2D(float x, float y, float cellSize) noexcept
 {
 	if (!(cellSize > 0.0f)) return 0.0f;

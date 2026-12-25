@@ -13,7 +13,9 @@
 // dithering happen once, in the composite pass (`Gfx::ColorGradingPass`), never here.
 
 #include "pbr_shading.hlsl"
+#include "luminance.hlsl"
 #include "ibl_common.hlsl"
+#include "radiance_cascade.hlsl"
 #include "procedural_noise.hlsl"
 #include "ltc_quad.hlsl"
 // `FrameConstants` and the shadow lookups live in the shared includes.
@@ -36,7 +38,26 @@
     // Cluster selection: mode in w (0 = bounded array, 1 = CPU map, 2 = GPU list).
     uint4 clusterGrid;                  // x/y/z grid, w mode
     float4 clusterViewport;             // x/y target pixel extent, z capacity, w y-down flip
+    float4 clusterSliceDepth;           // x near plane, y far plane, z logarithmic flag
 };
+
+// Depth-slice coordinate of a unit clip depth, mirroring `Gfx::clusterSliceCoordinate`: linear in
+// unit depth, or `z * ln(viewDepth / near) / ln(far / near)` when `sliceDepth.z > 0.5` - the
+// logarithmic distribution that concentrates slices where the light ranges are.
+float clusterSliceCoordinate(uint4 grid, float4 sliceDepth, float unitDepth) {
+    if (sliceDepth.z > 0.5 && sliceDepth.x > 0.0 && sliceDepth.y > sliceDepth.x) {
+        const float near = sliceDepth.x;
+        const float far = sliceDepth.y;
+        const float logRatio = log(far / near);
+        if (logRatio > 1e-6) {
+            // Inverts the perspective depth term: u = f (1 - n/z) / (f - n).
+            const float denominator = max(far - unitDepth * (far - near), 1e-6);
+            const float viewDepth = near * far / denominator;
+            return float(grid.z) * log(max(viewDepth / near, 1e-6)) / logRatio;
+        }
+    }
+    return unitDepth * float(grid.z);
+}
 
 // The directional shadow map (`Gfx::DirectionalShadowMap`): one depth texture and its sampler.
 // `shadowParameters.x == 0` means no map is bound, and the lookup below returns full visibility
@@ -96,10 +117,18 @@
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
-// The irradiance probe grid (`Gfx::IrradianceProbeGrid` through `Gfx::ProbeUpdatePass`): one
-// `float4` per probe (rgb irradiance), x-major. Read when `probeBoundsMin.w > 0.5` and
-// `probeCounts.x > 0.5`; the constant `ambient` term (or the sky cube) is the fallback.
+// The irradiance probe grid (`Material::IrradianceProbeGrid` through `Gfx::ProbeUpdatePass`):
+// one probe is its L2 spherical-harmonic irradiance, one `float4` per coefficient, nine per probe,
+// x-major. Read when `probeBoundsMin.w > 0.5` and `probeCounts.x > 0.5`; the constant `ambient`
+// term (or the sky cube) is the fallback.
 [[vk::binding(5, 3)]] StructuredBuffer<float4> probeIrradiance : register(t9);
+// The radiance cascade (`Gfx::RadianceCascadePass` / `RadianceCascadeProducerPass`): the ladder
+// descriptor at slot 6 (entry 0 is the header, `layout.x` = level count; a zeroed fallback reads
+// as "no cascade") and the packed intervals at slot 7. Read through `radiance_cascade.hlsl`, the
+// twin of `Gfx::sampleRadianceCascade` / `mergeRadianceCascades` / `CascadeIrradianceField`.
+// When a cascade is bound it answers the diffuse ambient term, ahead of the probe grid.
+[[vk::binding(6, 3)]] StructuredBuffer<CascadeLevelInfo> cascadeLadder : register(t10);
+[[vk::binding(7, 3)]] StructuredBuffer<float4> cascadeIntervals : register(t11);
 // Material samplers: the forward pass declares 16 sampler bindings (the D3D11/12 per-stage
 // cap): 0 shadow, 6 environment/IBL/portal, and 14 material channels. The five core textures
 // own channels 1..5; extension companion textures share their feature family's channel (the
@@ -128,10 +157,10 @@ struct MaterialSurfaceConstants {
     float4 iridescence;   // x thin-film ior, y min thickness, z max thickness
     float4 anisotropy;    // x strength, y rotation
     float4 specular;      // x factor, yzw colour
-    float4 surface;       // x ior, y dispersion, w height scale (parallax)
+    float4 surface;       // x ior, y dispersion, z shader flags (1 thin, 2 cubemap, 4 detail normal RNM), w height scale (parallax)
     float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
-    float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w reserved
+    float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w detail normal strength
     float4 macro;         // x strength, y tiling scale, z/w reserved
     float4 portal;        // x enabled, y/z reciprocal target size, w reserved
     float4 parallax;      // x silhouette clip, y curved horizon, z self-shadow, w steps
@@ -160,6 +189,8 @@ struct VsOutput {
     float2 uv : TEXCOORD3;
     float4 tangent : TEXCOORD4;
     float2 uv1 : TEXCOORD5;
+    // Object-space position: the hashed-alpha object-space stipple hashes it (no history needed).
+    float3 objectPosition : TEXCOORD6;
 };
 
 // Applies the per-slot TEXCOORD set and KHR_texture_transform affine map. Row0 carries
@@ -220,16 +251,8 @@ void buildTangentFrame(float3 n, float4 tangentInput, float3 worldPosition, floa
     bitangent = cross(n, tangent) * tangentSign;
 }
 
-// Split-sum BRDF integration fit, matching `Material::integrateBrdf` (Karis/UE4 §4).
-float2 integrateBrdf(float nDotV, float roughness) {
-    const float clampedV = clamp(nDotV, 0.0, 1.0);
-    const float clampedRoughness = clamp(roughness, 0.0, 1.0);
-    const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
-    const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
-    const float4 r = clampedRoughness * c0 + c1;
-    const float a004 = min(r.x * r.x, exp2(-9.28 * clampedV)) * r.x + r.y;
-    return float2(-1.04, 1.04) * a004 + float2(r.z, r.w);
-}
+// `integrateBrdf` and `specularMultiscatterScale` live in `pbr_shading.hlsl`: the directional
+// helper there and the IBL/direct/punctual terms below share the one fit.
 
 // Two-wave thin-film tint, matching `Material::thinFilmTint`.
 float3 thinFilmTint(float thicknessNanometres, float ior) {
@@ -294,12 +317,15 @@ struct FragmentOutput {
 
 FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 normal,
                           uint hdr, float opacity, float4 transmissionInfo, float4 volumeInfo,
-                          float depth) {
+                          float depth, float roughness, float ambientShare) {
     FragmentOutput output;
     output.colour = float4(outputColour(linearRadiance, hdr), opacity);
     const float3 encoded = normalize(normal) * 0.5 + 0.5;
-    output.normal = float4(encoded, 1.0);
-    output.ambient = float4(ambientRadiance, 1.0);
+    // `normal.a` carries the roughness and `ambient.a` the specular share of the ambient term:
+    // the SSAO composite (`ssao.comp`) reads both to apply specular occlusion to the
+    // reflections only (`Material::specularOcclusion`). Neither alpha was used before.
+    output.normal = float4(encoded, roughness);
+    output.ambient = float4(ambientRadiance, ambientShare);
     output.surfaceData = transmissionInfo;
     output.volumeData = volumeInfo;
     output.depth = depth;
@@ -331,15 +357,34 @@ float3 environmentSample(float3 direction, float mip) {
 }
 
 // One probe of the grid, x-major: `(z * cy + y) * cx + x` - the index `probe_update.comp.hlsl`
-// writes.
-float3 probeAt(uint x, uint y, uint z, uint cx, uint cy) {
-    return probeIrradiance[(z * cy + y) * cx + x].rgb;
+// writes. Each probe holds its L2 spherical-harmonic irradiance, one `float4` per coefficient
+// (`Material::ShProbeFloat4s`, `Material/LteSphericalHarmonics.hpp`).
+uint probeIndex(uint x, uint y, uint z, uint cx, uint cy) {
+    return (z * cy + y) * cx + x;
 }
 
-// Trilinear probe-grid lookup, mirroring `Lotte::Material::sampleTrilinearGrid`
-// (`Material/LteProbeGrid.hpp`): clamp to the grid bounds, floor the fractional coordinate and
-// mix the eight corners.
-float3 sampleProbeIrradiance(float3 worldPosition) {
+// `Material::ShIrradiance::evaluate` for one probe: the nine coefficients weighted by @p basis.
+float3 probeShIrradiance(uint probe, ShIrradianceBasis basis) {
+    const uint base = probe * kShProbeFloat4s;
+    float3 irradiance = probeIrradiance[base + 0u].rgb * basis.c0;
+    irradiance += probeIrradiance[base + 1u].rgb * basis.c1;
+    irradiance += probeIrradiance[base + 2u].rgb * basis.c2;
+    irradiance += probeIrradiance[base + 3u].rgb * basis.c3;
+    irradiance += probeIrradiance[base + 4u].rgb * basis.c4;
+    irradiance += probeIrradiance[base + 5u].rgb * basis.c5;
+    irradiance += probeIrradiance[base + 6u].rgb * basis.c6;
+    irradiance += probeIrradiance[base + 7u].rgb * basis.c7;
+    irradiance += probeIrradiance[base + 8u].rgb * basis.c8;
+    return irradiance;
+}
+
+// Trilinear L2 spherical-harmonic probe sample, mirroring `Lotte::Material::trilinearCell` +
+// `Material::ShIrradiance::evaluate` (`Material/LteProbeGrid.hpp`, `Material/LteSphericalHarmonics.hpp`):
+// clamp to the grid bounds, floor the fractional coordinate, blend the eight corners' irradiance
+// and clamp to non-negative (the bands ring below zero behind a light). @p normal is the shading
+// normal - the bent normal of a normal-mapped surface - which is what makes the probes answer a
+// direction rather than one number per position.
+float3 sampleProbeIrradiance(float3 worldPosition, float3 normal) {
     const uint3 counts = uint3(max(probeCounts.xyz, 1.0) + 0.5);
     const float3 extent = probeBoundsMax.xyz - probeBoundsMin.xyz;
     const float3 normalized = float3(
@@ -353,17 +398,19 @@ float3 sampleProbeIrradiance(float3 worldPosition) {
     const uint3 low = uint3(floor(coordinate));
     const uint3 high = min(low + uint3(1u, 1u, 1u), counts - uint3(1u, 1u, 1u));
     const float3 fraction = coordinate - float3(low);
-    const float3 c00 = lerp(probeAt(low.x, low.y, low.z, counts.x, counts.y),
-        probeAt(high.x, low.y, low.z, counts.x, counts.y), fraction.x);
-    const float3 c10 = lerp(probeAt(low.x, high.y, low.z, counts.x, counts.y),
-        probeAt(high.x, high.y, low.z, counts.x, counts.y), fraction.x);
-    const float3 c01 = lerp(probeAt(low.x, low.y, high.z, counts.x, counts.y),
-        probeAt(high.x, low.y, high.z, counts.x, counts.y), fraction.x);
-    const float3 c11 = lerp(probeAt(low.x, high.y, high.z, counts.x, counts.y),
-        probeAt(high.x, high.y, high.z, counts.x, counts.y), fraction.x);
+    const ShIrradianceBasis basis = shIrradianceBasis(
+        dot(normal, normal) > 1e-8 ? normalize(normal) : float3(0.0, 1.0, 0.0));
+    const float3 c00 = lerp(probeShIrradiance(probeIndex(low.x, low.y, low.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, low.y, low.z, counts.x, counts.y), basis), fraction.x);
+    const float3 c10 = lerp(probeShIrradiance(probeIndex(low.x, high.y, low.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, high.y, low.z, counts.x, counts.y), basis), fraction.x);
+    const float3 c01 = lerp(probeShIrradiance(probeIndex(low.x, low.y, high.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, low.y, high.z, counts.x, counts.y), basis), fraction.x);
+    const float3 c11 = lerp(probeShIrradiance(probeIndex(low.x, high.y, high.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, high.y, high.z, counts.x, counts.y), basis), fraction.x);
     const float3 y0 = lerp(c00, c10, fraction.y);
     const float3 y1 = lerp(c01, c11, fraction.y);
-    return lerp(y0, y1, fraction.z);
+    return max(lerp(y0, y1, fraction.z), 0.0);
 }
 
 FragmentOutput main(VsOutput input) {
@@ -478,9 +525,14 @@ FragmentOutput main(VsOutput input) {
     // `Lotte::Material::blendDetail`, and the UVs are the slot-19 transform times the scale
     // (`detailUv`). The sample is a linear multiplier, never sRGB-decoded; strength 0 skips it
     // and the white fallback changes nothing, so a material without a detail map is untouched.
+    // The detail layer has ONE sampled unit (slot 30, the fragment table is full): when the
+    // detail NORMAL layer is active (`detail.w` > 0) that unit holds the normal map instead and
+    // the multiplier is inert, which is what the `detailNormalStrength` gate below states.
     const float detailQuality = materialSurface.detail.z;
     const float detailStrength = detailQuality >= 0.5 ? saturate(materialSurface.detail.x) : 0.0;
-    if (detailStrength > 0.0) {
+    const float detailNormalStrength =
+        detailQuality >= 0.5 ? saturate(materialSurface.detail.w) : 0.0;
+    if (detailStrength > 0.0 && !(detailNormalStrength > 0.0)) {
         const float2 detailCoordinates = uvFor(19u, input.uv, input.uv1)
             * materialSurface.detail.y;
         const float3 detailSample = max(detailTexture.Sample(detailSampler,
@@ -497,13 +549,24 @@ FragmentOutput main(VsOutput input) {
     const float opacity = saturate(surface.baseColour.a * baseSample.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.
-    // The optional hashed path turns the hard cutoff into stochastic coverage above it.
+    // The optional hashed path turns the hard cutoff into stochastic coverage above it, and the
+    // cut-out coverage itself is written to the colour target's alpha: that is the coverage the
+    // hardware's alpha-to-coverage reads when the material's blend state enables it
+    // (`BlendState::alphaToCoverage`), and nothing else reads an opaque frame's alpha.
+    float outputAlpha = opacity;
     if (surface.flags.y != 0) {
+        const float cutoff = saturate(surface.surfaceParameters.w);
+        const float coverage = saturate((opacity - cutoff) / max(1.0 - cutoff, 1e-5));
+        outputAlpha = coverage;
         if (alphaTestParameters.x > 0.5) {
-            const float cutoff = saturate(surface.surfaceParameters.w);
-            const float coverage = saturate((opacity - cutoff) / max(1.0 - cutoff, 1e-5));
-            if (coverage <= 0.0 || procInterleavedGradientNoise(input.position.xy,
-                    uint(alphaTestParameters.y + 0.5)) >= coverage) {
+            // `z > 0.5` picks the object-space, two-scale lattice hash - the stipple that needs
+            // no temporal history, with `w` as its cell size; otherwise the screen-space,
+            // per-frame interleaved-gradient noise the TAA resolve converges.
+            const float noise = alphaTestParameters.z > 0.5
+                ? procObjectSpaceNoise(input.objectPosition, alphaTestParameters.w)
+                : procInterleavedGradientNoise(input.position.xy,
+                    uint(alphaTestParameters.y + 0.5));
+            if (coverage <= 0.0 || noise >= coverage) {
                 discard;
             }
         } else if (opacity < surface.surfaceParameters.w) {
@@ -518,7 +581,11 @@ FragmentOutput main(VsOutput input) {
     const float occlusion = lerp(1.0,
         occlusionTexture.Sample(occlusionSampler, uvFor(3u, input.uv, input.uv1)).r,
         saturate(surface.flags.z));
-    const float3 emissive = surface.emissive.rgb * surface.emissive.a *
+    // The emissive unit contract (`Material/LteMaterialModel.hpp`, `EmissiveReferenceNits`): the
+    // authored `emissiveFactor * emissiveStrength` is in reference whites of 100 nits, so an
+    // authored white 1.0 is a 100-nit emitter - 555x middle grey, above the bright-pass
+    // threshold at exposure 1 - instead of a wash that only lightens a lit surface.
+    const float3 emissive = surface.emissive.rgb * (surface.emissive.a * 100.0) *
         srgbToLinear(emissiveTexture.Sample(emissiveSampler,
             uvFor(4u, input.uv, input.uv1)).rgb);
 
@@ -526,8 +593,9 @@ FragmentOutput main(VsOutput input) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
         return makeOutput(albedo + emissive, float3(0.0, 0.0, 0.0), normalize(input.normal),
-                          surface.flags.w, opacity, float4(0.0, 1.5, 0.0, 0.0),
-                          float4(1.0, 1.0, 1.0, 0.0), fragmentDepth);
+                          surface.flags.w, outputAlpha, float4(0.0, 1.5, 0.0, 0.0),
+                          float4(1.0, 1.0, 1.0, 0.0), fragmentDepth,
+                          saturate(surface.surfaceParameters.y), 0.0);
     }
 
     // Named material surface slots: each map is sampled directly with its channel contract.
@@ -577,8 +645,23 @@ FragmentOutput main(VsOutput input) {
     // frame was built before the parallax march so SPOM view/light and normal mapping share it.
     const float3 sampledNormalRaw = normalTexture.Sample(normalSampler,
         uvFor(2u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
-    const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
+    float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
         ? float3(0.0, 0.0, 1.0) : sampledNormalRaw;
+    // The detail normal layer (§5.1): the detail unit (30) holds the tiling normal map when
+    // `detail.w` > 0, blended into the base sample by `blendDetailNormal` (`Material::
+    // blendDetailNormal`) - RNM when `surface.z` bit 2 is set, the cheap UDN blend otherwise.
+    if (detailNormalStrength > 0.0) {
+        const float2 detailNormalCoordinates = uvFor(19u, input.uv, input.uv1)
+            * materialSurface.detail.y;
+        const float3 rawDetailNormal = detailTexture.Sample(detailSampler,
+            detailNormalCoordinates).xyz * 2.0 - 1.0;
+        const float3 detailNormal = dot(rawDetailNormal, rawDetailNormal) > 1e-8
+            ? rawDetailNormal : float3(0.0, 0.0, 1.0);
+        const bool detailNormalReoriented =
+            (uint(materialSurface.surface.z + 0.5) & 4u) != 0u;
+        sampledNormal = blendDetailNormal(sampledNormal, detailNormal, detailNormalReoriented,
+            detailNormalStrength);
+    }
     const float2 tilt = sampledNormal.xy * normalScale;
     const float3 shadingN = normalize(tangent * tilt.x + bitangent * tilt.y + n * sampledNormal.z);
 
@@ -629,11 +712,15 @@ FragmentOutput main(VsOutput input) {
     // vector at a roughness-selected mip with the split-sum BRDF fit. When no sky cube is bound
     // (`environmentParameters.x == 0`) the legacy constant-ambient fallback remains.
     float3 ambientRadiance;
+    // The specular share of the ambient term, for `ambient.a` (`ssao.comp` reads it).
+    float ambientSpecularShare = 0.0;
     float3 sheenAmbientLight;
     float3 scatterAmbientLight;
     // The probe grid, when bound (`probeBoundsMin.w` and `probeCounts.x`), replaces the diffuse
-    // irradiance of both paths below; the sky cube's specular term is unaffected.
+    // irradiance of both paths below; the sky cube's specular term is unaffected. A bound cascade
+    // (`cascadeLadder[0].layout.x > 0`) answers that term ahead of the probe grid.
     const bool probesActive = probeBoundsMin.w > 0.5 && probeCounts.x > 0.5;
+    const bool cascadeActive = cascadeLadder[0].layout.x > 0u;
     const bool prefilteredEnvironment = environmentParameters.x > 1.5;
     if (environmentParameters.x > 0.5) {
         uint irradianceFace = 0u;
@@ -643,8 +730,10 @@ FragmentOutput main(VsOutput input) {
                 float3(irradianceUv, float(irradianceFace)), 0).rgb
             : environmentCube.SampleLevel(environmentSampler, shadingN,
                 environmentParameters.z).rgb;
-        const float3 diffuseIrradiance = probesActive
-            ? sampleProbeIrradiance(input.worldPosition) : skyIrradiance;
+        const float3 diffuseIrradiance = cascadeActive
+            ? cascadeIrradiance(cascadeIntervals, cascadeLadder, input.worldPosition, shadingN)
+            : (probesActive ? sampleProbeIrradiance(input.worldPosition, shadingN)
+                : skyIrradiance);
         const float mip = roughness * environmentParameters.w;
         float3 prefiltered;
         if (anisotropyStrength > 0.001 && alphaT > alphaB + 1e-4) {
@@ -690,18 +779,33 @@ FragmentOutput main(VsOutput input) {
         const float2 brdf = prefilteredEnvironment
             ? brdfLutTexture.SampleLevel(environmentSampler, float2(roughness, nDotV), 0).xy
             : integrateBrdf(nDotV, roughness);
+        // Multiple-scattering compensation (§5.2): the split-sum pair is the single-scatter lobe,
+        // and `brdf.x + brdf.y` is what the compensation divides by.
+        const float3 specularIblScale = specularMultiscatterScale(f0, brdf);
         const float3 diffuseIbl = albedo * (1.0 - metallic) * diffuseIrradiance *
             environmentParameters.y;
-        const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) *
-            environmentParameters.y;
+        // Horizon fade (5.4): `saturate(1 + dot(R, N))^2` against the *geometric* normal, so a
+        // normal map that bends the shading normal cannot make the reflection sample the
+        // hemisphere the diffuse AO darkened (`Material::horizonFade`).
+        const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) * specularIblScale *
+            environmentParameters.y * horizonFade(reflect(-v, shadingN), input.normal);
         ambientRadiance = diffuseIbl + specularIbl;
+        // The specular share of the indirect term: the SSAO composite needs the two parts
+        // apart to apply specular occlusion to the reflection and the plain AO to the diffuse,
+        // and `ambient.a` is the one channel free to say so (rgb stays their sum).
+        const float diffuseLuminance = rec709Luminance(diffuseIbl);
+        const float specularLuminance = rec709Luminance(specularIbl);
+        ambientSpecularShare = specularLuminance /
+            max(diffuseLuminance + specularLuminance, 1e-5);
         sheenAmbientLight = max(diffuseIrradiance * environmentParameters.y,
             float3(0.25, 0.25, 0.25)) * 0.35;
         scatterAmbientLight = diffuseIrradiance * environmentParameters.y;
     } else {
         const float3 constantAmbient = ambient.rgb * (0.75 + 0.35 * shadingN.y);
-        const float3 diffuseIrradiance = probesActive
-            ? sampleProbeIrradiance(input.worldPosition) : constantAmbient;
+        const float3 diffuseIrradiance = cascadeActive
+            ? cascadeIrradiance(cascadeIntervals, cascadeLadder, input.worldPosition, shadingN)
+            : (probesActive ? sampleProbeIrradiance(input.worldPosition, shadingN)
+                : constantAmbient);
         ambientRadiance = albedo * (1.0 - metallic) * diffuseIrradiance;
         sheenAmbientLight = max(diffuseIrradiance, float3(0.25, 0.25, 0.25)) * 0.35;
         scatterAmbientLight = diffuseIrradiance;
@@ -712,7 +816,11 @@ FragmentOutput main(VsOutput input) {
     if (ambientShadowStrength > 0.0) {
         ambientRadiance *= lerp(1.0, visibility, ambientShadowStrength);
     }
-    float3 radiance = ambientRadiance * occlusion;
+    // Multi-bounce AO (§5.4, `Material::multiBounceAO`): the occlusion map's scalar AO becomes a
+    // coloured factor, so a cavity keeps what its own albedo bounces back into it - a red wall's
+    // crevice picks up the red bounce instead of only darkening. At `occlusion == 1` (every
+    // material without an occlusion map) the factor is exactly 1.
+    float3 radiance = ambientRadiance * multiBounceAO(occlusion, albedo);
     const float3 ambientContribution = radiance;
     if (nDotL > 0.0 && nDotV > 0.0) {
         float d;
@@ -726,7 +834,10 @@ FragmentOutput main(VsOutput input) {
             vis = visibilitySmithGgx(nDotV, nDotL, alpha);
         }
         const float3 f = fresnelSchlick(vDotH, f0);
-        const float3 specular = f * (d * vis);
+        // Multiple-scattering compensation (§5.2): the single-scatter lobe loses energy at high
+        // roughness, and `1 + f0 * (1/r - 1)` scales it back up (r from the fit at this N dot V).
+        const float3 specular = f * (d * vis)
+            * specularMultiscatterScale(f0, integrateBrdf(nDotV, roughness));
         // (1 - F) is the energy split: what the specular lobe reflects is not re-emitted diffusely.
         const float3 diffuse =
             (1.0 - f) * (1.0 - metallic) * albedo * kPiInverse;
@@ -753,8 +864,11 @@ FragmentOutput main(VsOutput input) {
             ? clusterViewport.y - input.position.y : input.position.y;
         const uint2 cell = min(uint2(float2(input.position.x, fragY) / clusterViewport.xy
                                      * float2(grid)), grid - 1u);
-        const uint depthCell = min(uint(saturate(input.position.z) * float(clusterGrid.z)),
-                                   clusterGrid.z - 1u);
+        // The slice coordinate follows the grid's distribution (linear in unit depth or
+        // logarithmic in view depth); the cluster lists were built with the same mapping.
+        const float sliceCoordinate = clusterSliceCoordinate(clusterGrid, clusterSliceDepth,
+                                                             saturate(input.position.z));
+        const uint depthCell = min(uint(sliceCoordinate), clusterGrid.z - 1u);
         cluster = (depthCell * grid.y + cell.y) * grid.x + cell.x;
         if (clusterBufferMode) {
             lightCount = min(clusterCountBuffer[cluster], capacity);
@@ -831,7 +945,8 @@ FragmentOutput main(VsOutput input) {
             lightVisibility = visibilitySmithGgx(lightNdotV, lightNdotL, alpha);
         }
         const float3 lightFresnel = fresnelSchlick(lightVdotH, f0);
-        const float3 lightSpecular = lightFresnel * (lightDistribution * lightVisibility);
+        const float3 lightSpecular = lightFresnel * (lightDistribution * lightVisibility)
+            * specularMultiscatterScale(f0, integrateBrdf(lightNdotV, roughness));
         const float3 lightDiffuse = (1.0 - lightFresnel) * (1.0 - metallic) * albedo *
             kPiInverse;
         const float3 intensity = colourIntensity.rgb * positionRange.w;
@@ -933,6 +1048,34 @@ FragmentOutput main(VsOutput input) {
                 lightColour.rgb;
         }
     }
+    // The refraction tier (§5.6, `RefractionMode`/`RefractionType`): `materialSurface.surface.z`
+    // packs the two flags - bit 0 a thin shell, bit 1 the environment-only (cubemap) tier. The
+    // cubemap tier needs a bound environment; without one the material keeps the screen-space
+    // march the transmission pass records below.
+    const uint shaderFlags = uint(materialSurface.surface.z + 0.5);
+    const bool thinShell = (shaderFlags & 1u) != 0u;
+    const bool cubemapRefraction = (shaderFlags & 2u) != 0u && environmentParameters.x > 0.5;
+    if (cubemapRefraction && transmissionFactor > 0.0) {
+        // Environment-only refraction: the transmitted radiance is the static sky along the
+        // refracted direction - no scene geometry and no screen-space march, so the transmission
+        // pass has nothing to add for this pixel (`recordTransmission` below is zero).
+        const float mip = roughness * environmentParameters.w;
+        float3 transmitted = environmentSample(refractionDirection(-v, shadingN, safeIor), mip);
+        const float dispersionValue = max(materialSurface.surface.y, 0.0);
+        if (dispersionValue > 1e-6 && !thinShell) {
+            // `dispersionIor` (`Material/LteMaterialSurface.hpp`): the IORs split `20 / Abbe`. A
+            // thin shell does not disperse - its two interfaces are parallel.
+            const float abbe = 20.0 / dispersionValue;
+            const float spread = (safeIor - 1.0) / max(abbe, 1.0);
+            transmitted = float3(
+                environmentSample(refractionDirection(-v, shadingN,
+                    safeIor - 0.5 * spread), mip).r,
+                transmitted.g,
+                environmentSample(refractionDirection(-v, shadingN,
+                    safeIor + 0.5 * spread), mip).b);
+        }
+        radiance += transmissionFactor * transmitted;
+    }
     // Beer-Lambert volume absorption.
     const float attenuationDistance = materialSurface.transmission.z;
     if (volumeThickness > 0.0 && attenuationDistance > 0.0 && attenuationDistance < 1e30) {
@@ -957,18 +1100,28 @@ FragmentOutput main(VsOutput input) {
     // The SSAO pass subtracts the ambient attachment from the colour, applies AO only to this
     // part, and adds it back. Scale the ambient attachment by the fog transmittance so the sum
     // still equals the fogged scene colour.
-    const float4 transmissionInfo = float4(transmissionFactor, max(safeIor, 1.0),
-        volumeThickness, max(materialSurface.surface.y, 0.0));
+    // The transmission pass record (§5.6): `transmissionData` is x the screen-space transmission
+    // request (zero for the cubemap tier, whose radiance the block above already added), y IOR,
+    // z the offset length (`refractionOffsetLength`: zero for a thin shell), a dispersion; and
+    // `volumeData.a` is the attenuation distance, negative for a thin shell so the pass can tell
+    // `Thin` from `Solid` while it still absorbs over the micro thickness.
     const float attenuationDistanceValue =
         materialSurface.transmission.z < 1e30 ? materialSurface.transmission.z : 0.0;
-    const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb),
-        attenuationDistanceValue);
+    const bool absorbsVolume = volumeThickness > 0.0 && attenuationDistanceValue > 0.0;
+    const float recordTransmission = cubemapRefraction ? 0.0 : transmissionFactor;
+    const float recordThickness = thinShell && !absorbsVolume ? 0.0 : volumeThickness;
+    const float recordDistance = thinShell && absorbsVolume
+        ? -attenuationDistanceValue : attenuationDistanceValue;
+    const float4 transmissionInfo = float4(recordTransmission, max(safeIor, 1.0),
+        recordThickness, max(materialSurface.surface.y, 0.0));
+    const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb), recordDistance);
     FragmentOutput result = makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
-                      surface.flags.w, opacity, transmissionInfo, volumeInfo, fragmentDepth);
+                      surface.flags.w, outputAlpha, transmissionInfo, volumeInfo, fragmentDepth,
+                      roughness, ambientSpecularShare);
     if (materialSurface.portal.x > 0.5) {
         const float2 screenUv = input.position.xy * materialSurface.portal.yz;
         // Portal is an internal screen-space target: clamp/linear environment sampler.
-        result.colour = float4(portalTexture.Sample(environmentSampler, screenUv).rgb, opacity);
+        result.colour = float4(portalTexture.Sample(environmentSampler, screenUv).rgb, outputAlpha);
     }
     return result;
 }

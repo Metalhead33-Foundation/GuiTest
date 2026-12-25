@@ -742,6 +742,23 @@ MH_EUPH_API void simplexNoise2D(const SimplexPermutationTable& perm, std::span<f
 MH_EUPH_API float cellRandom2D(std::int32_t cellX, std::int32_t cellY, std::uint32_t seed) noexcept;
 
 /**
+ * @brief Hashes one integer 3D lattice cell to `[0, 1]`.
+ * @param cellX Cell coordinate along X; negatives are fine.
+ * @param cellY Cell coordinate along Y; negatives are fine.
+ * @param cellZ Cell coordinate along Z; negatives are fine.
+ * @param seed Hash seed.
+ * @return A deterministic value in `[0, 1]` for that cell.
+ *
+ * The 3D sibling of @ref cellRandom2D, for patterns that live on a surface in object or world
+ * space rather than on a 2D grid: the Lotte hashed-alpha stencil (`Material::hashedAlphaObjectSpace`)
+ * hashes two lattice scales of a fragment's object-space position with it. `hashUints` mixes two
+ * words, so X and Z fold into one and Y is the other - the shader twin `procCellRandom3D` folds
+ * the same way.
+ */
+MH_EUPH_API float cellRandom3D(std::int32_t cellX, std::int32_t cellY, std::int32_t cellZ,
+		std::uint32_t seed) noexcept;
+
+/**
  * @brief Checkerboard pattern: 0 or 1 per cell.
  * @param x Sample position in pixels.
  * @param y Sample position in pixels.

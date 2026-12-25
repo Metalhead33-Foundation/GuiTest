@@ -104,6 +104,89 @@ TEST_CASE("The bright pass cuts what is under the threshold", "[bloom][postchain
 	CHECK(bloomPrefilter(glm::fvec3(3.0f), hard).r == Catch::Approx(2.0f));
 }
 
+TEST_CASE("The bright pass threshold is in exposed units", "[bloom][postchain][exposure]")
+{
+	BloomSettings settings;
+	settings.threshold = 1.0f;
+	settings.softKnee = 0.5f;
+
+	// At exposure 1 the pass is the historical prefilter exactly.
+	CHECK(bloomPrefilter(glm::fvec3(2.0f), settings, 1.0f).r
+		== Catch::Approx(bloomPrefilter(glm::fvec3(2.0f), settings).r));
+
+	// Half the exposure halves the exposed brightness: a 2-nit radiance lands exactly on the
+	// threshold and contributes nothing - stopping down does stop a glow.
+	CHECK(bloomPrefilter(glm::fvec3(2.0f), settings, 0.5f).r == Catch::Approx(0.0f));
+	// Twice the radiance at half the exposure is the same exposed value, so the contribution
+	// ratio is identical and the un-exposed result doubles with the scene radiance.
+	const glm::fvec3 atOne = bloomPrefilter(glm::fvec3(2.0f), settings, 1.0f);
+	const glm::fvec3 atHalf = bloomPrefilter(glm::fvec3(4.0f), settings, 0.5f);
+	CHECK(atOne.r > 0.0f);
+	CHECK(atHalf.r == Catch::Approx(2.0f * atOne.r).margin(1e-5f));
+	// Zero exposure exposes nothing: no radiance clears the threshold.
+	CHECK(bloomPrefilter(glm::fvec3(100.0f), settings, 0.0f).r == Catch::Approx(0.0f));
+	// The physical variant follows the same exposure rule.
+	BloomSettings physical = settings;
+	physical.physical = true;
+	CHECK(bloomPrefilter(glm::fvec3(2.0f), physical, 0.5f).r == Catch::Approx(0.0f));
+	CHECK(bloomPrefilter(glm::fvec3(4.0f), physical, 0.5f).r > 0.0f);
+	// The pyramid's bright pass is the same rule: no energy when the exposed value is under it.
+	BloomPyramid dark = BloomPyramid::build(brightSquare(1.5f, 8), kSize, kSize, settings, 0.5f);
+	CHECK(dark.energy() == Catch::Approx(0.0f).margin(1e-6f));
+	BloomPyramid lit = BloomPyramid::build(brightSquare(1.5f, 8), kSize, kSize, settings, 1.0f);
+	CHECK(lit.energy() > 0.0f);
+}
+
+TEST_CASE("The bloom bright pass binds the exposure state at slot 1", "[bloom][postchain][exposure]")
+{
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	BloomPass pass = BloomPass::create(factory, 32, 16, BloomSettings {});
+	REQUIRE(pass.isValid());
+	RenderTargetDescription description;
+	description.width = 32;
+	description.height = 16;
+	const RenderTarget scene = RenderTarget::create(factory, description);
+	REQUIRE(scene.isValid());
+	const std::array<float, 4> state { 0.18f, 2.0f, 0.0f, 1.0f };
+	const Kld::HandleId exposureState =
+		factory.createTexture2D(Kld::TextureFormat::RGBA32F, 1, 1, state.data());
+	REQUIRE(exposureState != 0);
+
+	std::vector<Kld::GfxOp> ops;
+	const auto refresh = [&ops, &commands] {
+		commands.getCommandBuffer().onWriteBuffer(
+			[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	};
+	refresh();
+	const std::size_t before = ops.size();
+	const Kld::HandleId composite = pass.record(scene.colorImage().id(), 1.5f, exposureState);
+	refresh();
+	REQUIRE(composite != 0);
+	CHECK(pass.bloomTexture() == composite);
+	bool boundState = false;
+	for (std::size_t index = before; index < ops.size(); ++index) {
+		const Kld::GfxOp& op = ops[index];
+		if (op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.slot == 1u
+			&& op.opt.opBindTexture.texture == exposureState)
+			boundState = true;
+	}
+	CHECK(boundState);
+	// Without a state image the pass binds its own neutral fallback at the same slot.
+	const std::size_t second = ops.size();
+	pass.record(scene.colorImage().id(), 1.0f, 0);
+	refresh();
+	bool boundFallback = false;
+	for (std::size_t index = second; index < ops.size(); ++index) {
+		const Kld::GfxOp& op = ops[index];
+		if (op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.slot == 1u
+			&& op.opt.opBindTexture.texture != 0
+			&& op.opt.opBindTexture.texture != exposureState)
+			boundFallback = true;
+	}
+	CHECK(boundFallback);
+}
+
 TEST_CASE("Bloom energy does not grow with the level count, it only spreads", "[bloom][postchain]")
 {
 	const std::vector<glm::fvec3> image = brightSquare(10.0f, 4u);
@@ -771,14 +854,30 @@ TEST_CASE("The HDR chain shares its scene depth with the WBOIT emit targets",
 	HdrChain chain = HdrChain::create(factory, description);
 	REQUIRE(chain.isValid());
 	CHECK(chain.wboit().layerCount() == 2u);
-	CHECK(chain.wboitAccumulationTarget().description().externalDepth
+	CHECK(chain.wboitAccumulationTarget(0).description().externalDepth
 		== chain.sceneTarget().depthImage().id());
-	CHECK(chain.wboitRevealageTarget().description().externalDepth
+	CHECK(chain.wboitAccumulationTarget(1).description().externalDepth
 		== chain.sceneTarget().depthImage().id());
 	// An out-of-range layer count is refused rather than silently clamped.
 	HdrChainDescription bad = description;
 	bad.wboitLayers = 0;
 	CHECK_THROWS(HdrChain::create(factory, bad));
+	// The moment tier reaches the chain's pass: one layer (it has none), its own targets.
+	HdrChainDescription momentDescription;
+	momentDescription.width = 64;
+	momentDescription.height = 32;
+	momentDescription.wboitEnabled = true;
+	momentDescription.wboitTier = WboitTier::Moment;
+	HdrChain moment = HdrChain::create(factory, momentDescription);
+	REQUIRE(moment.isValid());
+	CHECK(moment.wboit().tier() == WboitTier::Moment);
+	CHECK(moment.wboit().layerCount() == 1u);
+	CHECK(moment.wboit().momentTarget().isValid());
+	CHECK(moment.wboitAccumulationTarget().description().externalDepth
+		== moment.sceneTarget().depthImage().id());
+	// The moment tier has no layers, so asking for two is refused.
+	momentDescription.wboitLayers = 2;
+	CHECK_THROWS(HdrChain::create(factory, momentDescription));
 }
 
 TEST_CASE("The HDR chain composites the selection outline stage when enabled",

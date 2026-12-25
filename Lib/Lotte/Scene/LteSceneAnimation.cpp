@@ -100,6 +100,9 @@ bool SceneAnimationTrack::sampleWeights(double time, std::vector<float>& weights
 
 void SceneAnimation::update(SceneGraph& graph, double time) const
 {
+	const float blend = std::clamp(weight, 0.0f, 1.0f);
+	if (!(blend > 0.0f))
+		return;
 	if (duration > 0.0 && loop) {
 		time = std::fmod(time * speed, duration);
 		if (time < 0.0)
@@ -118,8 +121,15 @@ void SceneAnimation::update(SceneGraph& graph, double time) const
 			continue;
 		switch (track.path) {
 		case SceneAnimationPath::Translation:
-			if (auto* transform = dynamic_cast<SceneTransform*>(node))
-				transform->setPosition(glm::dvec3(value));
+			if (auto* transform = dynamic_cast<SceneTransform*>(node)) {
+				const glm::dvec3 sampled(value);
+				if (additive)
+					transform->setPosition(transform->position()
+						+ sampled * static_cast<double>(blend));
+				else
+					transform->setPosition(glm::mix(transform->position(), sampled,
+						static_cast<double>(blend)));
+			}
 			break;
 		case SceneAnimationPath::Rotation:
 			if (auto* transform = dynamic_cast<SceneTransform*>(node)) {
@@ -127,15 +137,34 @@ void SceneAnimation::update(SceneGraph& graph, double time) const
 				const double length = glm::length(rotation);
 				if (length > 1e-12)
 					rotation /= length;
-				transform->setRotation(rotation);
+				if (additive) {
+					// The additive layer's amount, scaled by the weight, multiplies in.
+					const glm::dquat scaled = glm::slerp(glm::dquat(1.0, 0.0, 0.0, 0.0),
+						rotation, static_cast<double>(blend));
+					transform->setRotation(glm::normalize(transform->rotation() * scaled));
+				} else {
+					transform->setRotation(glm::normalize(glm::slerp(transform->rotation(),
+						rotation, static_cast<double>(blend))));
+				}
 			}
 			break;
 		case SceneAnimationPath::Scale:
-			if (auto* transform = dynamic_cast<SceneTransform*>(node))
-				transform->setScale(glm::dvec3(value));
+			if (auto* transform = dynamic_cast<SceneTransform*>(node)) {
+				const glm::dvec3 sampled(value);
+				const glm::dvec3 factor = glm::mix(glm::dvec3(1.0), sampled,
+					static_cast<double>(blend));
+				if (additive)
+					transform->setScale(transform->scale() * factor);
+				else
+					transform->setScale(glm::mix(transform->scale(), sampled,
+						static_cast<double>(blend)));
+			}
 			break;
 		case SceneAnimationPath::Visibility:
-			node->setVisible(value.x > 0.5);
+			// A discrete property: the weighted sample switches the node once it has the
+			// majority, and leaves the node alone below that.
+			if (blend >= 0.5f)
+				node->setVisible(value.x > 0.5);
 			break;
 		case SceneAnimationPath::MorphWeights:
 			if (auto* morph = dynamic_cast<SceneMorphNode*>(node)) {
@@ -148,8 +177,11 @@ void SceneAnimation::update(SceneGraph& graph, double time) const
 							static_cast<float>(value.z), static_cast<float>(value.w) };
 					}
 					for (std::uint32_t target = 0; target < targets->targetCount(); ++target) {
-						targets->setWeight(target,
-							target < weights.size() ? weights[target] : 0.0f);
+						const float sampled = target < weights.size() ? weights[target] : 0.0f;
+						const float current = targets->weight(target);
+						targets->setWeight(target, additive
+							? current + sampled * blend
+							: current + (sampled - current) * blend);
 					}
 				}
 			}
@@ -198,10 +230,20 @@ void SceneAnimationManager::remove(const SceneAnimation* animation)
 
 void SceneAnimationManager::update(SceneGraph& graph, const SceneUpdateContext& context) const
 {
+	// Lower priority first, so a higher-priority clip blends over it; the sort is stable, so
+	// equal priorities keep the order the clips were added in.
+	std::vector<const SceneAnimation*> ordered;
+	ordered.reserve(animations_.size());
 	for (const std::shared_ptr<SceneAnimation>& animation : animations_) {
 		if (animation)
-			animation->update(graph, context.simulationTime);
+			ordered.push_back(animation.get());
 	}
+	std::stable_sort(ordered.begin(), ordered.end(),
+		[](const SceneAnimation* a, const SceneAnimation* b) {
+			return a->priority < b->priority;
+		});
+	for (const SceneAnimation* animation : ordered)
+		animation->update(graph, context.simulationTime);
 }
 
 std::vector<Asset::FiredNotify> SceneAnimationManager::advanceNotifies(double previousTime,

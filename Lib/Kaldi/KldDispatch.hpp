@@ -252,7 +252,8 @@
 	X(BindTile) \
 	X(DispatchMesh) \
 	X(BeginStreamOutput) \
-	X(EndStreamOutput)
+	X(EndStreamOutput) \
+	X(NextSubpass)
 
 namespace Kld {
 
@@ -269,7 +270,7 @@ inline constexpr std::size_t kOpcodeListSize = 0 KLD_OPCODE_LIST(KLD_DISPATCH_CO
  * from the last enumerator, which means appending an opcode updates it
  * automatically.
  */
-inline constexpr std::size_t kOpcodeCount = static_cast<std::size_t>(Opcode::EndStreamOutput) + 1;
+inline constexpr std::size_t kOpcodeCount = static_cast<std::size_t>(Opcode::NextSubpass) + 1;
 
 static_assert(kOpcodeListSize == kOpcodeCount,
 	      "KLD_OPCODE_LIST must contain every Kld::Opcode exactly once, in declaration order");

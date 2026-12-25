@@ -19,6 +19,10 @@ CONFIG += link_pkgconfig
 # bytes that get embedded have to be validated by the same version that optimizes
 # them.
 PKGCONFIG += SPIRV-Tools
+# SPIRV-Cross is the *reporting* dependency: the statistics line measures the GLSL and HLSL
+# text the two backends compile from the module, and the resource/interface counts come from
+# the same reflection the backends use. Build-time only, like SPIRV-Tools.
+LIBS += -lspirv-cross-core -lspirv-cross-glsl -lspirv-cross-hlsl
 
 SOURCES += ShaderGen.cpp
 DISTFILES += README.md

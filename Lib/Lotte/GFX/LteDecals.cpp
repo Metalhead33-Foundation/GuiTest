@@ -77,26 +77,37 @@ glm::vec3 decalLocal(const DecalProjection& projection, const glm::vec3& world) 
 
 namespace {
 
+/// @brief One polygon vertex of the clip: its local position and its barycentric in the source
+///        triangle (what the clipped corner's skinning is blended from).
+struct ClipVertex {
+	glm::vec3 local { 0.0f };
+	glm::vec3 barycentric { 0.0f };
+};
+
 /// @brief Clips a decal-local polygon against one box plane (`local[axis] * sign <= 1`).
-std::vector<glm::vec3> clipAgainstAxis(const std::vector<glm::vec3>& polygon, int axis, float sign)
+///        The barycentric rides along, linearly interpolated at every cut.
+std::vector<ClipVertex> clipAgainstAxis(const std::vector<ClipVertex>& polygon, int axis, float sign)
 {
-	std::vector<glm::vec3> out;
+	std::vector<ClipVertex> out;
 	if (polygon.empty())
 		return out;
 	out.reserve(polygon.size() + 1);
 	const std::size_t count = polygon.size();
 	for (std::size_t index = 0; index < count; ++index) {
-		const glm::vec3& current = polygon[index];
-		const glm::vec3& next = polygon[(index + 1) % count];
-		const float dc = current[axis] * sign - 1.0f;
-		const float dn = next[axis] * sign - 1.0f;
+		const ClipVertex& current = polygon[index];
+		const ClipVertex& next = polygon[(index + 1) % count];
+		const float dc = current.local[axis] * sign - 1.0f;
+		const float dn = next.local[axis] * sign - 1.0f;
 		const bool insideCurrent = dc <= 0.0f;
 		const bool insideNext = dn <= 0.0f;
 		if (insideCurrent)
 			out.push_back(current);
 		if (insideCurrent != insideNext) {
 			const float t = dc / (dc - dn);
-			out.push_back(current + (next - current) * t);
+			ClipVertex cut;
+			cut.local = current.local + (next.local - current.local) * t;
+			cut.barycentric = current.barycentric + (next.barycentric - current.barycentric) * t;
+			out.push_back(cut);
 		}
 	}
 	return out;
@@ -116,23 +127,29 @@ DecalFragment clipDecalToSurface(const DecalProjection& projection,
 		return fragment;
 	if (glm::dot(surface.normal / normalLength, projection.normal) < 0.0f)
 		return fragment;
-	std::vector<glm::vec3> local;
+	std::vector<ClipVertex> local;
 	local.reserve(3);
-	for (const glm::vec3& point : surface.positions)
-		local.push_back(decalLocal(projection, point));
+	for (std::size_t corner = 0; corner < 3; ++corner) {
+		ClipVertex vertex;
+		vertex.local = decalLocal(projection, surface.positions[corner]);
+		vertex.barycentric = glm::vec3(corner == 0 ? 1.0f : 0.0f, corner == 1 ? 1.0f : 0.0f,
+			corner == 2 ? 1.0f : 0.0f);
+		local.push_back(vertex);
+	}
 	for (int axis = 0; axis < 3 && !local.empty(); ++axis) {
 		local = clipAgainstAxis(local, axis, 1.0f);
 		if (!local.empty())
 			local = clipAgainstAxis(local, axis, -1.0f);
 		// A vertex lying exactly on a plane is emitted once as the edge's end and again as the
 		// next edge's start: drop consecutive duplicates so the fan has no degenerate triangles.
-		std::vector<glm::vec3> unique;
+		std::vector<ClipVertex> unique;
 		unique.reserve(local.size());
-		for (const glm::vec3& point : local) {
-			if (unique.empty() || glm::length(unique.back() - point) > 1e-6f)
-				unique.push_back(point);
+		for (const ClipVertex& vertex : local) {
+			if (unique.empty() || glm::length(unique.back().local - vertex.local) > 1e-6f)
+				unique.push_back(vertex);
 		}
-		if (unique.size() > 1 && glm::length(unique.front() - unique.back()) <= 1e-6f)
+		if (unique.size() > 1
+			&& glm::length(unique.front().local - unique.back().local) <= 1e-6f)
 			unique.pop_back();
 		local = std::move(unique);
 	}
@@ -143,9 +160,14 @@ DecalFragment clipDecalToSurface(const DecalProjection& projection,
 	world.reserve(local.size());
 	std::vector<glm::vec2> uvs;
 	uvs.reserve(local.size());
-	for (const glm::vec3& point : local) {
-		world.push_back(glm::vec3(decalToWorld * glm::fvec4(point, 1.0f)));
-		uvs.emplace_back(point.x * 0.5f + 0.5f, point.y * 0.5f + 0.5f);
+	// The skin is blended once per clipped polygon vertex from its barycentric (§5.10: the decal
+	// is clipped to a skinned mesh and copies the skinning of the surface it came from).
+	std::vector<DecalSkin> skins;
+	skins.reserve(local.size());
+	for (const ClipVertex& vertex : local) {
+		world.push_back(glm::vec3(decalToWorld * glm::fvec4(vertex.local, 1.0f)));
+		uvs.emplace_back(vertex.local.x * 0.5f + 0.5f, vertex.local.y * 0.5f + 0.5f);
+		skins.push_back(decalSkinAt(surface, vertex.barycentric));
 	}
 	for (std::size_t index = 1; index + 1 < local.size(); ++index) {
 		DecalTriangle triangle;
@@ -155,9 +177,77 @@ DecalFragment clipDecalToSurface(const DecalProjection& projection,
 		triangle.uvA = uvs[0];
 		triangle.uvB = uvs[index];
 		triangle.uvC = uvs[index + 1];
+		triangle.skin[0] = skins[0];
+		triangle.skin[1] = skins[index];
+		triangle.skin[2] = skins[index + 1];
 		fragment.triangles.push_back(triangle);
 	}
 	return fragment;
+}
+
+DecalSkin decalSkinAt(const DecalSurfaceTriangle& surface, const glm::vec3& barycentric) noexcept
+{
+	DecalSkin skin;
+	const glm::vec3 weights = glm::clamp(barycentric, glm::vec3(0.0f), glm::vec3(1.0f));
+	const float total = weights.x + weights.y + weights.z;
+	if (!(total > 1e-6f))
+		return skin;
+	// Gather the contributions per joint: at most twelve distinct joints across the three corners.
+	std::array<std::uint32_t, 12> joints { };
+	std::array<float, 12> summed { };
+	std::size_t count = 0;
+	for (std::size_t corner = 0; corner < 3; ++corner) {
+		const float cornerWeight = weights[corner] / total;
+		if (!(cornerWeight > 0.0f))
+			continue;
+		const DecalSkin& source = surface.skin[corner];
+		for (std::size_t influence = 0; influence < 4; ++influence) {
+			const float weight = source.weights[influence];
+			if (!(weight > 0.0f))
+				continue;
+			const std::uint32_t joint = source.joints[influence];
+			std::size_t found = count;
+			for (std::size_t index = 0; index < count; ++index) {
+				if (joints[index] == joint) {
+					found = index;
+					break;
+				}
+			}
+			if (found == count && count < joints.size()) {
+				joints[count] = joint;
+				summed[count] = 0.0f;
+				++count;
+			}
+			if (found < count)
+				summed[found] += weight * cornerWeight;
+		}
+	}
+	float sum = 0.0f;
+	for (std::size_t index = 0; index < count; ++index)
+		sum += summed[index];
+	if (!(sum > 1e-6f))
+		return skin;
+	// Keep the four strongest influences, largest first, and renormalise over what was kept.
+	for (std::size_t slot = 0; slot < 4 && slot < count; ++slot) {
+		std::size_t best = slot;
+		for (std::size_t index = slot + 1; index < count; ++index) {
+			if (summed[index] > summed[best])
+				best = index;
+		}
+		std::swap(summed[slot], summed[best]);
+		std::swap(joints[slot], joints[best]);
+	}
+	const std::size_t kept = std::min<std::size_t>(4, count);
+	float keptSum = 0.0f;
+	for (std::size_t slot = 0; slot < kept; ++slot)
+		keptSum += summed[slot];
+	if (!(keptSum > 1e-6f))
+		return skin;
+	for (std::size_t slot = 0; slot < kept; ++slot) {
+		skin.joints[slot] = joints[slot];
+		skin.weights[slot] = summed[slot] / keptSum;
+	}
+	return skin;
 }
 
 std::vector<DecalBatch> batchDecalFragments(std::span<const DecalFragment> fragments)

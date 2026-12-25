@@ -81,6 +81,45 @@ enum class AlphaMode : std::uint8_t {
 	Blend   ///< Alpha is blended; the default state disables depth writes.
 };
 
+/**
+ * @brief Where the transmitted radiance of a refractive material comes from (roadmap §5.6).
+ *
+ * The two tiers of the Filament Materials Guide's `refractionMode` (`cubemap` / `screenspace`).
+ * Its third value, `none`, is not a tier here: a material without a transmission factor is an
+ * opaque surface, not a material with refraction switched off.
+ */
+enum class RefractionMode : std::uint8_t {
+	/// The bounded screen-space march over the opaque scene colour and depth
+	/// (`Material::marchScreenSpaceRefraction`, `Gfx::TransmissionPass`): scene geometry behind the
+	/// surface is refracted. The default, and the only tier that needs the transmission pass.
+	ScreenSpace,
+	/// The static environment cube sampled along the refracted direction: no scene geometry is
+	/// refracted, so the transmitted radiance is a handful of environment taps and a `Cubemap`
+	/// material needs no transmission pass at all. The cheap tier for an object viewer, and the
+	/// fallback where the background is the sky.
+	Cubemap
+};
+
+/**
+ * @brief What `thicknessFactor` means for a transmissive surface (roadmap §5.6).
+ *
+ * glTF's `KHR_materials_volume` makes `thicknessFactor == 0` a **thin-walled** surface and a
+ * non-zero thickness a volume boundary; the Filament Materials Guide splits the authored material
+ * the same way with its `refractionType` (`solid` / `thin`). Both rules are one here:
+ *
+ * - `Solid`: the surface bounds a volume of `thickness` metres along the normal. The refracted
+ *   ray travels that far - the screen-space march steps `thickness` - and Beer-Lambert absorbs
+ *   over the same length. `thickness == 0` is a volume with no depth: no offset, no absorption
+ *   (the glTF thin-walled default).
+ * - `Thin`: the surface is a shell (a window pane, a soap bubble). It has no volume to travel
+ *   through, so the refracted radiance is the background at the entry pixel and `thickness` is a
+ *   **micro thickness** the absorption alone uses.
+ */
+enum class RefractionType : std::uint8_t {
+	Solid, ///< A volume boundary: `thickness` is the path length (offset and absorption).
+	Thin   ///< A shell: no offset; `thickness` is the micro thickness the absorption uses.
+};
+
 /** @brief Shading model a material was authored for (the legacy/glTF bridge vocabulary). */
 enum class ShadingModel : std::uint8_t {
 	Flat,          ///< Faceted diffuse-only shading.
@@ -133,11 +172,13 @@ enum class TextureSlot : std::uint8_t {
 	Lightmap,           ///< Legacy lightmap texture stack.
 	Reflection,         ///< Legacy reflection texture stack.
 	Unknown,            ///< An unspecified legacy texture stack (`aiTextureType_UNKNOWN`).
-	Macro               ///< Low-frequency macro-variation multiplier; RGB, white identity.
+	Macro,              ///< Low-frequency macro-variation multiplier; RGB, white identity.
+	DetailNormal        ///< Tiling tangent-space detail normal map (RGB); blended into the base
+	                    ///< normal by `blendDetailNormal` (§5.1).
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 28;
+inline constexpr std::size_t TextureSlotCount = 29;
 
 /**
  * @brief Number of leading @ref TextureSlot entries the forward shader's uniform block carries.
@@ -212,6 +253,18 @@ MH_LOTTE_API std::string_view shadingModelName(ShadingModel model);
 /** @brief Parses one @ref ShadingModel name. */
 MH_LOTTE_API bool parseShadingModel(std::string_view name, ShadingModel& model);
 
+/** @brief Name of one @ref RefractionMode (`screenspace` / `cubemap`); the inverse of the parser. */
+MH_LOTTE_API std::string_view refractionModeName(RefractionMode mode);
+
+/** @brief Parses one @ref RefractionMode name. */
+MH_LOTTE_API bool parseRefractionMode(std::string_view name, RefractionMode& mode);
+
+/** @brief Name of one @ref RefractionType (`solid` / `thin`); the inverse of the parser. */
+MH_LOTTE_API std::string_view refractionTypeName(RefractionType type);
+
+/** @brief Parses one @ref RefractionType name. */
+MH_LOTTE_API bool parseRefractionType(std::string_view name, RefractionType& type);
+
 /** @brief Name of one @ref TextureOp; the inverse of @ref parseTextureOp. */
 MH_LOTTE_API std::string_view textureOpName(TextureOp op);
 
@@ -257,7 +310,14 @@ enum class MaterialFeature : std::uint32_t {
 	Specular = 1u << 7,     ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
 	Ior = 1u << 8,          ///< `KHR_materials_ior`: the dielectric F0 derives from an authored IOR.
 	Scatter = 1u << 9,      ///< `KHR_materials_scatter`: thin-surface multiscatter transmission tint.
-	Detail = 1u << 10       ///< A detail texture is bound over the base colour (`TextureSlot::Detail`).
+	Detail = 1u << 10,      ///< A detail texture is bound over the base colour (`TextureSlot::Detail`).
+	/// `RefractionMode::Cubemap`: the transmitted radiance comes from the environment cube, so the
+	/// screen-space transmission pass has nothing to do for this material (§5.6).
+	RefractionCubemap = 1u << 11,
+	/// `RefractionType::Thin`: the surface is a shell and `thicknessFactor` is a micro thickness.
+	RefractionThin = 1u << 12,
+	/// A detail normal map is bound over the base normal (`TextureSlot::DetailNormal`).
+	DetailNormal = 1u << 13
 };
 
 /// @brief Bitmask of @ref MaterialFeature values.
@@ -275,7 +335,10 @@ inline constexpr MaterialFeatures kAllMaterialFeatures =
 	static_cast<MaterialFeatures>(MaterialFeature::Specular) |
 	static_cast<MaterialFeatures>(MaterialFeature::Ior) |
 	static_cast<MaterialFeatures>(MaterialFeature::Scatter) |
-	static_cast<MaterialFeatures>(MaterialFeature::Detail);
+	static_cast<MaterialFeatures>(MaterialFeature::Detail) |
+	static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap) |
+	static_cast<MaterialFeatures>(MaterialFeature::RefractionThin) |
+	static_cast<MaterialFeatures>(MaterialFeature::DetailNormal);
 
 /// @brief The spelling @ref materialFeatureName returns and @ref parseMaterialFeature accepts.
 MH_LOTTE_API std::string_view materialFeatureName(MaterialFeature feature);
@@ -382,6 +445,17 @@ struct BlendState {
 	Kld::BlendOp colourOp = Kld::BlendOp::Add;
 	/// @brief Arithmetic applied to the alpha channels.
 	Kld::BlendOp alphaOp = Kld::BlendOp::Add;
+	/**
+	 * @brief Derive per-sample coverage from the fragment's alpha (`OpSetBlendState::alphaToCoverage`).
+	 *
+	 * The MSAA alternative to hashed alpha (§5.6): on a multisampled target the hardware turns the
+	 * fragment's alpha into a coverage mask, so a cut-out gets floor-of-the-pixel edge
+	 * antialiasing with no stipple and no history at all. The forward shader writes the cut-out
+	 * coverage into the colour target's alpha (`lambert.frag.hlsl`), which is what this reads. It
+	 * does nothing on a single-sample target, so it is only meaningful next to a multisampled
+	 * scene target (`HdrChainDescription::sceneSamples`).
+	 */
+	bool alphaToCoverage = false;
 
 	/// @brief Value-compares every field.
 	bool operator==(const BlendState&) const = default;
@@ -719,6 +793,60 @@ struct LegacySurfaceOptions {
 };
 
 /**
+ * @brief The emissive unit contract: radiance (nits) of an authored emissive `1.0` at strength 1.
+ *
+ * glTF's `emissiveFactor` is a linear RGB colour without units and `KHR_materials_emissive_strength`
+ * scales it, so the product needs a unit before it means anything in a physically calibrated scene
+ * where one radiance unit is one nit (`LteLighting.hpp`). One **reference white**,
+ * @ref EmissiveReferenceNits, is 100 nits: an authored white `emissiveFactor` at `emissiveStrength` 1 emits
+ * 100 nits - a dim lamp or a bright screen - which is 555 times middle grey (`0.18`) and clears
+ * the default bright-pass threshold at exposure 1, so an authored `1.0` reads as an emitter that
+ * glows instead of a lighter, washed-out version of a lit surface. `emissiveStrength` is the
+ * multiplier a light author reaches for: a filament at `emissiveStrength = 30` is 3000 nits.
+ *
+ * The fragment shader multiplies the emissive term by this constant
+ * (`lambert.frag.hlsl`, `wboit_common.hlsl`), so the contract is the same on every material path;
+ * the CPU twin is @ref emissiveRadiance.
+ */
+inline constexpr float EmissiveReferenceNits = 100.0f;
+
+/**
+ * @brief The smallest emissive luminance (nits) that counts as an emitter: one reference white.
+ *
+ * The bright pass cuts scene radiance below `BloomSettings::threshold`, measured in the camera's
+ * exposed units, so at exposure 1 the smallest emitter that glows is `threshold` nits. This floor
+ * is the material-side statement of the same thing: an emissive below @ref MinEmitterNits is
+ * lighting, not a light - it may tint a surface but it is not a source. @ref isEmitter answers
+ * the question for a material's numbers.
+ */
+inline constexpr float MinEmitterNits = EmissiveReferenceNits;
+
+/**
+ * @brief The emissive radiance (nits) a material's numbers emit.
+ * @param emissiveFactor Linear RGB factor (`emissiveFactor`).
+ * @param emissiveStrength Multiplier (`emissiveStrength`).
+ * @return `emissiveFactor * emissiveStrength * EmissiveReferenceNits`.
+ */
+[[nodiscard]] inline glm::vec3 emissiveRadiance(const glm::vec3& emissiveFactor,
+		float emissiveStrength) noexcept
+{
+	return emissiveFactor * (emissiveStrength * EmissiveReferenceNits);
+}
+
+/**
+ * @brief Whether an emissive clears the emitter floor.
+ * @param emissiveFactor Linear RGB factor; @param emissiveStrength Multiplier.
+ * @param thresholdNits Floor in nits; the default is @ref MinEmitterNits (one reference white).
+ * @return True when the largest component of @ref emissiveRadiance reaches @p thresholdNits.
+ */
+[[nodiscard]] inline bool isEmitter(const glm::vec3& emissiveFactor, float emissiveStrength,
+		float thresholdNits = MinEmitterNits) noexcept
+{
+	const glm::vec3 radiance = emissiveRadiance(emissiveFactor, emissiveStrength);
+	return std::max(radiance.r, std::max(radiance.g, radiance.b)) >= thresholdNits;
+}
+
+/**
  * @brief The unified material: appearance, bindings and resolved state.
  *
  * Produced by [`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp) for glTF and by
@@ -742,9 +870,13 @@ struct MaterialDescription {
 	float metallicFactor = 1.0f;
 	/// @brief Perceptual roughness factor in `[0, 1]`.
 	float roughnessFactor = 1.0f;
-	/// @brief Linear RGB emissive factor.
+	/// @brief Linear RGB emissive factor; with @ref emissiveStrength in reference whites.
+	///
+	/// The product `emissiveFactor * emissiveStrength` is measured in @ref EmissiveReferenceNits
+	/// (100 nits) - an authored white `1.0` at strength 1 is a 100-nit emitter, @ref isEmitter
+	/// tells whether a value clears the emitter floor and @ref emissiveRadiance returns the nits.
 	glm::vec3 emissiveFactor { 0.0f, 0.0f, 0.0f };
-	/// @brief Emissive multiplier (`KHR_materials_emissive_strength`).
+	/// @brief Emissive multiplier (`KHR_materials_emissive_strength`); see @ref emissiveFactor.
 	float emissiveStrength = 1.0f;
 	/// @brief Normal-map scale (`normalTexture.scale`).
 	float normalScale = 1.0f;
@@ -801,8 +933,17 @@ struct MaterialDescription {
 	glm::vec3 multiscatterColourFactor { 1.0f, 1.0f, 1.0f };
 	/// @brief Scattered transmission anisotropy carried by `KHR_materials_scatter`.
 	float scatterAnisotropy = 0.0f;
-	/// @brief Volume thickness in metres; `0` disables volume absorption.
+	/// @brief Volume thickness in metres: what it measures depends on @ref refractionType (§5.6).
+	///
+	/// `Solid`: the path length through the volume - the refraction offset and the absorption
+	/// length. `0` is a thin-walled surface (glTF's `KHR_materials_volume` default): no offset, no
+	/// absorption. `Thin`: a micro thickness the absorption alone uses.
 	float thicknessFactor = 0.0f;
+	/// @brief Where transmitted radiance comes from: the screen-space march or the environment cube.
+	RefractionMode refractionMode = RefractionMode::ScreenSpace;
+	/// @brief What @ref thicknessFactor means: a solid volume's path length, or a thin shell's micro
+	///        thickness.
+	RefractionType refractionType = RefractionType::Solid;
 	/// @brief Distance at which the volume's transmittance reaches @ref attenuationColour.
 	float attenuationDistance = std::numeric_limits<float>::infinity();
 	/// @brief Per-channel transmittance at @ref attenuationDistance; white is no tint.
@@ -862,6 +1003,13 @@ struct MaterialDescription {
 		if (detail.strength > 0.0f
 			&& textures[static_cast<std::size_t>(TextureSlot::Detail)].isBound())
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Detail);
+		if (refractionMode == RefractionMode::Cubemap)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap);
+		if (refractionType == RefractionType::Thin)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::RefractionThin);
+		if (detail.quality != DetailQuality::Off && detail.normalStrength > 0.0f
+			&& textures[static_cast<std::size_t>(TextureSlot::DetailNormal)].isBound())
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::DetailNormal);
 		return mask;
 	}
 
@@ -968,15 +1116,19 @@ struct LegacyPipelineState {
  * @param mode Transparency mode.
  * @param doubleSided Whether both faces are visible (@ref Kld::CullMode::NoCulling).
  * @param alphaCutoff Cut-off for @ref AlphaMode::Mask.
+ * @param alphaToCoverage Turn on @ref BlendState::alphaToCoverage for a masked material, so a
+ *        multisampled target resolves the cut-out from the coverage instead of a hard discard.
+ *        Ignored for opaque and blended materials.
  * @return A complete state: cull, depth, blend and queue.
  *
  * The rules are glTF's, stated once here so both importers agree: opaque and masked
  * materials test and write depth, blended ones test but do not write, masked ones run the
  * alpha comparison, blended ones blend `srcAlpha`/`oneMinusSrcAlpha`, and `doubleSided`
- * turns culling off.
+ * turns culling off. `alphaToCoverage` is the one rule glTF has no field for: it is the
+ * renderer's choice for a masked material on a multisampled target.
  */
 MH_LOTTE_API RenderState resolveRenderState(AlphaMode mode, bool doubleSided,
-											float alphaCutoff = 0.5f);
+											float alphaCutoff = 0.5f, bool alphaToCoverage = false);
 
 /**
  * @brief Expands one blend preset into a complete @ref BlendState.

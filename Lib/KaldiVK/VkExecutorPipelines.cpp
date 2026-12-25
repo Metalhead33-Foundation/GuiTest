@@ -186,6 +186,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 			    "the render pass has no registered attachment formats");
 	}
 	const VkPassInfo& pass = passFound->second;
+	if (state.subpass >= pass.subpassCount) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the pipeline's subpass index is outside the render pass");
+	}
 	std::vector<VkShaderModule> modules(object.spirv.size(), VK_NULL_HANDLE);
 	std::vector<VkPipelineShaderStageCreateInfo> stages;
 	const auto cleanup = [&] {
@@ -352,7 +356,7 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	}
 	info.layout = object.layout;
 	info.renderPass = renderPass;
-	info.subpass = 0;
+	info.subpass = state.subpass;
 	const VkResult result = vkCreateGraphicsPipelines(context_.device(), VK_NULL_HANDLE, 1, &info,
 							  nullptr, &pipeline);
 	cleanup();
@@ -447,6 +451,30 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 			    "a patch has at most 32 control points");
 	}
 	object.patchControlPoints = op.patchControlPoints;
+	object.subpass = op.subpass;
+	// Fixed-function state the pipeline carries (`OpCreatePipeline::state`): the same conversion the
+	// dynamic setters use, into the pipeline's own state rather than the executor's.
+	if (op.state != nullptr) {
+		// The shading rate is dynamic state in Vulkan (`vkCmdSetFragmentShadingRateKHR`), so a
+		// pipeline cannot carry one.
+		if (op.state->rasterizer.shadingRate != Kld::ShadingRate::Default) {
+			return failUnsupported("a pipeline's fixed state cannot carry a per-draw shading "
+					       "rate; record OpSetRasterizerState for it");
+		}
+		if (Kld::HalStatus status = applyBlendState(op.state->blend, object.fixedState);
+		    !status.ok()) {
+			return status;
+		}
+		if (Kld::HalStatus status = applyDepthStencilState(op.state->depthStencil,
+								   object.fixedState); !status.ok()) {
+			return status;
+		}
+		if (Kld::HalStatus status = applyRasterizerState(op.state->rasterizer,
+								 object.fixedState); !status.ok()) {
+			return status;
+		}
+		object.hasFixedState = true;
+	}
 	Kld::HalStatus status = createPipelineLayout(object, op.bindingLayout);
 	if (!status.ok()) {
 		if (object.layout != VK_NULL_HANDLE) {
@@ -563,6 +591,12 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	}
 	boundPipelineId_ = op.id;
 	computeBound_ = false;
+	// A pipeline created with fixed state (`OpCreatePipeline::state`) seeds the current state from
+	// it - "as if the three state ops had been recorded right before this bind". A later
+	// `OpSet*State` still overrides the matching part, and the variant is keyed by the result.
+	if (object->hasFixedState) {
+		state_ = object->fixedState;
+	}
 	// The actual vkCmdBindPipeline happens at draw time, when the render pass is
 	// known; the descriptor set is (re)written per draw.
 	return Kld::HalOk;
@@ -1182,11 +1216,17 @@ Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool line
 	}
 	VkPipelineState state = currentPipelineState(lines);
 	state.patches = patches;
+	state.subpass = object->subpass;
 	const VkPassInfo* pass = currentPassInfo();
 	state.hasDepth = pass != nullptr && pass->hasDepth;
-	VkPipeline& variant = object->variants[activePass_][state];
+	// Pipelines are cached and created against the framebuffer's base pass: a load/store
+	// variant differs only in attachment ops, which Vulkan's render-pass compatibility rule
+	// lets one pipeline serve, so a variant must not cost a second pipeline compile.
+	const VkRenderPass pipelinePass = pass != nullptr && pass->base != VK_NULL_HANDLE
+		? pass->base : activePass_;
+	VkPipeline& variant = object->variants[pipelinePass][state];
 	if (variant == VK_NULL_HANDLE) {
-		status = createGraphicsVariant(*object, activePass_, state, variant);
+		status = createGraphicsVariant(*object, pipelinePass, state, variant);
 		if (!status.ok()) {
 			return status;
 		}

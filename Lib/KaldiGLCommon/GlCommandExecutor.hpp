@@ -96,6 +96,7 @@
 #include "GlUtil.hpp"
 #include <Kaldi/KaldiOperation.hpp>
 #include <Kaldi/KldHal.hpp>
+#include <Kaldi/KldRenderPassPlan.hpp>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -248,6 +249,22 @@ struct GlPipelineObject {
 	 * `bindSampler` can attach the sampler to every matching unit.
 	 */
 	std::vector<std::pair<std::uint32_t, std::uint32_t>> samplerUnits;
+	/**
+	 * @brief True when a fragment module of the pipeline uses the sample variables.
+	 *
+	 * `spirvUsesSampleVariables` reflects it out of the SPIR-V; `bindPipeline` turns
+	 * `GL_SAMPLE_SHADING` on while such a program is bound (desktop GL state), so a coverage probe
+	 * that writes `SV_Coverage` (`gl_SampleMask`) runs once per sample.
+	 */
+	bool usesSampleVariables = false;
+	/**
+	 * @brief Fixed-function state the pipeline carries from creation (`OpCreatePipeline::state`).
+	 *
+	 * When set, `bindPipeline` applies it the way the three `OpSet*State` handlers would, so one
+	 * `OpBindPipeline` carries the material's state. False keeps the dynamic state.
+	 */
+	bool hasFixedState = false;
+	Kld::GraphicsPipelineState fixedState {};
 };
 
 /** @brief A `GLsync` plus the timeline value it represents. */
@@ -439,6 +456,19 @@ private:
 
 	Kld::HalStatus beginRenderPass(const Kld::OpBeginRenderPass&);
 	Kld::HalStatus endRenderPass(const Kld::OpEndRenderPass&);
+	Kld::HalStatus nextSubpass(const Kld::OpNextSubpass&);
+	/**
+	 * @brief Points `glDrawBuffers` at the active subpass's colour attachments.
+	 *
+	 * OpenGL has no subpasses, so one is emulated by narrowing the draw buffers: the unlisted
+	 * colour attachments are not written, which is what a Vulkan subpass does for the attachments
+	 * it does not name. The depth attachment stays bound either way - GL cannot detach it without
+	 * rebuilding the framebuffer - and a subpass that says `usesDepthStencil == false` is expected
+	 * to leave its depth state off.
+	 */
+	Kld::HalStatus applySubpassDrawBuffers();
+	/// @brief Restores the full colour-attachment set of the bound framebuffer after a pass.
+	void restoreFramebufferDrawBuffers();
 	// ── Helpers ──────────────────────────────────────────────────────────
 	Kld::HalStatus fail(Kld::HalStatusCode code, std::string message);
 	Kld::HalStatus failInvalidHandle(std::string_view kind, Kld::HandleId id);
@@ -527,7 +557,11 @@ private:
 	Kld::HandleId boundPipeline_ = 0;
 	Kld::HandleId boundComputePipeline_ = 0;
 	bool computePipelineActive_ = false;
+	/// @brief Whether `GL_SAMPLE_SHADING` is currently on (desktop GL state, off to start).
+	bool sampleShadingEnabled_ = false;
 	Kld::HandleId boundFramebuffer_ = Kld::DefaultFramebuffer;
+	/** @brief The open pass's subpass list; empty for the implicit single subpass. */
+	Kld::RenderPassPlan passPlan_;
 	std::vector<VertexBindingState> vertexBindings_;
 	IndexBindingState indexBinding_;
 

@@ -27,7 +27,7 @@ struct TransmissionSettings {
 	std::uint32_t maxSteps = 24;  ///< Hard bound on samples per refracted channel.
 	float stepLength = 0.05f;     ///< World-space length projected per step.
 	float hitTolerance = 0.01f;   ///< Depth margin for a background hit.
-	float thicknessScale = 1.0f;  ///< Multiplier on the material thickness.
+	float thicknessScale = 1.0f;  ///< Multiplier on the solid path length (`RefractionType::Solid`); a shell ignores it.
 };
 
 /** @brief Records the bounded screen-space transmission resolve into the open pass. */
@@ -53,8 +53,15 @@ public:
 	 * @param surfaceColor Forward colour of the transmissive surface itself.
 	 * @param surfaceDepth Depth of the transmissive surface.
 	 * @param surfaceNormal Encoded world normal of the transmissive surface.
-	 * @param transmissionData `r` transmission, `g` IOR, `b` thickness, `a` dispersion.
-	 * @param volumeData `rgb` attenuation colour, `a` attenuation distance (`<= 0`/huge disables).
+	 * @param transmissionData `r` the screen-space transmission request (the forward shader zeroes
+	 *        it for a `RefractionMode::Cubemap` material, whose transmitted light it already added,
+	 *        so the pass hands the pixel back), `g` IOR, `b` the refraction offset length
+	 *        (`Material::refractionOffsetLength`: zero for a `RefractionType::Thin` shell),
+	 *        `a` dispersion.
+	 * @param volumeData `rgb` attenuation colour, `a` attenuation distance (`<= 0`/huge disables);
+	 *        **negative** when the material is a `RefractionType::Thin` shell - the magnitude is
+	 *        the distance and the sign is the shell flag, so the pass still absorbs over the micro
+	 *        thickness in `transmissionData.b` while marching nothing.
 	 * @param inverseViewProjection Inverse of the frame's view-projection.
 	 * @param cameraPosition World-space camera position.
 	 * @param settings Step bounds and scale.

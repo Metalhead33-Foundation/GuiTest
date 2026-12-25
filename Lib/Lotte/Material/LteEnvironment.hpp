@@ -37,6 +37,27 @@ struct CubemapImage {
 [[nodiscard]] MH_LOTTE_API glm::vec3 sampleCubemap(const CubemapImage& cube,
 		const glm::vec3& direction) noexcept;
 
+/**
+ * @brief Maps a direction to the cube face and uv this header's convention uses.
+ * @param direction Direction to classify; normalized here. A zero vector maps to the `+Z` centre.
+ * @param face Receives the face index, `+X,-X,+Y,-Y,+Z,-Z` order.
+ * @param uv Receives the `[0, 1]` face coordinate.
+ *
+ * The CPU twin of `iblCubeFaceUv` in `ibl_common.hlsl`. It is public because the angular grid of a
+ * 3D radiance cascade (`GFX/LteRadianceCascades.hpp`) is a cube map in this same convention: one
+ * direction-to-grid rule serves the environment, the IBL prefilter and the cascade's probes.
+ */
+MH_LOTTE_API void cubemapFaceUv(const glm::vec3& direction, std::uint32_t& face,
+				glm::fvec2& uv) noexcept;
+
+/**
+ * @brief The inverse of @ref cubemapFaceUv - the unit direction of a face and uv.
+ * @param face Face index, `+X,-X,+Y,-Y,+Z,-Z` order (wrapped modulo six).
+ * @param uv `[0, 1]` face coordinate.
+ * @return The normalized direction (`iblFaceDirection` in `ibl_common.hlsl`).
+ */
+[[nodiscard]] MH_LOTTE_API glm::vec3 cubemapFaceDirection(std::uint32_t face, glm::fvec2 uv) noexcept;
+
 /** @brief Clamped-cosine irradiance convolution; the stored value is `E(n) / pi`. */
 [[nodiscard]] MH_LOTTE_API CubemapImage convolveIrradiance(const CubemapImage& source,
 		std::uint32_t outputSize = 0, std::uint32_t sampleCount = 64);
@@ -79,6 +100,8 @@ public:
 	[[nodiscard]] glm::vec3 prefiltered(const glm::vec3& reflection,
 			float roughness) const override;
 	[[nodiscard]] glm::fvec2 brdf(float nDotV, float roughness) const noexcept override;
+	/// @brief The LUT's `scale + bias`: the `F0 = 1` directional albedo the compensation divides by.
+	[[nodiscard]] float specularEnergy(float nDotV, float roughness) const noexcept override;
 
 	[[nodiscard]] const CubemapImage& irradianceMap() const noexcept { return irradiance_; }
 	[[nodiscard]] const std::vector<CubemapImage>& prefilteredMaps() const noexcept

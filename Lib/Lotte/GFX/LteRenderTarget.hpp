@@ -134,6 +134,40 @@ struct RenderPassOptions {
 	bool clearColor = true;
 	/** @brief Discard the previous depth/stencil contents and clear. */
 	bool clearDepth = true;
+	/**
+	 * @brief Store the colour attachments when the pass ends.
+	 *
+	 * `false` records `AttachmentStoreOp::DontCare`: the attachment is undefined after the
+	 * pass, which is the only way to tell an explicit or tile-based backend that the write-back
+	 * can be skipped. Set it only when nothing reads the attachment afterwards - a later pass
+	 * that loads it would read garbage.
+	 */
+	bool storeColor = true;
+	/**
+	 * @brief Store the depth/stencil attachment when the pass ends; `false` is `DontCare`.
+	 *
+	 * Same contract as @ref storeColor - for a pass that never writes depth and whose depth
+	 * attachment is reloaded by a following pass, the store has to stay on.
+	 */
+	bool storeDepth = true;
+};
+
+/**
+ * @brief One subpass of a multi-subpass pass over a @ref RenderTarget.
+ *
+ * Colour attachments are named by their index in the target: `0` is the primary colour image, the
+ * following ones are `extraColorFormats` in order. A subpass writes only the attachments it names;
+ * the pass's clear still happens once, when it begins, so a later subpass sees what the earlier
+ * one wrote. A subpass with `usesDepthStencil == false` does not attach the depth image - the
+ * backends that cannot detach it (OpenGL) leave it bound and expect the subpass's depth state off.
+ */
+struct RenderSubpassDescription {
+	/** @brief Colour attachment indices this subpass writes; null with a zero count writes none. */
+	const std::uint32_t* colorAttachmentIndices = nullptr;
+	/** @brief Number of entries in @ref colorAttachmentIndices. */
+	std::uint32_t colorAttachmentCount = 0;
+	/** @brief True when the subpass uses the target's depth attachment. */
+	bool usesDepthStencil = true;
 };
 
 class RenderTarget;
@@ -158,6 +192,13 @@ public:
 	[[nodiscard]] bool isOpen() const noexcept { return open_; }
 	/** @brief Ends the pass early; the destructor then does nothing. */
 	void end();
+	/**
+	 * @brief Records `NextSubpass`: the draws after it belong to the next subpass of the pass.
+	 *
+	 * A pass begun without a subpass list has no next subpass; the backends report the invalid
+	 * command rather than guessing, so a caller pairs this with a `beginPass` that passed one.
+	 */
+	void nextSubpass();
 
 private:
 	friend class RenderTarget;
@@ -257,15 +298,19 @@ public:
 	 * @brief Records `BeginRenderPass` and returns the bracket.
 	 * @param commands Dispatcher that receives the commands.
 	 * @param options Per-pass clear choices; the values come from the description.
+	 * @param subpasses Subpass list; empty is the classic single subpass over every colour
+	 *        attachment, and @ref RenderPassScope::nextSubpass walks a non-empty list.
 	 * @return A scope that records `EndRenderPass` when destroyed.
-	 * @throws std::logic_error When the target is invalid.
+	 * @throws std::logic_error When the target is invalid, or a subpass names a colour attachment
+	 *         the target does not have.
 	 *
 	 * The pass begins with a scissor covering the whole framebuffer, so a clip rectangle left
 	 * over from another pass (the GUI renderer's widgets, the text pass) cannot clip this
 	 * target's clear or its draws.
 	 */
 	[[nodiscard]] RenderPassScope beginPass(CommandBuffer& commands,
-											const RenderPassOptions& options = {}) const;
+											const RenderPassOptions& options = {},
+											std::span<const RenderSubpassDescription> subpasses = {}) const;
 
 	/**
 	 * @brief Records `BindStorageImage` for colour attachment @p colorIndex at @p slot.

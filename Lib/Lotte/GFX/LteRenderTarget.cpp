@@ -40,6 +40,13 @@ void RenderPassScope::end()
 	open_ = false;
 }
 
+void RenderPassScope::nextSubpass()
+{
+	if (!open_ || commands_ == nullptr)
+		return;
+	KldOopDetail::nextSubpass(*commands_);
+}
+
 RenderTarget::RenderTarget() = default;
 RenderTarget::~RenderTarget() = default;
 RenderTarget::RenderTarget(RenderTarget&&) noexcept = default;
@@ -144,7 +151,8 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 }
 
 RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
-										const RenderPassOptions& options) const
+										const RenderPassOptions& options,
+										std::span<const RenderSubpassDescription> subpasses) const
 {
 	if (!isValid()) {
 		throw std::logic_error("RenderTarget: the target is invalid");
@@ -159,7 +167,8 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 		attachment.colorAttachmentIndex = static_cast<std::uint32_t>(index);
 		attachment.loadOp = options.clearColor ? Kld::AttachmentLoadOp::Clear
 							   : Kld::AttachmentLoadOp::Load;
-		attachment.storeOp = Kld::AttachmentStoreOp::Store;
+		attachment.storeOp = options.storeColor ? Kld::AttachmentStoreOp::Store
+							: Kld::AttachmentStoreOp::DontCare;
 		const glm::fvec4 clear = index == 0
 			? description_.clearColor
 			: (index - 1 < description_.extraClearColors.size()
@@ -178,16 +187,56 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	descriptor->depthStencilAttachment.enabled = description_.depth;
 	descriptor->depthStencilAttachment.depthLoadOp =
 		options.clearDepth ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
-	descriptor->depthStencilAttachment.depthStoreOp = Kld::AttachmentStoreOp::Store;
+	descriptor->depthStencilAttachment.depthStoreOp =
+		options.storeDepth ? Kld::AttachmentStoreOp::Store : Kld::AttachmentStoreOp::DontCare;
 	descriptor->depthStencilAttachment.stencilLoadOp =
 		options.clearDepth ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
-	descriptor->depthStencilAttachment.stencilStoreOp = Kld::AttachmentStoreOp::Store;
+	descriptor->depthStencilAttachment.stencilStoreOp =
+		options.storeDepth ? Kld::AttachmentStoreOp::Store : Kld::AttachmentStoreOp::DontCare;
 	descriptor->depthStencilAttachment.clearDepth = description_.clearDepth;
 	descriptor->depthStencilAttachment.clearStencil = description_.clearStencil;
+
+	// Subpasses: the descriptor only borrows the list, so the entries and the colour-index arrays
+	// they point at are retained with it until submission, like the colour attachments above.
+	std::shared_ptr<std::vector<std::vector<std::uint32_t>>> subpassColorIndices;
+	std::shared_ptr<std::vector<Kld::RenderPassSubpass>> subpassEntries;
+	if (!subpasses.empty()) {
+		subpassColorIndices = std::make_shared<std::vector<std::vector<std::uint32_t>>>();
+		subpassColorIndices->reserve(subpasses.size());
+		subpassEntries = std::make_shared<std::vector<Kld::RenderPassSubpass>>();
+		subpassEntries->reserve(subpasses.size());
+		for (const RenderSubpassDescription& source : subpasses) {
+			for (std::uint32_t index = 0; index < source.colorAttachmentCount; ++index) {
+				if (source.colorAttachmentIndices[index] >= colors_.size()) {
+					throw std::logic_error(
+						"RenderTarget: a subpass names a colour attachment the target lacks");
+				}
+			}
+			// The inner vectors do not move after this loop: the outer one was reserved, so the
+			// `data()` pointers handed to the entries below stay valid.
+			if (source.colorAttachmentCount == 0) {
+				subpassColorIndices->emplace_back();
+			} else {
+				subpassColorIndices->emplace_back(source.colorAttachmentIndices,
+					source.colorAttachmentIndices + source.colorAttachmentCount);
+			}
+			Kld::RenderPassSubpass entry {};
+			entry.colorAttachmentIndices = subpassColorIndices->back().data();
+			entry.colorAttachmentCount = source.colorAttachmentCount;
+			entry.usesDepthStencil = source.usesDepthStencil;
+			subpassEntries->push_back(entry);
+		}
+		descriptor->subpasses = subpassEntries->data();
+		descriptor->subpassCount = static_cast<std::uint32_t>(subpassEntries->size());
+	}
 
 	if (factory_ != nullptr) {
 		factory_->retain(colorAttachments);
 		factory_->retain(descriptor);
+		if (subpassEntries) {
+			factory_->retain(subpassEntries);
+			factory_->retain(subpassColorIndices);
+		}
 	}
 	// A render pass owns its clip rectangle. The GUI renderer and text pass leave the GL scissor
 	// test enabled with their last clip rectangle, so a target of another size (the 1024 shadow

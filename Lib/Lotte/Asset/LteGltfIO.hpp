@@ -58,6 +58,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
+#include <Lotte/Material/LteLighting.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cstddef>
@@ -291,6 +292,22 @@ struct GltfLight {
 	glm::vec3 colour { 1.0f };
 	/// @brief Candela (point/spot) or lux (directional).
 	float intensity = 1.0f;
+	/**
+	 * @brief The photometric unit @ref intensity is in, per `KHR_lights_punctual`.
+	 * @return `Material::PhotometricUnit::Lux` for a directional light, `Candela` for a point or
+	 *         a spot.
+	 *
+	 * The document already delivers photometric numbers (glTF's `intensity` is candela for
+	 * punctual lights and lux for directional ones), so the import boundary does not rescale them:
+	 * a caller hands the pair to `Material::photometricIntensity` (1:1 for lux and candela) and the
+	 * renderer works in nits from there. This accessor is what makes that explicit instead of
+	 * relying on the comment above.
+	 */
+	[[nodiscard]] Material::PhotometricUnit photometricUnit() const noexcept
+	{
+		return kind == GltfLightKind::Directional ? Material::PhotometricUnit::Lux
+			: Material::PhotometricUnit::Candela;
+	}
 	/// @brief Cut-off range; `0` means infinite.
 	float range = 0.0f;
 	/// @brief Inner cone angle in radians (spot only).

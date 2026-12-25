@@ -28,6 +28,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -333,6 +334,23 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	CHECK(vertex.find("gl_Position") != std::string::npos);
 }
 
+TEST_CASE("The forward shader carries the object-space hashed-alpha constants",
+		  "[transparency][taa][shader]")
+{
+	const std::string glsl =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert.frag").descriptor());
+	REQUIRE(glsl.find("void main") != std::string::npos);
+	INFO(glsl);
+	// The two-scale lattice hash of the object-space stipple: `Material::kHashedAlphaCoarseRatio`
+	// and `kHashedAlphaCoarseSeed` (`LteTransparency.hpp`), the `procObjectSpaceNoise` twin.
+	CHECK(containsConstant(glsl, Lotte::Material::kHashedAlphaCoarseRatio));
+	// The emit block carries the object-space mode and its cell size in the alpha-test block.
+	CHECK(glsl.find("alphaTestParameters") != std::string::npos);
+	// The object-space position is a fragment input in the Lambert layout, at location 6 - the
+	// location survives the cross-compile even though the SPIR-V does not carry the name.
+	CHECK(glsl.find("layout(location = 6)") != std::string::npos);
+}
+
 TEST_CASE("The forward shader evaluates LTC area lights from the storage table",
 	  "[lighting][area][ltc][shader]")
 {
@@ -383,10 +401,10 @@ TEST_CASE("The instanced shadow caster reads the shared instance record",
 TEST_CASE("The embedded WBOIT emit shaders carry the weight's constants",
 		  "[transparency][wboit][shader]")
 {
-	// The accumulation fragment transcribes `Material::weightedBlendedWeight` and the one-sun
-	// PBR core; the revealage fragment is the coverage half. Both are validated as Vulkan SPIR-V
-	// 1.0 by `[shader][embedded]`; here the constants that make the answer what it is are checked
-	// against the CPU header.
+	// The accumulate fragments transcribe `Material::weightedBlendedWeight` and the one-sun PBR
+	// core; the layered one adds the depth moment the layered resolve sorts by. Both are
+	// validated as Vulkan SPIR-V 1.0 by `[shader][embedded]`; here the constants that make the
+	// answer what it is are checked against the CPU header.
 	const std::string accumulate =
 		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_accumulate.frag").descriptor());
 	REQUIRE(accumulate.find("void main") != std::string::npos);
@@ -395,24 +413,34 @@ TEST_CASE("The embedded WBOIT emit shaders carry the weight's constants",
 	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightEpsilon));
 	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightFloor));
 	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightCeiling));
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightFloorSpan));
 	CHECK(containsConstant(accumulate, Lotte::Material::kDielectricF0));
 	CHECK(containsConstant(accumulate, Lotte::Material::kMinRoughness));
-
-	const std::string revealage =
-		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_revealage.frag").descriptor());
-	REQUIRE(revealage.find("void main") != std::string::npos);
-	CHECK(revealage.find("baseColourTexture") != std::string::npos);
-	// Both emit fragments read the layer info block for the stochastic layer discard.
+	// The emit block carries the layer selection, the weight range and the view direction the
+	// normalised weight reads.
 	CHECK(accumulate.find("wboitLayerInfo") != std::string::npos);
-	CHECK(revealage.find("wboitLayerInfo") != std::string::npos);
+	CHECK(accumulate.find("wboitWeightRange") != std::string::npos);
+	CHECK(accumulate.find("wboitViewDirection") != std::string::npos);
+	CHECK(accumulate.find("baseColourTexture") != std::string::npos);
 
-	// The layered resolve carries the same empty-layer epsilon as the single-bucket resolve and
-	// the CPU reference.
-	const std::string layered = GL::spirvToGlsl(
-		Lotte::Gfx::embeddedShader("wboit_resolve_layered.comp").descriptor());
+	const std::string layered =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_accumulate_layered.frag").descriptor());
 	REQUIRE(layered.find("void main") != std::string::npos);
-	CHECK(containsConstant(layered, 1e-5));
+	CHECK(containsConstant(layered, Lotte::Material::kWboitWeightFloorSpan));
+	CHECK(layered.find("wboitWeightRange") != std::string::npos);
+
+	// Both resolves carry the same empty-layer epsilon as the CPU reference: the single-bucket one
+	// divides by the weight attachment, the layered one by each layer's weight sum.
+	const std::string single = GL::spirvToGlsl(
+		Lotte::Gfx::embeddedShader("wboit.resolve").descriptor());
+	REQUIRE(single.find("void main") != std::string::npos);
+	CHECK(containsConstant(single, 1e-5));
+	const std::string layeredResolve = GL::spirvToGlsl(
+		Lotte::Gfx::embeddedShader("wboit_resolve_layered.comp").descriptor());
+	REQUIRE(layeredResolve.find("void main") != std::string::npos);
+	CHECK(containsConstant(layeredResolve, 1e-5));
 }
+
 
 TEST_CASE("GGX's alpha is the squared, clamped roughness", "[shading][ggx]")
 {
@@ -536,6 +564,40 @@ TEST_CASE("A white diffuse surface returns a uniform environment unchanged", "[s
 		  == Catch::Approx(0.75f * 0.5f).epsilon(1e-6f));
 }
 
+TEST_CASE("Multiple-scattering compensation restores the F0 = 1 lobe's energy", "[shading][ggx]")
+{
+	using Lotte::Material::specularDirectionalAlbedo;
+	using Lotte::Material::specularMultiscatterScale;
+	// §5.2 item 6: `1 + f0 (1/r - 1)`, with `r` the single-scatter lobe's directional albedo. The
+	// white furnace of the specular lobe: at F0 = 1 the lobe's energy times its compensation is 1
+	// at every roughness, which the uncompensated split-sum fit loses (about 0.45 at roughness 1).
+	for (const float roughness : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) {
+		const float energy = specularDirectionalAlbedo(1.0f, roughness);
+		CAPTURE(roughness, energy);
+		const glm::fvec3 scale = specularMultiscatterScale(glm::fvec3(1.0f), energy);
+		CHECK(energy * scale.x == Catch::Approx(1.0f).margin(1e-5f));
+	}
+	// The roughness 1 end is the one that needed it: roughly half the energy is missing there.
+	CHECK(specularDirectionalAlbedo(1.0f, 1.0f) == Catch::Approx(0.45f).margin(0.05f));
+	// A mirror loses nothing, so nothing is scaled up.
+	CHECK(specularMultiscatterScale(glm::fvec3(1.0f), specularDirectionalAlbedo(1.0f, 0.0f)).x
+		  == Catch::Approx(1.0f).margin(1e-3f));
+
+	// A small f0 is boosted proportionally less, and f0 = 0 is not boosted at all.
+	const float rough = specularDirectionalAlbedo(1.0f, 1.0f);
+	const glm::fvec3 dielectric = specularMultiscatterScale(
+		glm::fvec3(Lotte::Material::kDielectricF0), rough);
+	CHECK(dielectric.x > 1.0f);
+	CHECK(dielectric.x - 1.0f == Catch::Approx((1.0f / rough - 1.0f)
+												  * Lotte::Material::kDielectricF0).margin(1e-6f));
+	CHECK(specularMultiscatterScale(glm::fvec3(0.0f), rough).x == Catch::Approx(1.0f));
+
+	// A degenerate r is floored instead of dividing by zero.
+	const glm::fvec3 degenerate = specularMultiscatterScale(glm::fvec3(1.0f), 0.0f);
+	CHECK(std::isfinite(degenerate.x));
+	CHECK(degenerate.x == Catch::Approx(1.0f / Lotte::Material::kMinSpecularEnergy).margin(1e-3f));
+}
+
 TEST_CASE("A metal reflects its albedo and has no diffuse", "[shading][ggx]")
 {
 	using Lotte::Material::MaterialSample;
@@ -643,6 +705,50 @@ TEST_CASE("A normal-map texel decodes to a tangent-space sample", "[shading][nor
 	CHECK(tilted.y == Catch::Approx(0.0f).margin(1e-6f));
 }
 
+TEST_CASE("A detail normal blends into the base normal with RNM or UDN", "[shading][normal]")
+{
+	using Lotte::Material::DetailNormalBlend;
+	using Lotte::Material::blendDetailNormal;
+	const glm::fvec3 flat(0.0f, 0.0f, 1.0f);
+	const glm::fvec3 steep = glm::normalize(glm::fvec3(0.8f, 0.0f, 0.6f));  // base tilted ~53 degrees
+	const glm::fvec3 detail = glm::normalize(glm::fvec3(0.0f, 0.6f, 0.8f)); // detail tilts in y
+
+	// Both blends are the identity for a flat detail, reduce to the detail for a flat base, and
+	// return a unit normal facing out.
+	for (const DetailNormalBlend blend :
+			{ DetailNormalBlend::Udn, DetailNormalBlend::Reoriented }) {
+		CHECK(glm::length(blendDetailNormal(steep, flat, blend, 1.0f) - steep)
+			== Catch::Approx(0.0f).margin(1e-5f));
+		CHECK(glm::length(blendDetailNormal(flat, detail, blend, 1.0f) - detail)
+			== Catch::Approx(0.0f).margin(1e-5f));
+		// Zero strength leaves the base normal alone.
+		CHECK(glm::length(blendDetailNormal(steep, detail, blend, 0.0f) - steep)
+			== Catch::Approx(0.0f).margin(1e-5f));
+		const glm::fvec3 half = blendDetailNormal(steep, detail, blend, 0.5f);
+		CHECK(glm::length(half) == Catch::Approx(1.0f).margin(1e-4f));
+		CHECK(half.z > 0.0f);
+	}
+
+	// Where the two differ: on a steeply tilted base the UDN blend flattens the detail (its slope
+	// is divided by the base's z), while RNM applies it in the base's own frame and keeps it.
+	const glm::fvec3 udn = blendDetailNormal(steep, detail, DetailNormalBlend::Udn, 1.0f);
+	const glm::fvec3 rnm = blendDetailNormal(steep, detail, DetailNormalBlend::Reoriented, 1.0f);
+	CHECK(rnm.y == Catch::Approx(detail.y).margin(1e-4f));
+	CHECK(udn.y < rnm.y);
+	CHECK(std::abs(udn.y - rnm.y) > 0.03f);
+
+	// The names round-trip and an unknown blend is refused.
+	DetailNormalBlend parsed = DetailNormalBlend::Udn;
+	REQUIRE(Lotte::Material::parseDetailNormalBlend(
+		Lotte::Material::detailNormalBlendName(DetailNormalBlend::Reoriented), parsed));
+	CHECK(parsed == DetailNormalBlend::Reoriented);
+	CHECK(Lotte::Material::parseDetailNormalBlend("rnm", parsed));
+	CHECK(parsed == DetailNormalBlend::Reoriented);
+	CHECK(Lotte::Material::parseDetailNormalBlend("udn", parsed));
+	CHECK(parsed == DetailNormalBlend::Udn);
+	CHECK_FALSE(Lotte::Material::parseDetailNormalBlend("whiteout", parsed));
+}
+
 
 TEST_CASE("A shadow scales the direct term and leaves the ambient alone", "[shading][shadow]")
 {
@@ -678,5 +784,90 @@ TEST_CASE("A shadow scales the direct term and leaves the ambient alone", "[shad
 	const glm::fvec3 pbrDarkRadiance = Lotte::Material::shadePbr(pbrDark, lights, material);
 	CHECK(pbrDarkRadiance.x == Catch::Approx(0.25f));
 	CHECK(pbrLitRadiance.x > pbrDarkRadiance.x);
+}
+
+TEST_CASE("NaN is guarded before normalize and rsqrt, never clamped", "[shading][nan]")
+{
+	using namespace Lotte::Material;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float infinity = std::numeric_limits<float>::infinity();
+
+	// `clamp01` is the CPU twin of `saturate`: a clamp for numbers, a *pass-through* for NaN. The
+	// shader side's `saturate(NaN)` is not defined at all - 0 or 1 depending on the target's
+	// min/max - so neither side may rely on a clamp to sanitise a NaN.
+	CHECK(std::isnan(Elv::Util::clamp01(nan)));
+	CHECK(std::isnan(Elv::Util::clamp01(-nan)));
+	CHECK(Elv::Util::clamp01(-2.0f) == 0.0f);
+	CHECK(Elv::Util::clamp01(2.0f) == 1.0f);
+	CHECK(Elv::Util::clamp01(0.25f) == 0.25f);
+	CHECK(std::isnan(std::sqrt(-1.0f))); // the hazard the guard exists for
+
+	// `normalizeOr`: unit length for a real direction, the fallback for a zero-length or NaN one.
+	const glm::fvec3 fallback(0.0f, 0.0f, 1.0f);
+	CHECK(normalizeOr(glm::fvec3(0.0f), fallback) == fallback);
+	CHECK(normalizeOr(glm::fvec3(nan), fallback) == fallback);
+	// Under the squared-length guard (`1e-20`) is "no length": 1e-11 has a squared length of 1e-22.
+	CHECK(normalizeOr(glm::fvec3(1e-11f, 0.0f, 0.0f), fallback) == fallback);
+	const glm::fvec3 unit = normalizeOr(glm::fvec3(3.0f, 4.0f, 0.0f), fallback);
+	CHECK(glm::length(unit) == Catch::Approx(1.0f));
+	CHECK(unit.x == Catch::Approx(0.6f));
+	CHECK(unit.y == Catch::Approx(0.8f));
+	// The decoded normal's zero texel (0.5, 0.5, 0.5) is the same hazard: `2v - 1` is zero there.
+	CHECK(decodeNormalSample(glm::fvec3(0.5f)) == glm::fvec3(0.0f, 0.0f, 1.0f));
+
+	// The shading normal survives the degenerate inputs: a zero geometric normal, a tangent that is
+	// parallel to the normal (its projection is zero) and a zero-length blend.
+	SurfaceInputs degenerate;
+	degenerate.geometricNormal = glm::fvec3(0.0f);
+	degenerate.tangent = glm::fvec3(0.0f);
+	const glm::fvec3 normalFromZero = shadingNormal(degenerate);
+	CHECK(glm::length(normalFromZero) == Catch::Approx(1.0f));
+	degenerate.geometricNormal = glm::fvec3(0.0f, 1.0f, 0.0f);
+	degenerate.tangent = glm::fvec3(0.0f, 1.0f, 0.0f);
+	const glm::fvec3 normalWithParallelTangent = shadingNormal(degenerate);
+	CHECK(glm::length(normalWithParallelTangent) == Catch::Approx(1.0f));
+	CHECK(glm::dot(normalWithParallelTangent, glm::fvec3(0.0f, 1.0f, 0.0f))
+		== Catch::Approx(1.0f));
+	degenerate.normalSample = glm::fvec3(0.0f);
+	degenerate.normalScale = 1.0f;
+	CHECK(glm::length(shadingNormal(degenerate)) == Catch::Approx(1.0f));
+
+	// Every reference holds its shape through the hazards: a zero view, a zero light direction, a
+	// light straight behind the eye (`v + l == 0`, the classic half-vector NaN) and an infinite one.
+	SurfaceInputs surface;
+	surface.albedo = glm::fvec3(1.0f);
+	surface.geometricNormal = glm::fvec3(0.0f, 0.0f, 1.0f);
+	surface.tangent = glm::fvec3(1.0f, 0.0f, 0.0f);
+	LightSet lights;
+	lights.directional.colour = glm::fvec3(1.0f);
+	lights.directional.direction = glm::fvec3(0.0f, 0.0f, 1.0f);
+	MaterialSample material;
+	material.roughness = 0.5f;
+	const auto finite = [](const glm::fvec3& value) {
+		return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+	};
+	surface.viewDirection = glm::fvec3(0.0f);
+	CHECK(finite(shade(surface, lights)));
+	CHECK(finite(shadePbr(surface, lights, material)));
+	CHECK(finite(shadeBlinnPhong(surface, lights)));
+	// v == -l: the half vector vanishes.
+	surface.viewDirection = glm::fvec3(0.0f, 0.0f, -1.0f);
+	CHECK(finite(shadePbr(surface, lights, material)));
+	CHECK(finite(shadeBlinnPhong(surface, lights)));
+	// A zero and an infinite light direction.
+	surface.viewDirection = glm::fvec3(0.0f, 0.0f, 1.0f);
+	lights.directional.direction = glm::fvec3(0.0f);
+	CHECK(finite(shade(surface, lights)));
+	CHECK(finite(shadePbr(surface, lights, material)));
+	lights.directional.direction = glm::fvec3(infinity, 0.0f, 0.0f);
+	CHECK(finite(shade(surface, lights)));
+	CHECK(finite(shadePbr(surface, lights, material)));
+	// A NaN *direction* takes the fallback like a zero one; a NaN that is not a direction is
+	// not hidden - the guard is for degenerate directions, not a blanket sanitiser over a
+	// caller's bug.
+	surface.viewDirection = glm::fvec3(nan, 0.0f, 0.0f);
+	CHECK(finite(shadePbr(surface, lights, material)));
+	surface.albedo = glm::fvec3(nan, 1.0f, 1.0f);
+	CHECK(std::isnan(shadePbr(surface, lights, material).x));
 }
 

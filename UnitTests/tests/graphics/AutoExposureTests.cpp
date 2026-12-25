@@ -313,6 +313,54 @@ TEST_CASE("The auto exposure pass records the histogram, adapt and their barrier
 	CHECK(opsSince(commands, emptyBefore).empty());
 }
 
+TEST_CASE("An EV100 camera and the adaptive exposure are the same curve", "[exposure][ev]")
+{
+	// EV100 = log2(L) + 3 (ISO 100, K = 12.5), inverted: L = 2^(EV100 - 3).
+	CHECK(ev100Luminance(3.0f) == Catch::Approx(1.0f));
+	CHECK(ev100Luminance(15.0f) == Catch::Approx(4096.0f));
+	CHECK(ev100Luminance(-1.0f) == Catch::Approx(1.0f / 16.0f));
+	CHECK(ev100ForLuminance(1.0f) == Catch::Approx(3.0f));
+	CHECK(ev100ForLuminance(4096.0f) == Catch::Approx(15.0f));
+	CHECK(ev100ForLuminance(0.0f) == 0.0f);
+	CHECK(ev100ForLuminance(-1.0f) == 0.0f);
+	for (const float luminance : { 0.02f, 0.18f, 1.0f, 250.0f, 32000.0f }) {
+		CHECK(ev100Luminance(ev100ForLuminance(luminance))
+			== Catch::Approx(luminance).epsilon(1e-4f));
+	}
+
+	// A camera at EV100 maps the luminance that EV meters onto middle grey.
+	const ExposureSettings settings;
+	CHECK(exposureForEv100(0.0f, settings) == Catch::Approx(0.18f * 8.0f));
+	CHECK(exposureForEv100(15.0f, settings) == Catch::Approx(0.18f / 4096.0f));
+	// One stop more light halves the exposure; `ev100 - 1` is a +1 stop compensation.
+	CHECK(exposureForEv100(14.0f, settings)
+		== Catch::Approx(2.0f * exposureForEv100(15.0f, settings)));
+	// exposureScale is the linear form of the same knob.
+	ExposureSettings compensated = settings;
+	compensated.exposureScale = 2.0f;
+	CHECK(exposureForEv100(15.0f, compensated)
+		== Catch::Approx(2.0f * exposureForEv100(15.0f, settings)));
+
+	// The adaptive pass computes exactly the EV camera's curve: the histogram's measured
+	// luminance, metered as an EV, gives the exposure the pass derives.
+	for (const float luminance : { 0.05f, 0.18f, 2.0f, 500.0f }) {
+		CHECK(exposureForEv100(ev100ForLuminance(luminance), settings)
+			== Catch::Approx(exposureForLuminance(luminance, settings)).epsilon(1e-4f));
+	}
+
+	// The histogram range is named in EV too: the default is EV100 -4 .. 18, and the bin of the
+	// EV-implied luminance sits inside the range rather than in the outlier bin.
+	ExposureSettings histogram;
+	CHECK(histogram.minLogLuminance == Catch::Approx(-7.0f));
+	CHECK(histogram.maxLogLuminance == Catch::Approx(15.0f));
+	CHECK(ev100HistogramRange(histogram, -6.0f, 16.0f) == Catch::Approx(22.0f));
+	CHECK(histogram.minLogLuminance == Catch::Approx(-9.0f));
+	CHECK(histogram.maxLogLuminance == Catch::Approx(13.0f));
+	const std::uint32_t bin = luminanceBin(glm::fvec3(ev100Luminance(10.0f)), histogram);
+	CHECK(bin > 0u);
+	CHECK(bin < exposureBinCount(histogram) - 1u);
+}
+
 TEST_CASE("The 1x1 exposure readback decodes r as luminance and g as exposure", "[exposure]")
 {
 	const std::array<float, 4> state { 0.25f, 0.72f, 0.0f, 1.0f };
@@ -321,6 +369,8 @@ TEST_CASE("The 1x1 exposure readback decodes r as luminance and g as exposure", 
 	CHECK(decoded.valid);
 	CHECK(decoded.luminance == Catch::Approx(0.25f));
 	CHECK(decoded.exposure == Catch::Approx(0.72f));
+	// The EV camera HUD reads the metered EV100: log2(0.25) + 3 = 1.
+	CHECK(decoded.ev100 == Catch::Approx(1.0f));
 	// The pair is the contract `exposureImage` documents: `g` is the exposure `r` derives.
 	ExposureSettings settings;
 	CHECK(decoded.exposure == Catch::Approx(exposureForLuminance(decoded.luminance, settings))
@@ -334,6 +384,7 @@ TEST_CASE("The 1x1 exposure readback decodes r as luminance and g as exposure", 
 		CHECK_FALSE(invalid.valid);
 		CHECK(invalid.luminance == 0.0f);
 		CHECK(invalid.exposure == 1.0f);
+		CHECK(invalid.ev100 == 0.0f);
 	}
 }
 

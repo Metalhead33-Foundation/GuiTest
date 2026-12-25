@@ -22,7 +22,7 @@
     float4 environmentParameters;
     column_major float4x4 pointViewProjection[6];
     float4 pointShadowParameters;
-    float4 alphaTestParameters; // x hashed-alpha enabled, y frame seed
+    float4 alphaTestParameters; // x hashed-alpha enabled, y frame seed, z object-space hash, w its cell size
     float4 worldOrigin;         // xyz floating-origin translation added back to local positions
     float4 probeBoundsMin;      // xyz probe grid minimum, w 1 when a probe grid is bound
     float4 probeBoundsMax;      // xyz probe grid maximum

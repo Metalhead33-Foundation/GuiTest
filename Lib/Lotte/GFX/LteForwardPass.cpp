@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LtePortalConsumer.hpp>
 #include <Lotte/Material/LteLtc.hpp>
+#include <Lotte/Material/LteSphericalHarmonics.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <array>
 #include <cmath>
@@ -237,7 +238,7 @@ struct ForwardPass::Layout {
 	 * non-instanced pass an identity record fallback at slot 1, which costs one descriptor each
 	 * and no branch in the shader.
 	 */
-	std::array<Kld::StorageBufferBindingLayout, 7> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 9> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
 										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		// The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per record,
@@ -259,14 +260,24 @@ struct ForwardPass::Layout {
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
 						   * MaxPunctualLights),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
-		// The probe grid (`ProbeUpdatePass::probeBuffer()`): `float4` per probe, `ForwardPassProbeLimit`.
+		// The probe grid (`ProbeUpdatePass::probeBuffer()`): `ShProbeFloat4s` `float4`s per probe
+		// (its L2 spherical-harmonic irradiance), `ForwardPassProbeLimit` probes.
 		Kld::StorageBufferBindingLayout { 5,
-			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 		// Morph target texels (`UploadedMorphTargets`): vertex stage, only in morph pipelines.
 		Kld::StorageBufferBindingLayout { 6,
 			static_cast<std::uint32_t>(sizeof(glm::fvec4)),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+		// The radiance-cascade read-out (`setCascadeBuffer`, `radiance_cascade.hlsl`): the ladder
+		// descriptor at slot 7 and the packed intervals at slot 8, fragment stage.
+		Kld::StorageBufferBindingLayout { 7,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * 3u
+						   * (ForwardPassCascadeMaxLevels + 1u)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		Kld::StorageBufferBindingLayout { 8,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 	} };
 	/// @brief The layout the pipeline is created with.
 	Kld::PipelineBindingLayout binding {};
@@ -288,11 +299,20 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.anisotropy = glm::fvec4(material.anisotropyStrength, material.anisotropyRotation,
 								   0.0f, 0.0f);
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
-	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, material.heightScale);
+	// `surface.z` packs shader flags (`lambert.frag`'s `refractionFlags`): bit 0 a
+	// `RefractionType::Thin` shell, bit 1 the `RefractionMode::Cubemap` environment tier (§5.6),
+	// bit 2 a `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN).
+	const std::uint32_t shaderFlags =
+		(material.refractionType == Material::RefractionType::Thin ? 1u : 0u)
+		| (material.refractionMode == Material::RefractionMode::Cubemap ? 2u : 0u)
+		| (material.detail.normalBlend == Material::DetailNormalBlend::Reoriented ? 4u : 0u);
+	values.surface = glm::fvec4(material.ior, material.dispersion, float(shaderFlags),
+		material.heightScale);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
 	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
 	values.detail = glm::fvec4(material.detail.strength, material.detail.scale,
-		static_cast<float>(material.detail.quality), 0.0f);
+		static_cast<float>(material.detail.quality),
+		std::clamp(material.detail.normalStrength, 0.0f, 1.0f));
 	values.macro = glm::fvec4(material.macro.strength, material.macro.scale, 0.0f, 0.0f);
 	const bool portalSurface = Material::hasSurfaceFlag(material.surfaceFlags,
 													  Material::SurfaceFlag::Mirror)
@@ -347,7 +367,8 @@ std::uint32_t forwardSamplerSlotFor(Material::TextureSlot slot) noexcept
 	case Material::TextureSlot::MultiscatterColour: return 11u;
 	case Material::TextureSlot::Specular:
 	case Material::TextureSlot::SpecularColour: return 12u;
-	case Material::TextureSlot::Detail: return 13u;
+	case Material::TextureSlot::Detail:
+	case Material::TextureSlot::DetailNormal: return 13u;
 	case Material::TextureSlot::Macro: return 14u;
 	case Material::TextureSlot::HeightMap: return 15u;
 	default: return 0u;
@@ -421,6 +442,13 @@ ForwardPass ForwardPass::createInstanced(ResourceFactory& factory, const Pipelin
 				 SkinPaletteBinding::StorageBuffer, true, false, cache);
 }
 
+ForwardPass ForwardPass::createInstancedMorphed(ResourceFactory& factory,
+		const Pipeline& pipeline, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, false, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, true, true, cache);
+}
+
 ForwardPass ForwardPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
 		bool skinned, GraphicsPipelineCache* cache)
 {
@@ -475,19 +503,28 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	layout->binding.samplerCount = static_cast<std::uint32_t>(layout->samplers.size());
 	// The palette slot is harmless for an unskinned pass: a one-word fallback keeps the declared
 	// descriptor valid, and the vertex shader never selects it.
+	if (!morphing) {
+		// The morph slot is vertex-stage only: a non-morph pipeline declares 0..5 and 7, 8.
+		std::rotate(layout->storageBuffers.begin() + 6, layout->storageBuffers.begin() + 7,
+				layout->storageBuffers.end());
+	}
 	layout->binding.storageBuffers = layout->storageBuffers.data();
-	layout->binding.storageBufferCount = morphing ? 7u : 6u;
+	layout->binding.storageBufferCount = morphing ? 9u : 8u;
 	factory.retain(layout);
 
 	if (cache != nullptr) {
-		pass.cachedPipeline_ = cache->acquire(factory, "LotteForwardPass", pass.pipeline_,
+		pass.borrowedPipeline_ = cache->acquire(factory, "LotteForwardPass", pass.pipeline_,
 						      &layout->binding, 0, skinned);
+		pass.cachedPipeline_ = pass.borrowedPipeline_;
 	} else {
 		pass.pipelineHandle_ = factory.createPipeline(
 			"LotteForwardPass", layout->binaries.data(),
 			static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
 			&layout->binding);
 	}
+	// `setRenderState` acquires a state-baked pipeline with the same binding layout, so the pass
+	// keeps the layout block it created (already retained by the factory).
+	pass.layout_ = layout;
 	// Nearest for the depth comparison - a filtered depth fetch would average the stored depths and
 	// turn every caster's silhouette into a ramp the bias was never tuned for.
 	pass.shadowSampler_ =
@@ -548,11 +585,25 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	}
 	// A zeroed probe grid keeps the slot-5 binding valid for callers that set no probe buffer;
 	// the shader's `probeBoundsMin.w`/`probeCounts.x` gate keeps the constant ambient term active.
-	pass.probeFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(ForwardPassProbeLimit,
-		glm::fvec4(0.0f));
+	pass.probeFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(
+		ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s, glm::fvec4(0.0f));
 	pass.probeFallback_ = factory.createBuffer(
-		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 		Kld::BUFFER_USAGE_STORAGE, pass.probeFallbackData_->data(), pass.probeFallbackData_);
+	// A zeroed cascade ladder header reads as "no cascade bound": the read-out binds these at
+	// slots 7 and 8 until `setCascadeBuffer` hands it a chain.
+	pass.cascadeLadderFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(
+		std::size_t(3u) * (ForwardPassCascadeMaxLevels + 1u), glm::fvec4(0.0f));
+	pass.cascadeLadderFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * pass.cascadeLadderFallbackData_->size()),
+		Kld::BUFFER_USAGE_STORAGE, pass.cascadeLadderFallbackData_->data(),
+		pass.cascadeLadderFallbackData_);
+	pass.cascadeIntervalFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(1u,
+		glm::fvec4(0.0f));
+	pass.cascadeIntervalFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+		Kld::BUFFER_USAGE_STORAGE, pass.cascadeIntervalFallbackData_->data(),
+		pass.cascadeIntervalFallbackData_);
 	// The 64 x 64 LTC area-light table at storage slot 3: decoded from the bundled Heitz data,
 	// two `float4` texels per cell, so `lambert.frag` evaluates LTC without extra samplers.
 	pass.ltcTableData_ = std::make_shared<std::vector<glm::fvec4>>(Material::ltcTableTexels());
@@ -607,6 +658,25 @@ void ForwardPass::setLights(const PunctualLightBlock& lights)
 void ForwardPass::setMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
 {
 	uploadMaterialSurface(materialSurface);
+}
+
+Kld::HandleId ForwardPass::setRenderState(MaterialPipelineCache& cache,
+					  const Material::RenderState& state,
+					  Kld::FrontFace frontFace)
+{
+	if (!isValid() || layout_ == nullptr || factory_ == nullptr) {
+		throw std::logic_error("ForwardPass: the pass is invalid");
+	}
+	// One backend pipeline per (shader, layout, state) - the cache returns the same handle for the
+	// same material state, and the bind alone carries that state from then on.
+	cachedPipeline_ = cache.acquire(*factory_, "LotteForwardPass", pipeline_, state, frontFace,
+					&layout_->binding, 0, skinning_);
+	return cachedPipeline_;
+}
+
+void ForwardPass::clearRenderState() noexcept
+{
+	cachedPipeline_ = borrowedPipeline_;
 }
 
 void ForwardPass::setObjectUniforms(const ObjectUniforms& object)
@@ -1009,10 +1079,17 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 33u, blackTexture(textures.heightMap),
 			Kld::TextureBindingType::Texture2D } } });
-	// Detail layer (slot 30): white when the material has none, which is the blend's identity.
+	// Detail layer (slot 30): the layer has ONE sampled unit - the 32-unit fragment table is full
+	// (docs/graphics/TEXTURE_SLOTS.md §1) - so the unit holds the detail NORMAL map when the
+	// normal layer is active (`detail.w` > 0: the shader reads it as a unit normal through
+	// `blendDetailNormal`) and the colour multiplier otherwise (white = the blend's identity).
+	const bool detailNormalActive = hasMaterialSurface_ && materialSurfaceData_ != nullptr
+		&& materialSurfaceData_->detail.w > 0.0f;
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 30u, whiteTexture(textures.detail),
-							 Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 30u,
+			detailNormalActive ? flatNormalTexture(textures.detailNormal)
+								: whiteTexture(textures.detail),
+			Kld::TextureBindingType::Texture2D } } });
 	// Macro-variation layer (slot 31): white when unbound.
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 31u, whiteTexture(textures.macro),
@@ -1133,8 +1210,24 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 												hasProbeBuffer ? probeBuffer_ : probeFallback_.id(), 0,
 												hasProbeBuffer ? probeBytes_
 															   : static_cast<std::uint32_t>(
-																	 sizeof(glm::fvec4) * ForwardPassProbeLimit),
+																	 sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 												Kld::StorageAccess::ReadOnly } } });
+	// The cascade read-out: a zeroed ladder header reads as "no cascade".
+	const bool hasCascade = cascadeLadder_ != 0 && cascadeLadderBytes_ != 0
+		&& cascadeIntervals_ != 0 && cascadeIntervalBytes_ != 0;
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 8,
+				hasCascade ? cascadeIntervals_ : cascadeIntervalFallback_.id(), 0,
+				hasCascade ? cascadeIntervalBytes_
+					   : static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+				Kld::StorageAccess::ReadOnly } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 7,
+				hasCascade ? cascadeLadder_ : cascadeLadderFallback_.id(), 0,
+				hasCascade ? cascadeLadderBytes_
+					   : static_cast<std::uint32_t>(sizeof(glm::fvec4) * 3u
+									* (ForwardPassCascadeMaxLevels + 1u)),
+				Kld::StorageAccess::ReadOnly } } });
 	if (morphing_) {
 		const Kld::HandleId buffer = morphBuffer_ != 0 ? morphBuffer_ : morphFallback_.id();
 		const std::uint32_t bytes = morphBuffer_ != 0 ? morphBytes_

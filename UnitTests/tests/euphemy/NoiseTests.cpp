@@ -406,6 +406,35 @@ TEST_CASE("Euphemy noise: the checkerboard alternates and the grid mask has line
 	REQUIRE(grid[2 * 8 + 2] == Catch::Approx(0.0f));  // the centre of the first cell
 }
 
+TEST_CASE("Euphemy noise: cellRandom3D is a stable per-cell hash", "[noise][pattern]")
+{
+const float first = cellRandom3D(3, 4, 5, 7u);
+REQUIRE(first == cellRandom3D(3, 4, 5, 7u));
+REQUIRE(first >= 0.0f);
+REQUIRE(first < 1.0f);
+// Every axis and the seed are in the hash.
+REQUIRE(first != cellRandom3D(4, 4, 5, 7u));
+REQUIRE(first != cellRandom3D(3, 5, 5, 7u));
+REQUIRE(first != cellRandom3D(3, 4, 6, 7u));
+REQUIRE(first != cellRandom3D(3, 4, 5, 8u));
+// Negative cells are ordinary cells, not a hole in the hash.
+REQUIRE(cellRandom3D(-3, -4, -5, 7u) == cellRandom3D(-3, -4, -5, 7u));
+REQUIRE(cellRandom3D(-3, -4, -5, 7u) != first);
+
+// The distribution is roughly uniform over a block of 3D cells, which is what an object-space
+// hashed-alpha stipple needs for its coverage to average to the alpha.
+int buckets[4] = { 0, 0, 0, 0 };
+for (int z = 0; z < 4; ++z) {
+for (int y = 0; y < 16; ++y) {
+for (int x = 0; x < 16; ++x) {
+const float value = cellRandom3D(x, y, z, 11u);
+++buckets[std::min(3, int(value * 4.0f))];
+}
+}
+}
+for (const int count : buckets) REQUIRE(count > 200);
+}
+
 TEST_CASE("Euphemy noise: cellRandom2D is a stable per-cell hash", "[noise][pattern]")
 {
 	const float first = cellRandom2D(3, 4, 7u);

@@ -161,6 +161,84 @@ TEST_CASE("A surface triangle clips against the decal box and keeps its UVs", "[
 	CHECK(batches[2].triangles.size() == 1);
 }
 
+TEST_CASE("A clipped decal copies the skinning of the skinned mesh it was cut from", "[decals][clip]")
+{
+	const DecalProjection projection = projectDecal(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+		glm::vec2(2.0f, 2.0f), 0.5f);
+	REQUIRE(projection.valid);
+
+	// A skinned floor triangle: corner 0 fully on joint 2, corner 1 on joint 4, corner 2 split
+	// across joints 4 and 6.
+	DecalSurfaceTriangle skinned = floorTriangle(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f),
+		glm::vec3(0.0f, 0.0f, 1.0f));
+	skinned.skin[0] = DecalSkin { glm::uvec4(2u, 0u, 0u, 0u), glm::vec4(1.0f, 0.0f, 0.0f, 0.0f) };
+	skinned.skin[1] = DecalSkin { glm::uvec4(4u, 0u, 0u, 0u), glm::vec4(1.0f, 0.0f, 0.0f, 0.0f) };
+	skinned.skin[2] = DecalSkin { glm::uvec4(4u, 6u, 0u, 0u), glm::vec4(0.25f, 0.75f, 0.0f, 0.0f) };
+
+	// A corner of the clipped triangle that sits on a source corner keeps that corner's skin.
+	const DecalFragment whole = clipDecalToSurface(projection, skinned);
+	REQUIRE(whole.triangles.size() == 1);
+	const DecalTriangle& triangle = whole.triangles.front();
+	CHECK(triangle.skin[0].joints == glm::uvec4(2u, 0u, 0u, 0u));
+	CHECK(triangle.skin[0].weights.x == Catch::Approx(1.0f));
+	CHECK(triangle.skin[1].joints == glm::uvec4(4u, 0u, 0u, 0u));
+	// The weighted corner keeps both of its joints, at its own weights.
+	// The four influences come out largest-first: joint 6 carries 0.75, joint 4 the 0.25.
+	CHECK(triangle.skin[2].joints.x == 6u);
+	CHECK(triangle.skin[2].joints.y == 4u);
+	CHECK(triangle.skin[2].weights.x == Catch::Approx(0.75f).margin(1e-4f));
+	CHECK(triangle.skin[2].weights.y == Catch::Approx(0.25f).margin(1e-4f));
+
+	// A cut vertex takes a blend of the two corners on its edge: half way between corner 0 (joint
+	// 2) and corner 1 (joint 4) is 0.5/0.5, and the weights always sum to one.
+	DecalSkin halfway = decalSkinAt(skinned, glm::vec3(0.5f, 0.5f, 0.0f));
+	CHECK(halfway.skinned());
+	CHECK(halfway.weights.x + halfway.weights.y == Catch::Approx(1.0f).margin(1e-4f));
+	CHECK(halfway.joints.x == 2u);
+	CHECK(halfway.joints.y == 4u);
+	CHECK(halfway.weights.x == Catch::Approx(0.5f).margin(1e-4f));
+	CHECK(halfway.weights.y == Catch::Approx(0.5f).margin(1e-4f));
+
+	// Only the four strongest influences survive: a triangle with twelve distinct joints across
+	// its corners keeps the four largest weights, renormalised.
+	DecalSurfaceTriangle crowded = floorTriangle(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f),
+		glm::vec3(0.0f, 0.0f, 1.0f));
+	crowded.skin[0] = DecalSkin { glm::uvec4(0u, 1u, 2u, 3u),
+		glm::vec4(0.4f, 0.3f, 0.2f, 0.1f) };
+	crowded.skin[1] = DecalSkin { glm::uvec4(4u, 5u, 6u, 7u),
+		glm::vec4(0.4f, 0.3f, 0.2f, 0.1f) };
+	crowded.skin[2] = DecalSkin { glm::uvec4(8u, 9u, 10u, 11u),
+		glm::vec4(0.4f, 0.3f, 0.2f, 0.1f) };
+	const DecalSkin crowdedSkin = decalSkinAt(crowded, glm::vec3(0.5f, 0.5f, 0.0f));
+	CHECK(crowdedSkin.weights.x + crowdedSkin.weights.y + crowdedSkin.weights.z
+			+ crowdedSkin.weights.w == Catch::Approx(1.0f).margin(1e-4f));
+	CHECK(crowdedSkin.joints == glm::uvec4(0u, 4u, 1u, 5u));
+	CHECK(crowdedSkin.weights.x == Catch::Approx(0.2f / 0.7f).margin(1e-4f));
+
+	// Clipping into two triangles carries the skin onto every corner it creates, and an
+	// unskinned surface stays all zeros (the vertex shader leaves it where it is).
+	const DecalProjection small = projectDecal(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+		glm::vec2(1.0f, 1.0f), 0.5f);
+	DecalSurfaceTriangle crossing = floorTriangle(glm::vec3(0.0f), glm::vec3(2.0f, 0.0f, 0.0f),
+		glm::vec3(0.0f, 0.0f, 2.0f));
+	crossing.skin = skinned.skin;
+	const DecalFragment clipped = clipDecalToSurface(small, crossing);
+	REQUIRE(clipped.triangles.size() == 2);
+	for (const DecalTriangle& piece : clipped.triangles) {
+		for (const DecalSkin& corner : piece.skin) {
+			CHECK(corner.skinned());
+			CHECK(corner.weights.x + corner.weights.y + corner.weights.z + corner.weights.w
+				== Catch::Approx(1.0f).margin(1e-4f));
+		}
+	}
+	const DecalFragment unskinned = clipDecalToSurface(projection, floorTriangle(glm::vec3(0.0f),
+		glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+	REQUIRE(unskinned.triangles.size() == 1);
+	for (const DecalSkin& corner : unskinned.triangles.front().skin)
+		CHECK_FALSE(corner.skinned());
+}
+
+
 TEST_CASE("A floor mirror produces the reflected child view with a clip plane", "[portal][mirror]")
 {
 	Camera camera;

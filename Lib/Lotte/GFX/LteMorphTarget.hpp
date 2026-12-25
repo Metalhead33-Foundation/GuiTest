@@ -104,6 +104,19 @@ public:
 	[[nodiscard]] float weight(std::uint32_t target) const noexcept;
 	/** @brief Every weight, in target order. */
 	[[nodiscard]] std::span<const float> weights() const noexcept { return weights_; }
+	/**
+	 * @brief The previous frame's weights, in target order (zero until @ref rememberWeights).
+	 *
+	 * A morph motion vector is the difference between the displacement at the current weights
+	 * and the displacement at the previous frame's: the snapshot is what lets
+	 * @ref motionDelta and `Gfx::MorphPreviousWeights` express it.
+	 */
+	[[nodiscard]] std::span<const float> previousWeights() const noexcept
+	{
+		return previousWeights_;
+	}
+	/** @brief Copies @ref weights into @ref previousWeights - the per-frame snapshot. */
+	void rememberWeights() noexcept { previousWeights_ = weights_; }
 
 	/**
 	 * @brief The weighted position displacement at @p vertex.
@@ -113,6 +126,15 @@ public:
 	[[nodiscard]] glm::fvec3 displacement(std::uint32_t vertex) const noexcept;
 	/** @brief The weighted normal displacement at @p vertex. */
 	[[nodiscard]] glm::fvec3 normalDelta(std::uint32_t vertex) const noexcept;
+	/** @brief The weighted position displacement at @p vertex using @ref previousWeights. */
+	[[nodiscard]] glm::fvec3 previousDisplacement(std::uint32_t vertex) const noexcept;
+	/**
+	 * @brief The morph-induced motion of @p vertex: `displacement(vertex) - previousDisplacement(vertex)`.
+	 *
+	 * This is the local-space displacement a morph motion-vector pass adds before the object
+	 * transform; zero when the weights did not change.
+	 */
+	[[nodiscard]] glm::fvec3 motionDelta(std::uint32_t vertex) const noexcept;
 
 private:
 	/// @brief Number of base vertices.
@@ -121,6 +143,8 @@ private:
 	std::vector<MorphTarget> targets_;
 	/// @brief One weight per target.
 	std::vector<float> weights_;
+	/// @brief Last frame's weights, the same count and order as @ref weights_.
+	std::vector<float> previousWeights_;
 };
 
 } // namespace Gfx

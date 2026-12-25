@@ -24,7 +24,7 @@ ProbeLightBlock packProbeLight(const Lotte::Material::PunctualLight& light) noex
 {
 	ProbeLightBlock block;
 	block.positionRange = glm::fvec4(light.position, light.range);
-	block.colourIntensity = glm::fvec4(light.colour, light.intensity);
+	block.colourIntensity = glm::fvec4(light.colour, Lotte::Material::lightIntensity(light));
 	const float length = glm::length(light.direction);
 	const glm::vec3 direction = length > 1e-6f ? light.direction / length
 		: glm::vec3(0.0f, -1.0f, 0.0f);
@@ -45,31 +45,37 @@ ProbeLightBlock legacyProbeLight(const ProbeUpdateSettings& settings) noexcept
 	return block;
 }
 
-glm::vec3 directIrradiance(const ProbeUpdateSettings& settings,
+Lotte::Material::ShIrradiance directIrradiance(const ProbeUpdateSettings& settings,
 		const glm::vec3& position) noexcept
 {
-	glm::vec3 irradiance = settings.ambient;
+	// The ambient term is directionless (the L0 band); each light is a delta light along the
+	// direction it arrives from, projected with `ShIrradiance::addDirectionalLight`.
+	Lotte::Material::ShIrradiance irradiance =
+		Lotte::Material::ShIrradiance::constant(settings.ambient);
 	if (settings.lights.empty()) {
 		const float range = std::max(settings.lightRange, 1e-4f);
-		const float falloff = glm::clamp(
-			1.0f - glm::length(position - settings.lightPosition) / range, 0.0f, 1.0f);
-		irradiance += settings.lightColour * (falloff * falloff);
+		const glm::vec3 offset = settings.lightPosition - position;
+		const float distance = glm::length(offset);
+		const float falloff = glm::clamp(1.0f - distance / range, 0.0f, 1.0f);
+		irradiance.addDirectionalLight(offset, settings.lightColour * (falloff * falloff));
 		return irradiance;
 	}
 	for (const Lotte::Material::PunctualLight& light : settings.lights) {
-		irradiance += Lotte::Material::incidentLight(light, position).radiance;
+		irradiance.addDirectionalLight(light.position - position,
+			Lotte::Material::incidentLight(light, position).radiance);
 	}
 	return irradiance;
 }
 
-glm::vec3 neighborAverage(const std::vector<glm::vec3>& values, glm::uvec3 counts,
+Lotte::Material::ShIrradiance neighborAverage(
+		const std::vector<Lotte::Material::ShIrradiance>& values, glm::uvec3 counts,
 		std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept
 {
 	const auto at = [&values, counts](std::uint32_t nx, std::uint32_t ny,
-						  std::uint32_t nz) {
+						  std::uint32_t nz) -> const Lotte::Material::ShIrradiance& {
 		return values[(std::size_t(nz) * counts.y + ny) * counts.x + nx];
 	};
-	glm::vec3 sum(0.0f);
+	Lotte::Material::ShIrradiance sum;
 	std::uint32_t neighbours = 0u;
 	const auto add = [&](int nx, int ny, int nz) {
 		if (nx < 0 || ny < 0 || nz < 0
@@ -85,7 +91,8 @@ glm::vec3 neighborAverage(const std::vector<glm::vec3>& values, glm::uvec3 count
 	add(int(x), int(y) + 1, int(z));
 	add(int(x), int(y), int(z) - 1);
 	add(int(x), int(y), int(z) + 1);
-	return neighbours > 0u ? sum / float(neighbours) : glm::vec3(0.0f);
+	return neighbours > 0u ? sum * (1.0f / float(neighbours))
+		: Lotte::Material::ShIrradiance { };
 }
 
 } // namespace
@@ -99,7 +106,7 @@ std::uint32_t updateProbeGrid(Lotte::Material::IrradianceProbeGrid& grid,
 	const glm::vec3 extent = grid.maximum() - minimum;
 	const glm::uvec3 counts = grid.counts();
 	const std::size_t count = grid.probeCount();
-	std::vector<glm::vec3> direct(count, glm::vec3(0.0f));
+	std::vector<Lotte::Material::ShIrradiance> direct(count);
 	for (std::uint32_t z = 0; z < counts.z; ++z) {
 		for (std::uint32_t y = 0; y < counts.y; ++y) {
 			for (std::uint32_t x = 0; x < counts.x; ++x) {
@@ -113,18 +120,18 @@ std::uint32_t updateProbeGrid(Lotte::Material::IrradianceProbeGrid& grid,
 			}
 		}
 	}
-	std::vector<glm::vec3> current = direct;
+	std::vector<Lotte::Material::ShIrradiance> current = direct;
 	const std::uint32_t bounces = std::min(settings.bounces, ProbeUpdateMaxBounces);
 	if (bounces > 0u) {
-		std::vector<glm::vec3> next(count, glm::vec3(0.0f));
+		std::vector<Lotte::Material::ShIrradiance> next(count);
 		for (std::uint32_t bounce = 0; bounce < bounces; ++bounce) {
 			for (std::uint32_t z = 0; z < counts.z; ++z) {
 				for (std::uint32_t y = 0; y < counts.y; ++y) {
 					for (std::uint32_t x = 0; x < counts.x; ++x) {
 						const std::size_t flat =
 							(std::size_t(z) * counts.y + y) * counts.x + x;
-						next[flat] = direct[flat] + settings.bounceAlbedo
-							* neighborAverage(current, counts, x, y, z);
+						next[flat] = direct[flat]
+							+ neighborAverage(current, counts, x, y, z) * settings.bounceAlbedo;
 					}
 				}
 			}
@@ -136,7 +143,7 @@ std::uint32_t updateProbeGrid(Lotte::Material::IrradianceProbeGrid& grid,
 		for (std::uint32_t y = 0; y < counts.y; ++y) {
 			for (std::uint32_t x = 0; x < counts.x; ++x) {
 				const std::size_t flat = (std::size_t(z) * counts.y + y) * counts.x + x;
-				if (grid.setProbe(glm::uvec3(x, y, z), current[flat]))
+				if (grid.setProbeSh(glm::uvec3(x, y, z), current[flat]))
 					++written;
 			}
 		}
@@ -187,8 +194,10 @@ ProbeUpdatePass ProbeUpdatePass::create(ResourceFactory& factory,
 	pass.settingsData_.boundsMin = glm::fvec4(grid.minimum(), 0.0f);
 	pass.settingsData_.boundsMax = glm::fvec4(grid.maximum(), 0.0f);
 	pass.settingsData_.counts = glm::uvec4(grid.counts(), pass.probeCount_);
+	// One probe is its L2 spherical-harmonic irradiance: `ShProbeFloat4s` `float4`s, one per
+	// coefficient (`Material/LteSphericalHarmonics.hpp`).
 	const std::uint32_t probeBytes = pass.probeCount_
-		* static_cast<std::uint32_t>(sizeof(glm::fvec4));
+		* Lotte::Material::ShProbeFloat4s * static_cast<std::uint32_t>(sizeof(glm::fvec4));
 	auto layout = std::make_shared<Layout>();
 	const EmbeddedShader& compute = embeddedShader("probe_update.comp");
 	layout->shader = compute.descriptor();
@@ -235,7 +244,7 @@ void ProbeUpdatePass::record(CommandBuffer& commands, const ProbeUpdateSettings&
 	const std::uint32_t bounces = std::min(settings.bounces,
 		std::min(budget_.maxBounces, ProbeUpdateMaxBounces));
 	const std::uint32_t probeBytes = probeCount_
-		* static_cast<std::uint32_t>(sizeof(glm::fvec4));
+		* Lotte::Material::ShProbeFloat4s * static_cast<std::uint32_t>(sizeof(glm::fvec4));
 	const std::uint32_t groups = std::max((probeCount_ + 63u) / 64u, 1u);
 	const auto emit = [&](std::uint32_t outputIndex, std::uint32_t previousIndex,
 						   std::uint32_t iteration) {

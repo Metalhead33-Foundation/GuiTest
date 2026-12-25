@@ -987,7 +987,8 @@ opened directly by the font loader.
   `Sandbox/headless/icon_compute.json`.
 - `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
   depth-of-field stages in `HdrChainDescription`. With `bWboit` on, the view installs the emit
-  pipelines (`wboit_accumulate.frag`/`wboit_revealage.frag` over `lambert.vert`) and routes the
+  pipeline (`wboit_accumulate.frag`, or `wboit_accumulate_layered.frag` past one layer, over
+  `lambert.vert`, with the depth weight normalised over the camera's own view-depth range) and routes the
   transparent queue through `WboitPass::recordEmit` instead of blending those draws into the scene
   target; the emit targets share the scene depth, so fragments behind opaque geometry are rejected,
   and the chain's resolve then composites the result. `uWboitLayers` (1..3, default 1) selects the
@@ -995,6 +996,12 @@ opened directly by the font loader.
   the frame index, and the layered resolve sorts the layers by mean depth; a temporal resolve
   (`sAntiAliasing=taa`) is what averages the stochastic layers. Capture with
   `Sandbox/headless/post_effects.json`.
+- `bAutoExposure` (default `false`) enables histogram auto exposure in the HDR chain
+  (`HdrChainDescription::autoExposure`): the histogram and adapt passes measure the pre-bloom
+  colour, the grading pass multiplies the derived exposure in, and the Sandbox reads the 1x1
+  state back every frame (`HdrChain::recordExposureReadback` -> `decodeExposureReadback` ->
+  `GltfSceneView::exposureState()`), showing EV100 and the exposure multiplier in the HUD
+  (`hud_exposure`, next to the FPS counter).
 - `bFog` (default `false`) enables the froxel fog pass (`HdrChainDescription::fog`,
   `FroxelFogPass`, `fog.fill` + `fog.comp`): a cluster-grid 3D storage texture is filled with
   per-cell transmittance and phase-free in-scatter, then sampled along a bounded view ray with

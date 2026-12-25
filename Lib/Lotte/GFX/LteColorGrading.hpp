@@ -51,7 +51,12 @@ enum class ToneMap : std::uint32_t {
 	Reinhard = 1, ///< `c / (1 + c)`.
 	Aces = 2,     ///< Narkowicz's ACES fit.
 	Hable = 3,    ///< Hable's Uncharted 2 curve, white-normalised.
-	Lottes = 4    ///< Lottes-style filmic shoulder, `c (1 + c/2) / (1 + c)`.
+	Lottes = 4,   ///< Lottes-style filmic shoulder, `c (1 + c/2) / (1 + c)`.
+	/// Uchimura's Gran Turismo curve (GDC 2017, "HDR theory and practice"): a power toe, a linear
+	/// section starting at middle grey `0.22` and an exponential shoulder that approaches `1`
+	/// asymptotically, blended by the curve's own smooth weights. The classic filmic S-curve of
+	/// the set - see `uchimura` in `LteColorGrading.cpp` for the parameters.
+	Uchimura = 5
 };
 
 /**

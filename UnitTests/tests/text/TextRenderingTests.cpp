@@ -25,7 +25,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec2.hpp>
+#include <harfbuzz/hb-ot.h>
 #include <harfbuzz/hb.h>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -973,4 +975,202 @@ TEST_CASE("HarfBuzz shapes runs from stored OpenType tables and layout keeps gly
 	REQUIRE(layout.glyphs.size() == 1u);
 	REQUIRE(layout.glyphs.front().glyphIndex.has_value());
 	CHECK(*layout.glyphs.front().glyphIndex == aGlyph);
+}
+
+/** @brief A variation request built from a braced list, for the span-taking APIs. */
+std::vector<Lotte::Text::VariationSetting> variationRequest(
+	std::initializer_list<Lotte::Text::VariationSetting> settings)
+{
+	return std::vector<Lotte::Text::VariationSetting>(settings);
+}
+
+TEST_CASE("A variation request is clamped to the face's axes and named instances become settings",
+  "[text][shaping][variations]")
+{
+	using namespace Lotte::Text;
+
+	PreprocessedFontFace staticFace;
+	CHECK_FALSE(staticFace.isVariableFont());
+	CHECK(staticFace.findVariationAxis("wght") == nullptr);
+	// A static face ignores a request instead of failing it.
+	CHECK(staticFace.clampedVariations(variationRequest({ VariationSetting { "wght", 700.0f } }))
+		.empty());
+
+	PreprocessedFontFace face;
+	face.variationAxes.push_back(VariationAxis { "wght", "Weight", 100.0f, 400.0f, 900.0f, 0 });
+	face.variationAxes.push_back(VariationAxis { "wdth", "Width", 50.0f, 100.0f, 200.0f, 0 });
+	face.namedInstances.push_back(NamedInstance { "Bold", "Test-Bold", { 700.0f, 100.0f } });
+	face.namedInstances.push_back(NamedInstance { "Half", "Test-Half", { 500.0f } });
+	CHECK(face.isVariableFont());
+	REQUIRE(face.findVariationAxis("wght") != nullptr);
+	CHECK(face.findVariationAxis("wght")->maxValue == Catch::Approx(900.0f));
+	CHECK(face.findVariationAxis("ital") == nullptr);
+
+	// Clamp to the axis range, drop tags the face does not declare, keep the request order.
+	const std::vector<VariationSetting> clamped =
+		face.clampedVariations(variationRequest({ VariationSetting { "wght", 10.0f },
+			VariationSetting { "wdth", 1000.0f }, VariationSetting { "ital", 1.0f },
+			VariationSetting { "wght", 650.0f } }));
+	REQUIRE(clamped.size() == 3u);
+	CHECK(clamped[0].tag == "wght");
+	CHECK(clamped[0].value == Catch::Approx(100.0f));
+	CHECK(clamped[1].tag == "wdth");
+	CHECK(clamped[1].value == Catch::Approx(200.0f));
+	CHECK(clamped[2].tag == "wght");
+	CHECK(clamped[2].value == Catch::Approx(650.0f));
+
+	// A non-finite value falls back to the axis default rather than reaching HarfBuzz.
+	const std::vector<VariationSetting> replacement =
+		face.clampedVariations(variationRequest({ VariationSetting { "wght",
+			std::numeric_limits<float>::quiet_NaN() } }));
+	REQUIRE(replacement.size() == 1u);
+	CHECK(replacement[0].value == Catch::Approx(400.0f));
+
+	// A named instance is a coordinate list over the axes in order; `instanceVariations` names them.
+	const std::vector<VariationSetting> bold = face.namedInstanceVariations("Bold");
+	REQUIRE(bold.size() == 2u);
+	CHECK(bold[0] == VariationSetting { "wght", 700.0f });
+	CHECK(bold[1] == VariationSetting { "wdth", 100.0f });
+	const std::vector<VariationSetting> half = face.namedInstanceVariations("Half");
+	REQUIRE(half.size() == 1u);
+	CHECK(half[0] == VariationSetting { "wght", 500.0f });
+	CHECK(face.namedInstanceVariations("Missing").empty());
+	CHECK(face.findNamedInstance("Bold") != nullptr);
+	CHECK(face.findNamedInstance("Missing") == nullptr);
+
+	// The instance settings pass their own clamp unchanged: an instance is in range by definition.
+	const std::vector<VariationSetting> checked = face.clampedVariations(bold);
+	REQUIRE(checked.size() == 2u);
+	CHECK(checked[0].value == Catch::Approx(700.0f));
+	CHECK(checked[1].value == Catch::Approx(100.0f));
+
+	// The values the shaper hands to `hb_font_set_variations`: tag bytes become `HB_TAG`,
+	// the numbers are the clamped ones and an unknown axis never reaches HarfBuzz.
+	const std::vector<hb_variation_t> hbValues = harfBuzzVariations(face,
+		variationRequest({ VariationSetting { "wght", 10.0f }, VariationSetting { "ital", 1.0f } }));
+	REQUIRE(hbValues.size() == 1u);
+	CHECK(hbValues[0].tag == HB_TAG('w', 'g', 'h', 't'));
+	CHECK(hbValues[0].value == Catch::Approx(100.0f));
+	const std::vector<hb_variation_t> instanceValues = harfBuzzVariations(face, bold);
+	REQUIRE(instanceValues.size() == 2u);
+	CHECK(instanceValues[0].tag == HB_TAG('w', 'g', 'h', 't'));
+	CHECK(instanceValues[0].value == Catch::Approx(700.0f));
+	CHECK(instanceValues[1].tag == HB_TAG('w', 'd', 't', 'h'));
+	// A static face converts nothing: the list is empty and HarfBuzz is never touched.
+	CHECK(harfBuzzVariations(staticFace, variationRequest({ VariationSetting { "wght", 700.0f } }))
+		.empty());
+}
+
+TEST_CASE("ShapeText applies variable-font coordinates with hb_font_set_variations",
+  "[text][shaping][variations]")
+{
+	using namespace Lotte::Text;
+
+	// A host variable font: the shaping fixture loads its fvar/HVAR tables like a WODF v5 face.
+	std::optional<PreprocessedFontFace> fixture;
+	for (const char* path : { "/usr/share/fonts/cascadia-code/CascadiaMono.ttf",
+  "/usr/share/fonts/cascadia-code/CascadiaCode.ttf",
+  "/usr/share/fonts/noto-emoji/NotoEmoji-VariableFont_wght.ttf" }) {
+		hb_blob_t* blob = hb_blob_create_from_file_or_fail(path);
+		if (blob == nullptr) {
+			continue;
+		}
+		hb_face_t* hbFace = hb_face_create(blob, 0);
+		hb_blob_destroy(blob);
+		if (hbFace == nullptr) {
+			continue;
+		}
+		PreprocessedFontFace candidate;
+		candidate.familyName = "VariableShapingFixture";
+		candidate.bitmapLogicalSize = 64;
+		candidate.bitmapPadding = 8;
+		candidate.bitmapSize = 16;
+		for (const char* tag : { "cmap", "head", "hhea", "hmtx", "maxp", "OS/2", "name", "post",
+ "GSUB", "GPOS", "GDEF", "fvar", "HVAR", "avar" }) {
+			const hb_tag_t hbTag = HB_TAG(tag[0], tag[1], tag[2], tag[3]);
+			hb_blob_t* table = hb_face_reference_table(hbFace, hbTag);
+			unsigned int length = 0;
+			const char* data = table != nullptr ? hb_blob_get_data(table, &length) : nullptr;
+			if (data != nullptr && length != 0) {
+				const std::byte* begin = reinterpret_cast<const std::byte*>(data);
+				candidate.openTypeTables.emplace(std::string(tag, 4),
+ std::vector<std::byte>(begin, begin + length));
+			}
+			if (table != nullptr) {
+				hb_blob_destroy(table);
+			}
+		}
+		if (candidate.openTypeTables.count("fvar") == 0) {
+			hb_face_destroy(hbFace);
+			continue;
+		}
+		// The axes come from HarfBuzz's own fvar reader, exactly the data a WODF v5 stores.
+		const unsigned int axisCount = hb_ot_var_get_axis_count(hbFace);
+		std::vector<hb_ot_var_axis_info_t> infos(axisCount);
+		unsigned int filled = axisCount;
+		if (axisCount != 0) {
+			hb_ot_var_get_axis_infos(hbFace, 0, &filled, infos.data());
+		}
+		infos.resize(filled);
+		for (const hb_ot_var_axis_info_t& info : infos) {
+			VariationAxis axis;
+			axis.tag.assign(1, static_cast<char>((info.tag >> 24) & 0xFF));
+			axis.tag.push_back(static_cast<char>((info.tag >> 16) & 0xFF));
+			axis.tag.push_back(static_cast<char>((info.tag >> 8) & 0xFF));
+			axis.tag.push_back(static_cast<char>(info.tag & 0xFF));
+			axis.minValue = info.min_value;
+			axis.defaultValue = info.default_value;
+			axis.maxValue = info.max_value;
+			axis.flags = info.flags;
+			candidate.variationAxes.push_back(axis);
+		}
+	hb_face_destroy(hbFace);
+	fixture = std::move(candidate);
+	break;
+	}
+	if (!fixture.has_value()) {
+	SKIP("no host variable font available to build the variation fixture");
+	}
+	const PreprocessedFontFace face = std::move(*fixture);
+	REQUIRE(face.isVariableFont());
+	const VariationAxis* wght = face.findVariationAxis("wght");
+	REQUIRE(wght != nullptr);
+
+	const float reference = 16.0f;
+	const auto advanceOf = [&face, reference](std::vector<VariationSetting> variations) {
+	const std::vector<ShapedGlyph> shaped =
+	shapeText(face, U"AV", reference, TextDirection::Auto, {}, variations);
+	float total = 0.0f;
+	for (const ShapedGlyph& glyph : shaped) {
+	total += glyph.xAdvance;
+	}
+	return total;
+	};
+
+	// The empty request shapes the default instance, and passing an unknown axis changes nothing.
+	const float atDefault = advanceOf(variationRequest({}));
+	CHECK(atDefault > 0.0f);
+	CHECK(advanceOf(variationRequest({ VariationSetting { "ital", 1.0f } }))
+		== Catch::Approx(atDefault));
+	// Out-of-range requests clamp to the axis range: the two ends of the clamp agree.
+	const float atMin = advanceOf(variationRequest({ VariationSetting { "wght", wght->minValue } }));
+	CHECK(advanceOf(variationRequest({ VariationSetting { "wght", -10000.0f } }))
+		== Catch::Approx(atMin));
+	const float atMax = advanceOf(variationRequest({ VariationSetting { "wght", wght->maxValue } }));
+	CHECK(advanceOf(variationRequest({ VariationSetting { "wght", 10000.0f } }))
+		== Catch::Approx(atMax));
+	// The values the shaper hands HarfBuzz: the clamp is the face's, the tag is `HB_TAG`, and
+	// the axes a coding font leaves alone are simply absent from the list. The host's variable
+	// faces have a mono advance width, so HVAR deltas are zero and the shaped advances do not
+	// move with `wght` - the conversion is the observable half, the shaping above the "well
+	// formed at both ends" half.
+	const std::vector<hb_variation_t> hbValues = harfBuzzVariations(face,
+		variationRequest({ VariationSetting { "wght", 10000.0f },
+			VariationSetting { "ital", 1.0f } }));
+	REQUIRE(hbValues.size() == 1u);
+	CHECK(hbValues[0].tag == HB_TAG('w', 'g', 'h', 't'));
+	CHECK(hbValues[0].value == Catch::Approx(wght->maxValue));
+	CHECK(harfBuzzVariations(face, variationRequest({})).empty());
+	CHECK(atMax > 0.0f);
+	CHECK(atMin > 0.0f);
 }

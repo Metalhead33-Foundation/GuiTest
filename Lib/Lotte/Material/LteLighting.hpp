@@ -36,6 +36,8 @@
  * | the extension F0 | `MaterialSample::dielectricF0` | another F0 parameter |
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  * | vectors and reflection | `glm` | a hand-rolled vector type |
+ * | photometric units (§5.2) | `PhotometricUnit`, `coneSolidAngle`, `lumenToCandela`, `photometricIntensity`, `lightIntensity` | a lumen/lux conversion in every importer |
+ * | the ambient-occlusion combine (§5.4) | `multiBounceAO` (coloured multi-bounce cubic, `pbr_shading.hlsl` twin), `specularOcclusion`, `horizonFade` | a second AO model in each shader or caller |
  *
  * The *cluster grid* (`GFX/LteLightClusters.hpp`) decides which of these lights a cell has to
  * consider; this header only says what a light contributes once it is in the list.
@@ -59,6 +61,38 @@ enum class LightKind : std::uint8_t {
 };
 
 /**
+ * @brief The photometric unit a light's intensity is authored in (§5.2).
+ *
+ * @section lte_lighting_units The unit convention
+ *
+ * One renderer radiance unit is **one nit** (cd/m²): the value a shader multiplies through
+ * `albedo / pi` and the value `Elv::Util::rec709Luminance` reads from the HDR image are the same
+ * number, which is what lets `GFX/LteAutoExposure`'s EV100 helpers meter a photometric rig. With
+ * that convention three of the five units convert with factor 1 and only lumen needs the emitter's
+ * solid angle:
+ *
+ * | Unit | Meaning | Renderer intensity |
+ * |---|---|---|
+ * | `Radiance` | radiance at unit distance, unitless (the historical `PunctualLight` meaning) | `value` |
+ * | `Lux` | illuminance, directional lights (lm/m²) | `value` - a white Lambertian reads `value / pi` nits |
+ * | `Candela` | luminous intensity, point and spot lights (lm/sr) | `value` - the irradiance at 1 m is `value` lux |
+ * | `Lumen` | luminous flux, point and spot lights (lm) | `value / solidAngle`: `4*pi` for a point, `coneSolidAngle(outerConeRadians)` for a spot |
+ * | `Nit` | luminance of an emitter (cd/m²) | `value` |
+ *
+ * Convert **once**, where the value enters the renderer (a glTF light, a `.lss` light record, a
+ * hand-built rig): `photometricIntensity` for a bare number, `lightIntensity` for a
+ * @ref PunctualLight. Nothing downstream of that converts again, and the shader sees the same
+ * number the CPU reference does.
+ */
+enum class PhotometricUnit : std::uint8_t {
+	Radiance, ///< Unitless radiance at unit distance; the historical meaning.
+	Lux,      ///< Illuminance (lm/m2), directional lights.
+	Candela,  ///< Luminous intensity (lm/sr), point and spot lights.
+	Lumen,    ///< Luminous flux (lm), point and spot lights; divided by the emitter's solid angle.
+	Nit       ///< Luminance (cd/m2), emitters.
+};
+
+/**
  * @brief One point or spot light, in the units the attenuation below expects.
  *
  * `range` is a *cut-off*, not a physical falloff: the light's contribution is windowed to zero at
@@ -77,6 +111,10 @@ struct PunctualLight {
 	glm::vec3 colour { 1.0f, 1.0f, 1.0f };
 	/// @brief Multiplier on @ref colour; the light's "intensity" knob.
 	float intensity = 1.0f;
+	/// @brief The unit @ref intensity is authored in; `PhotometricUnit::Radiance` (unitless) by
+	///        default, so a light built before units existed keeps its meaning. Read it through
+	///        @ref lightIntensity, not raw, once a caller may author photometric values.
+	PhotometricUnit unit = PhotometricUnit::Radiance;
 	/// @brief Distance at which the light is cut off; `0` disables the cut-off.
 	float range = 10.0f;
 	/// @brief Angle at which a spot reaches full intensity, in radians.
@@ -84,6 +122,59 @@ struct PunctualLight {
 	/// @brief Angle at which a spot reaches zero, in radians.
 	float outerConeRadians = 0.5f;
 };
+
+/**
+ * @brief Solid angle of a cone with half angle @p halfAngleRadians, in steradians.
+ * @return `2 * pi * (1 - cos(theta))`, clamped to `[0, pi]`; `4 * pi` at a half angle of `pi`.
+ */
+[[nodiscard]] inline float coneSolidAngle(float halfAngleRadians) noexcept
+{
+	const float clamped = std::clamp(halfAngleRadians, 0.0f, kPi);
+	return 2.0f * kPi * (1.0f - std::cos(clamped));
+}
+
+/**
+ * @brief Luminous intensity (candela) of @p lumens emitted into @p solidAngle steradians.
+ * @return `lumens / solidAngle`; `0` when the solid angle is not positive.
+ */
+[[nodiscard]] inline float lumenToCandela(float lumens, float solidAngle) noexcept
+{
+	return solidAngle > 1e-6f ? lumens / solidAngle : 0.0f;
+}
+
+/**
+ * @brief The renderer's intensity for a photometric @p value, converted once at the boundary.
+ * @param value The authored number.
+ * @param unit The unit it is in.
+ * @param solidAngle Steradians the emitter covers; read only for `PhotometricUnit::Lumen`
+ *        (`4 * pi` for a point light, `coneSolidAngle(outerConeRadians)` for a spot).
+ * @return `value` for every unit but lumen, `lumenToCandela(value, solidAngle)` for lumen.
+ *
+ * The table in @ref PhotometricUnit is why the other four are the identity: the renderer's
+ * radiance unit is one nit, so lux (at normal incidence), candela (at one metre) and nit are
+ * the numbers the shader already multiplies by.
+ */
+[[nodiscard]] inline float photometricIntensity(float value, PhotometricUnit unit,
+		float solidAngle) noexcept
+{
+	return unit == PhotometricUnit::Lumen ? lumenToCandela(value, solidAngle) : value;
+}
+
+/**
+ * @brief The renderer-space intensity of @p light: @ref PunctualLight::intensity in its unit.
+ * @param light The light; its kind and outer cone give a lumen value its solid angle.
+ * @return `photometricIntensity(light.intensity, light.unit, solidAngle)`, where the solid angle
+ *         is `coneSolidAngle(light.outerConeRadians)` for a spot and `4 * pi` for a point.
+ *
+ * @ref incidentLight, @ref shadePunctual and the probe packer read this, so a light authored in
+ * lumens lights the scene exactly as the same luminous intensity in candela would.
+ */
+[[nodiscard]] inline float lightIntensity(const PunctualLight& light) noexcept
+{
+	const float solidAngle = light.kind == LightKind::Spot
+		? coneSolidAngle(light.outerConeRadians) : 4.0f * kPi;
+	return photometricIntensity(light.intensity, light.unit, solidAngle);
+}
 
 /** @brief What one light sends towards one surface point. */
 struct IncidentLight {
@@ -163,7 +254,9 @@ struct IncidentLight {
 	result.direction = offset / distance;
 	const float attenuation = rangeAttenuation(distance, light.range);
 	const float cone = spotConeFactor(light, -result.direction);
-	result.radiance = light.colour * (light.intensity * attenuation * cone);
+	// The authored intensity in the renderer's units: a lumen value divides by the emitter's
+	// solid angle here and nowhere else.
+	result.radiance = light.colour * (lightIntensity(light) * attenuation * cone);
 	return result;
 }
 
@@ -400,33 +493,8 @@ struct AreaLight {
 
 
 
-/**
- * @brief The split-sum BRDF integral, as Karis' analytic fit.
- * @param nDotV `clamp(N·V, 0, 1)`.
- * @param roughness Perceptual roughness.
- * @return `(scale, bias)` such that `prefiltered * (F0 * scale + bias)` is the specular term.
- *
- * The split-sum approximation factors the environment integral into a prefiltered radiance lookup
- * and this two-number function of `N·V` and roughness. The full version is an offline LUT; the fit
- * below is the usual on-the-fly replacement, and it is here because IBL needs *a* definition before
- * a cubemap pass exists.
- *
- * @note The fit is not energy conserving at high roughness: for `F0 = 1` the sum falls to about 0.45
- *       at roughness 1 because the single-scattering GGX lobe loses energy to multiple scattering.
- *       `[ibl]` pins that as the known error rather than pretending the furnace is exact; the
- *       multiple-scattering compensation of §5.2 is the fix, and it is a later rung.
- */
-[[nodiscard]] inline glm::fvec2 integrateBrdf(float nDotV, float roughness) noexcept
-{
-	const float clampedV = Elv::Util::clamp01(nDotV);
-	const float clampedRoughness = Elv::Util::clamp01(roughness);
-	// The two fit vectors, from "Real Shading in Unreal Engine 4" §4.
-	const glm::fvec4 c0 { -1.0f, -0.0275f, -0.572f, 0.022f };
-	const glm::fvec4 c1 { 1.0f, 0.0425f, 1.04f, -0.04f };
-	const glm::fvec4 r = clampedRoughness * c0 + c1;
-	const float a004 = std::min(r.x * r.x, std::exp2(-9.28f * clampedV)) * r.x + r.y;
-	return glm::fvec2(-1.04f, 1.04f) * a004 + glm::fvec2(r.z, r.w);
-}
+// `integrateBrdf` and the multiple-scattering compensation now live in `LteShading.hpp`: the
+// direct lobe needs them as much as the split-sum path does, and `shadePbr` is there.
 
 /**
  * @brief The image-based-lighting seam: what an environment sends along a direction.
@@ -465,7 +533,21 @@ public:
 	{
 		return integrateBrdf(nDotV, roughness);
 	}
-
+	/**
+	 * @brief The directional albedo `r(N·V, roughness)` of the single-scatter specular lobe.
+	 * @param nDotV `clamp(N·V, 0, 1)`.
+	 * @param roughness Perceptual roughness in `[0, 1]`.
+	 * @return `r`, clamped to at least @ref kMinSpecularEnergy.
+	 *
+	 * The quantity @ref specularMultiscatterScale divides by. The default is the analytic fit's
+	 * `scale + bias` (@ref specularDirectionalAlbedo, the `F0 = 1` case); a LUT-backed
+	 * environment returns its table's `x + y` so the CPU reference matches the shader, which reads
+	 * the same sum out of the BRDF LUT texture.
+	 */
+	[[nodiscard]] virtual float specularEnergy(float nDotV, float roughness) const noexcept
+	{
+		return specularDirectionalAlbedo(nDotV, roughness);
+	}
 };
 
 /**
@@ -510,22 +592,100 @@ private:
 };
 
 /**
+ * @brief Coloured multi-bounce ambient occlusion: what an occluded surface still receives from
+ *        the light it bounces off itself (§5.4).
+ * @param occlusion Diffuse AO in `[0, 1]`; `1` is unoccluded.
+ * @param albedo Linear surface albedo: the colour the occluded light bounces off.
+ * @return Per-channel visibility in `[0, 1]`: exactly `1` at `occlusion == 1`, exactly `0` at
+ *         `occlusion == 0`.
+ *
+ * Jimenez, Wu, Pesce & Jarabo, "Practical Realtime Strategies for Accurate Indirect Occlusion"
+ * (SIGGRAPH 2016 course): `((a ao + b) ao + c) ao` with `a = 2.0404 albedo - 0.3324`,
+ * `b = -4.7951 albedo + 0.6417`, `c = 2.7552 albedo + 0.6903`. The cubic replaces the scalar AO in
+ * the ambient combine: a white cavity at `ao = 0.2` keeps 0.54 (the light bounces), a black one
+ * 0.16 (it absorbs), and because the factor is per channel a red wall's crevice picks up the red
+ * bounce instead of only darkening. The fit is normalised by its `ao == 1` value so an occlusion
+ * of `1` - every material without an occlusion map - multiplies the ambient term by exactly 1.
+ */
+[[nodiscard]] inline glm::vec3 multiBounceAO(float occlusion, const glm::vec3& albedo) noexcept
+{
+	const float ao = Elv::Util::clamp01(occlusion);
+	const glm::vec3 reflectance = glm::clamp(albedo, glm::vec3(0.0f), glm::vec3(1.0f));
+	const glm::vec3 a = 2.0404f * reflectance - glm::vec3(0.3324f);
+	const glm::vec3 b = -4.7951f * reflectance + glm::vec3(0.6417f);
+	const glm::vec3 c = 2.7552f * reflectance + glm::vec3(0.6903f);
+	const glm::vec3 open = a + b + c;
+	const glm::vec3 factor = ((a * ao + b) * ao + c) * ao;
+	return glm::clamp(factor / open, glm::vec3(0.0f), glm::vec3(1.0f));
+}
+
+/**
+ * @brief Lagarde's specular occlusion factor: how much of an indirect reflection the diffuse
+ *        ambient occlusion should hide (§5.4).
+ * @param nDotV `dot(shadingNormal, viewDirection)`; clamped to `[0, 1]`.
+ * @param ambientOcclusion Diffuse AO in `[0, 1]`; `1` is unoccluded.
+ * @param roughness Perceptual roughness in `[0, 1]`.
+ * @return `saturate(pow(nDotV + ao, exp2(-16 * roughness - 1)) - 1 + ao)`.
+ *
+ * "Moving Frostbite to PBR" §5.6.2: a mirror-like reflection is occluded nearly as much as the
+ * ambient term at normal incidence and much less at grazing angles, where the reflection leaves
+ * the surface sideways and the occluders the AO saw are not in its way. The exponent
+ * `2^(-16 r - 1)` is 0.5 at roughness 0 (the factor reduces to `ao`) and ~0 at roughness 1 (the
+ * factor is the diffuse AO itself, which is right for a diffuse-looking reflection). `ao == 1`
+ * gives exactly 1, so a caller without AO keeps every earlier result.
+ */
+[[nodiscard]] inline float specularOcclusion(float nDotV, float ambientOcclusion,
+		float roughness) noexcept
+{
+	const float ao = Elv::Util::clamp01(ambientOcclusion);
+	const float view = Elv::Util::clamp01(nDotV);
+	const float exponent = std::exp2(-16.0f * Elv::Util::clamp01(roughness) - 1.0f);
+	return Elv::Util::clamp01(std::pow(view + ao, exponent) - 1.0f + ao);
+}
+
+/**
+ * @brief Russell's horizon fade for normal-mapped reflections: `saturate(1 + dot(R, N))^2`.
+ * @param reflection The reflection vector the environment is sampled along
+ *        (`reflect(-viewDirection, shadingNormal)`).
+ * @param geometricNormal The unperturbed geometric normal.
+ * @return `1` when the reflection stays in the geometric normal's hemisphere, falling to `0` as it
+ *         dips below the horizon the geometry actually presents.
+ *
+ * "Horizon Occlusion for Normal Mapped Reflections" (Russell 2015): a normal map that bends the
+ * shading normal can leave the reflection vector pointing *below* the surface the geometry
+ * presents, where the environment lookup reads the hemisphere the diffuse AO has just darkened -
+ * the reflection light leak. For an unbent normal `dot(reflect(-v, n), n)` is `n.v >= 0`, so the
+ * fade is `1` and nothing changes.
+ */
+[[nodiscard]] inline float horizonFade(const glm::vec3& reflection,
+		const glm::vec3& geometricNormal) noexcept
+{
+	const float horizon = Elv::Util::clamp01(1.0f + glm::dot(reflection, geometricNormal));
+	return horizon * horizon;
+}
+
+/**
  * @brief The IBL shading term: split-sum diffuse plus split-sum specular.
  * @param surface The fragment; `viewDirection` is required.
  * @param material The metallic-roughness pair (its `dielectricF0` is honoured).
  * @param environment The environment to sample.
+ * @param ambientOcclusion Diffuse ambient occlusion in `[0, 1]`; scales the diffuse term directly
+ *        and the specular term by @ref specularOcclusion. `1` (the default) leaves both alone.
  * @return Linear radiance from the environment, in the same units as the ambient term of
  *         @ref shadePbr.
  *
- * `albedo (1 - metallic) E(n) + prefiltered(reflect(-v, n)) (F0 * scale + bias)`. The diffuse term
- * carries no `1/pi` for the same reason the ambient term does not: `E(n)` is the *irradiance*, and a
- * white Lambertian surface under it returns exactly `E(n)`. With a white uniform environment and a
- * white metal at low roughness the whole expression is 1, which is the white furnace `[ibl]`
- * asserts.
+ * `albedo (1 - metallic) E(n) + prefiltered(reflect(-v, n)) (F0 * scale + bias)`, the diffuse
+ * times `ao`, the specular times `specularOcclusion(n.v, ao, roughness) * horizonFade(reflect(-v,
+ * n), geometricNormal)`. The diffuse term carries no `1/pi` for the same reason the ambient term
+ * does not: `E(n)` is the *irradiance*, and a white Lambertian surface under it returns exactly
+ * `E(n)`. With a white uniform environment and a white metal at low roughness the whole expression
+ * is 1, which is the white furnace `[ibl]` asserts - at `ao == 1` and a flat normal, which is the
+ * default.
  */
 [[nodiscard]] inline glm::vec3 shadeEnvironment(const SurfaceInputs& surface,
 												const MaterialSample& material,
-												const EnvironmentLight& environment) noexcept
+												const EnvironmentLight& environment,
+												float ambientOcclusion = 1.0f) noexcept
 {
 	if (surface.unlit) {
 		return surface.albedo;
@@ -537,12 +697,21 @@ private:
 	const glm::fvec3 f0 =
 		glm::mix(glm::clamp(material.dielectricF0, glm::vec3(0.0f), glm::vec3(1.0f)), albedo,
 				 metallic);
+	const float ao = Elv::Util::clamp01(ambientOcclusion);
 
-	const glm::vec3 diffuse = albedo * (1.0f - metallic) * environment.irradiance(n);
-	const glm::fvec2 brdf = environment.brdf(Elv::Util::clamp01(glm::dot(n, v)), material.roughness);
+	const glm::vec3 diffuse = albedo * (1.0f - metallic) * environment.irradiance(n) * ao;
+	const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
+	const glm::fvec2 brdf = environment.brdf(nDotV, material.roughness);
 	const glm::vec3 reflection = glm::reflect(-v, n);
-	const glm::vec3 specular =
-		environment.prefiltered(reflection, material.roughness) * (f0 * brdf.x + glm::vec3(brdf.y));
+	// The split-sum pair is the single-scatter lobe, so the multiple-scattering compensation
+	// scales it by `1 + f0 (1/r - 1)` with the environment's own directional albedo `r`. The
+	// specular occlusion and the horizon fade (§5.4) keep the reflection from leaking through the
+	// surfaces the diffuse AO darkened.
+	const glm::vec3 specular = environment.prefiltered(reflection, material.roughness)
+		* (f0 * brdf.x + glm::vec3(brdf.y))
+		* specularMultiscatterScale(f0, environment.specularEnergy(nDotV, material.roughness))
+		* specularOcclusion(nDotV, ao, material.roughness)
+		* horizonFade(reflection, surface.geometricNormal);
 	return diffuse + specular;
 }
 

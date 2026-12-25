@@ -12,11 +12,31 @@
  *
  * Faces without stored tables (versions 1-3 and hand-built faces) return an
  * empty result and the layout falls back to its per-code-point path.
+ *
+ * @section lteshaping_variations Variable-font coordinates
+ *
+ * A version 5 `WODF` face stores its OpenType variation axes (`variationAxes`) and named
+ * instances (`namedInstances`); @ref Lotte::Text::shapeText applies a requested set of coordinates with
+ * `hb_font_set_variations()`, so a variable face can be shaped at a weight or width other than
+ * its default. The request is a list of @ref Lotte::Text::VariationSetting values in the axis's user space:
+ * `PreprocessedFontFace::clampedVariations()` clamps each value to the axis range and drops
+ * tags the face does not declare, and `instanceVariations()`/`namedInstanceVariations()` turn
+ * a named instance into the same list. A face without axes ignores the request, and an empty
+ * request shapes the default instance - so a static face and every caller that passes nothing
+ * keep the layout they had.
+ *
+ * This moves the *metrics and features* HarfBuzz derives from the axes (`hmtx`/`HVAR`
+ * advances and `GSUB` substitutions); the SDF tiles a face stores are rasterised at the
+ * instance FontPacker recorded, so a coordinate does not redraw the glyph bitmaps.
+ * `harfBuzzVariations()` is the conversion step on its own - the clamped list as
+ * `hb_variation_t` values - so a test can read the exact tags and numbers the shaper sets.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Text/LteFontFace.hpp>
 #include <Lotte/Text/LteTextAttributes.hpp>
+#include <harfbuzz/hb.h>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -48,6 +68,20 @@ inline bool canShapeText(const PreprocessedFontFace& face) noexcept
 }
 
 /**
+ * @brief A variation request as the `hb_variation_t` values the shaper sets.
+ * @param face Face whose axes clamp the request (`clampedVariations`).
+ * @param variations Requested coordinates in user space.
+ * @return One value per requested axis the face declares, clamped to the axis range and
+ *         in request order; empty for a static face or an empty request.
+ *
+ * `shapeText()` passes the result to `hb_font_set_variations()`; the function is public so
+ * the conversion - tag bytes into `HB_TAG`, clamping, unknown-axis filtering - is testable
+ * without shaping a variable font.
+ */
+MH_LOTTE_API std::vector<hb_variation_t> harfBuzzVariations(const PreprocessedFontFace& face,
+		std::span<const VariationSetting> variations);
+
+/**
  * @brief Shapes and positions one logical text run with HarfBuzz.
  *
  * The font scale is `referencePixelSize * 64`, so the returned offsets and
@@ -62,12 +96,20 @@ inline bool canShapeText(const PreprocessedFontFace& face) noexcept
  *        in (`getReferencePixelSize(face)`).
  * @param direction Shaping direction; `Auto` lets HarfBuzz guess it from the text.
  * @param language Optional BCP 47 language tag for language-specific features.
+ * @param variations Variable-font coordinates in user space; clamped to the face's axis
+ *        ranges and unknown tags dropped by `PreprocessedFontFace::clampedVariations()`.
+ *        Empty shapes the face's default instance, which is also what a static face does.
  * @return One entry per shaped glyph, or an empty vector when the face has no
  *         stored tables, the text is empty, or HarfBuzz cannot shape the run.
+ *
+ * The coordinates reach HarfBuzz through `hb_font_set_variations()`, so the advances and
+ * substitutions come from the axes' `hmtx`/`HVAR`/`fvar` data. See
+ * @ref lteshaping_variations for what a coordinate does and does not change.
  */
 MH_LOTTE_API std::vector<ShapedGlyph> shapeText(
 	const PreprocessedFontFace& face, std::u32string_view text, float referencePixelSize,
-	TextDirection direction = TextDirection::Auto, std::string_view language = {});
+	TextDirection direction = TextDirection::Auto, std::string_view language = {},
+	std::span<const VariationSetting> variations = {});
 
 } // namespace Text
 } // namespace Lotte

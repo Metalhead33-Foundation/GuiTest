@@ -46,6 +46,14 @@ resource layer uploads the bindings, and the pipeline cache keys on the state. A
 that only changes its blend mode must not invalidate a pipeline that differs in nothing
 else, and a material with no script at all still gets a complete, deterministic state.
 
+That cache is `Gfx::MaterialPipelineCache` (`GFX/LtePipelineCache.hpp`): it keys a backend
+pipeline on the shader, the layout *and* the state, and creates it with the state baked in
+(`Kld::OpCreatePipeline::state`, additive on the HAL and without a version tag), so the draw
+binds one pipeline and records no `OpSet*State`; `Gfx::pipelineStateFor` is the single
+`RenderState` -> `Kld::GraphicsPipelineState` mapping (the dynamic `applyMaterialState` uses it
+too) and `Gfx::RenderStateCache` stays as the dynamic path for the passes that record state ops
+per draw. `[graphics][pipeline][cache][material]` pins both halves.
+
 Stages (`std::vector<MaterialStage>`) are in the model although glTF never needs more than
 one, because the *other* dialect does: an additive glow over a base pass is two passes, and
 that is the single most common Quake-era material idiom. A glTF material fills stage 0 and
@@ -118,7 +126,10 @@ Surface directives:
 | `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
 | `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
 | `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
+| `refractionMode <screenspace\|cubemap>` | where the transmitted radiance comes from: the bounded screen-space march (default) or the environment cube alone — the cheap tier (`#refractionMode`) |
+| `refractionType <solid\|thin>` | what `volume`'s thickness means: a solid volume's path length (default) or a thin shell's micro thickness (`#refractionType`) |
 | `detail "<path>" <scale> [<strength> [<quality>]]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength`/`detailQuality` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive; `quality` is `off`, `cheap` or `full`, default `full`). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
+| `detailNormal "<path>" [<strength> [<udn\|reoriented>]]` | the tiling detail **normal** map: fills `TextureSlot::DetailNormal`, `detailNormalStrength` and `detailNormalBlend` (`blendDetailNormal`; it shares the detail layer's sampled unit 30, so a detail layer is a multiplier or a normal map) |
 | `macro "<path>" <scale> [<strength>]` | the low-frequency macro variation layer: fills `TextureSlot::Macro` and `macroScale`/`macroStrength` (same defaults and clamps as `detail`); the writer emits it as a path line, with a slot block only for metadata |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
@@ -489,7 +500,9 @@ textures/pbr/rusted_metal
   others are `sheen <r> <g> <b> <roughness>`, `transmission <f>`, `ior <f>`,
   `anisotropy <strength> <rotation>`, `dispersion <f>`, `specular <f> <r> <g> <b>`,
   `iridescence <f> <ior> <min> <max>`, `volume <thickness> <distance> <r> <g> <b>` and
-  `scatter <f> <r> <g> <b> <anisotropy>` (§5.1 has the full property matrix). Their
+  `scatter <f> <r> <g> <b> <anisotropy>` (§5.1 has the full property matrix). The refraction
+  tier rides on two of its own: `refractionMode <screenspace|cubemap>` and
+  `refractionType <solid|thin>`. Their
   textures are ordinary slots too: `textureSlot clearcoat`, `clearcoatNormal`,
   `clearcoatRoughness`, `iridescenceThickness` and so on. `textureLayer <slot> <stack>`
   adds a second stack layer on one slot, which is how a legacy multi-texture material
@@ -672,6 +685,18 @@ a factor in `MaterialDescription` without importer and shader wiring is not cove
 Core secondary and extension maps are imported by `LteGltfIO`; the `.lss` dialect expresses
 them through named `textureSlot` bindings and the canonical writer round-trips those slots.
 
+**Emissive units.** `emissiveFactor * emissiveStrength` is measured in reference whites of
+`Material::EmissiveReferenceNits` (100 nits): the fragment shaders (`lambert.frag.hlsl`,
+`wboit_common.hlsl`) multiply the authored product by that constant, so an authored white `1.0` at
+strength 1 is a 100-nit emitter - 555x middle grey and above the default bright-pass threshold at
+exposure 1 - instead of a wash that only lightens a lit surface. `Material::MinEmitterNits` is the
+stated emitter floor (one reference white), `emissiveRadiance` returns the nits and `isEmitter`
+answers whether a material clears it. The bright pass compares in exposed units
+(`BloomSettings::threshold`, `bloomPrefilter(..., exposure)`), so the effective scene-radiance
+threshold is `threshold / exposure`: a 100-nit emitter glows at exposure 1 and sits on middle grey
+in a 100-nit scene, where the adapted exposure is `0.18 / 100` (`[material][emissive][lighting]`,
+`[bloom][postchain][exposure]`).
+
 **Extension properties** (ratified glTF 2.0 extensions)
 
 | Extension / property | Authoring fields and texture channels | Status in Lotte | Required work |
@@ -711,7 +736,9 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
    thickness, iridescence intensity/thickness, anisotropy, specular intensity/colour,
    multiscatter colour, `detail` - the tiling linear multiplier over the base colour, white is
    identity - plus the seven legacy slots `ambient`, `shininess`, `opacity`,
-   `displacement`, `lightmap`, `reflection`, `unknown`), with `TextureSlotCount = 27`
+   `displacement`, `lightmap`, `reflection`, `unknown`, and `detailNormal` - the tiling
+   tangent-space detail normal map, blended into the base normal by `blendDetailNormal`),
+   with `TextureSlotCount = 29`
    (the first `MaterialUniformSlotCount = 20` are the forward-pass uniform slots), name tables and
    `textureSlotChannelContract()`, kept in sync with the forward-pass binding slots. Per-slot
    `KHR_texture_transform` affine maps and `texCoord` set selection are carried in
@@ -719,6 +746,10 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
    slots cost and which channels may share a texture is @ref doc_texture_slots) and its
    strength/scale travel in `MaterialSurfaceUniforms::detail` (`x`/`y`), blended by
    `lambert.frag.hlsl` with the same formula as `Lotte::Material::blendDetail`.
+   `detailNormal` shares that same unit 30 when the material's `detail.w` (normal strength)
+   is above zero - the fragment table is full, so the detail layer reads as a colour
+   multiplier *or* as a normal map (`detailNormal` sets the strength and the blend,
+   `normalBlend` in `DetailSettings`).
 2. **Texture authoring directives.** A `textureSlot <slot> { ... }` block binds a path,
    sampler, UV transform, coordinate set and factor to a named slot (`texture`, `sampler`,
    `texCoord`, `uvTransform`, `factor`); `resolveTexturePaths()` resolves slot paths and the
@@ -743,6 +774,17 @@ spellings, while Lotte, `.lss` and the renderer use the same core fields, featur
 `MaterialSurfaceSample`/`shadeMaterial` references. The bounded screen-space translation is
 `Material/LteTransmission.hpp` (CPU reference) and `GFX/LteTransmission.hpp/.cpp` +
 `Shaders/transmission.comp.hlsl` (pass).
+
+**The refraction tiers.** `KHR_materials_transmission`/`volume` do not say *where* the
+transmitted light is looked up or *what* `thickness` measures when the volume is a shell, so two
+core fields carry it (roadmap §5.6): `refractionMode` (`screenspace` default, or `cubemap` — the
+environment cube along the refracted direction, the cheap tier that needs no transmission pass)
+and `refractionType` (`solid` default: `thickness` is the path length the march steps and
+Beer-Lambert absorbs over; or `thin` — a shell: no offset, the transmitted radiance is the
+background at the entry pixel, and `thickness` is a **micro thickness** the absorption alone
+uses). A zero thickness is glTF's thin-walled surface in either type: no offset, no absorption.
+`RefractionMode`, `RefractionType`, `Material::refractionOffsetLength` and
+`Material::refractionAbsorptionLength` are the names; the `.lss` spellings are in §3.
 
 **Ray policy for the extension set.** Hardware ray tracing (DXR, Vulkan
 `VK_KHR_ray_tracing`) and full path tracing are **forbidden** and remain refused in
@@ -1025,8 +1067,11 @@ and CPU weighted sum.
   zero weights skip reads and bounds checks keep invalid indices inert.
 - **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`; there is
   no new asset concept, only the existing weight vector. `SceneMorphNode`/`MorphWeights` and the
-  scene render adapter connect the scene weights to the upload; instanced and motion-vector
-  previous-weight support remain future extensions.
+  scene render adapter connect the scene weights to the upload. Instanced morph is
+  `ForwardPass::createInstancedMorphed` over `lambert_instanced_morph.vert`, and the
+  previous-weight half of a morph motion vector is `MorphTargetSet::rememberWeights`/
+  `previousDisplacement`/`motionDelta` with `Gfx::MorphPreviousWeights`; a GPU motion-vector
+  pass that consumes that buffer is still the follow-up.
 
 ### 8.3 The mesh pipeline: three inputs, one type, one file
 

@@ -6,6 +6,20 @@
 // `farthestHierarchy` (slot 7, `Gfx::DepthHierarchyPass::farthestImageHandle`) is the Hi-Z
 // chain's farthest channel: when `hierarchyInfo.y > 0.5` the refracted ray is traced through it
 // (`traceHierarchy`), skipping the tiles whose every depth is in front of the entry plane.
+//
+// This pass is the screen-space tier of §5.6 (`RefractionMode::ScreenSpace`):
+//  - a `RefractionMode::Cubemap` material never reaches it: the forward shader adds the
+//    environment refraction itself and zeroes the transmission record (`transmissionData.r`),
+//    so the early-out below hands the pixel back untouched;
+//  - a `RefractionType::Thin` shell marches nothing: the record's `volumeData.a` is negative for a
+//    shell, its thickness is a micro thickness (absorption only) and the transmitted radiance is
+//    the background at the entry pixel (`refractionOffsetLength` = 0);
+//  - a `RefractionType::Solid` volume travels `transmissionData.b` metres: the march steps that
+//    far and Beer-Lambert absorbs over the same length; a zero thickness is a thin-walled
+//    surface (glTF's `KHR_materials_volume` default) with no offset and no absorption.
+//
+// `pbr_shading.hlsl` supplies `refractionDirection` (`Material::refractionDirection`).
+#include "pbr_shading.hlsl"
 
 [[vk::binding(0, 0)]] Texture2D<float4> opaqueColor : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> opaqueDepth : register(t1);
@@ -52,11 +66,6 @@ float2 projectTopLeft(float3 world) {
     const float w = max(abs(clip.w), 1e-5);
     const float3 ndc = clip.xyz / w;
     return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-}
-
-float3 refractOrReflect(float3 incident, float3 normal, float ior) {
-    const float3 refracted = refract(incident, normal, 1.0 / max(ior, 1.0));
-    return dot(refracted, refracted) < 1e-8 ? reflect(incident, normal) : refracted;
 }
 
 // The texel a top-left uv addresses in the hierarchy chain. The chain is written in the depth
@@ -243,26 +252,33 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
 
     const float ior = max(transmissionInfo.g, 1.0);
     const float dispersion = max(transmissionInfo.a, 0.0);
+    // `transmissionInfo.b` is the absorption length (`refractionAbsorptionLength`: the micro
+    // thickness for a thin shell); `volumeData.a` is negative for a thin shell and holds the
+    // shell's absorption distance. A shell marches nothing - its transmitted radiance is the
+    // background at the entry pixel - and `traceRefraction` returns exactly that for a zero
+    // length. `parameters.z` (the thickness scale) is the caller's multiplier on the solid path.
+    const float4 volumeInfo = volumeData.SampleLevel(resolveSampler, entrySampleUv, 0);
+    const bool thinShell = volumeInfo.a < 0.0;
     const float materialThickness = max(transmissionInfo.b * max(parameters.z, 0.0), 0.0);
-    const float traceThickness = max(materialThickness, 0.05);
-    const float3 centralDirection = refractOrReflect(incident, normal, ior);
+    const float traceThickness = thinShell ? 0.0 : materialThickness;
+    const float3 centralDirection = refractionDirection(incident, normal, ior);
     TraceResult trace = traceRefraction(entryUv, entrySurfaceDepth, centreWorld,
         centralDirection, traceThickness);
     float3 refracted = trace.colour;
-    if (dispersion > 1e-6) {
+    if (dispersion > 1e-6 && !thinShell) {
         const float abbe = 20.0 / dispersion;
         const float spread = (ior - 1.0) / max(abbe, 1.0);
         const float3 channelIor = float3(ior - 0.5 * spread, ior, ior + 0.5 * spread);
         const TraceResult red = traceRefraction(entryUv, entrySurfaceDepth, centreWorld,
-            refractOrReflect(incident, normal, channelIor.x), traceThickness);
+            refractionDirection(incident, normal, channelIor.x), traceThickness);
         const TraceResult blue = traceRefraction(entryUv, entrySurfaceDepth, centreWorld,
-            refractOrReflect(incident, normal, channelIor.z), traceThickness);
+            refractionDirection(incident, normal, channelIor.z), traceThickness);
         refracted = float3(red.colour.r, trace.colour.g, blue.colour.b);
     }
 
-    const float4 volumeInfo = volumeData.SampleLevel(resolveSampler, entrySampleUv, 0);
     float3 transmittance = float3(1.0, 1.0, 1.0);
-    const float attenuationDistance = volumeInfo.a;
+    // The distance's sign is the thin-shell flag (read above); the magnitude is the distance.
+    const float attenuationDistance = abs(volumeInfo.a);
     if (materialThickness > 0.0 && attenuationDistance > 0.0 && attenuationDistance < 1e30) {
         const float ratio = materialThickness / attenuationDistance;
         const float3 attenuationColour = saturate(volumeInfo.rgb);

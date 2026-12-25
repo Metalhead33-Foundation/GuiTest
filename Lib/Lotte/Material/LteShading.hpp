@@ -55,6 +55,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 
 namespace Lotte {
 namespace Material {
@@ -210,7 +211,10 @@ struct SurfaceConstants {
 	/// @brief Emissive radiance: `rgb` is the factor, `a` is `emissiveStrength`.
 	///
 	/// The emissive texture, when present, multiplies this factor; the shader adds the result after
-	/// the lit terms and before tonemapping.
+	/// the lit terms and before tonemapping. The product is in `Material::EmissiveReferenceNits`
+	/// (100 nits a reference white): `lambert.frag.hlsl` and `wboit_common.hlsl` multiply the
+	/// authored `rgb * a` by that constant, so an authored white `1.0` is a 100-nit emitter, and
+	/// the CPU twins are `Material::emissiveRadiance` / `Material::isEmitter`.
 	glm::fvec4 emissive { 0.0f, 0.0f, 0.0f, 0.0f };
 
 	/// @brief Bit of @ref flags that mirrors `MaterialDescription::unlit`.
@@ -283,6 +287,79 @@ static_assert(sizeof(SurfaceConstants) == 64,
  * implementation "MAY clamp" the value; this is that clamp, shared by the reference and the shader.
  */
 inline constexpr float kMinRoughness = 0.045f;
+
+/**
+ * @brief The directional-albedo floor the multiple-scattering compensation divides by.
+ *
+ * `r` is the single-scatter lobe's directional albedo, read from the BRDF fit or the BRDF LUT.
+ * The fit's minimum over the unit square is about 0.45, so the clamp never moves a sane value:
+ * it only keeps `1 / r` finite for a degenerate input.
+ */
+inline constexpr float kMinSpecularEnergy = 0.05f;
+
+/**
+ * @brief The split-sum BRDF integral, as Karis' analytic fit.
+ * @param nDotV `clamp(N·V, 0, 1)`.
+ * @param roughness Perceptual roughness.
+ * @return `(scale, bias)` such that `prefiltered * (F0 * scale + bias)` is the specular term.
+ *
+ * The split-sum approximation factors the environment integral into a prefiltered radiance lookup
+ * and this two-number function of `N·V` and roughness. The full version is an offline LUT (the
+ * GPU twin is `ibl_brdf.comp.hlsl`, written into the BRDF LUT texture); the fit below is the
+ * on-the-fly replacement and the CPU reference for the LUT.
+ *
+ * The fit follows the single-scatter GGX lobe, which loses energy to multiple scattering at high
+ * roughness: for `F0 = 1` the sum falls to about 0.45 at roughness 1, and `scale + bias` is that
+ * lost fraction's complement - the directional albedo `r` the compensation of
+ * @ref specularMultiscatterScale divides by. `[ibl]` pins both halves.
+ */
+[[nodiscard]] inline glm::fvec2 integrateBrdf(float nDotV, float roughness) noexcept
+{
+	const float clampedV = Elv::Util::clamp01(nDotV);
+	const float clampedRoughness = Elv::Util::clamp01(roughness);
+	// The two fit vectors, from "Real Shading in Unreal Engine 4" §4.
+	const glm::fvec4 c0 { -1.0f, -0.0275f, -0.572f, 0.022f };
+	const glm::fvec4 c1 { 1.0f, 0.0425f, 1.04f, -0.04f };
+	const glm::fvec4 r = clampedRoughness * c0 + c1;
+	const float a004 = std::min(r.x * r.x, std::exp2(-9.28f * clampedV)) * r.x + r.y;
+	return glm::fvec2(-1.04f, 1.04f) * a004 + glm::fvec2(r.z, r.w);
+}
+
+/**
+ * @brief The single-scatter GGX lobe's directional albedo `r(N·V, roughness)` at `F0 = 1`.
+ * @param nDotV `clamp(N·V, 0, 1)`.
+ * @param roughness Perceptual roughness.
+ * @return `r`, clamped to at least @ref kMinSpecularEnergy.
+ *
+ * `r` is the split-sum pair's sum: with `F0 = 1` the pair's `scale + bias` is exactly the energy
+ * the lobe reflects, so the BRDF LUT (whose `x + y` are the same numbers) already carries it - the
+ * shader reads `brdf.x + brdf.y` from the LUT or from the fit and needs no extra channel.
+ */
+[[nodiscard]] inline float specularDirectionalAlbedo(float nDotV, float roughness) noexcept
+{
+	const glm::fvec2 brdf = integrateBrdf(nDotV, roughness);
+	return std::max(brdf.x + brdf.y, kMinSpecularEnergy);
+}
+
+/**
+ * @brief The multiple-scattering energy compensation: the factor the specular lobe is scaled by.
+ * @param f0 Reflectance at normal incidence.
+ * @param directionalAlbedo `r`, from @ref specularDirectionalAlbedo or the BRDF LUT.
+ * @return `1 + f0 (1/r - 1)`, per channel.
+ *
+ * A single-scatter microfacet lobe loses the energy that should have been scattered a second time;
+ * scaling the lobe by `1 + f0 (1/r - 1)` puts the missing energy back as extra single-scattered
+ * energy. With `f0 = 1` the lobe's `r` comes back as exactly 1 at every roughness (the white
+ * furnace of §5.2), and a small `f0` is boosted proportionally less. `f0` is clamped into `[0, 1]`
+ * for the same reason Fresnel is: a reflectance outside that range is not a surface.
+ */
+[[nodiscard]] inline glm::fvec3 specularMultiscatterScale(const glm::fvec3& f0,
+		float directionalAlbedo) noexcept
+{
+	const float energy = std::max(directionalAlbedo, kMinSpecularEnergy);
+	const float boost = 1.0f / energy - 1.0f;
+	return glm::fvec3(1.0f) + glm::clamp(f0, glm::fvec3(0.0f), glm::fvec3(1.0f)) * boost;
+}
 
 
 /**
@@ -378,6 +455,35 @@ inline constexpr float kMinRoughness = 0.045f;
 }
 
 /**
+ * @brief A unit vector, or @p fallback when @p direction has no length.
+ * @param direction Vector to normalize; need not be unit length.
+ * @param fallback Value returned when the squared length is under the `1e-20` guard.
+ * @return `normalize(direction)`, or @p fallback.
+ *
+ * The NaN guard of the surface references and of their shader twin (`normalizeOr` in
+ * `pbr_shading.hlsl`): `normalize(0)`, `rsqrt(0)` and `0 / 0` all yield a NaN, and a *clamp does
+ * not remove it*. `saturate(NaN)` is not defined by any spec - a target that lowers it to
+ * `min(max(x, 0), 1)` gives 0 or 1 depending on how its min/max is implemented, a `clamp()`
+ * call to the driver's GLSL gives whatever it gives - while this side's `Elv::Util::clamp01`
+ * propagates the NaN (`value < 0 ? 0 : (value > 1 ? 1 : value)` falls through to `value`). So the
+ * guard sits *before* the hazard: a length test with a documented fallback, never a clamp after
+ * the fact. `[shading][nan]` pins both halves - the guarded helpers return their fallback, and
+ * `clamp01` is shown to propagate a NaN rather than hide it.
+ */
+[[nodiscard]] inline glm::fvec3 normalizeOr(const glm::fvec3& direction,
+											const glm::fvec3& fallback) noexcept
+{
+	const float lengthSquared = glm::dot(direction, direction);
+	// `!(x > guard)` and not `x <= guard`: a NaN length takes the fallback as well, and an
+	// infinite one does too - `inf * (1 / inf)` would be `inf * 0`, a NaN, so the guard has to
+	// exclude it rather than rely on the reciprocal being finite.
+	if (!(lengthSquared > 1e-20f) || !std::isfinite(lengthSquared)) {
+		return fallback;
+	}
+	return direction * (1.0f / std::sqrt(lengthSquared));
+}
+
+/**
  * @brief Decodes an RGB normal-map texel into a tangent-space sample.
  * @param encoded Stored RGB in `[0, 1]`, the convention every normal map uses.
  * @return A unit sample in `[-1, 1]` per component, ready for @ref shadingNormal.
@@ -388,7 +494,7 @@ inline constexpr float kMinRoughness = 0.045f;
  */
 [[nodiscard]] inline glm::fvec3 decodeNormalSample(const glm::fvec3& encoded) noexcept
 {
-	return glm::normalize(encoded * 2.0f - 1.0f);
+	return normalizeOr(encoded * 2.0f - 1.0f, glm::fvec3(0.0f, 0.0f, 1.0f));
 }
 
 /**
@@ -402,14 +508,22 @@ inline constexpr float kMinRoughness = 0.045f;
  */
 [[nodiscard]] inline glm::fvec3 shadingNormal(const SurfaceInputs& surface) noexcept
 {
-	const glm::fvec3 n = glm::normalize(surface.geometricNormal);
-	const glm::fvec3 tangent =
-		glm::normalize(surface.tangent - n * glm::dot(n, surface.tangent));
+	// Every normalisation here is guarded (`normalizeOr`): a zero geometric normal, a tangent that
+	// runs parallel to it and a zero-length blend are all NaN hazards, not clamps to rely on.
+	const glm::fvec3 up(0.0f, 1.0f, 0.0f);
+	const glm::fvec3 n = normalizeOr(surface.geometricNormal, up);
+	const glm::fvec3 projected = surface.tangent - n * glm::dot(n, surface.tangent);
+	// The fallback tangent is any unit vector perpendicular to the normal; `up` is not one when the
+	// normal is `up` itself, so the helper picks the other axis the way `shadePbr`'s anisotropy
+	// frame does.
+	const glm::fvec3 tangentFallback = std::abs(n.y) < 0.999f
+		? glm::cross(up, n) : glm::cross(glm::fvec3(1.0f, 0.0f, 0.0f), n);
+	const glm::fvec3 tangent = normalizeOr(projected, tangentFallback);
 	const glm::fvec3 bitangent = glm::cross(n, tangent);
 	const glm::fvec3 sample = glm::fvec3(surface.normalSample.x * surface.normalScale,
 										 surface.normalSample.y * surface.normalScale,
 										 surface.normalSample.z);
-	return glm::normalize(tangent * sample.x + bitangent * sample.y + n * sample.z);
+	return normalizeOr(tangent * sample.x + bitangent * sample.y + n * sample.z, n);
 }
 
 /**
@@ -449,6 +563,95 @@ inline constexpr float kMinRoughness = 0.045f;
 }
 
 /**
+ * @brief How a detail normal map is combined with the base normal (roadmap §5.1).
+ *
+ * Both blends take two unit tangent-space normals (`+z` out of the surface) and return a unit
+ * normal, so the result feeds `SurfaceInputs::normalSample` and `shadingNormal` maps it into the
+ * TBN exactly as a single normal map would. See @ref blendDetailNormal.
+ */
+enum class DetailNormalBlend : std::uint8_t {
+	/// `normalize(vec3(base.xy + detail.xy, base.z * detail.z))` - the common cheap blend
+	/// ("UDN", the Unity/Unreal detail-normal default). It tilts the base normal by the detail
+	/// without reorienting it, so a steep base flattens the detail.
+	Udn,
+	/// Reoriented normal mapping (Barré-Brisebois & Hill, "Blending in Detail", 2012):
+	/// `t = base + (0, 0, 1)`, `u = detail * (-1, -1, 1)`, `r = normalize(t * dot(t, u) - u * t.z)`.
+	/// The detail is applied *in the base normal's frame*, so it survives a steeply tilted base.
+	Reoriented
+};
+
+/// @brief Name of one @ref DetailNormalBlend (`"udn"` / `"reoriented"`).
+[[nodiscard]] inline constexpr std::string_view detailNormalBlendName(
+		DetailNormalBlend blend) noexcept
+{
+	switch (blend) {
+	case DetailNormalBlend::Udn: return "udn";
+	case DetailNormalBlend::Reoriented: return "reoriented";
+	}
+	return "reoriented";
+}
+
+/// @brief Parses one @ref DetailNormalBlend name (`"udn"`, `"reoriented"` or `"rnm"`).
+[[nodiscard]] inline bool parseDetailNormalBlend(std::string_view name,
+		DetailNormalBlend& blend) noexcept
+{
+	if (name == "udn") { blend = DetailNormalBlend::Udn; return true; }
+	if (name == "reoriented" || name == "rnm") {
+		blend = DetailNormalBlend::Reoriented;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * @brief Blends a detail normal into a base normal, both tangent-space with `+z` out.
+ * @param base The base normal map's sample (a unit tangent-space normal; `(0, 0, 1)` when the
+ *        material has no base normal map).
+ * @param detail The detail normal map's sample (a unit tangent-space normal).
+ * @param blend @ref DetailNormalBlend::Udn or @ref DetailNormalBlend::Reoriented.
+ * @param strength How far the detail may tilt, `[0, 1]`; the detail sample is flattened towards
+ *        `(0, 0, 1)` by it, so `0` returns @p base unchanged and `1` is the full sample.
+ * @return A unit tangent-space normal.
+ *
+ * Both blends are exact identities for a flat detail (`(0, 0, 1)` returns @p base) and both reduce
+ * to the detail sample for a flat base - the properties `[shading][normal]` pins, beside the one
+ * they differ on: a detail applied on a steeply tilted base keeps its own slope with RNM and is
+ * flattened by UDN.
+ */
+[[nodiscard]] inline glm::fvec3 blendDetailNormal(const glm::fvec3& base, const glm::fvec3& detail,
+		DetailNormalBlend blend = DetailNormalBlend::Reoriented, float strength = 1.0f) noexcept
+{
+	const float baseLength = glm::length(base);
+	const glm::fvec3 b = baseLength > 1e-6f ? base / baseLength : glm::fvec3(0.0f, 0.0f, 1.0f);
+	const float amount = Elv::Util::clamp01(strength);
+	if (!(amount > 0.0f)) {
+		return b;
+	}
+	const float detailLength = glm::length(detail);
+	const glm::fvec3 d = detailLength > 1e-6f ? detail / detailLength
+											  : glm::fvec3(0.0f, 0.0f, 1.0f);
+	// Strength flattens the detail sample towards the neutral normal before the blend, so a
+	// partial strength moves the result continuously from `base` to the full blend.
+	const glm::fvec3 flat(0.0f, 0.0f, 1.0f);
+	const glm::fvec3 mixed = flat * (1.0f - amount) + d * amount;
+	const float mixedLength = glm::length(mixed);
+	const glm::fvec3 u0 = mixedLength > 1e-6f ? mixed / mixedLength : flat;
+	if (blend == DetailNormalBlend::Udn) {
+		const glm::fvec3 result = glm::fvec3(b.x + u0.x, b.y + u0.y, b.z * u0.z);
+		const float length = glm::length(result);
+		return length > 1e-6f ? result / length : b;
+	}
+	// Reoriented normal mapping: rotate the detail into the base's frame (the `(-1, -1, 1)`
+	// mirror makes `u` the detail's copy reflected about the base's tangent plane).
+	const glm::fvec3 t(b.x, b.y, b.z + 1.0f);
+	const glm::fvec3 u(-u0.x, -u0.y, u0.z);
+	const float tDotU = glm::dot(t, u);
+	const glm::fvec3 result = t * tDotU - u * t.z;
+	const float length = glm::length(result);
+	return length > 1e-6f ? result / length : b;
+}
+
+/**
  * @brief The surface function: Lambert, in linear space.
  * @param surface The fragment's inputs.
  * @param lights The directional light and the ambient term.
@@ -470,9 +673,10 @@ inline constexpr float kMinRoughness = 0.045f;
 
 	// The shader normalizes both vectors per fragment; normalizing here keeps the reference's
 	// answer independent of how the caller built them (an unnormalized normal is a common bug,
-	// and it must not move these numbers).
-	const glm::fvec3 normal = glm::normalize(surface.geometricNormal);
-	const glm::fvec3 toLight = glm::normalize(lights.directional.direction);
+	// and it must not move these numbers). A zero-length vector takes the documented fallback
+	// instead of `normalize(0)`'s NaN (`normalizeOr`, `[shading][nan]`).
+	const glm::fvec3 normal = normalizeOr(surface.geometricNormal, glm::fvec3(0.0f, 1.0f, 0.0f));
+	const glm::fvec3 toLight = normalizeOr(lights.directional.direction, glm::fvec3(0.0f, 1.0f, 0.0f));
 	const float cosine =
 		std::pow(Elv::Util::clamp01(glm::dot(normal, toLight)), kLambertExponent);
 	// The shadow factor scales the direct term and nothing else; the clamp is the shader's.
@@ -503,14 +707,18 @@ inline constexpr float kMinRoughness = 0.045f;
 		return surface.albedo;
 	}
 	const glm::fvec3 n = shadingNormal(surface);
-	const glm::fvec3 l = glm::normalize(lights.directional.direction);
-	const glm::fvec3 v = glm::normalize(surface.viewDirection);
+	// Guarded normalisation: a zero-length light or view vector is a NaN hazard, and a clamp is
+	// not a sanitiser (`normalizeOr`, `[shading][nan]`).
+	const glm::fvec3 l = normalizeOr(lights.directional.direction, glm::fvec3(0.0f, 1.0f, 0.0f));
+	const glm::fvec3 v = normalizeOr(surface.viewDirection, glm::fvec3(0.0f, 0.0f, 1.0f));
 	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
 	const float visibility = Elv::Util::clamp01(surface.shadow);
 	const glm::fvec3 diffuse =
 		surface.albedo * (kPiInverse * nDotL * visibility * lights.directional.colour);
 	const float exponent = std::max(shininess, 0.0f);
-	const glm::fvec3 h = glm::normalize(v + l);
+	// `v + l` is zero when the light sits exactly behind the eye: the half vector falls back to
+	// the shading normal instead of `normalize(0)`'s NaN.
+	const glm::fvec3 h = normalizeOr(v + l, n);
 	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
 	const float normalization = (exponent + 8.0f) / (8.0f * kPi);
 	const glm::fvec3 specular = lights.directional.colour
@@ -562,9 +770,13 @@ inline constexpr float kMinRoughness = 0.045f;
 	const glm::fvec3 f0 = material.surfaceF0.x >= 0.0f ? material.surfaceF0 : computedF0;
 
 	const glm::fvec3 n = shadingNormal(surface);
-	const glm::fvec3 l = glm::normalize(lights.directional.direction);
-	const glm::fvec3 v = glm::normalize(surface.viewDirection);
-	const glm::fvec3 h = glm::normalize(v + l);
+	// Guarded normalisation: a zero-length light or view vector is a NaN hazard, and a clamp is
+	// not a sanitiser (`normalizeOr`, `[shading][nan]`).
+	const glm::fvec3 l = normalizeOr(lights.directional.direction, glm::fvec3(0.0f, 1.0f, 0.0f));
+	const glm::fvec3 v = normalizeOr(surface.viewDirection, glm::fvec3(0.0f, 0.0f, 1.0f));
+	// `v + l` is zero when the light sits exactly behind the eye: the half vector falls back to
+	// the shading normal instead of `normalize(0)`'s NaN.
+	const glm::fvec3 h = normalizeOr(v + l, n);
 	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
 	const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
 	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
@@ -604,7 +816,11 @@ inline constexpr float kMinRoughness = 0.045f;
 	}
 	const glm::fvec3 f = glm::fvec3(fresnelSchlick(vDotH, f0.x), fresnelSchlick(vDotH, f0.y),
 									fresnelSchlick(vDotH, f0.z));
-	const glm::fvec3 specular = f * (d * vis);
+	// Multiple-scattering compensation (§5.2): the single-scatter lobe loses energy at high
+	// roughness, and `1 + f0 (1/r - 1)` scales it back up. `r` is the lobe's directional albedo at
+	// this `N·V` - the quantity the split-sum pair's `scale + bias` carries for `F0 = 1`.
+	const glm::fvec3 specular = f * (d * vis)
+		* specularMultiscatterScale(f0, specularDirectionalAlbedo(nDotV, material.roughness));
 	const glm::fvec3 diffuse = (glm::fvec3(1.0f) - f) * (1.0f - metallic) * albedo * kPiInverse;
 
 	// The shadow factor is the direct term's visibility: the ambient term stands in for the

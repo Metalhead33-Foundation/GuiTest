@@ -38,11 +38,14 @@ struct ClusterComputeSettings {
 	glm::uvec4 grid { 0u };
 	std::uint32_t lightCount = 0;
 	std::uint32_t depthZeroToOne = 1;
+	/// 1 for the logarithmic (log-view-depth) slice distribution, 0 for linear in unit depth.
+	std::uint32_t logarithmicSlices = 0;
 	std::uint32_t padding0 = 0;
-	std::uint32_t padding1 = 0;
+	/// x near plane, y far plane, z/w unused; read only when @ref logarithmicSlices is 1.
+	glm::fvec4 slicePlanes { 0.0f, 0.0f, 0.0f, 0.0f };
 };
-static_assert(sizeof(ClusterComputeSettings) == 96,
-			  "ClusterComputeSettings must stay one 96-byte std430 block");
+static_assert(sizeof(ClusterComputeSettings) == 112,
+			  "ClusterComputeSettings must stay one 112-byte std430 block");
 
 /**
  * @brief The compute pipeline and its five storage buffers.

@@ -141,6 +141,7 @@ namespace Lotte {
 namespace Gfx {
 
 class GraphicsPipelineCache;
+class MaterialPipelineCache;
 
 /**
  * @brief The five material texture handles one draw binds.
@@ -172,6 +173,12 @@ struct MaterialTextureHandles {
 	Kld::HandleId multiscatterColour = 0;
 	/** @brief Detail multiplier bound at slot 30; `0` binds the white fallback (identity). */
 	Kld::HandleId detail = 0;
+	/** @brief Detail normal map (`TextureSlot::DetailNormal`), bound at slot 30 *instead of*
+	 *         @ref detail when the material's detail normal layer is active (`detail.w > 0` in the
+	 *         surface block); `0` binds the flat-normal fallback. The detail layer has one sampled
+	 *         unit because the 32-unit fragment table is full (`docs/graphics/TEXTURE_SLOTS.md`
+	 *         §1) - a material's detail layer is a colour multiplier or a normal map. */
+	Kld::HandleId detailNormal = 0;
 	/** @brief Macro-variation multiplier bound at slot 31; `0` binds the white fallback. */
 	Kld::HandleId macro = 0;
 	/** @brief Portal/mirror target colour bound at slot 32; `0` binds the white fallback. */
@@ -231,7 +238,9 @@ struct MaterialSurfaceUniforms {
 	glm::fvec4 surface { 1.5f, 0.0f, 0.0f, 0.0f };        ///< ior, dispersion, unused, unused
 	glm::fvec4 scatter { 1.0f, 1.0f, 1.0f, 0.0f };        ///< multiscatter colour rgb, strength
 	glm::uvec4 features { 0u, 0u, 0u, 0u };                ///< MaterialFeature mask
-	/** @brief Detail layer: `x` strength, `y` tiling scale, `z` quality (0 off, 1 cheap, 2 full), `w` reserved. */
+	/** @brief Detail layer: `x` strength, `y` tiling scale, `z` quality (0 off, 1 cheap, 2 full),
+	 *         `w` detail normal strength (`DetailSettings::normalStrength`; `> 0` selects the
+	 *         detail normal reading of the layer's one sampled unit). */
 	glm::fvec4 detail { 0.5f, 8.0f, 2.0f, 0.0f };
 	/** @brief Macro layer: `x` strength, `y` tiling scale, `z/w` reserved. */
 	glm::fvec4 macro { 0.0f, 1.0f, 0.0f, 0.0f };
@@ -279,8 +288,11 @@ static_assert(sizeof(MaterialSurfaceUniforms) == 880,
 inline constexpr std::uint32_t ForwardPassSampledTextureSlotLimit = 32;
 /// @brief Rows of the pass's sampled-texture table: 0..14 and 17..33 of the shader's slots.
 inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 32;
-/// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`).
+/// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`); each probe
+///        is `Material::ShProbeFloat4s` `float4`s (its L2 spherical-harmonic irradiance).
 inline constexpr std::uint32_t ForwardPassProbeLimit = 1024;
+/** @brief Levels a cascade read-out descriptor describes (`RadianceCascadeReadoutMaxLevels`). */
+inline constexpr std::uint32_t ForwardPassCascadeMaxLevels = 8;
 /**
  * @brief Most instances the instanced pipeline's storage binding declares.
  *
@@ -346,6 +358,15 @@ struct PunctualLightBlock {
 	glm::uvec4 clusterGrid { 0u, 0u, 0u, 0u };
 	/// @brief Target extent (x/y), per-cell capacity (z), y-down flip (w).
 	glm::fvec4 clusterViewport { 0.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief Depth-slice distribution: `x` near plane, `y` far plane, `z` logarithmic flag.
+	 *
+	 * `z > 0.5` makes the fragment shader map its depth the way
+	 * `ClusterSliceDistribution::Logarithmic` does (`z * ln(view / near) / ln(far / near)`);
+	 * anything else keeps the linear-in-unit-depth slices. Must agree with the grid the cluster
+	 * lists were built for - the producer is the same code that filled `clusterGrid`.
+	 */
+	glm::fvec4 clusterSliceDepth { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 /**
@@ -406,7 +427,15 @@ struct FrameUniforms {
 	};
 	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
 	glm::fvec4 pointShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
-	/// @brief `x` hashed-alpha coverage enabled, `y` frame seed; `z/w` reserved.
+	/**
+	 * @brief Hashed-alpha coverage: `x` enables it, `y` is the frame seed, `z` picks the
+	 *        object-space hash (`1`) over the screen-space one (`0`), `w` is the object-space
+	 *        lattice cell size.
+	 *
+	 * `z = 1` feeds `Material::hashedAlphaObjectSpace`: a two-scale lattice hash of the
+	 * fragment's object-space position, stable with no temporal history (no TAA). `z = 0`
+	 * keeps the screen-space, per-frame interleaved-gradient noise the TAA resolve converges.
+	 */
 	glm::fvec4 alphaTestParameters { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief Floating-origin translation added back to local-space vertex positions.
 	glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -533,6 +562,20 @@ public:
 	 */
 	static ForwardPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 									   GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates the instanced morph pass (`lambert_instanced_morph.vert` + `lambert.frag`).
+	 * @param factory Resource factory that owns the buffers and pipeline.
+	 * @param pipeline `lambert_instanced_morph.vert` + the unchanged `lambert.frag`.
+	 * @param cache Optional pipeline cache.
+	 *
+	 * The layout is the instanced one (uniform slot 4 `ObjectUniforms`, storage slot 1 of set 3
+	 * for the `InstanceBuffer`) plus the morph pair (uniform slot 5 `MorphUniforms`, storage slot
+	 * 6 of set 3 for the morph texels): @ref setInstanceBuffer and @ref setMorphTargets are
+	 * both required per draw, and `SV_VertexID` addresses the morph vertices exactly as in the
+	 * non-instanced morph pass.
+	 */
+	static ForwardPass createInstancedMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+										GraphicsPipelineCache* cache = nullptr);
 	/**
 	 * @brief Creates a pass with the morph-target bindings (`lambert_morph[_skinned].vert`).
 	 * @param factory Resource factory that owns the buffers and pipeline.
@@ -682,10 +725,13 @@ public:
 	}
 
 	/**
-	 * @brief Selects the `float4`-per-probe storage buffer bound at storage-buffer slot 5.
+	 * @brief Selects the spherical-harmonic probe storage bound at storage-buffer slot 5.
 	 *
-	 * Pass `ProbeUpdatePass::probeBuffer()` and its byte size; `0` binds the pass's zeroed
-	 * fallback of @ref ForwardPassProbeLimit probes. The shader reads the buffer only when
+	 * Pass `ProbeUpdatePass::probeBuffer()` and `ProbeUpdatePass::probeBufferBytes()`; `0` binds
+	 * the pass's zeroed fallback of @ref ForwardPassProbeLimit probes. A probe is its L2
+	 * spherical-harmonic irradiance (`Material::ShProbeFloat4s` `float4`s, one per coefficient -
+	 * `Material/LteSphericalHarmonics.hpp`), which `lambert.frag` samples trilinearly and
+	 * evaluates along the shading (bent) normal. The shader reads the buffer only when
 	 * `FrameUniforms::probeBoundsMin.w > 0.5` and `probeCounts.x > 0.5`, so the binding is
 	 * always valid and the constant ambient path stays the default.
 	 */
@@ -693,6 +739,32 @@ public:
 	{
 		probeBuffer_ = buffer;
 		probeBytes_ = bytes;
+	}
+
+	/**
+	 * @brief Selects the radiance cascade the fragment shader's ambient term reads.
+	 *
+	 * @param ladder The ladder descriptor (`RadianceCascadeReadoutEntry` entries, 48 bytes each):
+	 *        entry 0 is the header whose `layout.x` is the level count, entries `1..count` the
+	 *        levels. Build it with `Gfx::radianceCascadeReadout(ladder)` and upload it to a
+	 *        storage buffer.
+	 * @param ladderBytes Its byte size.
+	 * @param intervals The chain's interval buffer (`RadianceCascadePass::cascadeBuffer()`).
+	 * @param intervalBytes Its byte size (`cascadeTexels() * sizeof(float4)`).
+	 *
+	 * `0` for either handle binds the pass's zeroed fallbacks, whose zeroed header reads as "no
+	 * cascade" - the probe grid and the constant ambient path stay active. When a cascade is
+	 * bound the shader answers the diffuse ambient term from it, ahead of the probe grid: the
+	 * HLSL twin of `CascadeIrradianceField` (`radiance_cascade.hlsl`). The cascade buffers are
+	 * fragment-stage read-only storage buffers at slots 6 and 7 of set 3.
+	 */
+	void setCascadeBuffer(Kld::HandleId ladder, std::uint32_t ladderBytes,
+			Kld::HandleId intervals, std::uint32_t intervalBytes) noexcept
+	{
+		cascadeLadder_ = ladder;
+		cascadeLadderBytes_ = ladderBytes;
+		cascadeIntervals_ = intervals;
+		cascadeIntervalBytes_ = intervalBytes;
 	}
 
 	/**
@@ -732,6 +804,27 @@ public:
 	void setObjectUniforms(const ObjectUniforms& object);
 	/** @brief The current per-object block (identity unless set). */
 	[[nodiscard]] const ObjectUniforms& objectUniforms() const noexcept { return lastObject_; }
+	/**
+	 * @brief Bakes @p state into the pipeline the next draws bind.
+	 * @param cache Material-to-pipeline cache the handle is acquired from (must outlive the pass).
+	 * @param state Material fixed-function state (`Material::RenderState`).
+	 * @param frontFace Winding the backend calls front-facing (`ClipSpaceConventions::frontFace`).
+	 * @return The handle @ref pipeline reports; the same value for equal shader, layout and state.
+	 *
+	 * The pass's alternative to `RenderStateCache`: instead of recording three `OpSet*State`
+	 * operations before the draw, it binds a pipeline the material-to-pipeline cache created with
+	 * the state baked in (`OpCreatePipeline::state`), so one `OpBindPipeline` carries the whole
+	 * material state and a backend that specialises a pipeline per state gets the specialised one.
+	 * The two paths are alternatives for a draw - a stream that calls this must not also record
+	 * the dynamic state for the same draw, because a recorded `OpSet*State` still overrides the
+	 * baked value. @ref clearRenderState returns the pass to its own pipeline.
+	 * @throws std::logic_error When the pass is invalid.
+	 */
+	[[nodiscard]] Kld::HandleId setRenderState(MaterialPipelineCache& cache,
+						   const Material::RenderState& state,
+						   Kld::FrontFace frontFace);
+	/** @brief Drops a state-baked pipeline; the pass binds the pipeline it was built with again. */
+	void clearRenderState() noexcept;
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -978,6 +1071,11 @@ private:
 	Pipeline pipeline_;
 	Lotte::Pipeline pipelineHandle_;
 	Kld::HandleId cachedPipeline_ = 0;
+	/// @brief The handle the build gave the pass (`cachedPipeline_` when shared, else 0) so
+	///        @ref clearRenderState can drop a state-baked pipeline again.
+	Kld::HandleId borrowedPipeline_ = 0;
+	/// @brief The binding layout the pipeline was created with; @ref setRenderState reuses it.
+	std::shared_ptr<Layout> layout_;
 	Buffer frameBuffer_;
 	Buffer surfaceBuffer_;
 	/// @brief Payload of @ref frameBuffer_; `createBuffer` retains it until submission.
@@ -1070,6 +1168,11 @@ private:
 	/// @brief Probe grid storage buffer and its byte size; 0 selects the zeroed fallback.
 	Kld::HandleId probeBuffer_ = 0;
 	std::uint32_t probeBytes_ = 0;
+	/// @brief Cascade ladder descriptor and interval buffers; 0 selects the zeroed fallbacks.
+	Kld::HandleId cascadeLadder_ = 0;
+	std::uint32_t cascadeLadderBytes_ = 0;
+	Kld::HandleId cascadeIntervals_ = 0;
+	std::uint32_t cascadeIntervalBytes_ = 0;
 	/// @brief The default 64 x 64 LTC table bound at storage slot 3 of set 3.
 	Buffer ltcTableBuffer_;
 	std::shared_ptr<std::vector<glm::fvec4>> ltcTableData_;
@@ -1083,6 +1186,12 @@ private:
 	/// @brief Zeroed probe grid bound when the caller sets no probe buffer.
 	Buffer probeFallback_;
 	std::shared_ptr<std::vector<glm::fvec4>> probeFallbackData_;
+	/// @brief Zeroed cascade ladder header (reads as "no cascade") bound when none is set.
+	Buffer cascadeLadderFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> cascadeLadderFallbackData_;
+	/// @brief One zeroed interval bound when no cascade interval buffer is set.
+	Buffer cascadeIntervalFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> cascadeIntervalFallbackData_;
 };
 
 } // namespace Gfx

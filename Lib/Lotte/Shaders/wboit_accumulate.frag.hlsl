@@ -1,33 +1,25 @@
-// WBOIT emit, additive accumulation pass: writes `colour * coverage * weight` / `coverage *
-// weight` into attachment 0, and `coverage * weight * distance` into attachment 1 (the weighted
-// depth moment the layered resolve divides by `accumulation.a` for a layer's mean depth). Both
-// attachments blend additively `(One, One)`, so the same pass fills the accumulation and the
-// moment; `Material::accumulateLayeredWeightedBlended` is the CPU twin. The layer discard routes
-// each fragment to the pass whose stochastic layer matches.
+// WBOIT emit, one pass per layer, single-layer variant: attachment 0 (`RGBA16F`) carries the
+// premultiplied weighted colour in `rgb` and the fragment's coverage in `a` - the blend state's
+// alpha factors turn that coverage into the revealage product - and attachment 1 (`R16F`)
+// accumulates the weight sum the resolve divides by. One blend state covers both attachments
+// (`(One, One)` on the colour channels, `(Zero, OneMinusSrcAlpha)` on the alpha channel, see
+// `WboitPass::recordEmitPass`), which is why the two halves of WBOIT no longer need a pass each
+// and why the single-layer target has no depth-moment attachment at all.
+// `Material::accumulateWeightedBlended` is the CPU twin.
 #include "wboit_common.hlsl"
 
 struct WboitAccumulateOutput {
     float4 accumulation : SV_Target0;
-    float4 depthMoment : SV_Target1;
+    float4 weightSum : SV_Target1;
 };
 
 WboitAccumulateOutput main(VsOutput input) {
+    WboitFragment fragment;
+    if (!wboitShade(input, fragment)) {
+        discard;
+    }
     WboitAccumulateOutput output;
-    const WboitFragment fragment = wboitShade(input);
-    if (!(fragment.coverage > 0.0)) {
-        discard;
-    }
-    // The alpha cut-out contract of `SurfaceConstants::passesAlphaTest` (flags.y, cutoff in w).
-    if (surface.flags.y != 0 && fragment.coverage < surface.surfaceParameters.w) {
-        discard;
-    }
-    if (!wboitAcceptsLayer(input.position.xy)) {
-        discard;
-    }
-    const float distance = length(cameraPosition.xyz - input.worldPosition);
-    const float weight = fragment.coverage * wboitWeight(distance);
-    output.accumulation = float4(fragment.radiance * fragment.coverage * weight,
-        fragment.coverage * weight);
-    output.depthMoment = float4(fragment.coverage * weight * distance, 0.0, 0.0, 0.0);
+    output.accumulation = float4(fragment.radiance * fragment.weightSum, fragment.coverage);
+    output.weightSum = float4(fragment.weightSum, 0.0, 0.0, 0.0);
     return output;
 }

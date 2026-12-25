@@ -121,6 +121,23 @@ struct GlSamplerUnit {
 /** @brief Same as above for a Kaldi shader binary descriptor. */
 [[nodiscard]] std::vector<GlSamplerUnit> spirvSamplerUnits(const Kld::ShaderBinaryDescriptor& binary);
 
+/**
+ * @brief True when a module reads or writes the sample variables `gl_SampleID`,
+ *        `gl_SamplePosition` or `gl_SampleMask`.
+ * @param spirv Validated Vulkan SPIR-V words.
+ * @return True for a fragment module that uses any of the three builtins.
+ *
+ * Desktop OpenGL only runs a fragment shader once per sample when `GL_SAMPLE_SHADING` is
+ * enabled at a minimum rate of 1.0 - and a program that reads `gl_SampleID` gets undefined
+ * values otherwise - while OpenGL ES 3.2 has no such state and derives per-sample execution
+ * from the builtins. The executor therefore asks this of a program it is about to bind and
+ * toggles the state with it; the check is a reflection over the module's builtin interface.
+ */
+[[nodiscard]] bool spirvUsesSampleVariables(std::span<const std::uint32_t> spirv);
+
+/** @brief Same as above for a Kaldi shader binary descriptor. */
+[[nodiscard]] bool spirvUsesSampleVariables(const Kld::ShaderBinaryDescriptor& binary);
+
 /** @brief Cross-compiles SPIR-V words to GLSL source text. */
 std::string spirvToGlsl(std::span<const uint32_t> spirv, const GlslOptions& options = defaultGlslOptions());
 

@@ -59,6 +59,8 @@ struct VsOutput {
     [[vk::location(3)]] float2 uv : TEXCOORD0;
     [[vk::location(4)]] float4 tangent : TANGENT;
     [[vk::location(5)]] float2 uv1 : TEXCOORD1;
+    // Object-space position: the hashed-alpha object-space stipple hashes it (no history needed).
+    [[vk::location(6)]] float3 objectPosition : TEXCOORD6;
 };
 
 VsOutput main(VsInput input, uint vertexId : SV_VertexID) {
@@ -83,6 +85,7 @@ VsOutput main(VsInput input, uint vertexId : SV_VertexID) {
     output.worldPosition = world;
     output.uv = input.uv;
     output.uv1 = input.uv1;
+    output.objectPosition = position;
     const float3 modelTangent = cofactorX * tangent.x + cofactorY * tangent.y
                               + cofactorZ * tangent.z;
     const float tangentLength = length(modelTangent);

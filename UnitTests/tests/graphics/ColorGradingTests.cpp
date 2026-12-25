@@ -75,6 +75,37 @@ TEST_CASE("Each tonemap curve compresses the highlights", "[grading][gfx]")
 	CHECK(reinhard.shade(glm::fvec3(1.0f)).x == Catch::Approx(0.5f));
 }
 
+TEST_CASE("Uchimura keeps middle grey, rolls a toe and approaches white", "[grading][gfx]")
+{
+	// The curve's published parameters (P 1, a 1, m 0.22, l 0.4, c 1.33, b 0): the linear
+	// section starts at middle grey 0.22 and the shoulder's asymptote is 1.
+	GradeSettings settings;
+	settings.outputSrgb = false;
+	settings.toneMap = ToneMap::Uchimura;
+	CHECK(settings.shade(glm::fvec3(0.0f)).x == Catch::Approx(0.0f).margin(1e-5f));
+	CHECK(settings.shade(glm::fvec3(0.22f)).x == Catch::Approx(0.22f).margin(1e-4f));
+	// The linear section is the identity (a = 1) between middle grey and the shoulder's start.
+	CHECK(settings.shade(glm::fvec3(0.5f)).x == Catch::Approx(0.5f).margin(1e-4f));
+	// A toe below middle grey (a 0.11 value lands at 0.099) and a shoulder above 0.532 (f(1) =
+	// 0.828), approaching 1 from below rather than clamping to it.
+	CHECK(settings.shade(glm::fvec3(0.11f)).x == Catch::Approx(0.09875f).margin(2e-3f));
+	CHECK(settings.shade(glm::fvec3(0.11f)).x < 0.11f);
+	CHECK(settings.shade(glm::fvec3(1.0f)).x == Catch::Approx(0.8278f).margin(2e-3f));
+	CHECK(settings.shade(glm::fvec3(100.0f)).x == Catch::Approx(1.0f).margin(1e-3f));
+	// Monotone across the range, and the curve is per channel so a grey stays grey.
+	float previous = 0.0f;
+	for (const float value : { 0.05f, 0.22f, 0.5f, 1.0f, 4.0f }) {
+		const float mapped = settings.shade(glm::fvec3(value)).x;
+		CHECK(mapped > previous);
+		previous = mapped;
+	}
+	// Beyond that the float rounds to the asymptote, never past it.
+	CHECK(settings.shade(glm::fvec3(64.0f)).x >= previous);
+	const glm::fvec3 grey = settings.shade(glm::fvec3(0.6f));
+	CHECK(grey.x == Catch::Approx(grey.y));
+	CHECK(grey.y == Catch::Approx(grey.z));
+}
+
 TEST_CASE("The LUT fetch blends by strength and bypasses cleanly", "[grading][gfx]")
 {
 	// An identity cube: at full strength it reproduces the input at the lattice points.

@@ -95,6 +95,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -110,9 +111,19 @@ namespace Gfx {
  * bloom is added to the scene, not mixed with it.
  */
 struct BloomSettings {
-	/// @brief Radiance above which a texel contributes; below it the contribution is exactly zero.
+	/**
+	 * @brief Brightness above which a texel contributes; below it the contribution is exactly zero.
+	 *
+	 * The threshold is in the camera's **exposed** (display-referred) units, not in scene nits:
+	 * the bright pass multiplies the scene by the frame's exposure - `GradeSettings::exposure`
+	 * times the 1x1 auto-exposure state when the chain measures one - before the test, and
+	 * applies only the resulting dimensionless contribution ratio to the un-exposed radiance.
+	 * So `threshold = 1.0` means "as bright as display white after exposure", the effective
+	 * scene-radiance threshold is `threshold / exposure`, and stopping the camera down does stop
+	 * a glow. The CPU twin is `bloomPrefilter(hdr, settings, exposure)`.
+	 */
 	float threshold = 1.0f;
-	/// @brief Width of the soft knee in radiance; `0` is a hard cut.
+	/// @brief Width of the soft knee in the same exposed units; `0` is a hard cut.
 	float softKnee = 0.5f;
 	/// @brief Multiplier applied to the composited result when it is added to the scene.
 	float intensity = 0.05f;
@@ -129,17 +140,24 @@ struct BloomSettings {
 
 /**
  * @brief The bright pass, with the soft knee the shader implements.
- * @param hdr Linear HDR colour of one texel.
- * @param settings Threshold and knee.
+ * @param hdr Linear HDR scene radiance (nits) of one texel.
+ * @param settings Threshold and knee, in the camera's exposed units (@ref BloomSettings::threshold).
+ * @param exposure The frame's exposure multiplier: `GradeSettings::exposure` times the 1x1
+ *        auto-exposure state's `g`; `1` is an unexposed scene. Zero or negative exposes nothing,
+ *        so nothing passes.
  * @return The colour that survives, already scaled by its contribution: `0` below the threshold.
  *
- * The curve is the standard soft-knee one: brightness is the largest channel, the knee widens the
- * transition into a quadratic, and the result is the input colour scaled by
- * `max(soft, brightness - threshold) / brightness`. At `brightness == threshold` the contribution
- * is exactly zero, which is the property `[bloom]` pins.
+ * The curve is the standard soft-knee one: brightness is the largest channel of the *exposed*
+ * colour `hdr * exposure`, the knee widens the transition into a quadratic, and the result is the
+ * *un-exposed* input colour scaled by the dimensionless ratio
+ * `max(soft, brightness - threshold) / brightness` - exposure cancels out of the ratio, so the
+ * bloom contribution stays in scene radiance units and the effective scene-radiance threshold is
+ * `threshold / exposure`. At `brightness == threshold` the contribution is exactly zero, which is
+ * the property `[bloom]` pins; at `exposure == 1` this is the historical prefilter exactly.
  */
 [[nodiscard]] MH_LOTTE_API glm::fvec3 bloomPrefilter(const glm::fvec3& hdr,
-													 const BloomSettings& settings) noexcept;
+													 const BloomSettings& settings,
+													 float exposure = 1.0f) noexcept;
 
 /**
  * @brief The CPU reference of the bloom mip chain, and the energy contract it exists to prove.
@@ -162,14 +180,17 @@ public:
 
 	/**
 	 * @brief Runs the bright pass and the mip chain over one HDR image.
-	 * @param hdr Row-major linear HDR texels, `width * height` entries.
+	 * @param hdr Row-major linear HDR texels (nits), `width * height` entries.
 	 * @param width Source width in texels; must be non-zero.
 	 * @param height Source height in texels; must be non-zero.
-	 * @param settings Threshold, knee and level count.
+	 * @param settings Threshold, knee and level count; the threshold is in exposed units.
+	 * @param exposure Exposure multiplier the bright pass applies before its threshold test
+	 *        (`bloomPrefilter`); `1` is an unexposed scene.
 	 * @return The pyramid; empty when the image or the dimensions are unusable.
 	 */
 	static BloomPyramid build(std::span<const glm::fvec3> hdr, std::uint32_t width,
-							  std::uint32_t height, const BloomSettings& settings);
+							  std::uint32_t height, const BloomSettings& settings,
+							  float exposure = 1.0f);
 
 	/// @brief Source width the pyramid was built from.
 	[[nodiscard]] std::uint32_t width() const noexcept { return width_; }
@@ -280,10 +301,14 @@ struct SmaaSettings {
 /// @brief The bloom shaders' per-level block: one texel, the bright-pass curve, the combine weight.
 struct BloomUniforms {
 	glm::fvec2 texelSize { 1.0f, 1.0f }; ///< One texel of the level's *source*.
-	float threshold = 1.0f;              ///< Bright-pass threshold.
-	float softKnee = 0.5f;               ///< Bright-pass knee width.
+	float threshold = 1.0f;              ///< Bright-pass threshold, in exposed units.
+	float softKnee = 0.5f;               ///< Bright-pass knee width, in exposed units.
 	float weight = 0.5f;                 ///< Weight of the current level in the combine.
-	float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Shader `physical` plus two pad floats.
+	float physical = 0.0f;               ///< 1 selects the luminance-normalised prefilter.
+	/// @brief `GradeSettings::exposure` the prefilter multiplies in before its threshold test.
+	float exposure = 1.0f;
+	/// @brief 1 samples the 1x1 exposure state image (slot 1) and multiplies its `g` in.
+	float autoExposure = 0.0f;
 	/// @brief x/y one destination texel, z/w destination size: the dispatch's own grid.
 	glm::fvec4 targetRect { 1.0f, 1.0f, 1.0f, 1.0f };
 };
@@ -332,6 +357,12 @@ public:
 	 * @brief Records the whole chain: one bright pass, `levelCount - 1` downsamples, then the
 	 *        combine walk back up.
 	 * @param scene The HDR scene's colour image (a render target's colour image, or a texture).
+	 * @param exposure The frame's `GradeSettings::exposure`: the bright pass multiplies it into
+	 *        the scene before its threshold test, so @ref BloomSettings::threshold is in exposed
+	 *        units and stopping down raises the scene-radiance threshold.
+	 * @param exposureImage Optional 1x1 `RGBA32F` image whose `g` is an auto-exposure multiplier
+	 *        (`AutoExposurePass::exposureImage()`); `0` multiplies `exposure` alone, and the
+	 *        pass's neutral fallback is bound at the exposure slot.
 	 * @return The scene-plus-bloom composite's handle; its size is the scene's.
 	 * @throws std::logic_error When the pass is invalid.
 	 *
@@ -339,17 +370,18 @@ public:
 	 * with that contribution by @ref BloomSettings::intensity, so the tonemap receives the complete
 	 * radiance image rather than just the glow.
 	 */
-	Kld::HandleId record(Kld::HandleId scene);
+	Kld::HandleId record(Kld::HandleId scene, float exposure = 1.0f,
+						 Kld::HandleId exposureImage = 0);
 
 private:
 	/// @brief The heap block the create commands keep pointers into until submission.
 	struct Layout;
 	/// @brief Records one fullscreen pass for @p level, reading one or two sources.
 	///
-	/// @p pipeline selects the stage: `0` prefilter (one source, the scene), `1` downsample (one
-	/// source, the previous level), `2` combine (two sources, the level and the accumulator). The
-	/// number is the index into the three pipelines, so `record` names the walk rather than the
-	/// shader.
+	/// @p pipeline selects the stage: `0` prefilter (the scene plus the exposure image), `1`
+	/// downsample (the previous level), `2` combine (the level and the accumulator). The number is
+	/// the index into the three pipelines, so `record` names the walk rather than the shader; slot
+	/// 1 is bound exactly for the two stages whose layouts declare it (`0` and `2`).
 	void recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::HandleId source0,
 					 Kld::HandleId source1);
 
@@ -365,6 +397,10 @@ private:
 	/// @brief One 48-byte block per level; created once, so a frame allocates no buffer.
 	std::array<Buffer, BloomSettings::MaximumLevels> buffers_;
 	std::array<std::shared_ptr<BloomUniforms>, BloomSettings::MaximumLevels> bufferData_;
+	/// @brief Neutral 1x1 exposure image bound at the prefilter's slot 1 when none is supplied.
+	std::optional<Texture> fallbackExposure_;
+	/// @brief Backing store of @ref fallbackExposure_ (`r` 0.18 luminance, `g` 1 exposure).
+	std::array<float, 4> fallbackExposurePixels_ { 0.18f, 1.0f, 0.0f, 0.0f };
 	/// @brief Full-resolution scene-plus-bloom image the tonemap reads.
 	RenderTarget composite_;
 	Buffer compositeBuffer_;
@@ -640,6 +676,15 @@ struct HdrChainDescription {
 	/// (`WboitPass` picks a layer per fragment with `Material::wboitLayerIndex` and composites the
 	/// layers by mean depth). Ignored when @ref wboitEnabled is false.
 	std::uint8_t wboitLayers = 1;
+	/**
+	 * @brief Which transparency tier the OIT stage runs: weighted-blended (the default) or
+	 *        moment-based.
+	 *
+	 * @ref WboitTier::Moment is the accurate tier above the weighted blend: two additive
+	 * geometry passes over absorbance power moments, no layers (so @ref wboitLayers must stay
+	 * `1` with it) and a reconstructed transmittance in the resolve.
+	 */
+	WboitTier wboitTier = WboitTier::Weighted;
 	/// @brief Optional selection-outline composite before bloom; disabled by default.
 	///
 	/// The caller fills `HdrChain::outline()`'s mask target before @ref HdrChain::resolve; the
@@ -851,15 +896,10 @@ public:
 	[[nodiscard]] WboitPass& wboit() noexcept { return wboit_; }
 	[[nodiscard]] const WboitPass& wboit() const noexcept { return wboit_; }
 
-	/** @brief The WBOIT accumulation target when enabled; invalid otherwise. */
-	[[nodiscard]] const RenderTarget& wboitAccumulationTarget() const noexcept
+	/** @brief The WBOIT layer target of @p layer when enabled; invalid otherwise. */
+	[[nodiscard]] const RenderTarget& wboitAccumulationTarget(std::uint8_t layer = 0) const noexcept
 	{
-		return wboit_.accumulationTarget();
-	}
-	/** @brief The WBOIT revealage target when enabled; invalid otherwise. */
-	[[nodiscard]] const RenderTarget& wboitRevealageTarget() const noexcept
-	{
-		return wboit_.revealageTarget();
+		return wboit_.accumulationTarget(layer);
 	}
 
 	/** @brief The selection-outline pass, for a caller that fills its mask before @ref resolve. */

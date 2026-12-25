@@ -729,6 +729,30 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 			return;
 		return;
 	}
+	// The refraction tier (§5.6): where the transmitted radiance comes from and what `volume`'s
+	// thickness means. The names are `refractionModeName`/`refractionTypeName`'s.
+	if (matches(tokens[0], options, "refractionMode")) {
+		if (!need(1))
+			return;
+		RefractionMode mode;
+		if (!parseRefractionMode(arguments[0].text, mode)) {
+			fail("unknown refraction mode '" + arguments[0].text + "'");
+			return;
+		}
+		script.refractionMode = mode;
+		return;
+	}
+	if (matches(tokens[0], options, "refractionType")) {
+		if (!need(1))
+			return;
+		RefractionType type;
+		if (!parseRefractionType(arguments[0].text, type)) {
+			fail("unknown refraction type '" + arguments[0].text + "'");
+			return;
+		}
+		script.refractionType = type;
+		return;
+	}
 	if (matches(tokens[0], options, "specular")) {
 		if (!need(1) || !number(0, script.specularFactor))
 			return;
@@ -796,6 +820,27 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.detailScale = scale;
 		script.detailStrength = std::clamp(strength, 0.0f, 1.0f);
 		script.detailQuality = quality;
+		return;
+	}
+	if (matches(tokens[0], options, "detailNormal")) {
+		// `detailNormal "<texture>" [<strength> [<udn|reoriented>]]`: the tiling detail normal map
+		// and how far it tilts the shading normal. It shares the detail layer's UV row, tiling
+		// scale and sampled unit (the 32-unit table is full, TEXTURE_SLOTS.md §1), so the texture
+		// goes into its own slot and a `textureSlot detailNormal` block can carry its sampler.
+		if (!need(1))
+			return;
+		float strength = script.detailNormalStrength > 0.0f ? script.detailNormalStrength : 1.0f;
+		if (arguments.size() >= 2 && !number(1, strength))
+			return;
+		DetailNormalBlend blend = script.detailNormalBlend;
+		if (arguments.size() >= 3 && !parseDetailNormalBlend(arguments[2].text, blend)) {
+			fail("unknown detail normal blend '" + arguments[2].text + "'");
+			return;
+		}
+		script.textures[static_cast<std::size_t>(TextureSlot::DetailNormal)].texture =
+			script.addTexturePath(arguments[0].text);
+		script.detailNormalStrength = std::clamp(strength, 0.0f, 1.0f);
+		script.detailNormalBlend = blend;
 		return;
 	}
 	if (matches(tokens[0], options, "macro")) {
@@ -1649,6 +1694,8 @@ material.iridescenceThicknessMaximum = script.iridescenceThicknessMaximum;
 material.anisotropyStrength = script.anisotropyStrength;
 material.anisotropyRotation = script.anisotropyRotation;
 material.dispersion = script.dispersion;
+material.refractionMode = script.refractionMode;
+material.refractionType = script.refractionType;
 material.specularFactor = script.specularFactor;
 material.specularColourFactor = script.specularColourFactor;
 material.scatterStrength = script.scatterStrength;
@@ -1663,6 +1710,8 @@ material.scatterAnisotropy = script.scatterAnisotropy;
 	material.detail.strength = script.detailStrength;
 	material.detail.scale = script.detailScale;
 	material.detail.quality = script.detailQuality;
+	material.detail.normalStrength = script.detailNormalStrength;
+	material.detail.normalBlend = script.detailNormalBlend;
 	material.macro.strength = script.macroStrength;
 	material.macro.scale = script.macroScale;
 	material.ambientColour = script.ambientColour;
@@ -2138,6 +2187,10 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (fields.dispersion > 0.0f)
 		output << "\tdispersion " << formatFloat(fields.dispersion) << '\n';
+	if (fields.refractionMode != RefractionMode::ScreenSpace)
+		output << "\trefractionMode " << refractionModeName(fields.refractionMode) << '\n';
+	if (fields.refractionType != RefractionType::Solid)
+		output << "\trefractionType " << refractionTypeName(fields.refractionType) << '\n';
 	if (fields.specularFactor != 1.0f || fields.specularColourFactor != glm::vec3(1.0f)) {
 		output << "\tspecular " << formatFloat(fields.specularFactor) << ' '
 			   << formatFloat(fields.specularColourFactor.r) << ' '
@@ -2180,6 +2233,15 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 			output << ' ' << detailQualityName(script.detailQuality);
 		output << '\n';
 	}
+	const std::size_t detailNormalSlot = static_cast<std::size_t>(TextureSlot::DetailNormal);
+	if (script.textures[detailNormalSlot].isBound()) {
+		output << "\tdetailNormal \""
+			   << pathOf(script, script.textures[detailNormalSlot].texture) << "\" "
+			   << formatFloat(script.detailNormalStrength);
+		if (script.detailNormalBlend != DetailNormalBlend::Reoriented)
+			output << ' ' << detailNormalBlendName(script.detailNormalBlend);
+		output << '\n';
+	}
 	const std::size_t macroSlot = static_cast<std::size_t>(TextureSlot::Macro);
 	if (script.textures[macroSlot].isBound()) {
 		output << "\tmacro \"" << pathOf(script, script.textures[macroSlot].texture) << "\" "
@@ -2187,10 +2249,11 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	for (std::size_t index = 0; index < script.textures.size(); ++index) {
 		const auto slot = static_cast<TextureSlot>(index);
-		if ((slot == TextureSlot::Detail || slot == TextureSlot::Macro)
+		if ((slot == TextureSlot::Detail || slot == TextureSlot::Macro
+				|| slot == TextureSlot::DetailNormal)
 			&& script.textures[index].isBound()
 			&& !slotBindingHasMetadata(script.textures[index]))
-			continue; // the `detail`/`macro` line above already carries the path and factors
+			continue; // the `detail`/`macro`/`detailNormal` lines already carry the path and factors
 		if (slotBindingHasContent(script.textures[index]))
 			writeTextureSlot(output, script, slot, script.textures[index], false);
 	}

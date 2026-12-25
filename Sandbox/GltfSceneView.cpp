@@ -541,6 +541,18 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 	return scenes;
 }
 
+void GltfSceneView::onExposureReadback(const void* data, std::uint32_t size,
+		std::uint16_t width, std::uint16_t height, std::uint32_t rowPitch, void* userData)
+{
+	(void)width;
+	(void)height;
+	(void)rowPitch;
+	if (userData == nullptr)
+		return;
+	*static_cast<Lotte::Gfx::ExposureState*>(userData) =
+		Lotte::Gfx::decodeExposureReadback(data, size);
+}
+
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
 	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 	std::uint32_t textureLimit, const SceneDescription& scene,
@@ -550,9 +562,10 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
 	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
 	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
-	std::uint32_t probeBounces, bool lensFlare)
+	std::uint32_t probeBounces, bool lensFlare, bool autoExposure)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
+	view->autoExposure_ = autoExposure;
 	view->shadowQuality_ = shadowQuality;
 	view->shadowFilter_ = shadowFilter;
 	view->probeBounces_ = std::min(probeBounces, Lotte::Gfx::ProbeUpdateMaxBounces);
@@ -654,6 +667,9 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.taa.enabled = view->taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
+	// `bAutoExposure`: the histogram and adapt passes run over the pre-bloom colour and the
+	// grading pass multiplies the derived exposure in; the 1x1 state is read back below.
+	hdrDescription.autoExposure.enabled = view->autoExposure_;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = view->aoBias_;
@@ -939,7 +955,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		if (view->probesEnabled_) {
 			view->configureForwardPasses([&view](Lotte::Gfx::ForwardPass& pass) {
 				pass.setProbeBuffer(view->probePass_->probeBuffer(),
-					view->probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+					view->probePass_->probeBufferBytes());
 			});
 		} else {
 			view->probePass_.reset();
@@ -2838,6 +2854,7 @@ void GltfSceneView::buildClusterMap()
 	// pipeline could not be created.
 	lights_.clusterGrid = glm::uvec4(0u);
 	lights_.clusterViewport = glm::fvec4(0.0f);
+	lights_.clusterSliceDepth = glm::fvec4(0.0f);
 	if (lights_.count.x == 0) {
 		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
 			pass.setClusterTexture(0);
@@ -2852,6 +2869,12 @@ void GltfSceneView::buildClusterMap()
 	grid.y = 8;
 	grid.z = 24;
 	grid.depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
+	// Logarithmic depth slices: the projection's planes drive the distribution, so the slices sit
+	// where the light ranges and the near field are instead of clustering on the near plane.
+	grid.slices = Lotte::Gfx::ClusterSliceDistribution::Logarithmic;
+	grid.nearPlane = nearPlane_;
+	grid.farPlane = farPlane_;
+	lights_.clusterSliceDepth = glm::fvec4(nearPlane_, farPlane_, 1.0f, 0.0f);
 	std::vector<Lotte::Gfx::LightBounds> bounds;
 	bounds.reserve(lights_.count.x);
 	for (std::uint32_t light = 0; light < lights_.count.x; ++light) {
@@ -2880,6 +2903,8 @@ void GltfSceneView::buildClusterMap()
 		settings.grid = glm::uvec4(grid.x, grid.y, grid.z, clusterPass_.capacity());
 		settings.lightCount = lights_.count.x;
 		settings.depthZeroToOne = 1;
+		settings.logarithmicSlices = 1;
+		settings.slicePlanes = glm::fvec4(grid.nearPlane, grid.farPlane, 0.0f, 0.0f);
 		clusterPass_.record(context_->resources().commands(), settings, boxes);
 		lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 2u);
 		lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
@@ -3006,9 +3031,10 @@ void GltfSceneView::installWboitEmit()
 {
 	if (!wboit_ || !hdr_ || !hdr_->wboit().isValid())
 		return;
-	// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the two
-	// fragment variants (`wboit_accumulate.frag`, `wboit_revealage.frag`) over the same vertex
-	// layout as the forward pipeline.
+	// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the
+	// accumulate fragment over the same vertex layout as the forward pipeline: the single-layer
+	// variant writes two attachments (colour/revealage and the weight sum), the layered one a third
+	// for the depth moment.
 	const Lotte::Gfx::VertexLayout layout = sceneLayout();
 	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
 	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
@@ -3019,9 +3045,8 @@ void GltfSceneView::installWboitEmit()
 			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
 			layout.stride());
 	};
-	hdr_->wboit().setEmitPipelines(
-		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_accumulate.frag")),
-		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_revealage.frag")));
+	hdr_->wboit().setEmitPipeline(wboitPipeline(Lotte::Gfx::embeddedShader(
+		hdr_->wboit().layerCount() > 1 ? "wboit_accumulate_layered.frag" : "wboit_accumulate.frag")));
 }
 
 void GltfSceneView::installOutlineMask()
@@ -3064,6 +3089,9 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.taa.enabled = taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
+	// `bAutoExposure`: the histogram and adapt passes run over the pre-bloom colour and the
+	// grading pass multiplies the derived exposure in; the 1x1 state is read back below.
+	hdrDescription.autoExposure.enabled = autoExposure_;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = aoBias_;
@@ -3078,6 +3106,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
 		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
 		hdrDescription.motionBlur = hdr_->description().motionBlur;
+		hdrDescription.autoExposure = hdr_->description().autoExposure;
 		hdrDescription.lensFlareEnabled = hdr_->description().lensFlareEnabled;
 		hdrDescription.lensFlare = hdr_->description().lensFlare;
 	} else {
@@ -3180,8 +3209,12 @@ void GltfSceneView::render()
 	// the backend-mirrored `frame_.viewProjection` - a mirrored matrix flips them on Vulkan.
 	const glm::mat4 canonicalViewProjection = camera.canonicalViewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
+	// Hashed alpha: with TAA on, the screen-space per-frame hash is the one the resolve
+	// converges; without it the object-space two-scale hash is used, which needs no history - the
+	// pattern belongs to the mesh, so it neither shimmers nor moves with the camera.
+	constexpr float kHashedAlphaCellSize = 0.02f;
 	frame_.alphaTestParameters = hashedAlpha_
-		? glm::fvec4(1.0f, float(animFrame_ % 64u), 0.0f, 0.0f)
+		? glm::fvec4(1.0f, float(animFrame_ % 64u), taa_ ? 0.0f : 1.0f, kHashedAlphaCellSize)
 		: glm::fvec4(0.0f);
 	grade_.grainFrame = animFrame_++;
 	if (skyCube_.id() != 0) {
@@ -3314,9 +3347,8 @@ void GltfSceneView::render()
 	blendState.logicalOpEnabled = false;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
 	// The scene pass is opaque; the GUI's own flush sets its blend state again afterwards.
-
-	// The frame's initial state is not a material state; the first material always applies its own.
-	renderStateCache_.reset();
+	// The material draws below carry their own state in their pipeline
+	// (`MaterialPipelineCache`), so there is no per-frame state cache to reset.
 
 	// The graph and the drawing both use the camera frustum, so it is computed once.
 	const Elv::Util::Frustum frustum = camera.frustum();
@@ -3602,8 +3634,7 @@ void GltfSceneView::render()
 		}
 		probePass_->record(commands, probeSettings);
 		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
-			pass.setProbeBuffer(probePass_->probeBuffer(),
-				probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+			pass.setProbeBuffer(probePass_->probeBuffer(), probePass_->probeBufferBytes());
 		});
 	}
 	// Build the CPU cluster map and record its upload before the render pass opens. The shader
@@ -3706,9 +3737,15 @@ void GltfSceneView::render()
 			instancedPass_.setMaterialSurface(draw.materialSurface);
 		else
 			pass_.setMaterialSurface(draw.materialSurface);
-		renderStateCache_.record(commands, draw.state,
-			context_->resources().conventions().frontFace(
-				Kld::FrontFace::CounterClockwise));
+		// The material's fixed-function state is baked into the pipeline the draw binds
+		// (`MaterialPipelineCache`, `OpCreatePipeline::state`), so one `OpBindPipeline` carries the
+		// whole state and no `OpSet*State` is recorded per draw.
+		const Kld::FrontFace frontFace = context_->resources().conventions().frontFace(
+			Kld::FrontFace::CounterClockwise);
+		if (instancedItem)
+			instancedPass_.setRenderState(materialPipelineCache_, draw.state, frontFace);
+		else
+			pass_.setRenderState(materialPipelineCache_, draw.state, frontFace);
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;
@@ -3789,10 +3826,13 @@ void GltfSceneView::render()
 		// Advance the stochastic layer seed per frame; with more than one layer the noise pattern
 		// changes every frame and a temporal resolve averages the layers to full coverage.
 		hdr_->wboit().setLayerSeed(animFrame_);
+		// The depth weight is normalised over the camera's own view-depth range, so the weight curve
+		// scales with the scene instead of hitting its floor ten world units out.
+		hdr_->wboit().setWeightRange(Lotte::Material::WboitWeightRange { nearPlane_, farPlane_ },
+			camera_->forward());
 		// The caller's queue run: the transparent list goes through the emit stage (which clears
-		// both targets and records the additive accumulate and multiplicative revealage passes),
-		// and nothing is blended into the scene target here. The emit stage has no depth test, so
-		// the list is still the frustum-culled, depth-sorted one collected above.
+		// each layer's target and draws it once with the additive-colour / multiplicative-alpha
+		// blend state), and nothing is blended into the scene target here.
 		std::vector<Lotte::Gfx::WboitEmitDraw> emits;
 		emits.reserve(transparentRefs.size());
 		const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
@@ -3836,7 +3876,7 @@ void GltfSceneView::render()
 			}
 			emits.push_back(emit);
 		}
-		// Empty still records the two clears, so a frame with no transparent geometry cannot keep
+		// Empty still records the clear, so a frame with no transparent geometry cannot keep
 		// last frame's accumulation or revealage.
 		hdr_->wboit().recordEmit(frame_, emits);
 	} else {
@@ -4010,6 +4050,12 @@ void GltfSceneView::render()
 	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
 		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
 		screenFlares);
+	if (autoExposure_) {
+		// The HUD readout: one 1x1 read of the state image the adapt dispatch just wrote
+		// (`HdrChain::recordExposureReadback`), decoded into `exposureState_` by the callback.
+		hdr_->recordExposureReadback(commands, &GltfSceneView::onExposureReadback,
+			&exposureState_);
+	}
 	previousCanonicalViewProjection_ = unjitteredCanonicalViewProjection;
 	};
 

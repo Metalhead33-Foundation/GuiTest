@@ -335,6 +335,7 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 	KALDI_D3D_HANDLER(PresentSwapchain, presentSwapchain)
 	KALDI_D3D_HANDLER(BeginRenderPass, beginRenderPass)
 	KALDI_D3D_HANDLER(EndRenderPass, endRenderPass)
+	KALDI_D3D_HANDLER(NextSubpass, nextSubpass)
 	KALDI_D3D_HANDLER(DrawPatches, drawPatches)
 	KALDI_D3D_HANDLER(BindTile, bindTile)
 	KALDI_D3D_HANDLER(DispatchMesh, dispatchMesh)
@@ -967,12 +968,54 @@ Kld::HalStatus CommandExecutor::beginRenderPass(const Kld::OpBeginRenderPass& op
 			}
 		}
 	}
+	// The subpass list is copied now: `NextSubpass` needs it for as long as the pass is open,
+	// and the caller's descriptor is not required to outlive this call.
+	passPlan_.begin(*descriptor);
+	if (passPlan_.hasSubpasses()) {
+		applySubpassRenderTargets();
+	}
 	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::endRenderPass(const Kld::OpEndRenderPass&)
 {
+	if (passPlan_.hasSubpasses()) {
+		passPlan_.reset();
+		applyRenderTargets();
+	}
 	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::nextSubpass(const Kld::OpNextSubpass&)
+{
+	if (!passPlan_.next()) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "NextSubpass beyond the render pass's subpass list");
+	}
+	applySubpassRenderTargets();
+	return Kld::HalOk;
+}
+
+void CommandExecutor::applySubpassRenderTargets()
+{
+	ID3D11DeviceContext* context = context_.deviceContext();
+	FramebufferObject* target = boundFramebuffer_ == Kld::DefaultFramebuffer
+		? nullptr : framebuffer(boundFramebuffer_);
+	if (target == nullptr) {
+		applyRenderTargets();
+		return;
+	}
+	const std::span<const std::uint32_t> colors = passPlan_.colorAttachmentIndices();
+	std::vector<ID3D11RenderTargetView*> views;
+	views.reserve(colors.size());
+	for (const std::uint32_t index : colors) {
+		if (index < target->renderTargets.size()) {
+			views.push_back(target->renderTargets[index]);
+		}
+	}
+	ID3D11DepthStencilView* depth = passPlan_.usesDepthStencil() ? target->depthStencil : nullptr;
+	context->OMSetRenderTargets(static_cast<UINT>(views.size()),
+				    views.empty() ? nullptr : views.data(), depth);
 }
 
 Kld::HalStatus CommandExecutor::transitionResource(const Kld::OpTransitionResource& op)

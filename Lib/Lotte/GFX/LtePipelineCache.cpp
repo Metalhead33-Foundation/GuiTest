@@ -1,5 +1,6 @@
 #include "LtePipelineCache.hpp"
 #include <Lotte/Material/LteMaterialModel.hpp>
+#include <cstring>
 #include <functional>
 #include <string_view>
 
@@ -97,38 +98,38 @@ PipelineKey pipelineKeyFor(const Pipeline& pipeline, const Kld::PipelineBindingL
 	return key;
 }
 
-struct GraphicsPipelineCache::Entry {
-	Pipeline source;
-	std::vector<Kld::ShaderBinaryDescriptor> binaries;
-	Kld::VertexDescriptor vertexInput {};
+/**
+ * @brief Owning copies of a binding layout's arrays.
+ *
+ * The create command keeps the layout pointer until submission, so the cache entry has to own
+ * what the caller handed in for a temporary. Both pipeline caches store this block instead of
+ * their own copy of the five arrays.
+ */
+struct BindingStorage {
 	std::vector<Kld::SampledTextureBindingLayout> sampledTextures;
 	std::vector<Kld::SamplerBindingLayout> samplers;
 	std::vector<Kld::UniformBufferBindingLayout> uniformBuffers;
 	std::vector<Kld::StorageBufferBindingLayout> storageBuffers;
 	std::vector<Kld::StorageImageBindingLayout> storageImages;
 	Kld::PipelineBindingLayout binding {};
-	Lotte::Pipeline handle;
 
-	void copyBinding(const Kld::PipelineBindingLayout* sourceBinding)
+	/// @brief Copies @p source into the arrays and repoints @ref binding at them.
+	void copyFrom(const Kld::PipelineBindingLayout* source)
 	{
-		if (sourceBinding == nullptr) return;
-		const auto copyArray = [](const auto* source, std::uint32_t count, auto& destination) {
-			if (source != nullptr && count != 0) {
-				destination.assign(source, source + count);
+		if (source == nullptr) return;
+		const auto copyArray = [](const auto* from, std::uint32_t count, auto& to) {
+			if (from != nullptr && count != 0) {
+				to.assign(from, from + count);
 			} else {
-				destination.clear();
+				to.clear();
 			}
 		};
-		copyArray(sourceBinding->sampledTextures, sourceBinding->sampledTextureCount,
-			  sampledTextures);
-		copyArray(sourceBinding->samplers, sourceBinding->samplerCount, samplers);
-		copyArray(sourceBinding->uniformBuffers, sourceBinding->uniformBufferCount,
-			  uniformBuffers);
-		copyArray(sourceBinding->storageBuffers, sourceBinding->storageBufferCount,
-			  storageBuffers);
-		copyArray(sourceBinding->storageImages, sourceBinding->storageImageCount,
-			  storageImages);
-		binding = *sourceBinding;
+		copyArray(source->sampledTextures, source->sampledTextureCount, sampledTextures);
+		copyArray(source->samplers, source->samplerCount, samplers);
+		copyArray(source->uniformBuffers, source->uniformBufferCount, uniformBuffers);
+		copyArray(source->storageBuffers, source->storageBufferCount, storageBuffers);
+		copyArray(source->storageImages, source->storageImageCount, storageImages);
+		binding = *source;
 		binding.sampledTextures = sampledTextures.empty() ? nullptr : sampledTextures.data();
 		binding.sampledTextureCount = static_cast<std::uint32_t>(sampledTextures.size());
 		binding.samplers = samplers.empty() ? nullptr : samplers.data();
@@ -140,6 +141,21 @@ struct GraphicsPipelineCache::Entry {
 		binding.storageImages = storageImages.empty() ? nullptr : storageImages.data();
 		binding.storageImageCount = static_cast<std::uint32_t>(storageImages.size());
 	}
+
+	/// @brief The layout pointer the create command should see for @p source.
+	[[nodiscard]] const Kld::PipelineBindingLayout* pointer(
+			const Kld::PipelineBindingLayout* source) const noexcept
+	{
+		return source != nullptr ? &binding : nullptr;
+	}
+};
+
+struct GraphicsPipelineCache::Entry {
+	Pipeline source;
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	BindingStorage bindings;
+	Lotte::Pipeline handle;
 };
 
 Kld::HandleId GraphicsPipelineCache::acquire(ResourceFactory& factory, const char* name,
@@ -154,10 +170,10 @@ Kld::HandleId GraphicsPipelineCache::acquire(ResourceFactory& factory, const cha
 	entry->source = pipeline;
 	entry->binaries = entry->source.shaderDescriptors();
 	entry->vertexInput = entry->source.vertexInput();
-	entry->copyBinding(binding);
+	entry->bindings.copyFrom(binding);
 	entry->handle = factory.createPipeline(
 		name, entry->binaries.data(), static_cast<std::uint32_t>(entry->binaries.size()),
-		&entry->vertexInput, binding != nullptr ? &entry->binding : nullptr);
+		&entry->vertexInput, entry->bindings.pointer(binding));
 	// The create command keeps pointers into the entry until submission; let the factory
 	// retain it so a cache that is cleared early cannot leave those pointers dangling.
 	factory.retain(entry);
@@ -166,42 +182,175 @@ Kld::HandleId GraphicsPipelineCache::acquire(ResourceFactory& factory, const cha
 	return id;
 }
 
+Kld::GraphicsPipelineState pipelineStateFor(const Material::RenderState& state,
+										 Kld::FrontFace frontFace)
+{
+	Kld::GraphicsPipelineState fixed {};
+	fixed.rasterizer.cullMode = state.cull;
+	fixed.rasterizer.frontFace = frontFace;
+	fixed.rasterizer.polygonMode = state.wireframe ? Kld::PolygonMode::Line : Kld::PolygonMode::Fill;
+	// `polygonOffset` is a material property (decals, z-fighting surfaces): `factor` is the
+	// slope-scaled factor and `units` the constant, the OpenGL `glPolygonOffset(factor, units)`
+	// reading the `.lss` directive documents. Before the one mapping existed the dynamic path
+	// dropped both; the rasterizer operation has the fields, so they are mapped here.
+	fixed.rasterizer.depthBiasEnabled = state.polygonOffset;
+	fixed.rasterizer.depthBiasSlopeFactor = state.polygonOffsetFactor;
+	fixed.rasterizer.depthBiasConstantFactor = state.polygonOffsetUnits;
+	fixed.depthStencil.depthTestEnabled = state.depth.testEnabled;
+	fixed.depthStencil.depthWriteEnabled = state.depth.writeEnabled;
+	fixed.depthStencil.depthCompare = state.depth.compare;
+	fixed.depthStencil.stencilTestEnabled = false;
+	fixed.depthStencil.front.compareOp = Kld::CompareOp::AlwaysPass;
+	fixed.depthStencil.front.failOp = Kld::StencilOp::Keep;
+	fixed.depthStencil.front.passOp = Kld::StencilOp::Keep;
+	fixed.depthStencil.front.depthFailOp = Kld::StencilOp::Keep;
+	fixed.depthStencil.back = fixed.depthStencil.front;
+	fixed.blend.enabled = state.blend.enabled;
+	fixed.blend.srcColor = state.blend.srcColour;
+	fixed.blend.dstColor = state.blend.dstColour;
+	fixed.blend.colorOp = state.blend.colourOp;
+	fixed.blend.srcAlpha = state.blend.srcAlpha;
+	fixed.blend.dstAlpha = state.blend.dstAlpha;
+	fixed.blend.alphaOp = state.blend.alphaOp;
+	fixed.blend.colorWriteMask = state.colourWriteMask;
+	fixed.blend.alphaToCoverage = state.blend.alphaToCoverage;
+	fixed.blend.logicalOpEnabled = false;
+	fixed.blend.logicalOp = Kld::LogicalBlendOp::And;
+	return fixed;
+}
+
 void applyMaterialState(CommandBuffer& commands, const Material::RenderState& state,
 			Kld::FrontFace frontFace)
 {
-	Kld::OpSetRasterizerState raster {};
-	raster.cullMode = state.cull;
-	raster.frontFace = frontFace;
-	raster.polygonMode = state.wireframe ? Kld::PolygonMode::Line : Kld::PolygonMode::Fill;
+	// The dynamic form of `pipelineStateFor`: one mapping feeds both the ops and the baked
+	// pipeline, so the two paths cannot drift.
+	const Kld::GraphicsPipelineState fixed = pipelineStateFor(state, frontFace);
 	commands.push({ Kld::Opcode::SetRasterizerState,
-		{ .opSetRasterizerState = raster } });
-
-	Kld::OpSetDepthStencilState depth {};
-	depth.depthTestEnabled = state.depth.testEnabled;
-	depth.depthWriteEnabled = state.depth.writeEnabled;
-	depth.depthCompare = state.depth.compare;
-	depth.stencilTestEnabled = false;
-	depth.front.compareOp = Kld::CompareOp::AlwaysPass;
-	depth.front.failOp = Kld::StencilOp::Keep;
-	depth.front.passOp = Kld::StencilOp::Keep;
-	depth.front.depthFailOp = Kld::StencilOp::Keep;
-	depth.back = depth.front;
+		{ .opSetRasterizerState = fixed.rasterizer } });
 	commands.push({ Kld::Opcode::SetDepthStencilState,
-		{ .opSetDepthStencilState = depth } });
+		{ .opSetDepthStencilState = fixed.depthStencil } });
+	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = fixed.blend } });
+}
 
-	Kld::OpSetBlendState blend {};
-	blend.enabled = state.blend.enabled;
-	blend.srcColor = state.blend.srcColour;
-	blend.dstColor = state.blend.dstColour;
-	blend.colorOp = state.blend.colourOp;
-	blend.srcAlpha = state.blend.srcAlpha;
-	blend.dstAlpha = state.blend.dstAlpha;
-	blend.alphaOp = state.blend.alphaOp;
-	blend.colorWriteMask = state.colourWriteMask;
-	blend.alphaToCoverage = false;
-	blend.logicalOpEnabled = false;
-	blend.logicalOp = Kld::LogicalBlendOp::And;
-	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blend } });
+namespace {
+
+/// @brief Folds a float's bit pattern into @p hash, so two states that differ only in a bias
+///        factor hash apart.
+std::uint64_t hashFloat(std::uint64_t hash, float value) noexcept
+{
+	std::uint32_t bits = 0;
+	std::memcpy(&bits, &value, sizeof(bits));
+	return mix(hash, bits);
+}
+
+/// @brief Folds one stencil face into @p hash.
+std::uint64_t hashStencilFace(std::uint64_t hash, const Kld::StencilFaceState& face) noexcept
+{
+	hash = mix(hash, static_cast<std::uint64_t>(face.failOp));
+	hash = mix(hash, static_cast<std::uint64_t>(face.passOp));
+	hash = mix(hash, static_cast<std::uint64_t>(face.depthFailOp));
+	hash = mix(hash, static_cast<std::uint64_t>(face.compareOp));
+	hash = mix(hash, face.reference);
+	hash = mix(hash, face.compareMask);
+	hash = mix(hash, face.writeMask);
+	return hash;
+}
+
+} // namespace
+
+std::uint64_t pipelineStateHash(const Kld::GraphicsPipelineState& state) noexcept
+{
+	std::uint64_t hash = 0x9e3779b97f4a7c15ull;
+	const Kld::OpSetBlendState& blend = state.blend;
+	hash = mix(hash, blend.enabled ? 1u : 0u);
+	hash = mix(hash, static_cast<std::uint64_t>(blend.srcColor));
+	hash = mix(hash, static_cast<std::uint64_t>(blend.dstColor));
+	hash = mix(hash, static_cast<std::uint64_t>(blend.colorOp));
+	hash = mix(hash, static_cast<std::uint64_t>(blend.srcAlpha));
+	hash = mix(hash, static_cast<std::uint64_t>(blend.dstAlpha));
+	hash = mix(hash, static_cast<std::uint64_t>(blend.alphaOp));
+	hash = mix(hash, blend.colorWriteMask);
+	hash = mix(hash, blend.alphaToCoverage ? 1u : 0u);
+	hash = mix(hash, blend.logicalOpEnabled ? 1u : 0u);
+	hash = mix(hash, static_cast<std::uint64_t>(blend.logicalOp));
+
+	const Kld::OpSetDepthStencilState& depth = state.depthStencil;
+	hash = mix(hash, depth.depthTestEnabled ? 1u : 0u);
+	hash = mix(hash, depth.depthWriteEnabled ? 1u : 0u);
+	hash = mix(hash, static_cast<std::uint64_t>(depth.depthCompare));
+	hash = mix(hash, depth.stencilTestEnabled ? 1u : 0u);
+	hash = hashStencilFace(hash, depth.front);
+	hash = hashStencilFace(hash, depth.back);
+
+	const Kld::OpSetRasterizerState& raster = state.rasterizer;
+	hash = mix(hash, static_cast<std::uint64_t>(raster.cullMode));
+	hash = mix(hash, static_cast<std::uint64_t>(raster.frontFace));
+	hash = mix(hash, static_cast<std::uint64_t>(raster.polygonMode));
+	hash = mix(hash, raster.depthClampEnabled ? 1u : 0u);
+	hash = mix(hash, raster.depthBiasEnabled ? 1u : 0u);
+	hash = hashFloat(hash, raster.depthBiasConstantFactor);
+	hash = hashFloat(hash, raster.depthBiasClamp);
+	hash = hashFloat(hash, raster.depthBiasSlopeFactor);
+	hash = mix(hash, static_cast<std::uint64_t>(raster.conservativeRaster));
+	hash = mix(hash, raster.forcedSampleCount);
+	hash = mix(hash, static_cast<std::uint64_t>(raster.shadingRate));
+	hash = mix(hash, raster.rasterizerOrderedViews ? 1u : 0u);
+	return hash;
+}
+
+std::size_t MaterialPipelineKeyHash::operator()(const MaterialPipelineKey& key) const noexcept
+{
+	std::uint64_t hash = static_cast<std::uint64_t>(PipelineKeyHash {}(key.pipeline));
+	hash = mix(hash, key.stateHash);
+	return static_cast<std::size_t>(hash);
+}
+
+struct MaterialPipelineCache::Entry {
+	Pipeline source;
+	Kld::GraphicsPipelineState fixedState {};
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	BindingStorage bindings;
+	Lotte::Pipeline handle;
+};
+
+Kld::HandleId MaterialPipelineCache::acquire(ResourceFactory& factory, const char* name,
+					     const Pipeline& pipeline,
+					     const Material::RenderState& state,
+					     Kld::FrontFace frontFace,
+					     const Kld::PipelineBindingLayout* binding,
+					     std::uint32_t patchControlPoints, bool skinned)
+{
+	return acquireFixed(factory, name, pipeline, pipelineStateFor(state, frontFace), binding,
+			    patchControlPoints, skinned);
+}
+
+Kld::HandleId MaterialPipelineCache::acquireFixed(ResourceFactory& factory, const char* name,
+						  const Pipeline& pipeline,
+						  const Kld::GraphicsPipelineState& fixed,
+						  const Kld::PipelineBindingLayout* binding,
+						  std::uint32_t patchControlPoints, bool skinned)
+{
+	MaterialPipelineKey key;
+	key.pipeline = pipelineKeyFor(pipeline, binding, patchControlPoints, skinned);
+	key.stateHash = pipelineStateHash(fixed);
+	const auto found = entries_.find(key);
+	if (found != entries_.end()) return found->second->handle.id();
+	auto entry = std::make_shared<Entry>();
+	entry->source = pipeline;
+	entry->fixedState = fixed;
+	entry->binaries = entry->source.shaderDescriptors();
+	entry->vertexInput = entry->source.vertexInput();
+	entry->bindings.copyFrom(binding);
+	// The state is part of the creation record (`OpCreatePipeline::state`): the backend applies it
+	// as if the three state ops had been recorded right before every bind of this pipeline.
+	entry->handle = factory.createPipeline(
+		name, entry->binaries.data(), static_cast<std::uint32_t>(entry->binaries.size()),
+		&entry->vertexInput, entry->bindings.pointer(binding), &entry->fixedState);
+	factory.retain(entry);
+	const Kld::HandleId id = entry->handle.id();
+	entries_.emplace(key, std::move(entry));
+	return id;
 }
 
 void RenderStateCache::record(CommandBuffer& commands, const Material::RenderState& state,

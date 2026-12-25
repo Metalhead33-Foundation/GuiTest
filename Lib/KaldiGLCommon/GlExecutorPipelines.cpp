@@ -162,6 +162,17 @@ Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* b
 		object->samplerUnits.erase(
 			std::unique(object->samplerUnits.begin(), object->samplerUnits.end()),
 			object->samplerUnits.end());
+		// The same reflection answers whether a module uses the sample variables: desktop GL needs
+		// `GL_SAMPLE_SHADING` on for `gl_SampleID`/`gl_SampleMask` to mean anything, and
+		// `bindPipeline` toggles it from this flag.
+		object->usesSampleVariables = false;
+		for (std::uint32_t index = 0; index < count; ++index) {
+			const Kld::ShaderBinaryDescriptor& binary = binaries[index];
+			if (binary.stage == Kld::ShaderStage::Fragment
+				&& spirvUsesSampleVariables(binary)) {
+				object->usesSampleVariables = true;
+			}
+		}
 	}
 	// The driver's own compiled program is the only artefact that also removes the
 	// driver's work, so when the host attached a store it is tried first. Every
@@ -424,6 +435,13 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 	if (!status.ok()) {
 		return status;
 	}
+	// Fixed-function state the pipeline carries (`OpCreatePipeline::state`): `bindPipeline`
+	// re-applies it through the same three handlers the dynamic ops use. Validation happens on
+	// the first bind, where a backend that cannot express the state reports it.
+	if (op.state != nullptr) {
+		object.fixedState = *op.state;
+		object.hasFixedState = true;
+	}
 	if (debugLabelsEnabled_ && glObjectLabel != nullptr && !object.name.empty()) {
 		glObjectLabel(GL_PROGRAM, object.program, -1, object.name.c_str());
 	}
@@ -518,6 +536,21 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	boundPipeline_ = op.id;
 	boundComputePipeline_ = 0;
 	computePipelineActive_ = false;
+	// A pipeline created with fixed state (`OpCreatePipeline::state`) applies it here, exactly as
+	// the three `OpSet*State` handlers would - "as if recorded right before the bind". A later
+	// state op still overrides the matching part.
+	if (object->hasFixedState) {
+		const Kld::GraphicsPipelineState& fixed = object->fixedState;
+		if (const Kld::HalStatus state = setBlendState(fixed.blend); !state.ok()) {
+			return state;
+		}
+		if (const Kld::HalStatus state = setDepthStencilState(fixed.depthStencil); !state.ok()) {
+			return state;
+		}
+		if (const Kld::HalStatus state = setRasterizerState(fixed.rasterizer); !state.ok()) {
+			return state;
+		}
+	}
 	// Vertex and index buffer bindings are VAO state, so a pipeline switch has to
 	// reapply what the stream recorded.
 	reapplyVertexState();
@@ -526,6 +559,22 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	if (object->patchControlPoints != 0) {
 		glPatchParameteri(GL_PATCH_VERTICES, static_cast<GLint>(object->patchControlPoints));
 	}
+#if !KALDIGL_IS_GLES
+	// Desktop GL runs a fragment shader once per sample only while `GL_SAMPLE_SHADING` is on at a
+	// minimum rate of 1.0; a program that reads `gl_SampleID` or writes `gl_SampleMask` (the
+	// stochastic coverage probe, `coverage_probe.frag`) would otherwise write undefined values.
+	// GLES 3.2 has no such state - the builtins imply per-sample execution - so this is desktop
+	// only, and it is turned on only while such a pipeline is bound.
+	if (object->usesSampleVariables != sampleShadingEnabled_) {
+		if (object->usesSampleVariables) {
+			glEnable(GL_SAMPLE_SHADING);
+			glMinSampleShading(1.0f);
+		} else {
+			glDisable(GL_SAMPLE_SHADING);
+		}
+		sampleShadingEnabled_ = object->usesSampleVariables;
+	}
+#endif
 	return Kld::HalOk;
 }
 

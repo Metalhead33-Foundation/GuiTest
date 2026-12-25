@@ -32,6 +32,12 @@ float toUnitDepth(float value, ClipDepthRange range) noexcept
 	return range == ClipDepthRange::ZeroToOne ? value : toUnitRange(value);
 }
 
+/// @brief True when the grid's planes can drive the depth-slice distribution.
+bool hasSlicePlanes(const ClusterGrid& grid) noexcept
+{
+	return grid.nearPlane > 0.0f && grid.farPlane > grid.nearPlane;
+}
+
 /// @brief Clamps a value into `[0, limit]` without assuming the value is not NaN.
 std::uint32_t clampIndex(float value, std::uint32_t limit) noexcept
 {
@@ -69,6 +75,45 @@ ClipBounds projectBounds(const glm::mat4& viewProjection, const LightBounds& bou
 	return result;
 }
 
+float clusterViewDepth(const ClusterGrid& grid, float unitDepth) noexcept
+{
+	if (!hasSlicePlanes(grid)) {
+		return 0.0f;
+	}
+	const float clamped = std::clamp(unitDepth, 0.0f, 1.0f);
+	const float denominator = grid.farPlane - clamped * (grid.farPlane - grid.nearPlane);
+	if (!(denominator > 1e-6f)) {
+		return grid.farPlane;
+	}
+	return grid.nearPlane * grid.farPlane / denominator;
+}
+
+float clusterSliceCoordinate(const ClusterGrid& grid, float clipDepth) noexcept
+{
+	const float unitDepth = toUnitDepth(clipDepth, grid.depthRange);
+	if (grid.slices == ClusterSliceDistribution::Logarithmic && hasSlicePlanes(grid)) {
+		const float logRatio = std::log(grid.farPlane / grid.nearPlane);
+		if (logRatio > 1e-6f) {
+			const float viewDepth = clusterViewDepth(grid, unitDepth);
+			return static_cast<float>(grid.z) * std::log(viewDepth / grid.nearPlane) / logRatio;
+		}
+	}
+	return unitDepth * static_cast<float>(grid.z);
+}
+
+float clusterSliceViewDepth(const ClusterGrid& grid, float sliceCoordinate) noexcept
+{
+	if (!hasSlicePlanes(grid) || grid.z == 0u) {
+		return 0.0f;
+	}
+	const float unit = sliceCoordinate / static_cast<float>(grid.z);
+	if (grid.slices == ClusterSliceDistribution::Logarithmic) {
+		return grid.nearPlane
+			* std::pow(grid.farPlane / grid.nearPlane, unit);
+	}
+	return clusterViewDepth(grid, unit);
+}
+
 ClusterRange clusterRangeFor(const ClusterGrid& grid, const ClipBounds& clipBounds)
 {
 	ClusterRange range;
@@ -84,9 +129,8 @@ ClusterRange clusterRangeFor(const ClusterGrid& grid, const ClipBounds& clipBoun
 	const float xEnd = toUnitRange(clipBounds.maximum.x) * static_cast<float>(grid.x);
 	const float yBegin = toUnitRange(clipBounds.minimum.y) * static_cast<float>(grid.y);
 	const float yEnd = toUnitRange(clipBounds.maximum.y) * static_cast<float>(grid.y);
-	const float zBegin =
-		toUnitDepth(clipBounds.minimum.z, grid.depthRange) * static_cast<float>(grid.z);
-	const float zEnd = toUnitDepth(clipBounds.maximum.z, grid.depthRange) * static_cast<float>(grid.z);
+	const float zBegin = clusterSliceCoordinate(grid, clipBounds.minimum.z);
+	const float zEnd = clusterSliceCoordinate(grid, clipBounds.maximum.z);
 
 	// A start belongs to the cell it lands in (floor); an end reaches into the cell it touches
 	// (ceil). The legacy code floored both, which lost the far cell of every light.
