@@ -640,6 +640,15 @@ struct HdrChainDescription {
 	/// (`WboitPass` picks a layer per fragment with `Material::wboitLayerIndex` and composites the
 	/// layers by mean depth). Ignored when @ref wboitEnabled is false.
 	std::uint8_t wboitLayers = 1;
+	/**
+	 * @brief Which transparency tier the OIT stage runs: weighted-blended (the default) or
+	 *        moment-based.
+	 *
+	 * @ref WboitTier::Moment is the accurate tier above the weighted blend: two additive
+	 * geometry passes over absorbance power moments, no layers (so @ref wboitLayers must stay
+	 * `1` with it) and a reconstructed transmittance in the resolve.
+	 */
+	WboitTier wboitTier = WboitTier::Weighted;
 	/// @brief Optional selection-outline composite before bloom; disabled by default.
 	///
 	/// The caller fills `HdrChain::outline()`'s mask target before @ref HdrChain::resolve; the

@@ -434,6 +434,106 @@ CHECK(countOps(resolved, Kld::Opcode::ImageBarrier) - beforeBarrier == 1u);
 CHECK(countOps(resolved, Kld::Opcode::BindStorageImage) == 1u);
 }
 
+TEST_CASE("The moment tier records two additive passes and a moment resolve",
+  "[transparency][moment]")
+{
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	// The moment tier has no layers: asking for them is refused.
+	CHECK_THROWS(Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 2, 0,
+Lotte::Gfx::WboitTier::Moment));
+	Lotte::Gfx::WboitPass pass = Lotte::Gfx::WboitPass::create(factory, 16, 16, {}, 1, 0,
+Lotte::Gfx::WboitTier::Moment);
+	REQUIRE(pass.isValid());
+	CHECK(pass.tier() == Lotte::Gfx::WboitTier::Moment);
+	// Two targets, 128 bits per pixel: the moments (RGBA16F) and the colour accumulation
+	// (RGBA16F: rgb plus the weight sum) - no layer attachments and no revealage target.
+	CHECK(pass.layerCount() == 1u);
+	CHECK(pass.momentTarget().isValid());
+	CHECK(pass.momentTarget().description().colorFormat == Kld::TextureFormat::RGBA16F);
+	CHECK(pass.momentTarget().colorAttachmentCount() == 1);
+	CHECK(pass.accumulationTarget().isValid());
+	CHECK(pass.accumulationTarget().colorAttachmentCount() == 1);
+	CHECK(pass.accumulationTarget().description().clearColor == glm::fvec4(0.0f));
+
+	const VertexLayout layout = VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	// The weighted emit entry point does not belong to this tier, and nothing records before the
+	// two moment pipelines exist.
+	CHECK_FALSE(pass.hasEmit());
+	CHECK_THROWS(pass.recordEmit(Lotte::Gfx::FrameUniforms {}, {}));
+	CHECK_THROWS(pass.setEmitPipeline(wboitEmitPipeline("wboit_accumulate.frag", layout)));
+	CHECK_THROWS(pass.setMomentPipelines(Pipeline(),
+		wboitEmitPipeline("moment_composite.frag", layout)));
+	pass.setMomentPipelines(wboitEmitPipeline("moment_emit.frag", layout),
+wboitEmitPipeline("moment_composite.frag", layout));
+	CHECK(pass.hasEmit());
+
+	// A clear opens one pass per target.
+	pass.recordClear();
+	const std::vector<Kld::GfxOp> cleared = writeOps(commands);
+	CHECK(countOps(cleared, Kld::Opcode::BeginRenderPass) == 2u);
+	CHECK(countOps(cleared, Kld::Opcode::DrawIndexedTriangles) == 0u);
+
+	MeshView mesh;
+	mesh.vertexBuffer = 1001;
+	mesh.indexBuffer = 1002;
+	mesh.layout = &layout.descriptor();
+	mesh.vertexCount = 3;
+	mesh.indexCount = 3;
+	Lotte::Gfx::WboitEmitDraw draw;
+	draw.mesh = mesh;
+	draw.range = MeshDrawRange { 0, 3, 0, 1 };
+	draw.surface.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 0.5f);
+	pass.setWeightRange(Lotte::Material::WboitWeightRange { 0.5f, 50.0f },
+glm::fvec3(0.0f, 0.0f, -1.0f));
+	pass.recordEmit(Lotte::Gfx::FrameUniforms {}, std::span<const Lotte::Gfx::WboitEmitDraw>(
+		&draw, 1));
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	// Two more passes - the moments, then the composite - each one draw, all channels additive.
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 2u);
+	std::vector<Kld::OpSetBlendState> blends;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::SetBlendState) {
+			blends.push_back(op.opt.opSetBlendState);
+		}
+	}
+	REQUIRE(blends.size() == 2u);
+	for (const Kld::OpSetBlendState& blend : blends) {
+		CHECK(blend.srcColor == Kld::BlendFactor::One);
+		CHECK(blend.dstColor == Kld::BlendFactor::One);
+		CHECK(blend.srcAlpha == Kld::BlendFactor::One);
+		CHECK(blend.dstAlpha == Kld::BlendFactor::One);
+	}
+	// The composite pass samples the moment target the first pass wrote, at texture slot 2.
+	bool compositeSamplesMoments = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.slot == 2
+			&& op.opt.opBindTexture.texture == pass.momentTarget().colorImage().id()) {
+			compositeSamplesMoments = true;
+		}
+	}
+	CHECK(compositeSamplesMoments);
+
+	// The resolve binds the background, the accumulation and the moments, and dispatches once.
+	const std::size_t beforeTextures = countOps(ops, Kld::Opcode::BindTexture);
+	const std::size_t beforeDispatch = countOps(ops, Kld::Opcode::DispatchCompute);
+	pass.record(4321);
+	const std::vector<Kld::GfxOp> resolved = writeOps(commands);
+	CHECK(countOps(resolved, Kld::Opcode::BindTexture) - beforeTextures == 3u);
+	CHECK(countOps(resolved, Kld::Opcode::DispatchCompute) - beforeDispatch == 1u);
+	CHECK(countOps(resolved, Kld::Opcode::BindStorageImage) == 1u);
+}
+
 TEST_CASE("The outline pass records the mask and composites over the scene", "[outline][pass]")
 {
 	CommandBuffer commands;

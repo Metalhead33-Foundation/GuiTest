@@ -73,6 +73,11 @@ constexpr RequiredModule requiredModules[] = {
 	// The stochastic transparency coverage probe: a forward surface fragment that writes the
 	// per-sample coverage mask (`SV_Coverage` / `gl_SampleMask`).
 	{ "coverage_probe.frag", Kld::ShaderStage::Fragment },
+	// The moment-based OIT tier: the absorbance-moment emit, the transmittance-weighted
+	// composite and the resolve.
+	{ "moment_emit.frag", Kld::ShaderStage::Fragment },
+	{ "moment_composite.frag", Kld::ShaderStage::Fragment },
+	{ "moment.resolve", Kld::ShaderStage::Compute },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_skinned_tex.vert", Kld::ShaderStage::Vertex },

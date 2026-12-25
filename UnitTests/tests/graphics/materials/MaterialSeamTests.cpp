@@ -613,15 +613,15 @@ finePosition.z + cellSize * 0.25f);
 TEST_CASE("Alpha-to-coverage is the masked material's MSAA answer", "[transparency][msaa]")
 {
 	// The renderer's opt-in for a masked material: the state carries it, and nothing turns it on
-// for opaque or blended materials.
-CHECK_FALSE(resolveRenderState(AlphaMode::Mask, false, 0.5f).blend.alphaToCoverage);
-CHECK(resolveRenderState(AlphaMode::Mask, false, 0.5f, true).blend.alphaToCoverage);
-CHECK_FALSE(resolveRenderState(AlphaMode::Opaque, false, 0.5f, true).blend.alphaToCoverage);
-CHECK_FALSE(resolveRenderState(AlphaMode::Blend, false, 0.5f, true).blend.alphaToCoverage);
-// The cut-out itself is unaffected: the reference is still the cutoff.
-const RenderState masked = resolveRenderState(AlphaMode::Mask, false, 0.35f, true);
-CHECK(masked.alphaTest.enabled);
-CHECK(masked.alphaTest.reference == Catch::Approx(0.35f));
+	// for opaque or blended materials.
+	CHECK_FALSE(resolveRenderState(AlphaMode::Mask, false, 0.5f).blend.alphaToCoverage);
+	CHECK(resolveRenderState(AlphaMode::Mask, false, 0.5f, true).blend.alphaToCoverage);
+	CHECK_FALSE(resolveRenderState(AlphaMode::Opaque, false, 0.5f, true).blend.alphaToCoverage);
+	CHECK_FALSE(resolveRenderState(AlphaMode::Blend, false, 0.5f, true).blend.alphaToCoverage);
+	// The cut-out itself is unaffected: the reference is still the cutoff.
+	const RenderState masked = resolveRenderState(AlphaMode::Mask, false, 0.35f, true);
+	CHECK(masked.alphaTest.enabled);
+	CHECK(masked.alphaTest.reference == Catch::Approx(0.35f));
 }
 
 TEST_CASE("Stochastic coverage claims the alpha's share of the samples", "[transparency][msaa]")
@@ -699,6 +699,101 @@ frameChanged = true;
 }
 }
 CHECK(frameChanged);
+}
+
+TEST_CASE("Moment-based OIT is exact for two layers and additive in any order", "[transparency][moment]")
+{
+	// The log warp: near -> -1, far -> +1, clamped outside, geometric middle at 0.
+	const float nearPlane = 0.5f;
+	const float farPlane = 50.0f;
+	CHECK(momentDepth(nearPlane, nearPlane, farPlane) == Catch::Approx(-1.0f));
+	CHECK(momentDepth(farPlane, nearPlane, farPlane) == Catch::Approx(1.0f));
+	CHECK(momentDepth(0.0f, nearPlane, farPlane) == Catch::Approx(-1.0f));
+	CHECK(momentDepth(1000.0f, nearPlane, farPlane) == Catch::Approx(1.0f));
+	CHECK(momentDepth(1.0f, nearPlane, farPlane) < momentDepth(5.0f, nearPlane, farPlane));
+	CHECK(momentDepth(std::sqrt(nearPlane * farPlane), nearPlane, farPlane)
+== Catch::Approx(0.0f).margin(1e-4f));
+
+	// One fragment: the absorbance is -ln(1 - a), the total transmittance 1 - a, the lit side of
+	// it sees no attenuation at all.
+	const glm::fvec3 background(0.1f, 0.2f, 0.3f);
+	MomentTransmittanceBuffer one;
+	const float nearDepth = momentDepth(2.0f, nearPlane, farPlane);
+	accumulateMomentTransmittance(one, 0.5f, nearDepth);
+	CHECK(one.moments[0] == Catch::Approx(momentAbsorbance(0.5f)));
+	CHECK(momentTotalTransmittance(one) == Catch::Approx(0.5f).margin(1e-5f));
+	CHECK(reconstructMomentTransmittance(one, nearDepth) == Catch::Approx(0.5f).margin(1e-4f));
+	const glm::fvec4 single = momentFragmentContribution(one, glm::fvec3(1.0f), 0.5f, nearDepth);
+	CHECK(single.r == Catch::Approx(0.5f).margin(1e-4f));
+	CHECK(single.a == Catch::Approx(0.5f).margin(1e-4f));
+	// With one layer the weight sum and the total transmittance add to one, so the resolve is the
+	// exact sorted blend: c * a + background * (1 - a).
+	CHECK(single.a + momentTotalTransmittance(one) == Catch::Approx(1.0f).margin(1e-4f));
+	const glm::fvec3 singleResolved = resolveMomentTransmittance(background, single, one);
+	CHECK(singleResolved.r == Catch::Approx(0.5f + 0.1f * 0.5f).margin(1e-4f));
+	CHECK(singleResolved.b == Catch::Approx(0.5f + 0.3f * 0.5f).margin(1e-4f));
+
+	// Two fragments: the moments are additive in any order and the composite is exactly the
+	// back-to-front alpha blend, because four moments determine a two-atom measure.
+	const float farDepth = momentDepth(20.0f, nearPlane, farPlane);
+	const glm::fvec3 red(1.0f, 0.0f, 0.0f);
+	const glm::fvec3 blue(0.0f, 0.0f, 1.0f);
+	const float alpha = 0.4f;
+	MomentTransmittanceBuffer moments;
+	accumulateMomentTransmittance(moments, alpha, nearDepth);
+	accumulateMomentTransmittance(moments, alpha, farDepth);
+	MomentTransmittanceBuffer reversed;
+	accumulateMomentTransmittance(reversed, alpha, farDepth);
+	accumulateMomentTransmittance(reversed, alpha, nearDepth);
+	for (std::uint32_t index = 0; index < kMomentCount; ++index) {
+		CHECK(moments.moments[index] == Catch::Approx(reversed.moments[index]));
+	}
+	const float keep = 1.0f - alpha;
+	CHECK(momentTotalTransmittance(moments) == Catch::Approx(keep * keep).margin(1e-4f));
+	CHECK(reconstructMomentTransmittance(moments, nearDepth) == Catch::Approx(keep).margin(1e-4f));
+	CHECK(reconstructMomentTransmittance(moments, farDepth) == Catch::Approx(keep * keep).margin(1e-4f));
+	const glm::fvec4 nearContribution =
+		momentFragmentContribution(moments, red, alpha, nearDepth);
+	const glm::fvec4 farContribution = momentFragmentContribution(moments, blue, alpha, farDepth);
+	// The near layer is unattenuated, the far one sits behind (1 - alpha).
+	CHECK(nearContribution.a == Catch::Approx(alpha).margin(1e-4f));
+	CHECK(farContribution.a == Catch::Approx(alpha * keep).margin(1e-4f));
+	glm::fvec4 accumulated = nearContribution + farContribution;
+	CHECK(accumulated.a + momentTotalTransmittance(moments) == Catch::Approx(1.0f).margin(1e-4f));
+	const glm::fvec3 expected = red * alpha + blue * (alpha * keep) + background * (keep * keep);
+	const glm::fvec3 resolved = resolveMomentTransmittance(background, accumulated, moments);
+	CHECK(resolved.r == Catch::Approx(expected.r).margin(1e-4f));
+	CHECK(resolved.g == Catch::Approx(expected.g).margin(1e-4f));
+	CHECK(resolved.b == Catch::Approx(expected.b).margin(1e-4f));
+
+	// An empty stack resolves to the background, and a zero-opacity fragment adds nothing.
+	const MomentTransmittanceBuffer empty;
+	CHECK(resolveMomentTransmittance(background, glm::fvec4(0.0f), empty) == background);
+	MomentTransmittanceBuffer untouched;
+	accumulateMomentTransmittance(untouched, 0.0f, nearDepth);
+	for (std::uint32_t index = 0; index < kMomentCount; ++index) {
+		CHECK(untouched.moments[index] == 0.0f);
+	}
+
+	// A deeper stack is approximated by two atoms, but the total transmittance is exact (it is
+	// exp(-b0), never reconstructed) and the reconstructed transmittance still falls with depth.
+	MomentTransmittanceBuffer stack;
+	float expectedTotal = 1.0f;
+	for (int layer = 0; layer < 5; ++layer) {
+		const float layerDepth = momentDepth(1.0f + 3.0f * float(layer), nearPlane, farPlane);
+		accumulateMomentTransmittance(stack, 0.3f, layerDepth);
+		expectedTotal *= 1.0f - 0.3f;
+	}
+	CHECK(momentTotalTransmittance(stack) == Catch::Approx(expectedTotal).margin(1e-4f));
+	float previous = 1.0f;
+	for (float depth = -1.0f; depth <= 1.0f; depth += 0.05f) {
+		const float transmittance = reconstructMomentTransmittance(stack, depth);
+		CHECK(transmittance <= previous + 1e-4f);
+		CHECK(transmittance >= 0.0f);
+		CHECK(transmittance <= 1.0f);
+		previous = transmittance;
+	}
+	CHECK(reconstructMomentTransmittance(stack, 1.0f) == Catch::Approx(expectedTotal).margin(1e-3f));
 }
 
 TEST_CASE("The transparency queue sorts back to front and keeps ties stable", "[transparency]")

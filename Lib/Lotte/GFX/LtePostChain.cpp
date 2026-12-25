@@ -1468,7 +1468,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		// is rejected by the hardware depth test with the opaque pass's own projection.
 		chain.wboit_ = WboitPass::create(factory, description.width, description.height,
 			chain.conventions_, description.wboitLayers,
-			chain.scene_.depthImage().id());
+			chain.scene_.depthImage().id(), description.wboitTier);
 	}
 	if (description.outlineEnabled) {
 		// The selection mask shares the scene depth too, so an occluded part of the selection is

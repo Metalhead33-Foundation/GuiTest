@@ -74,6 +74,9 @@ wboit_resolve_layered.comp hlsl compute main wboit_resolve_layered.comp.hlsl
 wboit_accumulate.frag hlsl    fragment   main   wboit_accumulate.frag.hlsl
 wboit_accumulate_layered.frag hlsl fragment main wboit_accumulate_layered.frag.hlsl
 coverage_probe.frag hlsl       fragment   main   coverage_probe.frag.hlsl
+moment_emit.frag hlsl          fragment   main   moment_emit.frag.hlsl
+moment_composite.frag hlsl     fragment   main   moment_composite.frag.hlsl
+moment.resolve hlsl            compute    main   moment_resolve.comp.hlsl
 dof.comp            hlsl      compute    main   dof.comp.hlsl
 bokeh_coc.comp      hlsl      compute    main   bokeh_coc.comp.hlsl
 bokeh_fill.comp     hlsl      compute    main   bokeh_fill.comp.hlsl

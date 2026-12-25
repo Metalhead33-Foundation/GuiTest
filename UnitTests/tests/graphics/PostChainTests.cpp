@@ -779,6 +779,22 @@ TEST_CASE("The HDR chain shares its scene depth with the WBOIT emit targets",
 	HdrChainDescription bad = description;
 	bad.wboitLayers = 0;
 	CHECK_THROWS(HdrChain::create(factory, bad));
+	// The moment tier reaches the chain's pass: one layer (it has none), its own targets.
+	HdrChainDescription momentDescription;
+	momentDescription.width = 64;
+	momentDescription.height = 32;
+	momentDescription.wboitEnabled = true;
+	momentDescription.wboitTier = WboitTier::Moment;
+	HdrChain moment = HdrChain::create(factory, momentDescription);
+	REQUIRE(moment.isValid());
+	CHECK(moment.wboit().tier() == WboitTier::Moment);
+	CHECK(moment.wboit().layerCount() == 1u);
+	CHECK(moment.wboit().momentTarget().isValid());
+	CHECK(moment.wboitAccumulationTarget().description().externalDepth
+		== moment.sceneTarget().depthImage().id());
+	// The moment tier has no layers, so asking for two is refused.
+	momentDescription.wboitLayers = 2;
+	CHECK_THROWS(HdrChain::create(factory, momentDescription));
 }
 
 TEST_CASE("The HDR chain composites the selection outline stage when enabled",

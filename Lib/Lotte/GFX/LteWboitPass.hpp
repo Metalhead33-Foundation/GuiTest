@@ -94,6 +94,21 @@ struct WboitEmitDraw {
 	Kld::CullMode cull = Kld::CullMode::NoCulling;
 };
 
+/** @brief Which order-independent transparency tier a @ref WboitPass runs (§5.6). */
+enum class WboitTier : std::uint8_t {
+	Weighted, ///< Weighted-blended OIT: the depth-weighted accumulation and revealage resolve.
+	/**
+	 * @brief Moment-based OIT: absorbance power moments and a transmittance-weighted colour pass.
+	 *
+	 * Two additive geometry passes and no layers: pass one accumulates the first four power
+	 * moments of `tau = -ln(1 - alpha)` at the log-warped view depth, pass two adds
+	 * `colour * alpha * T_before` weighted by the transmittance reconstructed from them, and
+	 * the resolve composites that over the scene behind `exp(-b0)`. Correct occlusion ordering
+	 * with no temporal noise and no atomics - the accurate tier above the weighted blend.
+	 */
+	Moment
+};
+
 /** @brief Owns the WBOIT accumulation/revealage targets, the emit stage and the resolve. */
 class MH_LOTTE_API WboitPass {
 public:
@@ -113,7 +128,10 @@ public:
 	 * @param layers Layers per pixel, `1..Material::kWboitMaxLayers`; `1` is plain WBOIT.
 	 * @param sharedDepth Externally owned depth image attached to the emit targets, or `0` for
 	 *        depth-less emit targets. `HdrChain` passes the scene target's depth image.
-	 * @throws std::invalid_argument When an extent is zero or @p layers is outside the range.
+	 * @param tier The transparency tier: @ref WboitTier::Weighted (the default) or
+	 *        @ref WboitTier::Moment. The moment tier has no layers, so @p layers must be `1` with it.
+	 * @throws std::invalid_argument When an extent is zero, @p layers is outside the range, or the
+	 *        moment tier is asked for more than one layer.
 	 *
 	 * Each layer owns one target: attachment 0 `RGBA16F` clears to `(0, 0, 0, 1)` (no weighted
 	 * colour, a revealage of `1` - "nothing in front"), attachment 1 `R16F` (the weight sum) and,
@@ -123,15 +141,25 @@ public:
 	 */
 	[[nodiscard]] static WboitPass create(ResourceFactory& factory, std::uint16_t width,
 			std::uint16_t height, ClipSpaceConventions conventions = {},
-			std::uint8_t layers = 1, Kld::HandleId sharedDepth = 0);
+			std::uint8_t layers = 1, Kld::HandleId sharedDepth = 0,
+			WboitTier tier = WboitTier::Weighted);
 
 	[[nodiscard]] bool isValid() const noexcept
 	{
-		return pipeline_.id() != 0 && layeredPipeline_.id() != 0
-			&& accumulation_.size() == static_cast<std::size_t>(layerCount_)
-			&& accumulation_.front().isValid() && result_.isValid();
+		const bool targetsValid = accumulation_.size() == static_cast<std::size_t>(layerCount_)
+			&& accumulation_.front().isValid() && result_.isValid()
+			&& (tier_ != WboitTier::Moment || moment_.isValid());
+		if (!targetsValid) {
+			return false;
+		}
+		if (tier_ == WboitTier::Moment) {
+			return momentPipeline_.id() != 0;
+		}
+		return pipeline_.id() != 0 && layeredPipeline_.id() != 0;
 	}
 
+	/** @brief The tier this pass was created with. */
+	[[nodiscard]] WboitTier tier() const noexcept { return tier_; }
 	/** @brief Layers per pixel this pass was created with (`1..Material::kWboitMaxLayers`). */
 	[[nodiscard]] std::uint8_t layerCount() const noexcept { return layerCount_; }
 	/**
@@ -159,8 +187,24 @@ public:
 	 */
 	void setEmitPipeline(const Pipeline& accumulatePipeline);
 
-	/** @brief True when the emit stage has its pipeline installed. */
-	[[nodiscard]] bool hasEmit() const noexcept { return emitHandle_.id() != 0; }
+	/**
+	 * @brief Installs the moment tier's two emit pipelines.
+	 * @param momentsPipeline Vertex layout + `lambert.vert` + `moment_emit.frag` (pass one).
+	 * @param compositePipeline Vertex layout + `lambert.vert` + `moment_composite.frag` (pass two;
+	 *        it samples the moment target at slot 2).
+	 * @throws std::invalid_argument When either pipeline has no shader binary.
+	 * @throws std::logic_error When the pass is invalid, has no factory, or is not the moment tier.
+	 */
+	void setMomentPipelines(const Pipeline& momentsPipeline, const Pipeline& compositePipeline);
+
+	/** @brief True when the emit stage has its pipeline(s) installed for this tier. */
+	[[nodiscard]] bool hasEmit() const noexcept
+	{
+		if (tier_ == WboitTier::Moment) {
+			return momentEmitHandle_.id() != 0 && momentCompositeHandle_.id() != 0;
+		}
+		return emitHandle_.id() != 0;
+	}
 
 	/**
 	 * @brief Sets the view-depth range the depth weight is normalised over.
@@ -212,6 +256,12 @@ public:
 	{
 		return accumulation_[layer < accumulation_.size() ? layer : 0];
 	}
+	/**
+	 * @brief The moment tier's moment target: `RGBA16F`, `b0..b3` of the absorbance moments.
+	 *
+	 * Valid only for @ref WboitTier::Moment; the weighted tier has no moment target.
+	 */
+	[[nodiscard]] const RenderTarget& momentTarget() const noexcept { return moment_; }
 	/** @brief The resolved result target. */
 	[[nodiscard]] const RenderTarget& resultTarget() const noexcept { return result_; }
 	/** @brief The resolved colour image. */
@@ -263,13 +313,26 @@ private:
 	/// @brief Records one layer's emit pass (clear, blend state, draw).
 	void recordEmitPass(const RenderTarget& target, std::size_t emitInfo,
 			std::span<const WboitEmitDraw> draws, std::span<const Buffer> surfaceBuffers);
-	/// @brief Records one single-layer resolve dispatch over explicit images.
-	void recordSingle(Kld::HandleId background, Kld::HandleId accumulation,
-			Kld::HandleId weight);
+	/// @brief Records one resolve dispatch over explicit images with @p pipeline.
+	void recordSingle(Kld::HandleId pipeline, Kld::HandleId background,
+			Kld::HandleId accumulation, Kld::HandleId third);
+
+	/// @brief Records the moment tier's two geometry passes (moments, then colour).
+	void recordMomentEmit(std::span<const WboitEmitDraw> draws,
+			std::span<const Buffer> surfaceBuffers);
+	/// @brief One emit pass over @p target: blend state, pipeline, the shared draw loop.
+	///        @p sampledImage is bound at texture slot 2 when non-zero (the moment composite).
+	void recordEmitDraws(const RenderTarget& target, Kld::HandleId pipeline, std::size_t emitInfo,
+			std::span<const WboitEmitDraw> draws, std::span<const Buffer> surfaceBuffers,
+			Kld::HandleId sampledImage = Kld::HandleId(0));
 
 	ResourceFactory* factory_ = nullptr;
+	WboitTier tier_ = WboitTier::Weighted;
+	RenderTarget moment_;
 	Lotte::ComputePipeline pipeline_;
 	Lotte::ComputePipeline layeredPipeline_;
+	/// @brief The moment tier's resolve (`moment.resolve`).
+	Lotte::ComputePipeline momentPipeline_;
 	Sampler sampler_;
 	std::vector<RenderTarget> accumulation_;
 	RenderTarget result_;
@@ -284,6 +347,11 @@ private:
 	/// @brief The emit pipeline; the `Pipeline` owns the SPIR-V/attributes the handle points at.
 	Pipeline emitPipeline_;
 	Lotte::Pipeline emitHandle_;
+	/// @brief The moment tier's two emit pipelines and their handles.
+	Pipeline momentEmitPipeline_;
+	Pipeline momentCompositePipeline_;
+	Lotte::Pipeline momentEmitHandle_;
+	Lotte::Pipeline momentCompositeHandle_;
 	Sampler emitSampler_;
 	/// @brief 1x1 white map bound when a draw names no base-colour/metallic-roughness texture.
 	std::optional<Texture> emitWhiteFallback_;
