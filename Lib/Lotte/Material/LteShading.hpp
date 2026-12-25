@@ -455,6 +455,35 @@ inline constexpr float kMinSpecularEnergy = 0.05f;
 }
 
 /**
+ * @brief A unit vector, or @p fallback when @p direction has no length.
+ * @param direction Vector to normalize; need not be unit length.
+ * @param fallback Value returned when the squared length is under the `1e-20` guard.
+ * @return `normalize(direction)`, or @p fallback.
+ *
+ * The NaN guard of the surface references and of their shader twin (`normalizeOr` in
+ * `pbr_shading.hlsl`): `normalize(0)`, `rsqrt(0)` and `0 / 0` all yield a NaN, and a *clamp does
+ * not remove it*. `saturate(NaN)` is not defined by any spec - a target that lowers it to
+ * `min(max(x, 0), 1)` gives 0 or 1 depending on how its min/max is implemented, a `clamp()`
+ * call to the driver's GLSL gives whatever it gives - while this side's `Elv::Util::clamp01`
+ * propagates the NaN (`value < 0 ? 0 : (value > 1 ? 1 : value)` falls through to `value`). So the
+ * guard sits *before* the hazard: a length test with a documented fallback, never a clamp after
+ * the fact. `[shading][nan]` pins both halves - the guarded helpers return their fallback, and
+ * `clamp01` is shown to propagate a NaN rather than hide it.
+ */
+[[nodiscard]] inline glm::fvec3 normalizeOr(const glm::fvec3& direction,
+											const glm::fvec3& fallback) noexcept
+{
+	const float lengthSquared = glm::dot(direction, direction);
+	// `!(x > guard)` and not `x <= guard`: a NaN length takes the fallback as well, and an
+	// infinite one does too - `inf * (1 / inf)` would be `inf * 0`, a NaN, so the guard has to
+	// exclude it rather than rely on the reciprocal being finite.
+	if (!(lengthSquared > 1e-20f) || !std::isfinite(lengthSquared)) {
+		return fallback;
+	}
+	return direction * (1.0f / std::sqrt(lengthSquared));
+}
+
+/**
  * @brief Decodes an RGB normal-map texel into a tangent-space sample.
  * @param encoded Stored RGB in `[0, 1]`, the convention every normal map uses.
  * @return A unit sample in `[-1, 1]` per component, ready for @ref shadingNormal.
@@ -465,7 +494,7 @@ inline constexpr float kMinSpecularEnergy = 0.05f;
  */
 [[nodiscard]] inline glm::fvec3 decodeNormalSample(const glm::fvec3& encoded) noexcept
 {
-	return glm::normalize(encoded * 2.0f - 1.0f);
+	return normalizeOr(encoded * 2.0f - 1.0f, glm::fvec3(0.0f, 0.0f, 1.0f));
 }
 
 /**
@@ -479,14 +508,22 @@ inline constexpr float kMinSpecularEnergy = 0.05f;
  */
 [[nodiscard]] inline glm::fvec3 shadingNormal(const SurfaceInputs& surface) noexcept
 {
-	const glm::fvec3 n = glm::normalize(surface.geometricNormal);
-	const glm::fvec3 tangent =
-		glm::normalize(surface.tangent - n * glm::dot(n, surface.tangent));
+	// Every normalisation here is guarded (`normalizeOr`): a zero geometric normal, a tangent that
+	// runs parallel to it and a zero-length blend are all NaN hazards, not clamps to rely on.
+	const glm::fvec3 up(0.0f, 1.0f, 0.0f);
+	const glm::fvec3 n = normalizeOr(surface.geometricNormal, up);
+	const glm::fvec3 projected = surface.tangent - n * glm::dot(n, surface.tangent);
+	// The fallback tangent is any unit vector perpendicular to the normal; `up` is not one when the
+	// normal is `up` itself, so the helper picks the other axis the way `shadePbr`'s anisotropy
+	// frame does.
+	const glm::fvec3 tangentFallback = std::abs(n.y) < 0.999f
+		? glm::cross(up, n) : glm::cross(glm::fvec3(1.0f, 0.0f, 0.0f), n);
+	const glm::fvec3 tangent = normalizeOr(projected, tangentFallback);
 	const glm::fvec3 bitangent = glm::cross(n, tangent);
 	const glm::fvec3 sample = glm::fvec3(surface.normalSample.x * surface.normalScale,
 										 surface.normalSample.y * surface.normalScale,
 										 surface.normalSample.z);
-	return glm::normalize(tangent * sample.x + bitangent * sample.y + n * sample.z);
+	return normalizeOr(tangent * sample.x + bitangent * sample.y + n * sample.z, n);
 }
 
 /**
@@ -636,9 +673,10 @@ enum class DetailNormalBlend : std::uint8_t {
 
 	// The shader normalizes both vectors per fragment; normalizing here keeps the reference's
 	// answer independent of how the caller built them (an unnormalized normal is a common bug,
-	// and it must not move these numbers).
-	const glm::fvec3 normal = glm::normalize(surface.geometricNormal);
-	const glm::fvec3 toLight = glm::normalize(lights.directional.direction);
+	// and it must not move these numbers). A zero-length vector takes the documented fallback
+	// instead of `normalize(0)`'s NaN (`normalizeOr`, `[shading][nan]`).
+	const glm::fvec3 normal = normalizeOr(surface.geometricNormal, glm::fvec3(0.0f, 1.0f, 0.0f));
+	const glm::fvec3 toLight = normalizeOr(lights.directional.direction, glm::fvec3(0.0f, 1.0f, 0.0f));
 	const float cosine =
 		std::pow(Elv::Util::clamp01(glm::dot(normal, toLight)), kLambertExponent);
 	// The shadow factor scales the direct term and nothing else; the clamp is the shader's.
@@ -669,14 +707,18 @@ enum class DetailNormalBlend : std::uint8_t {
 		return surface.albedo;
 	}
 	const glm::fvec3 n = shadingNormal(surface);
-	const glm::fvec3 l = glm::normalize(lights.directional.direction);
-	const glm::fvec3 v = glm::normalize(surface.viewDirection);
+	// Guarded normalisation: a zero-length light or view vector is a NaN hazard, and a clamp is
+	// not a sanitiser (`normalizeOr`, `[shading][nan]`).
+	const glm::fvec3 l = normalizeOr(lights.directional.direction, glm::fvec3(0.0f, 1.0f, 0.0f));
+	const glm::fvec3 v = normalizeOr(surface.viewDirection, glm::fvec3(0.0f, 0.0f, 1.0f));
 	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
 	const float visibility = Elv::Util::clamp01(surface.shadow);
 	const glm::fvec3 diffuse =
 		surface.albedo * (kPiInverse * nDotL * visibility * lights.directional.colour);
 	const float exponent = std::max(shininess, 0.0f);
-	const glm::fvec3 h = glm::normalize(v + l);
+	// `v + l` is zero when the light sits exactly behind the eye: the half vector falls back to
+	// the shading normal instead of `normalize(0)`'s NaN.
+	const glm::fvec3 h = normalizeOr(v + l, n);
 	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
 	const float normalization = (exponent + 8.0f) / (8.0f * kPi);
 	const glm::fvec3 specular = lights.directional.colour
@@ -728,9 +770,13 @@ enum class DetailNormalBlend : std::uint8_t {
 	const glm::fvec3 f0 = material.surfaceF0.x >= 0.0f ? material.surfaceF0 : computedF0;
 
 	const glm::fvec3 n = shadingNormal(surface);
-	const glm::fvec3 l = glm::normalize(lights.directional.direction);
-	const glm::fvec3 v = glm::normalize(surface.viewDirection);
-	const glm::fvec3 h = glm::normalize(v + l);
+	// Guarded normalisation: a zero-length light or view vector is a NaN hazard, and a clamp is
+	// not a sanitiser (`normalizeOr`, `[shading][nan]`).
+	const glm::fvec3 l = normalizeOr(lights.directional.direction, glm::fvec3(0.0f, 1.0f, 0.0f));
+	const glm::fvec3 v = normalizeOr(surface.viewDirection, glm::fvec3(0.0f, 0.0f, 1.0f));
+	// `v + l` is zero when the light sits exactly behind the eye: the half vector falls back to
+	// the shading normal instead of `normalize(0)`'s NaN.
+	const glm::fvec3 h = normalizeOr(v + l, n);
 	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
 	const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
 	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));

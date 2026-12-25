@@ -94,7 +94,7 @@ experiment (what it measured, deleted and kept) and
 | `LotteLib.hpp` | `MH_LOTTE_API` export macro |
 | `LteKld.hpp` | Lotte aliases over the Kaldi facade: `CommandBuffer`, `Buffer`, `Framebuffer`, `Fence`, `Image`, `Pipeline`, `ComputePipeline`, `QueryPool`, `Sampler`, `Texture`, `Swapchain`, `RenderPass`, plus `OpAllocator`/`HandleAllocator` |
 | `Asset/LteGpuAssetStreamer.hpp` / `.cpp` | `GpuAssetStreamer` - bridges Euphemy's CPU `ResourceRegistry` to Kaldi command buffers. Queues buffer/texture uploads and evictions, accounts GPU bytes against a budget, clamps requested mip counts to the decoded dimensions, and records work into move-only `GpuCommandBatch` objects that keep payload memory alive until commit or fail |
-| `Text/LteFontFace.hpp` / `.cpp` | FontPacker-compatible `WODF` font-face format (versions 1-5): SDF/MSDF/MSDFA channel types, distance metrics, glyph metrics, kerning tables, v2+ distance ranges/encoding flags/midpoint, float advances (26.6 decoded on import), v4 raw OpenType shaping tables, v5 face/typographic metadata, variation/name/strike/track-kerning/UVS collections and glyph-index mappings (`findGlyph(glyphIndex)`), deterministic absolute-offset TOC, `createHarfBuzzFace()` (HarfBuzz face rebuilt from the stored tables), and both importer (`operator>>`) and exporter (`operator<<`) over `Elv::Io::DataStream` |
+| `Text/LteFontFace.hpp` / `.cpp` | FontPacker-compatible `WODF` font-face format (versions 1-5): SDF/MSDF/MSDFA channel types, distance metrics, glyph metrics, kerning tables, v2+ distance ranges/encoding flags/midpoint, float advances (26.6 decoded on import), v4 raw OpenType shaping tables, v5 face/typographic metadata, variation/name/strike/track-kerning/UVS collections and glyph-index mappings (`findGlyph(glyphIndex)`), deterministic absolute-offset TOC, `createHarfBuzzFace()` (HarfBuzz face rebuilt from the stored tables), the `VariationSetting` axis lookups and clamping (`isVariableFont`, `findVariationAxis`, `findNamedInstance`, `instanceVariations`, `namedInstanceVariations`, `clampedVariations`) that `Text::shapeText` hands to `hb_font_set_variations()`, and both importer (`operator>>`) and exporter (`operator<<`) over `Elv::Io::DataStream` |
 | `VectorGraphic/LteStoredVectorImage.hpp` | FontPacker-compatible `WODI` stored-vector-image format with mip levels, encoding flags and stream import/export, plus the `readStoredVectorImage`/`writeStoredVectorImage` wrappers a caller of a `.wodi` file actually uses. The format is the icon pipeline's asset container in both directions: `Procedural::toStoredVectorImage` writes one, `Procedural::iconSdfFromStoredVectorImage` reads one back as an icon payload |
 | `Conf/LteBackendConfig.hpp` / `.cpp` | Bridge between `Kld::ConfigProvider` and `Euph::Conf::Configuration`: writes a backend's field defaults into an `.ini`, serializes/parses the text, loads/saves through `Elv::Io::System`, and applies the file back through a `Kld::ConfigReader` (which clamps every value) |
 | `GFX/LtePipeline.hpp` / `.cpp` | `ShaderBinary` (owning SPIR-V blob + its `Kld::ShaderBinaryDescriptor` view), `Pipeline` (the stages and vertex input of one pipeline, plus `shaderDescriptors()` for the create command) and `shaderStageName()`. **No compiler**: this file stopped compiling shaders on `offline-shaders-experiment` - it owns data the offline step produced. |
@@ -434,7 +434,7 @@ Both containers keep the padding inside the logical size (`(L - 2P)` content box
 Drawing a glyph therefore means mapping the whole `S x S` tile onto the intended
 `width x height` box expanded by `width * P / (L - 2P)` and `height * P / (L - 2P)`;
 `LteTextLayout` applies that expansion, and `LteFontAtlas` documents the atlas side of
-the contract. The CBOR map variants described by the specification are not implemented.
+the contract.
 
 ### Assimp
 
@@ -635,7 +635,9 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       Remaining limits: a run boundary still splits a shaping context (a pair straddling
       two style runs is not ligated or kerned across them), language tags are supplied by
       the caller rather than resolved from the text environment, and variable-font
-      instances are not selected at layout time.
+      instances are not selected at layout time (`shapeText(..., variations)` applies
+      coordinates - `hb_font_set_variations()` - but `layoutRun()` shapes the default
+      instance, and a face's SDF tiles keep the instance FontPacker rasterised).
 - [x] Bold and italic are supported without another atlas. `TextAttributes` carries a
       numeric `FontWeight` (normal 400, bold 700); `FontRepository` selects the
       nearest registered face, and the renderer turns the remaining weight delta into
@@ -872,9 +874,6 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       `SceneManipulatorHistory` (undo/redo), `SceneAnimation` priority/weight/additive blending,
       `ForwardPass::createInstancedMorphed` over `lambert_instanced_morph.vert` and
       `Gfx::MorphPreviousWeights` for the previous-weight half of a morph motion vector.
-- [ ] `MhPipeline`-style wrappers are intentionally absent: Kaldi's `Pipeline`, binding
-      layouts and `OpBind*` opcodes already cover that level, and a second wrapper would
-      duplicate the HAL.
 - [x] Kaldi `Swapchain`/`RenderPass` RAII proxies now exist in `Kld::oop_detail` and are aliased
       from `LteKld.hpp`; the raw opcode vocabulary remains available, and `createSwapchainRaw`
       is the explicit opt-out.
@@ -892,9 +891,15 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       tables, SheenBidi bidi cases and libunibreak word/line breaks. The CPU half of the
       cursor/texture code is covered by `CursorTests` and `WriteableTexture2DTests`; the
       renderer itself has no automated frame-level/pixel test.
-- [ ] The CBOR map variants of the FontPacker specification are not implemented.
-- [ ] `WODF` version 5 `variationAxes`/`namedInstances` are parsed and exposed but not yet
-      applied to HarfBuzz (`hb_font_set_variations`).
+- [x] `WODF` version 5 `variationAxes`/`namedInstances` are parsed, exposed and applied to
+      HarfBuzz: `Text::shapeText(..., std::span<const VariationSetting> variations)` calls
+      `hb_font_set_variations()`. `PreprocessedFontFace` owns the lookups and the clamping -
+      `isVariableFont()`, `findVariationAxis()`, `findNamedInstance()`, `instanceVariations()`,
+      `namedInstanceVariations()`, `clampedVariations()` (axis range clamp, unknown tags
+      dropped, non-finite to the default) - and `Text::harfBuzzVariations()` is the conversion
+      to `hb_variation_t` the shaper applies (`[text][shaping][variations]`). The SDF tiles a
+      face stores stay rasterised at the recorded instance, so a coordinate moves HarfBuzz
+      metrics/features, not the glyph bitmaps (`docs/text/FONT_SHAPING.md` §3-§4).
 - [x] `KerningMap` and the glyph map stay `std::unordered_map`s in memory, but the
       exporter sorts both by code point, so exported font files are byte-deterministic
       and match FontPacker's `QMap` ordering.
@@ -914,24 +919,32 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       above, and emissive radiance against the bright-pass threshold) are closed and listed with
       their seam and test tag in §10.2. What stays open is the "not rendering work" list below
       that table and the quality tiers of §5.
-- [ ] **`ShaderGen` reports bytes, not instructions**, although its own comment says the scarce
-      resource is instruction count. What is missing is a per-module statistics line - instruction
-      count from the parsed SPIR-V (or `spirv-dis`), resource/binding and input/output counts, word
-      size, and the cross-compiled size of each backend text - plus an optional diff against a
-      saved baseline, printed for review and never used as a gate: `spirv-opt`, SPIRV-Cross and
-      the driver produce the final mix, so the report is a review signal
-      (`docs/graphics/OFFLINE_SHADERS.md`).
-- [ ] **No low-level authoring-habits subsection in `docs/graphics/SHADERS.md`**: MAD-form
-      expressions, scalar/vector split, dependency trees, explicit `[branch]`, `nointerpolation`
-      on per-primitive data, conditional assignment instead of `sign`/`step`, explicit `w = 1`,
-      matrix chains merged on the CPU, fetch-near-use with short register lifetimes, and the
-      standing note that the order of a float expression is part of the CPU-reference contract.
-      An interpolation-qualifier audit belongs beside it: `nointerpolation` is only on
-      `shellLayer`/`instanceHash` and no shader uses `noperspective`.
-- [ ] **A NaN/clamp CPU-vs-shader test idea**: `saturate(NaN)` lowers to 0 or 1 depending on how
-      the target implements min/max, while the CPU references use `std::clamp`. A test on finite
-      and NaN inputs where NaN can arise (`normalize(0)`, `rsqrt(0)`, division) would pin the
-      policy rather than assume it.
+- [x] **`ShaderGen` reports instructions as well as bytes**: every module gets a statistics line
+      from the optimized SPIR-V - instruction count (word-stream walk), resource/binding and
+      stage input/output counts (SPIRV-Cross reflection), the module length in words and the
+      cross-compiled size of the GLSL and HLSL text the two backends compile. `--write-stats
+      <file>` saves a run and `--baseline <file>` prints each module's delta; the report is a
+      review signal and never a gate (`spirv-opt`, SPIRV-Cross and the driver produce the final
+      mix). The tool links SPIRV-Cross for the report only (`Tools/ShaderGen/README.md` §3.1,
+      `docs/graphics/OFFLINE_SHADERS.md` §4).
+- [x] **Low-level authoring habits and an interpolation-qualifier audit live in
+      `docs/graphics/SHADERS.md`** §1 ("Low-level authoring habits", "Interpolation
+      qualifiers", revision 4): MAD-form expressions, scalar/vector split, dependency trees,
+      explicit `[branch]`, `nointerpolation` on per-primitive data, conditional assignment
+      instead of `sign`/`step`, explicit `w = 1`, matrix chains merged on the CPU,
+      fetch-near-use and short register lifetimes, the order of a float expression as part of
+      the CPU-reference contract, and the NaN rule. The audit table lists the only two
+      `nointerpolation` varyings (`shellLayer`, `instanceHash`) and records that no shader uses
+      `noperspective`.
+- [x] **The NaN/clamp policy is pinned, not assumed**: `saturate(NaN)` is undefined (0 or 1
+      depending on how a target implements min/max) while the CPU twin `Elv::Util::clamp01`
+      propagates the NaN, so the guard sits before the hazard. `Material::normalizeOr` (and its
+      HLSL twin in `pbr_shading.hlsl`) is the guarded normalisation the surface references use
+      for normals, half vectors, light and view directions;
+      `UnitTests "[shading][nan]"` feeds the hazards (`normalize(0)`, `rsqrt(0)`, zero/NaN/infinite
+      directions, a light straight behind the eye, a zero geometric normal, a parallel tangent)
+      and pins both halves: the helpers return their documented fallback, `clamp01(NaN)` stays
+      NaN, and a NaN that is not a direction (a NaN albedo) stays visible.
 
 ## Build notes
 

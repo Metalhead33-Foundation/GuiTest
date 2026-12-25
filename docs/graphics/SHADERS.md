@@ -3,7 +3,7 @@
 *HLSL or WGSL → SPIR-V, offline: what the engine authors, what compiles it, and why nothing
 compiles at run time*
 
-Status: policy (revision 3 — 2026-11-28, branch `offline-shaders-experiment`). The
+Status: policy (revision 4 — 2026-12-25; revision 3 was 2026-11-28, branch `offline-shaders-experiment`). The
 shading language is a **build-time** decision and there are two of them: **HLSL**,
 compiled by `dxc`, is the primary authoring language, and **WGSL**, compiled by
 `naga`, stays supported. Both are compiled **strictly offline** by `ShaderGen`;
@@ -20,7 +20,7 @@ touching `ShaderGen`.
 |---|---|---|
 | Authoring | game / engine code | **HLSL** (primary) or WGSL; one file per stage under `Lib/Lotte/Shaders/` (or the game's own shader folder), listed in a manifest |
 | Compilation (build time) | `ShaderGen` → `dxc` / `naga` | `dxc -spirv -T <profile> -E main -fspv-target-env=vulkan1.0` for HLSL, `naga --keep-coordinate-space` for WGSL → **Vulkan SPIR-V 1.0** |
-| Validation and optimization | `ShaderGen` → SPIRV-Tools | `spirv-val` against `SPV_ENV_VULKAN_1_0`, then `spirv-opt -O`; a module that fails either step fails the build |
+| Validation and optimization | `ShaderGen` → SPIRV-Tools | `spirv-val` against `SPV_ENV_VULKAN_1_0`, then `spirv-opt -O`; a module that fails either step fails the build. Each module then gets a report-only statistics line (instructions, resources, interface, word count, cross-compiled GLSL/HLSL text size; `--baseline` for a diff) |
 | Embedding | `ShaderGen` → `LotteShaders.cpp` | one `const std::uint32_t` array per module plus an `EmbeddedShader` table, generated into the build tree and linked into `libLotte.so` |
 | Lookup | `Lotte::Gfx::embeddedShader("name")` | a linear scan of that table; the name is the manifest name |
 | Vulkan | `KaldiVK` | consumes the SPIR-V words as-is (`Kld::ShaderBinaryDescriptor`), no cross-compiler |
@@ -137,6 +137,76 @@ The consequences that matter when authoring a shader:
   emits plain Vulkan clip space, which the CPU-side transform already matches. Both
   paths were verified pixel-identical (§6 of [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md)).
 
+### Low-level authoring habits
+
+§1's rules are about *where* a shader is compiled and what it may declare; these are about the
+arithmetic inside it. None of them is enforced by a test - they are the things a reviewer reads in
+a diff, and the things that move a module's statistics line (§2.1). They are habits, not law: a
+departure is fine when the comment says why.
+
+- **MAD-form expressions.** Write `a * b + c` so the compiler can fuse it into one `FFma`
+  (`OpFMAC`), and do not add parentheses that break the pattern - `a * (b + c)` is two operations
+  where the hardware has one.
+- **Scalar/vector split.** Keep the lane-wise work in `float3`/`float4` and the genuinely
+  scalar work (a length, a threshold, a loop index) in scalars: a dot written as three scalar
+  multiplies is three instructions and a shuffle instead of one.
+- **Dependency trees.** Accumulate a long sum or product as a balanced tree (`((a+b)+(c+d))`),
+  not a serial chain, so the scheduler has independent work to interleave and the critical path
+  is `log2(n)` deep instead of `n`.
+- **Explicit `[branch]`.** An `if` around a block that is not uniform across a quad - a `discard`
+  path, a loop with a fetch, a sky-vs-surface split - is written `[branch]` in HLSL so `dxc`
+  does not flatten both sides into selects and evaluate what the branch was there to skip.
+- **`nointerpolation` on per-primitive data.** A value that is constant over the primitive (a
+  shell layer index, an instance hash) is qualified `nointerpolation`, so it is not interpolated,
+  costs no varying slot bits, and cannot be averaged across a triangle. The current audit is the
+  table under "Interpolation qualifiers" below.
+- **A conditional assignment instead of `sign`/`step`.** `x < 0 ? a : b` (or an `if` on a uniform
+  condition) says what it does; `step(0, x)` and `sign(x)` are arithmetic shortcuts whose edge
+  behaviour at exactly zero - and at NaN - is the part you did not want to rely on.
+- **Explicit `w = 1`.** A point constructed into a `float4` is `float4(p, 1.0)`, never a defaulted
+  component: the clip-space divide and a `lerp` of positions both read the fourth component, and
+  "it was one" is the kind of fact that stops being true one refactor later.
+- **Matrix chains merged on the CPU.** A per-frame chain (`view * projection`) is composed in the
+  uniform block and read as one matrix; a per-object chain that repeats every vertex is a
+  per-object matrix, not a multiply in the vertex stage. The frame block already carries
+  `viewProjection` for exactly this reason.
+- **Fetch near use, short lifetimes.** A texture sample sits where its value is consumed, not at
+  the top of the function: a hoisted fetch holds a register - and the latency of its load - for
+  everything in between.
+- **The order of a float expression is part of the CPU-reference contract.** Every shader twin
+  (`pbr_shading.hlsl`, `lambert.frag`, `bloom_prefilter.comp`, ...) transcribes a reference in
+  `Lib/Lotte/Material`/`GFX` term for term, and `[shading]`, `[bloom]` and friends compare against
+  it. Reassociating a sum or reordering a product in the HLSL is a change to the contract, not a
+  refactor: change the twin in the same diff, or the two sides drift on the next rounding step.
+- **NaN is guarded before the hazard, never clamped after it.** `saturate(NaN)` is not a clamp:
+  `dxc` lowers it to `min(max(x, 0), 1)` (or a single `FClamp`), and both a target's min/max and a
+  driver's GLSL `clamp()` leave a NaN's result to the implementation - 0 on some targets, 1 on
+  others, NaN on others again - while the CPU twin `Elv::Util::clamp01` is
+  `value < 0 ? 0 : (value > 1 ? 1 : value)`, which *propagates* the NaN. So a guard has to sit
+  where the NaN would be created: a squared-length test with a documented fallback before
+  `normalize`/`rsqrt` (`Material::normalizeOr` and its HLSL twin), an epsilon under a denominator,
+  a stand-in for a vanished half vector. `normalize(0)`, `rsqrt(0)`, `0 / 0` and `inf * 0` are the
+  four shapes to look for. `UnitTests "[shading][nan]"` pins both halves of the rule - the guarded
+  helpers return their fallback, `clamp01` is shown to propagate a NaN, and a NaN that is *not* a
+  degenerate direction (a NaN albedo) stays visible instead of being quietly sanitised.
+
+### Interpolation qualifiers
+
+An audit, because the qualifiers are invisible at the call site: a new `nointerpolation` or
+`noperspective` varying is a row in this table, and a qualifier that is not here is a bug in the
+stage pair that added it.
+
+| Qualifier | Varying | Where | Why |
+|---|---|---|---|
+| `nointerpolation` | `shellLayer` | `shell_shadow.vert` → `shell_shadow.frag` (location 1) | the shell layer index is constant per shell primitive; interpolating it would blend two layers into a third that does not exist |
+| `nointerpolation` | `instanceHash` | `grass.vert` → `grass.frag` (location 3), `grass_shadow.vert` → `grass_shadow.frag` (location 1) | the per-instance hash picks a blade's variation; an interpolated hash is a value no blade has |
+| `noperspective` | *none* | - | every interpolated quantity the tree carries (UVs, normals, world position, depth) is perspective-correct by construction; an intentionally screen-linear value would be the first row here and would have to say so |
+
+The vertex stage and the fragment stage must declare the same qualifier for the same location -
+`flat` on one side only is undefined behaviour on every backend, and it is the vertex-side
+declaration (`nointerpolation` in the vertex output, not just the fragment input) that makes the
+pair agree.
+
 ### The rules a change has to keep
 
 These are the invariants a reviewer checks, in the order they are usually broken:
@@ -174,7 +244,14 @@ five-column manifest - `name language stage entry file` - and for each line:
    is what the build reports; the host's `spirv-opt` binary may well be older),
 3. optimizes it with `RegisterPerformancePasses()` (`-O`),
 4. validates again, and keeps the `.spv` next to the generated sources for inspection,
-5. writes `LotteShaders.cpp`/`.hpp` into the build directory.
+5. writes `LotteShaders.cpp`/`.hpp` into the build directory,
+6. and prints one **statistics line per module** for review: the optimized module's
+   instruction count, its resource/binding and stage input/output counts, its length in words,
+   and the size of the GLSL and HLSL text SPIRV-Cross produces from it (the two backend
+   texts). `--write-stats <file>` saves the run and `--baseline <file>` prints the delta per
+   module. The report is deliberately **not** a gate - `spirv-opt`, SPIRV-Cross and the driver
+   each produce their own final mix - so only the six steps above can fail the build
+   (`Tools/ShaderGen/README.md` §3.1, [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md) §4).
 
 It fails the build on the first compiler diagnostic, invalid module or refused
 optimization, so a broken shader never reaches a binary.

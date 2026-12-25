@@ -18,6 +18,7 @@
  *
  * @code{.sh}
  * ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] [--debug-info]
+ *          [--baseline <stats-file>] [--write-stats <stats-file>]
  * @endcode
  *
  * The output directory receives `LotteShaders.cpp`, `LotteShaders.hpp` and the
@@ -27,15 +28,34 @@
  * @note The tool exits non-zero on the first failure - a missing compiler, a
  * diagnostic from dxc/naga, an invalid or unoptimizable module - so a broken shader
  * stops the build instead of producing a binary that renders nothing.
+ *
+ * @section shadergen_stats The per-module review report
+ *
+ * After the module is optimized, the tool analyses it and prints one statistics line
+ * per module: the instruction count of the optimized SPIR-V, the resource/binding
+ * count, the stage input and output counts, the module length in 32-bit words, and the
+ * size of the GLSL and HLSL text SPIRV-Cross produces from it (the two backend texts
+ * the tree's GL and D3D backends compile). Bytes are what the old line reported; the
+ * optimizer's own comment says the scarce resource is instructions, so the report says
+ * both. `--write-stats <file>` saves the run as a baseline and `--baseline <file>`
+ * prints each module's delta against a saved one.
+ *
+ * @note The report is for review, never a gate: `spirv-opt`, SPIRV-Cross and the driver
+ * each produce their own final mix, so a number here is a signal to look at a diff, not
+ * a build condition. Nothing in @ref shadergen_stats fails the run.
  */
 #include <spirv-tools/libspirv.h>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv-tools/optimizer.hpp>
+#include <spirv_cross/spirv_glsl.hpp>
+#include <spirv_cross/spirv_hlsl.hpp>
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -72,6 +92,10 @@ struct Options {
 	std::string dxc = SHADERGEN_DXC;
 	std::string naga = SHADERGEN_NAGA;
 	bool debugInfo = false;
+	/// @brief Statistics file to diff this run against (`--baseline`); empty for none.
+	fs::path baseline;
+	/// @brief Where to save this run's statistics (`--write-stats`); empty for nowhere.
+	fs::path writeStats;
 };
 
 /** @brief Splits a manifest line into whitespace-separated fields. */
@@ -308,6 +332,146 @@ bool optimize(std::vector<std::uint32_t>& words)
 	return true;
 }
 
+/** @brief One module's review numbers: analysed counts plus the cross-compiled text sizes. */
+struct Statistics {
+	int instructions = 0;      ///< SPIR-V instructions in the optimized module.
+	std::size_t resources = 0; ///< Images, samplers, uniform/storage buffers and storage images.
+	std::size_t inputs = 0;    ///< Stage input variables.
+	std::size_t outputs = 0;   ///< Stage output variables.
+	std::size_t words = 0;     ///< Module length in 32-bit words.
+	std::size_t glslBytes = 0; ///< SPIRV-Cross GLSL text size; 0 when it refuses the module.
+	std::size_t hlslBytes = 0; ///< SPIRV-Cross HLSL (SM 5.0) text size; 0 when it refuses.
+};
+
+/** @brief Counts the instructions of a SPIR-V module by walking its word stream. */
+int countInstructions(const std::vector<std::uint32_t>& words)
+{
+	int count = 0;
+	std::size_t position = 5; // the five-word header is not an instruction
+	while (position < words.size()) {
+		const std::size_t wordCount = words[position] >> 16;
+		if (wordCount == 0 || position + wordCount > words.size()) {
+			break;
+		}
+		++count;
+		position += wordCount;
+	}
+	return count;
+}
+
+/**
+ * @brief Analyses one optimized module for the review report.
+ * @param words The optimized SPIR-V module, already validated.
+ * @return The instruction, resource, interface and text-size numbers.
+ *
+ * The instruction count comes from the module's own word stream. The resource and interface
+ * counts are SPIRV-Cross's reflection - the GLSL compiler every module must translate through,
+ * so it is the common denominator - and the GLSL text is produced the way
+ * `GlSpirvShader` produces it (dummy samplers for image queries, combined image samplers),
+ * HLSL the way `D3DSPirvShader` does (Shader Model 5.0). A translation that throws leaves its
+ * size at `0`: the report never fails the build.
+ */
+Statistics analyse(const std::vector<std::uint32_t>& words)
+{
+	Statistics stats;
+	stats.words = words.size();
+	stats.instructions = countInstructions(words);
+	try {
+		spirv_cross::CompilerGLSL glsl(words.data(), words.size());
+		spirv_cross::CompilerGLSL::Options glslOptions;
+		glslOptions.vulkan_semantics = false;
+		glsl.set_common_options(glslOptions);
+		const spirv_cross::ShaderResources resources = glsl.get_shader_resources();
+		stats.resources = resources.sampled_images.size() + resources.separate_images.size()
+			+ resources.separate_samplers.size() + resources.uniform_buffers.size()
+			+ resources.storage_buffers.size() + resources.storage_images.size();
+		stats.inputs = resources.stage_inputs.size();
+		stats.outputs = resources.stage_outputs.size();
+		glsl.build_dummy_sampler_for_combined_images();
+		glsl.build_combined_image_samplers();
+		stats.glslBytes = glsl.compile().size();
+	} catch (const std::exception&) {
+		stats.glslBytes = 0;
+	}
+	try {
+		spirv_cross::CompilerHLSL hlsl(words.data(), words.size());
+		spirv_cross::CompilerGLSL::Options glslOptions;
+		glslOptions.vulkan_semantics = false;
+		hlsl.set_common_options(glslOptions);
+		spirv_cross::CompilerHLSL::Options hlslOptions;
+		hlslOptions.shader_model = 50;
+		hlsl.set_hlsl_options(hlslOptions);
+		stats.hlslBytes = hlsl.compile().size();
+	} catch (const std::exception&) {
+		stats.hlslBytes = 0;
+	}
+	return stats;
+}
+
+/** @brief The statistics a saved baseline holds for one module. */
+struct BaselineEntry {
+	int instructions = 0;      ///< Instruction count when the baseline was written.
+	std::size_t words = 0;     ///< Module length in words.
+	std::size_t glslBytes = 0; ///< GLSL text size.
+	std::size_t hlslBytes = 0; ///< HLSL text size.
+};
+
+/** @brief A saved statistics file, keyed by module name. */
+using Baseline = std::map<std::string, BaselineEntry>;
+
+/**
+ * @brief Reads a statistics file written by `--write-stats`.
+ * @param path File to read; an empty path or a missing file yields an empty baseline.
+ * @return One entry per line, `name instructions words glsl-bytes hlsl-bytes`.
+ */
+Baseline readBaseline(const fs::path& path)
+{
+	Baseline baseline;
+	if (path.empty()) {
+		return baseline;
+	}
+	std::ifstream input(path);
+	if (!input) {
+		return baseline;
+	}
+	std::string line;
+	while (std::getline(input, line)) {
+		if (line.empty() || line[0] == '#') {
+			continue;
+		}
+		const std::vector<std::string> fields = splitFields(line);
+		if (fields.size() != 5) {
+			continue;
+		}
+		BaselineEntry entry;
+		entry.instructions = std::atoi(fields[1].c_str());
+		entry.words = static_cast<std::size_t>(std::strtoull(fields[2].c_str(), nullptr, 10));
+		entry.glslBytes = static_cast<std::size_t>(std::strtoull(fields[3].c_str(), nullptr, 10));
+		entry.hlslBytes = static_cast<std::size_t>(std::strtoull(fields[4].c_str(), nullptr, 10));
+		baseline[fields[0]] = entry;
+	}
+	return baseline;
+}
+
+/**
+ * @brief Writes this run's statistics in the format @ref readBaseline parses.
+ * @param path File to write.
+ * @param entries Manifest entries, in manifest order.
+ * @param statistics One @ref Statistics per entry.
+ */
+void writeBaseline(const fs::path& path, const std::vector<Entry>& entries,
+				   const std::vector<Statistics>& statistics)
+{
+	std::ofstream out(path);
+	out << "# ShaderGen statistics - generated by --write-stats, read by --baseline\n"
+		<< "# name instructions words glsl-bytes hlsl-bytes\n";
+	for (std::size_t index = 0; index < entries.size(); ++index) {
+		out << entries[index].name << ' ' << statistics[index].instructions << ' '
+			<< statistics[index].words << ' ' << statistics[index].glslBytes << ' '
+			<< statistics[index].hlslBytes << '\n';
+	}
+}
+
 /** @brief Quotes a path for the shell the tool is about to run. */
 std::string shellQuote(const std::string& text)
 {
@@ -424,9 +588,13 @@ int main(int argc, char** argv)
 			options.naga = argv[++index];
 		} else if (argument == "--debug-info") {
 			options.debugInfo = true;
+		} else if (argument == "--baseline" && index + 1 < argc) {
+			options.baseline = argv[++index];
+		} else if (argument == "--write-stats" && index + 1 < argc) {
+			options.writeStats = argv[++index];
 		} else if (argument == "--help" || argument == "-h") {
 			std::printf("usage: ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] "
-						"[--debug-info]\n");
+						"[--debug-info] [--baseline <stats-file>] [--write-stats <stats-file>]\n");
 			return 0;
 		} else {
 			positional.push_back(argument);
@@ -434,7 +602,7 @@ int main(int argc, char** argv)
 	}
 	if (positional.size() != 2) {
 		std::fprintf(stderr, "usage: ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] "
-							"[--debug-info]\n");
+							"[--debug-info] [--baseline <stats-file>] [--write-stats <stats-file>]\n");
 		return 1;
 	}
 	options.manifest = positional[0];
@@ -442,6 +610,8 @@ int main(int argc, char** argv)
 
 	try {
 		std::vector<Entry> entries = readManifest(options.manifest);
+		const Baseline baseline = readBaseline(options.baseline);
+		std::vector<Statistics> statistics(entries.size());
 		const fs::path sourceDirectory = options.manifest.parent_path();
 		const fs::path spirvDirectory = options.outputDirectory / "spirv";
 		fs::create_directories(spirvDirectory);
@@ -499,8 +669,29 @@ int main(int argc, char** argv)
 			// The optimized blob is also what a human disassembles when something looks
 			// wrong on screen, so the build tree keeps it next to the generated sources.
 			totalBytes += entry.words.size() * sizeof(std::uint32_t);
-			std::printf("  %-16s %-9s %5zu -> %5zu bytes\n", entry.name.c_str(), entry.stage.c_str(),
-						entry.rawBytes, entry.words.size() * sizeof(std::uint32_t));
+			const Statistics analysed = analyse(entry.words);
+			statistics[&entry - entries.data()] = analysed;
+			std::printf("  %-16s %-9s %6zu -> %6zu bytes  %5zu w  %5d instr  %3zu res  %2zu in  "
+						"%2zu out  %6zu glsl  %6zu hlsl",
+						entry.name.c_str(), entry.stage.c_str(), entry.rawBytes,
+						entry.words.size() * sizeof(std::uint32_t), analysed.words, analysed.instructions,
+						analysed.resources, analysed.inputs, analysed.outputs, analysed.glslBytes,
+						analysed.hlslBytes);
+			// The delta against a saved baseline is printed for review and never a gate.
+			if (const auto found = baseline.find(entry.name); found != baseline.end()) {
+				std::printf("  (%+d instr, %+lld glsl, %+lld hlsl)",
+							analysed.instructions - found->second.instructions,
+							static_cast<long long>(analysed.glslBytes)
+								- static_cast<long long>(found->second.glslBytes),
+							static_cast<long long>(analysed.hlslBytes)
+								- static_cast<long long>(found->second.hlslBytes));
+			}
+			std::printf("\n");
+		}
+		if (!options.writeStats.empty()) {
+			writeBaseline(options.writeStats, entries, statistics);
+			std::printf("ShaderGen: statistics written to %s\n",
+						options.writeStats.string().c_str());
 		}
 
 		std::string tag = dxcVersion.empty() ? std::string("dxc") : dxcVersion;
@@ -510,7 +701,12 @@ int main(int argc, char** argv)
 			tag.append(" + debug-info");
 		writeHeader(options.outputDirectory / "LotteShaders.hpp");
 		writeSource(options.outputDirectory / "LotteShaders.cpp", entries, tag);
-		std::printf("ShaderGen: %zu module(s), %zu bytes embedded into %s\n", entries.size(), totalBytes,
+		std::size_t totalInstructions = 0;
+		for (const Statistics& analysed : statistics) {
+			totalInstructions += static_cast<std::size_t>(analysed.instructions);
+		}
+		std::printf("ShaderGen: %zu module(s), %zu bytes, %zu instructions embedded into %s\n",
+					entries.size(), totalBytes, totalInstructions,
 					(options.outputDirectory / "LotteShaders.cpp").string().c_str());
 	} catch (const std::exception& error) {
 		std::fprintf(stderr, "%s\n", error.what());

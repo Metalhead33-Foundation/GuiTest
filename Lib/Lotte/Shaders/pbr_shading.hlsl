@@ -78,20 +78,36 @@ float3 specularMultiscatterScale(float3 f0, float2 brdf) {
     return float3(1.0, 1.0, 1.0) + saturate(f0) * (1.0 / energy - 1.0);
 }
 
+// `Material::normalizeOr` (`Lotte/Material/LteShading.hpp`): a unit vector, or `fallback` when the
+// input has no length. `normalize(0)`, `rsqrt(0)` and `0 / 0` yield a NaN, and `saturate(NaN)` is
+// not a clamp: a target that lowers saturate to `min(max(x, 0), 1)` gives 0 or 1 depending on how
+// its min/max handles NaN, and a driver's GLSL `clamp()` gives whatever it gives, while the CPU
+// twin's `Elv::Util::clamp01` propagates the NaN. So the guard sits *before* the hazard, the same
+// rule and the same `1e-20` threshold as the twin (`[shading][nan]`).
+float3 normalizeOr(float3 direction, float3 fallback) {
+    const float lengthSquared = dot(direction, direction);
+    // NaN and infinite lengths both take the fallback: `!(x > guard)` is true for NaN, and
+    // `inf * rsqrt(inf)` would be `inf * 0`.
+    return (lengthSquared > 1e-20 && isfinite(lengthSquared))
+        ? direction * rsqrt(lengthSquared) : fallback;
+}
+
 // One directional light plus the ambient term: the core of `Material::shadePbr` (`LteShading.hpp`),
 // shared by `shell.frag` and `grass.frag` so the two passes that are not the full forward shader do
 // not keep a second copy of the GGX evaluation.
 //
 // `(diffuse + specular) * (N.L * lightColour) + albedo * (1 - metallic) * ambient *
-// ambientOcclusion`, with `n`, `v`, `l` normalized here. The forward shader's `lambert.frag` adds
-// the shadow visibility and the punctual/IBL stacks on top of the same building blocks; this helper
-// is the bounded "one sun + ambient" subset the pass-level shaders use.
+// ambientOcclusion`, with `n`, `v`, `l` normalized here (guarded: `normalizeOr`). The forward
+// shader's `lambert.frag` adds the shadow visibility and the punctual/IBL stacks on top of the same
+// building blocks; this helper is the bounded "one sun + ambient" subset the pass-level shaders use.
 float3 shadeDirectionalPbr(float3 albedo, float metallic, float roughness, float3 n, float3 v,
                            float3 l, float3 lightColour, float3 ambient, float ambientOcclusion) {
-    const float3 normal = normalize(n);
-    const float3 view = normalize(v);
-    const float3 light = normalize(l);
-    const float3 halfVector = normalize(view + light);
+    const float3 normal = normalizeOr(n, float3(0.0, 1.0, 0.0));
+    const float3 view = normalizeOr(v, float3(0.0, 0.0, 1.0));
+    const float3 light = normalizeOr(l, float3(0.0, 1.0, 0.0));
+    // `v + l` vanishes when the light is exactly behind the eye: the half vector falls back to the
+    // shading normal rather than `normalize(0)`'s NaN.
+    const float3 halfVector = normalizeOr(view + light, normal);
     const float nDotL = saturate(dot(normal, light));
     const float nDotV = saturate(dot(normal, view));
     const float nDotH = saturate(dot(normal, halfVector));

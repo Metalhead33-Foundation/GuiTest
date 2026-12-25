@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -222,6 +223,24 @@ struct NamedInstance {
 	std::vector<float> coordinates;
 	/** @brief Compares every field. */
 	bool operator==(const NamedInstance&) const = default;
+};
+
+/**
+ * @brief One design-space variation to apply to a variable face: an axis tag and a value.
+ *
+ * `value` is in the axis's own **user space** (`wght` 400 is regular) - the same space as
+ * `VariationAxis::defaultValue` and `NamedInstance::coordinates` - because that is what
+ * `hb_font_set_variations()` takes. A request is clamped to the axis range and an unknown tag is
+ * dropped by `PreprocessedFontFace::clampedVariations()`, so the shaper never hands HarfBuzz a
+ * value the face cannot use.
+ */
+struct VariationSetting {
+	/** @brief 4-byte axis tag, e.g. `wght`. */
+	std::string tag;
+	/** @brief User-space value for that axis. */
+	float value = 0.0f;
+	/** @brief Compares both fields. */
+	bool operator==(const VariationSetting&) const = default;
 };
 
 /** @brief One localized `name` table entry (version 5+). */
@@ -564,6 +583,101 @@ struct PreprocessedFontFace {
 	bool hasGlyphIndexMappings() const noexcept
 	{
 		return !glyphCharacters.empty() || !glyphToCodePoints.empty() || !codePointToGlyphIndex.empty();
+	}
+
+	/** @brief Whether the face is a variable font: the version 5 axes are present. */
+	[[nodiscard]] bool isVariableFont() const noexcept { return !variationAxes.empty(); }
+
+	/**
+	 * @brief Finds the variation axis with a 4-byte tag.
+	 * @param tag Axis tag, e.g. `wght`.
+	 * @return Pointer into @ref variationAxes, or null when the face has no such axis.
+	 */
+	[[nodiscard]] const VariationAxis* findVariationAxis(std::string_view tag) const noexcept
+	{
+		for (const VariationAxis& axis : variationAxes) {
+			if (axis.tag == tag) {
+				return &axis;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * @brief Finds a named instance by its subfamily name.
+	 * @param subfamilyName Exact `NamedInstance::subfamilyName`, e.g. `Bold`.
+	 * @return Pointer into @ref namedInstances, or null when there is no such instance.
+	 */
+	[[nodiscard]] const NamedInstance* findNamedInstance(std::string_view subfamilyName) const noexcept
+	{
+		for (const NamedInstance& instance : namedInstances) {
+			if (instance.subfamilyName == subfamilyName) {
+				return &instance;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * @brief The design-space settings of a named instance, one per axis it carries a coordinate for.
+	 * @param instance Instance from @ref namedInstances; extra coordinates are ignored.
+	 * @return One @ref VariationSetting per axis with a coordinate, in axis order.
+	 *
+	 * `NamedInstance::coordinates` is positional over @ref variationAxes, so the tags a shaper
+	 * needs come from here. An instance whose coordinate list is shorter than the axis list
+	 * yields the prefix it has.
+	 */
+	[[nodiscard]] std::vector<VariationSetting> instanceVariations(
+			const NamedInstance& instance) const
+	{
+		std::vector<VariationSetting> settings;
+		const std::size_t count = std::min(instance.coordinates.size(), variationAxes.size());
+		settings.reserve(count);
+		for (std::size_t index = 0; index < count; ++index) {
+			settings.push_back(VariationSetting { variationAxes[index].tag,
+				instance.coordinates[index] });
+		}
+		return settings;
+	}
+
+	/**
+	 * @brief The design-space settings of the named instance called @p subfamilyName.
+	 * @return The instance's settings, or an empty vector when it has no such instance.
+	 */
+	[[nodiscard]] std::vector<VariationSetting> namedInstanceVariations(
+			std::string_view subfamilyName) const
+	{
+		const NamedInstance* instance = findNamedInstance(subfamilyName);
+		return instance != nullptr ? instanceVariations(*instance) : std::vector<VariationSetting> {};
+	}
+
+	/**
+	 * @brief Clamps a variation request to the face's axes: in-range values, unknown tags dropped.
+	 * @param requested Settings a caller asked for; may name axes the face does not have.
+	 * @return One setting per requested axis the face declares, its value clamped to
+	 *         `[minValue, maxValue]`; a non-finite value becomes the axis default.
+	 *
+	 * This is what `Text::shapeText()` hands HarfBuzz, so a caller can pass whatever a UI
+	 * produced without knowing the face. A static face has no axes and returns an empty vector:
+	 * the request is ignored rather than an error.
+	 */
+	[[nodiscard]] std::vector<VariationSetting> clampedVariations(
+			std::span<const VariationSetting> requested) const
+	{
+		std::vector<VariationSetting> settings;
+		settings.reserve(requested.size());
+		for (const VariationSetting& setting : requested) {
+			const VariationAxis* axis = findVariationAxis(setting.tag);
+			if (axis == nullptr) {
+				continue;
+			}
+			const float low = std::min(axis->minValue, axis->maxValue);
+			const float high = std::max(axis->minValue, axis->maxValue);
+			const float value = std::isfinite(setting.value)
+				? std::clamp(setting.value, low, high) : axis->defaultValue;
+			settings.push_back(VariationSetting { axis->tag, value });
+		}
+		return settings;
 	}
 
 	/**

@@ -28,6 +28,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -783,5 +784,90 @@ TEST_CASE("A shadow scales the direct term and leaves the ambient alone", "[shad
 	const glm::fvec3 pbrDarkRadiance = Lotte::Material::shadePbr(pbrDark, lights, material);
 	CHECK(pbrDarkRadiance.x == Catch::Approx(0.25f));
 	CHECK(pbrLitRadiance.x > pbrDarkRadiance.x);
+}
+
+TEST_CASE("NaN is guarded before normalize and rsqrt, never clamped", "[shading][nan]")
+{
+	using namespace Lotte::Material;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float infinity = std::numeric_limits<float>::infinity();
+
+	// `clamp01` is the CPU twin of `saturate`: a clamp for numbers, a *pass-through* for NaN. The
+	// shader side's `saturate(NaN)` is not defined at all - 0 or 1 depending on the target's
+	// min/max - so neither side may rely on a clamp to sanitise a NaN.
+	CHECK(std::isnan(Elv::Util::clamp01(nan)));
+	CHECK(std::isnan(Elv::Util::clamp01(-nan)));
+	CHECK(Elv::Util::clamp01(-2.0f) == 0.0f);
+	CHECK(Elv::Util::clamp01(2.0f) == 1.0f);
+	CHECK(Elv::Util::clamp01(0.25f) == 0.25f);
+	CHECK(std::isnan(std::sqrt(-1.0f))); // the hazard the guard exists for
+
+	// `normalizeOr`: unit length for a real direction, the fallback for a zero-length or NaN one.
+	const glm::fvec3 fallback(0.0f, 0.0f, 1.0f);
+	CHECK(normalizeOr(glm::fvec3(0.0f), fallback) == fallback);
+	CHECK(normalizeOr(glm::fvec3(nan), fallback) == fallback);
+	// Under the squared-length guard (`1e-20`) is "no length": 1e-11 has a squared length of 1e-22.
+	CHECK(normalizeOr(glm::fvec3(1e-11f, 0.0f, 0.0f), fallback) == fallback);
+	const glm::fvec3 unit = normalizeOr(glm::fvec3(3.0f, 4.0f, 0.0f), fallback);
+	CHECK(glm::length(unit) == Catch::Approx(1.0f));
+	CHECK(unit.x == Catch::Approx(0.6f));
+	CHECK(unit.y == Catch::Approx(0.8f));
+	// The decoded normal's zero texel (0.5, 0.5, 0.5) is the same hazard: `2v - 1` is zero there.
+	CHECK(decodeNormalSample(glm::fvec3(0.5f)) == glm::fvec3(0.0f, 0.0f, 1.0f));
+
+	// The shading normal survives the degenerate inputs: a zero geometric normal, a tangent that is
+	// parallel to the normal (its projection is zero) and a zero-length blend.
+	SurfaceInputs degenerate;
+	degenerate.geometricNormal = glm::fvec3(0.0f);
+	degenerate.tangent = glm::fvec3(0.0f);
+	const glm::fvec3 normalFromZero = shadingNormal(degenerate);
+	CHECK(glm::length(normalFromZero) == Catch::Approx(1.0f));
+	degenerate.geometricNormal = glm::fvec3(0.0f, 1.0f, 0.0f);
+	degenerate.tangent = glm::fvec3(0.0f, 1.0f, 0.0f);
+	const glm::fvec3 normalWithParallelTangent = shadingNormal(degenerate);
+	CHECK(glm::length(normalWithParallelTangent) == Catch::Approx(1.0f));
+	CHECK(glm::dot(normalWithParallelTangent, glm::fvec3(0.0f, 1.0f, 0.0f))
+		== Catch::Approx(1.0f));
+	degenerate.normalSample = glm::fvec3(0.0f);
+	degenerate.normalScale = 1.0f;
+	CHECK(glm::length(shadingNormal(degenerate)) == Catch::Approx(1.0f));
+
+	// Every reference holds its shape through the hazards: a zero view, a zero light direction, a
+	// light straight behind the eye (`v + l == 0`, the classic half-vector NaN) and an infinite one.
+	SurfaceInputs surface;
+	surface.albedo = glm::fvec3(1.0f);
+	surface.geometricNormal = glm::fvec3(0.0f, 0.0f, 1.0f);
+	surface.tangent = glm::fvec3(1.0f, 0.0f, 0.0f);
+	LightSet lights;
+	lights.directional.colour = glm::fvec3(1.0f);
+	lights.directional.direction = glm::fvec3(0.0f, 0.0f, 1.0f);
+	MaterialSample material;
+	material.roughness = 0.5f;
+	const auto finite = [](const glm::fvec3& value) {
+		return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+	};
+	surface.viewDirection = glm::fvec3(0.0f);
+	CHECK(finite(shade(surface, lights)));
+	CHECK(finite(shadePbr(surface, lights, material)));
+	CHECK(finite(shadeBlinnPhong(surface, lights)));
+	// v == -l: the half vector vanishes.
+	surface.viewDirection = glm::fvec3(0.0f, 0.0f, -1.0f);
+	CHECK(finite(shadePbr(surface, lights, material)));
+	CHECK(finite(shadeBlinnPhong(surface, lights)));
+	// A zero and an infinite light direction.
+	surface.viewDirection = glm::fvec3(0.0f, 0.0f, 1.0f);
+	lights.directional.direction = glm::fvec3(0.0f);
+	CHECK(finite(shade(surface, lights)));
+	CHECK(finite(shadePbr(surface, lights, material)));
+	lights.directional.direction = glm::fvec3(infinity, 0.0f, 0.0f);
+	CHECK(finite(shade(surface, lights)));
+	CHECK(finite(shadePbr(surface, lights, material)));
+	// A NaN *direction* takes the fallback like a zero one; a NaN that is not a direction is
+	// not hidden - the guard is for degenerate directions, not a blanket sanitiser over a
+	// caller's bug.
+	surface.viewDirection = glm::fvec3(nan, 0.0f, 0.0f);
+	CHECK(finite(shadePbr(surface, lights, material)));
+	surface.albedo = glm::fvec3(nan, 1.0f, 1.0f);
+	CHECK(std::isnan(shadePbr(surface, lights, material).x));
 }
 
