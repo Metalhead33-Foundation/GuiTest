@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 57 — 2026-12-25). **Documentation only.** It plans the feature
+Status: roadmap note (revision 58 — 2026-12-25). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -60,6 +60,7 @@ the contract moved. `Lib/Lotte/README.md` has the module-level detail.
 | 55 | research-study status audit (Filament and ten other studies refreshed against the tree); the Filament leftovers recorded in §10's not-rendering-work list |
 | 56 | the glTF, Assimp and procedural-material code moved to `Plugins/` (`Plugins/Gltf`, `Plugins/Assimp`, `Plugins/Procedural`); Lotte links no importer library and no recipe library - `docs/PLUGINS.md` |
 | 57 | the BSP plugin (`Plugins/Bsp`): a clean-room IBSP 46/47 reader and `BspCuller`, the tree traversal that culls a frame against the frustum and the PVS and writes its index list in `(texture, lightmap)` batch order; the Sandbox demonstration reader `BspLevel` retired |
+| 58 | a BSP level as a Sandbox scene: `SceneSurface` (the scene-view interface both views implement), `Sandbox/BspScene`, the pk3 mounts at `/rtcw`, `.bsp` files in the scene list, the vertex array uploaded once and the index buffer rewritten per frame from `BspDrawList`; the surface-relative index convention of the format fixed in `BspCuller` |
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 

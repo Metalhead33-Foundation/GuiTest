@@ -248,6 +248,10 @@ glm::vec4 sampleAnimationTrack(const std::vector<float>& times,
 	return glm::mix(values[previous], values[current], alpha);
 }
 
+/// @brief Virtual root the Sandbox mounts the BSP map archive at (`Sandbox/main.cpp`); the
+///        levels below it (`maps/*.bsp`) join the scene list after every glTF scene.
+constexpr const char* kBspRoot = "/rtcw";
+
 /** @brief Names of the virtual directory @p path, sorted; empty when it does not exist. */
 std::vector<std::string> listDirectory(Elv::Io::System& io, const std::string& path)
 {
@@ -537,6 +541,21 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		SceneDescription scene;
 		scene.name = name;
 		scene.sources.push_back(SceneSource{ name, directory, document, std::move(buffers) });
+		scenes.push_back(std::move(scene));
+	}
+
+	// The BSP levels the mounted map archive carries, at the end of the list: the format is a
+	// demonstration (`Plugins/Bsp/README.md`), never the engine's own map format, so it comes
+	// after every glTF scene. `Sandbox/BspScene` draws one.
+	const std::string levelRoot = std::string(kBspRoot) + "/maps";
+	for (const std::string& file : listDirectory(io, levelRoot)) {
+		if (extensionOf(file) != "bsp")
+			continue;
+		SceneDescription scene;
+		scene.name = file.substr(0, file.size() - 4);
+		scene.bsp = true;
+		scene.bspPath = levelRoot + "/" + file;
+		scene.bspRoot = std::string(kBspRoot) + "/";
 		scenes.push_back(std::move(scene));
 	}
 	return scenes;

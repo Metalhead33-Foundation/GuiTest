@@ -133,6 +133,12 @@ int main(int argc, char *argv[])
 			{ "/home/legacy/blenda/SBS - Seamless Sky Backgrounds - 512x512/512x512", "/skybox/seamless" },
 			{ "/home/legacy/zene/GameMusic/Unreal Tournament/mod",   "/music" },
 			{ "/home/legacy/voices/SavedVoices",                    "/voices" },
+			// The BSP level archive (`Plugins/Bsp`, `Sandbox/BspScene`): the maps (`maps/*.bsp`)
+			// and the texture set they name. Everything below `/rtcw` that is not a level is
+			// ignored, and a host without the archive simply lists no levels.
+			{ "/home/metalhead33/.realrtcw/main/pak0.pk3",          "/rtcw"  },
+			{ "/home/metalhead33/.realrtcw/main/mp_pak0.pk3",       "/rtcw"  },
+			{ "/home/metalhead33/.realrtcw/main/mp_pakmaps0.pk3",   "/rtcw"  },
 		};
 		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
 

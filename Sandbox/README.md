@@ -525,12 +525,33 @@ before `GuiScene::render()` and restores the default framebuffer/depth state aft
 view's own `render()` only submits the sampled image. `headless/nested.json` presses `F3` twice and
 captures both states.
 
-### The BSP reader moved to its plugin
+### A BSP level is a scene
 
 The demonstration reader that used to live here (`BspLevel.cpp`, one legacy BSP flavour, unused)
 is gone: the format is read by the BSP plugin now ([`Plugins/Bsp`](../Plugins/Bsp/README.md),
-`[bsp]`), which reads both revisions and walks the tree. The sandbox does not mount a level
-archive yet, so nothing in the application path touches it.
+`[bsp]`), which reads both revisions and walks the tree.
+
+`BspScene` ([`BspScene.hpp`](BspScene.hpp)) is the scene view for it, behind the same
+`SceneSurface` interface `GltfSceneView` implements (`SceneSurface.hpp`): `main.cpp` mounts the
+level archives (`pak0.pk3`, `mp_pak0.pk3`, `mp_pakmaps0.pk3` at `/rtcw`), `discoverScenes` appends
+`/rtcw/maps/*.bsp` to the scene list, and `GameSystem::startScene` picks `BspScene` for them.
+
+What it does per level: the vertex array is uploaded once, in the surface pass's channel order
+(`Position`, `Normal`, `Tangent`, `Colour0`, `TexCoord0`, `TexCoord1` - the level's Z-up
+position, normal and UVs turned into the engine's Y-up space, tangent constant), and the index
+buffer is sized once and rewritten each frame from `BspDrawList`. Each frame `BspCuller::cull`
+walks the tree against the frustum and the level's visibility matrix; the resulting batches are
+recorded as one `ForwardPass::record` per `(texture, lightmap)` batch with the decoded
+`.tga`/`.jpg`/`.png` base colour. There is no per-node draw and no static whole-level mesh.
+
+The camera starts at the level's player entity: the entity's origin is at the player's feet, so
+the view is lifted by `kEyeHeight` (26 level units), and the level's `angle` (degrees
+counter-clockwise from +X, Z-up) becomes the engine yaw `90 - angle`.
+
+Still open in the scene view, and listed in `Plugins/Bsp/README.md` as plugin gaps: picking
+(`select` is a stub, so a click does not hit the level), lightmaps (the pass has no lightmap
+binding yet, so the ambient term carries what the sun does not reach), patches, flares and
+submodels (never drawn), and the exposure state (`exposureState` is empty).
 
 ## Scripted runs (`--headless`)
 

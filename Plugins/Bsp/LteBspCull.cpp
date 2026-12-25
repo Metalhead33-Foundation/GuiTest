@@ -38,8 +38,22 @@ bool BspCuller::build(const BspMap& map)
 		const std::uint32_t first = static_cast<std::uint32_t>(triangleIndices_.size());
 		if (surface.indexCount >= 3u) {
 			const std::uint32_t count = surface.indexCount - surface.indexCount % 3u;
-			triangleIndices_.insert(triangleIndices_.end(), map.indices.begin() + surface.firstIndex,
-									map.indices.begin() + surface.firstIndex + count);
+			// The file's index list is **relative to the surface's own vertex range**: the
+			// reference loader adds `firstVert` to the vertex pointer and copies the index values
+			// unchanged, so a value `v` names `vertices[firstVertex + v]`. This table is absolute,
+			// so a consumer's vertex buffer is the level's vertex array exactly as it stands.
+			bool valid = true;
+			for (std::uint32_t at = 0; at < count && valid; ++at) {
+				const std::uint32_t local = map.indices[surface.firstIndex + at];
+				valid = std::size_t(surface.firstVertex) + local < map.vertices.size();
+			}
+			if (!valid) {
+				triangleIndices_.resize(first);
+				continue;
+			}
+			for (std::uint32_t at = 0; at < count; ++at) {
+				triangleIndices_.push_back(surface.firstVertex + map.indices[surface.firstIndex + at]);
+			}
 		} else if (surface.vertexCount >= 3u) {
 			for (std::uint32_t corner = 1; corner + 1u < surface.vertexCount; ++corner) {
 				triangleIndices_.push_back(surface.firstVertex);

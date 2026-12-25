@@ -1,0 +1,352 @@
+/**
+ * @file BspScene.cpp
+ * @brief The BSP level scene: upload once, cull per frame, rewrite one index buffer, draw the
+ *        batches.
+ */
+#include "BspScene.hpp"
+#include "Log.hpp"
+#include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
+#include <Lotte/GFX/LteCamera.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteImageDecode.hpp>
+#include <Lotte/GFX/LteKaldiContext.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
+
+namespace Sandbox {
+
+namespace {
+
+/// @brief Height of the camera above a level's floor, in level units.
+///
+/// The player entity's origin sits on the floor (the genre's convention); the demo lifts the
+/// view to about standing eye height so the floor is a surface and not an edge-on line.
+constexpr float kEyeHeight = 26.0f;
+
+/// @brief The vertex layout of a level: what the format carries and the pass reads.
+///
+/// The channel list is the surface pass's, in the same order: attribute locations are a
+/// channel's rank among the present ones, so leaving `Tangent` out would shift colour and UV
+/// onto the shader's tangent and colour inputs (`LteVertexFormat.hpp` states the rule). The
+/// format has no tangents; a constant one is pushed, which is also what the reference floor does.
+Lotte::Gfx::VertexLayout bspLayout()
+{
+	return Lotte::Gfx::VertexLayoutBuilder {}
+		.with(Lotte::Gfx::VertexChannel::Position)
+		.with(Lotte::Gfx::VertexChannel::Normal)
+		.with(Lotte::Gfx::VertexChannel::Tangent)
+		.with(Lotte::Gfx::VertexChannel::Colour0)
+		.with(Lotte::Gfx::VertexChannel::TexCoord0)
+		.with(Lotte::Gfx::VertexChannel::TexCoord1)
+		.build();
+}
+
+/// @brief The level's Z-up point (or direction) in this engine's Y-up space: `(x, y, z) -> (x, z, -y)`.
+glm::vec3 toEngine(const glm::vec3& value) noexcept
+{
+	return glm::vec3(value.x, value.z, -value.y);
+}
+
+/// @brief The inverse of @ref toEngine: an engine-space point back in the level's Z-up space.
+glm::vec3 fromEngine(const glm::vec3& value) noexcept
+{
+	return glm::vec3(value.x, -value.z, value.y);
+}
+
+/// @brief The file's stem: the name without its directories or extension.
+std::string stemOf(const std::string& path)
+{
+	std::string stem = path;
+	const std::size_t slash = stem.find_last_of('/');
+	if (slash != std::string::npos)
+		stem.erase(0, slash + 1);
+	const std::size_t dot = stem.find_last_of('.');
+	if (dot != std::string::npos)
+		stem.erase(dot);
+	return stem;
+}
+
+} // namespace
+
+BspScene::BspScene() = default;
+BspScene::~BspScene() = default;
+
+std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, Elv::Io::System& io,
+		const std::string& levelPath, const std::string& textureRoot, std::uint16_t width,
+		std::uint16_t height)
+{
+	auto view = std::unique_ptr<BspScene>(new BspScene());
+	view->context_ = &context;
+	view->factory_ = &context.resources();
+
+	std::vector<std::byte> bytes;
+	try {
+		Elv::Io::uDevice file = io.openUnique(levelPath.c_str(), Elv::Io::Mode::READ);
+		if (!file || !file->isValid()) {
+			view->error_ = "BSP: " + levelPath + " is not mounted";
+			return view;
+		}
+		bytes = file->readAllAsVector<std::byte>();
+	} catch (const std::exception& exception) {
+		view->error_ = std::string("BSP: cannot read ") + levelPath + ": " + exception.what();
+		return view;
+	}
+	view->map_ = Lotte::Bsp::BspMap::parse(bytes, stemOf(levelPath));
+	if (!view->map_.isValid()) {
+		view->error_ = "BSP: " + view->map_.error;
+		return view;
+	}
+	if (!view->culler_.build(view->map_)) {
+		view->error_ = "BSP: " + view->culler_.error();
+		return view;
+	}
+
+	Lotte::Gfx::RenderTargetDescription description;
+	description.width = width;
+	description.height = height;
+	description.colorFormat = Kld::TextureFormat::RGBA8U;
+	description.depth = true;
+	description.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	description.sampleable = true;
+	description.clearColor = glm::fvec4(0.05f, 0.06f, 0.08f, 1.0f);
+	view->target_ = Lotte::Gfx::RenderTarget::create(*view->factory_, description);
+
+	const Lotte::Gfx::VertexLayout layout = bspLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+	const Lotte::Gfx::Pipeline pipeline(
+		{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+		layout.stride());
+	view->pass_ = Lotte::Gfx::ForwardPass::create(*view->factory_, pipeline);
+
+	view->buildVertexBuffer();
+	view->loadTextures(io, textureRoot);
+
+	// The camera starts where the level's player entity says, in engine space. The entity's origin
+	// is at the player's feet (Quake convention), so the view is lifted to eye height; without
+	// that the floor it stands on is edge-on and the lower half of the view is empty. The
+	// format's `angle` is degrees counter-clockwise from +X in its own Z-up plane; the engine
+	// camera's yaw is measured about +Y from -Z, which is `90 - angle` degrees.
+	const glm::vec3 start = view->map_.hasStart ? view->map_.startPosition : glm::vec3(0.0f);
+	view->camera_.position = toEngine(start) + glm::vec3(0.0f, kEyeHeight, 0.0f);
+	view->camera_.yaw = glm::radians(90.0f - view->map_.startYawDegrees);
+	view->camera_.pitch = 0.0f;
+	// A level's own lightmaps are not sampled yet (`Plugins/Bsp/README.md` lists that as open),
+	// so the ambient term carries every surface the sun does not reach; without it a wall in
+	// its own shade reads as black.
+	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.35f, 0.85f, 0.35f, 0.0f));
+	view->frame_.lightColour = glm::fvec4(1.5f, 1.45f, 1.35f, 0.0f);
+	view->frame_.ambient = glm::fvec4(0.42f, 0.44f, 0.48f, 0.0f);
+	view->frame_.shadowParameters = glm::fvec4(0.0f);
+	view->surface_.baseColour = glm::fvec4(1.0f);
+	Sandbox::log("Bsp: %s, %u vertices in %u drawable surfaces, %zu textures unresolved",
+			stemOf(levelPath).c_str(), unsigned(view->map_.vertices.size()),
+			unsigned(view->culler_.drawableSurfaceCount()), view->unresolvedTextures_);
+	view->ready_ = true;
+	view->progress_.ready = true;
+	view->progress_.fraction = 1.0f;
+	view->progress_.stage = "Level ready";
+	return view;
+}
+
+void BspScene::buildVertexBuffer()
+{
+	vertexData_.emplace(bspLayout());
+	for (const Lotte::Bsp::BspVertex& vertex : map_.vertices) {
+		const std::uint32_t index = vertexData_->pushVertex();
+		const glm::vec3 position = toEngine(vertex.position);
+		const glm::vec3 normal = toEngine(vertex.normal);
+		const float p[3] { position.x, position.y, position.z };
+		const float n[3] { normal.x, normal.y, normal.z };
+		const float c[4] { float(vertex.colour.r) / 255.0f, float(vertex.colour.g) / 255.0f,
+			float(vertex.colour.b) / 255.0f, float(vertex.colour.a) / 255.0f };
+		const float uv[2] { vertex.uv.x, vertex.uv.y };
+		// The format carries no tangents; a constant one keeps the surface pass's channel list.
+		const float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
+		// The format's lightmap coordinates are in its 128-texel lightmap image; the engine's
+		// texel space is normalised, so they are divided once here. Nothing samples them yet -
+		// `Plugins/Bsp/README.md` lists the lightmap read-out as open - but a later pass needs
+		// them in the vertex.
+		const float lightmap[2] { vertex.lightmapUv.x / 128.0f, vertex.lightmapUv.y / 128.0f };
+		vertexData_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Position,
+			std::span<const float>(p, 3));
+		vertexData_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Normal,
+			std::span<const float>(n, 3));
+		vertexData_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Tangent,
+			std::span<const float>(tangent, 4));
+		vertexData_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Colour0,
+			std::span<const float>(c, 4));
+		vertexData_->setVertexChannel(index, Lotte::Gfx::VertexChannel::TexCoord0,
+			std::span<const float>(uv, 2));
+		vertexData_->setVertexChannel(index, Lotte::Gfx::VertexChannel::TexCoord1,
+			std::span<const float>(lightmap, 2));
+	}
+	const std::span<const Lotte::Gfx::MeshByte> bytes = vertexData_->vertexBytes();
+	vertexBuffer_.emplace(factory_->createBuffer(static_cast<std::uint32_t>(bytes.size()),
+			Kld::BUFFER_USAGE_VERTEX, bytes.data()));
+	// The index buffer is sized for the whole level and rewritten every frame from the culler's
+	// list: this is the one buffer that changes, and it is the whole per-frame output.
+	const std::uint32_t maxIndices = static_cast<std::uint32_t>(culler_.indexCount());
+	indexBuffer_.emplace(factory_->createBuffer(
+			maxIndices * static_cast<std::uint32_t>(sizeof(std::uint32_t)), Kld::BUFFER_USAGE_INDEX));
+	meshView_.vertexBuffer = vertexBuffer_->id();
+	meshView_.indexBuffer = indexBuffer_->id();
+	meshView_.layout = &vertexData_->vertexLayout().descriptor();
+	meshView_.vertexCount = vertexData_->vertexCount();
+	meshView_.indexCount = maxIndices;
+	meshView_.indexType = Kld::IndexType::Uint32;
+}
+
+void BspScene::loadTextures(Elv::Io::System& io, const std::string& textureRoot)
+{
+	batchTextures_.resize(map_.textures.size());
+	unresolvedTextures_ = 0u;
+	// The archive stores a shader's image as a `.tga` or a `.jpg` (a few as `.png`), beside the
+	// name the table spells - the name carries no extension.
+	static const char* const kExtensions[] { ".tga", ".jpg", ".png" };
+	static const char* const kFormats[] { "TGA", "JPEG", "PNG" };
+	for (std::size_t index = 0; index < map_.textures.size(); ++index) {
+		const std::string& name = map_.textures[index].name;
+		// A name that is empty, starts with `*` (a special surface) or is a sky shader is not a
+		// texture to load; the pass binds its white fallback for it.
+		if (name.empty() || name.front() == '*' || name.front() == '{') {
+			++unresolvedTextures_;
+			continue;
+		}
+		bool loaded = false;
+		for (std::size_t codec = 0; codec < 3u && !loaded; ++codec) {
+			const std::string path = textureRoot + name + kExtensions[codec];
+			Elv::Io::uDevice file = io.openUnique(path.c_str(), Elv::Io::Mode::READ);
+			if (!file || !file->isValid())
+				continue;
+			try {
+				const std::vector<std::byte> encoded = file->readAllAsVector<std::byte>();
+				const Lotte::Gfx::Rgba8Image image =
+					Lotte::Gfx::decodeImagePayload(encoded, kFormats[codec]);
+				auto decoded = std::make_shared<Euph::Media::Image::DecodeTarget>(
+					Euph::Media::Image::fromImageToDecodeTarget(image));
+				batchTextures_[index].texture.emplace(factory_->createTexture2D(decoded));
+				batchTextures_[index].handle = batchTextures_[index].texture->id();
+				loaded = true;
+			} catch (const std::exception&) {
+				loaded = false;
+			}
+		}
+		if (!loaded)
+			++unresolvedTextures_;
+	}
+}
+
+Elv::Util::Frustum BspScene::toLevelSpace(const Elv::Util::Frustum& worldFrustum) noexcept
+{
+	Elv::Util::Frustum result;
+	for (std::size_t side = 0; side < worldFrustum.planes.size(); ++side) {
+		const Elv::Util::Plane& plane = worldFrustum.planes[side];
+		// A world-space plane `n . x + d` restricted to `x = toEngine(x')` is
+		// `(R^T n) . x' + d`: the normal rotates back, the offset does not change.
+		result.planes[side] = Elv::Util::Plane { fromEngine(plane.normal), plane.offset };
+	}
+	return result;
+}
+
+glm::vec3 BspScene::toLevelSpace(const glm::vec3& point) noexcept
+{
+	return fromEngine(point);
+}
+
+
+bool BspScene::isValid() const noexcept
+{
+	return pass_.isValid() && meshView_.isValid() && target_.isValid();
+}
+
+glm::uvec2 BspScene::size() const noexcept
+{
+	return glm::uvec2(target_.width(), target_.height());
+}
+
+void BspScene::resize(glm::uvec2 targetSize)
+{
+	if (targetSize.x == 0 || targetSize.y == 0 || factory_ == nullptr)
+		return;
+	Lotte::Gfx::RenderTargetDescription description = target_.description();
+	description.width = static_cast<std::uint16_t>(targetSize.x);
+	description.height = static_cast<std::uint16_t>(targetSize.y);
+	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
+	++revision_;
+}
+
+void BspScene::update(float deltaSeconds)
+{
+	(void)deltaSeconds;
+}
+
+ScenePickResult BspScene::select(glm::fvec2 pixel, glm::fvec2 viewport)
+{
+	(void)pixel;
+	(void)viewport;
+	// Picking a level is a ray against the BSP tree, which the plugin does not expose yet; a
+	// miss is the honest answer until it does.
+	return ScenePickResult {};
+}
+
+void BspScene::clearSelection() noexcept
+{
+}
+
+void BspScene::render()
+{
+	if (!isValid())
+		return;
+	Lotte::Gfx::Camera camera(factory_->conventions());
+	const glm::fvec3 eye = camera_.position;
+	camera.lookAt(eye, eye + camera_.forward(), camera_.up());
+	const float aspect = float(target_.width()) / float(target_.height() > 0 ? target_.height() : 1);
+	camera.setPerspective(camera_.fovY, aspect, 0.5f, 4096.0f);
+	frame_.viewProjection = camera.viewProjection();
+	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
+
+	// The culler works in the level's own Z-up space, so the frustum and the eye are rotated
+	// back into it. Everything downstream of `cull` is in engine space again.
+	culler_.cull(toLevelSpace(camera.frustum()), toLevelSpace(eye), drawList_);
+	if (drawList_.indices.empty()) {
+		triangles_ = 0u;
+		drawCount_ = 0u;
+		return;
+	}
+	// One upload per frame: the index list the culling wrote is the whole of what changes.
+	indexBuffer_->update(0,
+		static_cast<std::uint32_t>(drawList_.indices.size() * sizeof(std::uint32_t)),
+		drawList_.indices.data());
+
+	std::size_t recorded = 0u;
+	bool cleared = false;
+	for (const Lotte::Bsp::BspBatch& batch : drawList_.batches) {
+		Lotte::Gfx::MeshDrawRange range;
+		range.indexOffset = batch.firstIndex;
+		range.indexCount = batch.indexCount;
+		Lotte::Gfx::RenderPassOptions options;
+		// The first draw of the frame opens the pass with a clear; the rest load it.
+		options.clearColor = !cleared;
+		options.clearDepth = !cleared;
+		cleared = true;
+		Kld::HandleId baseColour = 0;
+		if (batch.texture < batchTextures_.size())
+			baseColour = batchTextures_[batch.texture].handle;
+		pass_.record(target_, frame_, surface_, meshView_, range, Kld::HandleId { 0 }, baseColour,
+			options);
+		++recorded;
+	}
+	triangles_ = static_cast<std::uint32_t>(drawList_.indices.size() / 3u);
+	drawCount_ = recorded;
+	++revision_;
+}
+
+} // namespace Sandbox
+

@@ -61,6 +61,13 @@ draw per batch, no per-node draw calls and no single static mesh that throws the
 per-frame output is `BspDrawList::indices` (what a dynamic index buffer uploads) and
 `BspDrawList::batches` (which range belongs to which batch key).
 
+**The file's index values are surface-relative.** A surface's index list names vertices of its
+own range, not of the level's array: the reference loader points at `vertices[firstVert]` and
+copies the values unchanged. `BspMap::indices` keeps them as the file holds them, and
+`BspCuller` adds `firstVertex` back, so `BspDrawList::indices` indexes the vertex array a
+consumer uploads as it stands. A surface whose relative indices leave the vertex array is
+skipped rather than clamped.
+
 ## TODOs and known gaps
 
 - [ ] **Patches and flares are counted, not drawn.** `BspSurfaceKind::Patch` is a Bezier control

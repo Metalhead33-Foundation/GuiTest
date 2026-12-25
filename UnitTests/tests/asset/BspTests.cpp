@@ -212,9 +212,11 @@ Archive makeChamber(const Chamber& options = {})
 		archive.lump(Vertices, data);
 	}
 	{
+		// The index list is *relative to the surface's own vertex range*: each triangle names
+		// 0..2 of the vertices its surface owns, and the culler adds `firstVertex` back.
 		std::vector<std::byte> data(6 * 4, std::byte { 0 });
 		for (std::size_t index = 0; index < 6; ++index)
-			putI32(data, index * 4, static_cast<std::int32_t>(index));
+			putI32(data, index * 4, static_cast<std::int32_t>(index % 3));
 		archive.lump(Indices, data);
 	}
 
@@ -385,7 +387,8 @@ TEST_CASE("Both IBSP revisions parse into the same level", "[bsp]")
 		CHECK(map.vertices[0].normal == glm::vec3(0.0f, 0.0f, 1.0f));
 		CHECK(map.vertices[0].colour == glm::u8vec4(200u, 255u, 255u, 255u));
 		CHECK(map.vertices[3].position == glm::vec3(0.0f, 0.0f, -16.0f));
-		CHECK(map.indices == std::vector<std::uint32_t> { 0u, 1u, 2u, 3u, 4u, 5u });
+		// Stored as the file holds them: relative to each surface's own vertex range.
+		CHECK(map.indices == std::vector<std::uint32_t> { 0u, 1u, 2u, 0u, 1u, 2u });
 		CHECK(map.lightmapCount() == 0u);
 		CHECK(map.visibility.hasData());
 		CHECK(map.visibility.visible(0u, 0u));
