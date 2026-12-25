@@ -15,6 +15,7 @@
 #include "pbr_shading.hlsl"
 #include "luminance.hlsl"
 #include "ibl_common.hlsl"
+#include "radiance_cascade.hlsl"
 #include "procedural_noise.hlsl"
 #include "ltc_quad.hlsl"
 // `FrameConstants` and the shadow lookups live in the shared includes.
@@ -121,6 +122,13 @@ float clusterSliceCoordinate(uint4 grid, float4 sliceDepth, float unitDepth) {
 // x-major. Read when `probeBoundsMin.w > 0.5` and `probeCounts.x > 0.5`; the constant `ambient`
 // term (or the sky cube) is the fallback.
 [[vk::binding(5, 3)]] StructuredBuffer<float4> probeIrradiance : register(t9);
+// The radiance cascade (`Gfx::RadianceCascadePass` / `RadianceCascadeProducerPass`): the ladder
+// descriptor at slot 6 (entry 0 is the header, `layout.x` = level count; a zeroed fallback reads
+// as "no cascade") and the packed intervals at slot 7. Read through `radiance_cascade.hlsl`, the
+// twin of `Gfx::sampleRadianceCascade` / `mergeRadianceCascades` / `CascadeIrradianceField`.
+// When a cascade is bound it answers the diffuse ambient term, ahead of the probe grid.
+[[vk::binding(6, 3)]] StructuredBuffer<CascadeLevelInfo> cascadeLadder : register(t10);
+[[vk::binding(7, 3)]] StructuredBuffer<float4> cascadeIntervals : register(t11);
 // Material samplers: the forward pass declares 16 sampler bindings (the D3D11/12 per-stage
 // cap): 0 shadow, 6 environment/IBL/portal, and 14 material channels. The five core textures
 // own channels 1..5; extension companion textures share their feature family's channel (the
@@ -709,8 +717,10 @@ FragmentOutput main(VsOutput input) {
     float3 sheenAmbientLight;
     float3 scatterAmbientLight;
     // The probe grid, when bound (`probeBoundsMin.w` and `probeCounts.x`), replaces the diffuse
-    // irradiance of both paths below; the sky cube's specular term is unaffected.
+    // irradiance of both paths below; the sky cube's specular term is unaffected. A bound cascade
+    // (`cascadeLadder[0].layout.x > 0`) answers that term ahead of the probe grid.
     const bool probesActive = probeBoundsMin.w > 0.5 && probeCounts.x > 0.5;
+    const bool cascadeActive = cascadeLadder[0].layout.x > 0u;
     const bool prefilteredEnvironment = environmentParameters.x > 1.5;
     if (environmentParameters.x > 0.5) {
         uint irradianceFace = 0u;
@@ -720,8 +730,10 @@ FragmentOutput main(VsOutput input) {
                 float3(irradianceUv, float(irradianceFace)), 0).rgb
             : environmentCube.SampleLevel(environmentSampler, shadingN,
                 environmentParameters.z).rgb;
-        const float3 diffuseIrradiance = probesActive
-            ? sampleProbeIrradiance(input.worldPosition, shadingN) : skyIrradiance;
+        const float3 diffuseIrradiance = cascadeActive
+            ? cascadeIrradiance(cascadeIntervals, cascadeLadder, input.worldPosition, shadingN)
+            : (probesActive ? sampleProbeIrradiance(input.worldPosition, shadingN)
+                : skyIrradiance);
         const float mip = roughness * environmentParameters.w;
         float3 prefiltered;
         if (anisotropyStrength > 0.001 && alphaT > alphaB + 1e-4) {
@@ -790,8 +802,10 @@ FragmentOutput main(VsOutput input) {
         scatterAmbientLight = diffuseIrradiance * environmentParameters.y;
     } else {
         const float3 constantAmbient = ambient.rgb * (0.75 + 0.35 * shadingN.y);
-        const float3 diffuseIrradiance = probesActive
-            ? sampleProbeIrradiance(input.worldPosition, shadingN) : constantAmbient;
+        const float3 diffuseIrradiance = cascadeActive
+            ? cascadeIrradiance(cascadeIntervals, cascadeLadder, input.worldPosition, shadingN)
+            : (probesActive ? sampleProbeIrradiance(input.worldPosition, shadingN)
+                : constantAmbient);
         ambientRadiance = albedo * (1.0 - metallic) * diffuseIrradiance;
         sheenAmbientLight = max(diffuseIrradiance, float3(0.25, 0.25, 0.25)) * 0.35;
         scatterAmbientLight = diffuseIrradiance;

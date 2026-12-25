@@ -9,6 +9,7 @@
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/Material/LteEnvironment.hpp>
 #include <Lotte/Material/LteProbeGrid.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -1280,4 +1281,242 @@ TEST_CASE("The cascade pass blends with its history when temporal reuse is on", 
 			temporal);
 	REQUIRE(flatPass.isValid());
 	CHECK(flatPass.temporal());
+}
+
+TEST_CASE("A screen-space trace marches depth and collects the surface it reaches",
+	  "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	// A 4x4 scene from the origin looking down -z: every pixel sits on a plane 4 units away and
+	// glows `(1, 0.5, 0.25)`.
+	ScreenRadianceScene scene;
+	scene.width = 4u;
+	scene.height = 4u;
+	scene.viewProjection = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 1.0f, 100.0f)
+		* glm::lookAtRH(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	scene.inverseViewProjection = glm::inverse(scene.viewProjection);
+	scene.cameraPosition = glm::vec3(0.0f);
+	const glm::vec4 planeClip = scene.viewProjection * glm::vec4(0.0f, 0.0f, -4.0f, 1.0f);
+	scene.depth.assign(16u, planeClip.z / planeClip.w);
+	scene.emission.assign(16u, glm::fvec3(1.0f, 0.5f, 0.25f));
+	ScreenRadianceTrace trace;
+	trace.steps = 8u;
+	trace.tolerance = 0.02f;
+
+	// A ray straight ahead reaches the plane inside the interval: its emission, and the interval
+	// stops there - no transmittance left.
+	const RadianceInterval hit = traceScreenRadianceInterval(scene, glm::vec3(0.0f),
+		glm::vec3(0.0f, 0.0f, -1.0f), 0.0f, 8.0f, trace);
+	CHECK(hit.radiance.x == Catch::Approx(1.0f));
+	CHECK(hit.radiance.y == Catch::Approx(0.5f));
+	CHECK(hit.transmittance == Catch::Approx(0.0f));
+	// An interval that stops in front of the plane sees nothing.
+	const RadianceInterval before = traceScreenRadianceInterval(scene, glm::vec3(0.0f),
+		glm::vec3(0.0f, 0.0f, -1.0f), 0.0f, 2.0f, trace);
+	CHECK(before.radiance == glm::fvec3(0.0f));
+	CHECK(before.transmittance == Catch::Approx(1.0f));
+	// Behind the camera and steeply off-screen are empty space.
+	CHECK(traceScreenRadianceInterval(scene, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), 0.0f,
+		8.0f, trace).transmittance == Catch::Approx(1.0f));
+	CHECK(traceScreenRadianceInterval(scene, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0f,
+		8.0f, trace).radiance == glm::fvec3(0.0f));
+	// A zero direction, an empty scene and a pixel without emission are all vacuum or black.
+	CHECK(traceScreenRadianceInterval(scene, glm::vec3(0.0f), glm::vec3(0.0f), 0.0f, 8.0f, trace)
+		.transmittance == Catch::Approx(1.0f));
+	const ScreenRadianceScene empty;
+	CHECK(traceScreenRadianceInterval(empty, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+		0.0f, 8.0f, trace).transmittance == Catch::Approx(1.0f));
+	ScreenRadianceScene dark = scene;
+	dark.emission.clear();
+	CHECK(traceScreenRadianceInterval(dark, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+		0.0f, 8.0f, trace).radiance == glm::fvec3(0.0f));
+	CHECK(traceScreenRadianceInterval(dark, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+		0.0f, 8.0f, trace).transmittance == Catch::Approx(0.0f));
+}
+
+TEST_CASE("A screen-space cascade chain shares the ladder and derive of the voxel tier",
+	  "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	RadianceCascadeSettings settings;
+	settings.domain = RadianceCascadeDomain::Volume;
+	settings.cascadeCount = 3;
+	settings.angularCount = 2;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	// The same extent and voxel size as the voxel tier's tests: 32^3 cells -> the same ladder.
+	const glm::vec3 extent(32.0f);
+	const std::vector<RadianceCascadeLevel> reference = radianceCascadeLadder(settings, 32u, 32u,
+			32u);
+	ScreenRadianceScene emptyScene;
+	emptyScene.width = 8u;
+	emptyScene.height = 8u;
+	emptyScene.viewProjection = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 1.0f, 100.0f);
+	emptyScene.inverseViewProjection = glm::inverse(emptyScene.viewProjection);
+	emptyScene.depth.assign(64u, 1.0f);
+	emptyScene.emission.assign(64u, glm::fvec3(0.0f));
+	ScreenRadianceTrace trace;
+	trace.steps = 4u;
+	// A scene whose depth is at the far plane and whose emission is black is an empty screen: no
+	// ray reaches a surface, so every interval is vacuum - and vacuum derives into vacuum.
+	const RadianceCascadeChain chain = buildScreenRadianceChain(emptyScene, extent, settings,
+			trace);
+	REQUIRE(chain.ladder.size() == reference.size());
+	CHECK(chain.settings.domain == RadianceCascadeDomain::Volume);
+	for (std::size_t index = 0; index < chain.ladder.size(); ++index) {
+		CHECK(chain.ladder[index].probesX == reference[index].probesX);
+		CHECK(chain.ladder[index].probesY == reference[index].probesY);
+		CHECK(chain.ladder[index].probesZ == reference[index].probesZ);
+		CHECK(chain.ladder[index].angularCount == reference[index].angularCount);
+		CHECK(chain.ladder[index].probeSpacing == Catch::Approx(reference[index].probeSpacing));
+		CHECK(chain.ladder[index].rangeEnd == Catch::Approx(reference[index].rangeEnd));
+		CHECK(chain.levels[index].size() == reference[index].texels());
+	}
+	for (const RadianceInterval& interval : chain.levels[0]) {
+		CHECK(interval.radiance == glm::fvec3(0.0f));
+		CHECK(interval.transmittance == Catch::Approx(1.0f));
+	}
+	CHECK(mergeRadianceCascades(chain, glm::vec3(4.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+		.transmittance == Catch::Approx(1.0f));
+
+	// A camera at (4, 4, 30) looking at the cascade's centre, with a glowing wall at z = 8 in
+	// front of it: the depth buffer holds that wall, and a probe at (4, 4, 4) looking towards the
+	// camera marches past it and collects its emission.
+	ScreenRadianceScene wallScene = emptyScene;
+	wallScene.width = 64u;
+	wallScene.height = 64u;
+	wallScene.cameraPosition = glm::vec3(4.0f, 4.0f, 30.0f);
+	wallScene.viewProjection = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 1.0f, 100.0f)
+		* glm::lookAtRH(wallScene.cameraPosition, glm::vec3(4.0f, 4.0f, 4.0f),
+				glm::vec3(0.0f, 1.0f, 0.0f));
+	wallScene.inverseViewProjection = glm::inverse(wallScene.viewProjection);
+	const glm::vec4 wallClip = wallScene.viewProjection * glm::vec4(4.0f, 4.0f, 8.0f, 1.0f);
+	wallScene.depth.assign(64u * 64u, wallClip.z / wallClip.w);
+	wallScene.emission.assign(64u * 64u, glm::fvec3(0.5f, 0.25f, 0.0f));
+	const RadianceCascadeChain lit = buildScreenRadianceChain(wallScene, extent, settings, trace);
+	REQUIRE(lit.levels.size() == 3u);
+	glm::fvec3 collected(0.0f);
+	for (const RadianceInterval& interval : lit.levels[0]) {
+		collected = glm::max(collected, interval.radiance);
+	}
+	CHECK(collected.x == Catch::Approx(0.5f));
+	CHECK(collected.y == Catch::Approx(0.25f));
+	// The probe at (4, 4, 4) answers the read-out with the wall's emission: it is the +Z texel
+	// whose ray marched past the wall's depth.
+	CHECK(diffuseRadiance(lit, glm::vec3(4.0f, 4.0f, 4.0f)).x > 0.0f);
+	// The empty screen answers the same read-out as before: vacuum everywhere.
+	CHECK(diffuseRadiance(chain, glm::vec3(4.0f, 4.0f, 4.0f)) == glm::fvec3(0.0f));
+}
+
+TEST_CASE("The screen-space producer traces level 0 and derives the rest", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	RadianceCascadeSettings settings;
+	settings.cascadeCount = 3;
+	settings.angularCount = 2;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	ScreenRadianceTraceSettings trace;
+	trace.steps = 4u;
+	RadianceCascadeProducerPass producer = RadianceCascadeProducerPass::create(factory,
+			glm::vec3(32.0f), settings, trace);
+	REQUIRE(producer.isValid());
+	REQUIRE(producer.cascade().ladder().size() == 3u);
+	CHECK(producer.cascade().ladder()[0].domain == RadianceCascadeDomain::Volume);
+	// The chain is the voxel tier's: 1536 + 768 + 384 intervals for 4^3, 2^3, 1 probe lattices.
+	CHECK(producer.cascadeTexels() == 2688u);
+	CHECK(producer.cascadeBuffer() == producer.cascade().cascadeBuffer());
+	CHECK(producer.cascadeBuffer() != 0);
+	const std::vector<Kld::GfxOp> created = writeOps(commands);
+	bool namedProducer = false;
+	for (const Kld::GfxOp& op : created) {
+		if (op.opcode == Kld::Opcode::CreateComputePipeline
+		    && op.opt.opCreateComputePipeline.name != nullptr
+		    && std::string(op.opt.opCreateComputePipeline.name) == "LotteRadianceCascadeProducer") {
+			namedProducer = true;
+		}
+	}
+	CHECK(namedProducer);
+	const std::size_t before = created.size();
+	producer.record(commands, 4242u, 4343u, glm::mat4(1.0f), glm::mat4(1.0f));
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(ops.size() > before);
+	// One producer dispatch (level 0) plus two derive dispatches (levels 1 and 2).
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 3u);
+	// The producer binds the scene colour and depth textures, and two storage buffers (the
+	// interval buffer and its block); each derive binds the cascade, field and uniform blocks.
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 8u);
+	// The producer dispatch covers cascade 0: 1536 invocations -> 24 groups of 64.
+	const auto firstDispatch = std::find_if(ops.begin() + static_cast<std::ptrdiff_t>(before),
+		ops.end(), [](const Kld::GfxOp& op) {
+			return op.opcode == Kld::Opcode::DispatchCompute;
+		});
+	REQUIRE(firstDispatch != ops.end());
+	CHECK(firstDispatch->opt.opDispatchCompute.groupCountX == 24u);
+	// Degenerate inputs are refused.
+	CHECK_THROWS_AS(RadianceCascadeProducerPass::create(factory, glm::vec3(0.0f), settings, trace),
+		std::invalid_argument);
+	RadianceCascadeSettings noCascade = settings;
+	noCascade.cascadeCount = 0u;
+	CHECK_THROWS_AS(RadianceCascadeProducerPass::create(factory, glm::vec3(32.0f), noCascade,
+			trace), std::invalid_argument);
+	// A producer over a single cascade records the producer dispatch alone.
+	RadianceCascadeSettings single = settings;
+	single.cascadeCount = 1u;
+	RadianceCascadeProducerPass one = RadianceCascadeProducerPass::create(factory, glm::vec3(32.0f),
+			single, trace);
+	REQUIRE(one.isValid());
+	const std::size_t singleBefore = writeOps(commands).size();
+	one.record(commands, 1u, 2u, glm::mat4(1.0f), glm::mat4(1.0f));
+	CHECK(countOps(writeOps(commands), Kld::Opcode::DispatchCompute)
+		== 3u + 1u);
+	CHECK(writeOps(commands).size() > singleBefore);
+}
+
+TEST_CASE("The read-out descriptor carries the ladder layout a shader read-out binds",
+	  "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	RadianceCascadeSettings settings;
+	settings.domain = RadianceCascadeDomain::Volume;
+	settings.cascadeCount = 3;
+	settings.angularCount = 2;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	const std::vector<RadianceCascadeLevel> ladder = radianceCascadeLadder(settings, 32u, 32u,
+			32u);
+	const std::vector<RadianceCascadeReadoutEntry> entries = radianceCascadeReadout(ladder);
+	REQUIRE(entries.size() == 4u);
+	// Entry 0 is the header: the level count and the chain's total interval count.
+	CHECK(entries[0].layout.x == 3u);
+	CHECK(entries[0].layout.y == 1536u + 768u + 384u);
+	CHECK(entries[0].layout.y == radianceCascadeBudget(ladder).totalTexels);
+	// Entries 1..3 carry each level's layout, its place in the interval buffer and its range.
+	CHECK(entries[1].layout == glm::uvec4(4u, 4u, 4u, 2u));
+	CHECK(entries[1].offset.x == 0u);
+	CHECK(entries[1].range.x == Catch::Approx(8.0f));
+	CHECK(entries[1].range.y == Catch::Approx(0.0f));
+	CHECK(entries[1].range.z == Catch::Approx(4.0f));
+	CHECK(entries[2].layout == glm::uvec4(2u, 2u, 2u, 4u));
+	CHECK(entries[2].offset.x == 1536u);
+	CHECK(entries[2].range.z == Catch::Approx(12.0f));
+	CHECK(entries[3].layout == glm::uvec4(1u, 1u, 1u, 8u));
+	CHECK(entries[3].offset.x == 1536u + 768u);
+	// An empty ladder is a single zeroed header: a shader reads that as "no cascade".
+	const std::vector<RadianceCascadeReadoutEntry> none = radianceCascadeReadout({});
+	REQUIRE(none.size() == 1u);
+	CHECK(none[0].layout.x == 0u);
+	CHECK(none[0].layout.y == 0u);
+	CHECK(none[0].range.x == Catch::Approx(0.0f));
+	// A ladder longer than the descriptor is truncated; the header counts what it describes.
+	settings.cascadeCount = 12u;
+	const std::vector<RadianceCascadeReadoutEntry> clipped =
+		radianceCascadeReadout(radianceCascadeLadder(settings, 32u, 32u, 32u));
+	CHECK(clipped.size() == 1u + RadianceCascadeReadoutMaxLevels);
+	CHECK(clipped[0].layout.x == RadianceCascadeReadoutMaxLevels);
+	CHECK(clipped[0].layout.y > 0u);
 }

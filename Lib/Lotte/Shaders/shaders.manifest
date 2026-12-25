@@ -104,6 +104,7 @@ probe_update.comp   hlsl      compute    main   probe_update.comp.hlsl
 radiance_cascade.comp hlsl     compute    main   radiance_cascade.comp.hlsl
 radiance_cascade3d.comp hlsl   compute    main   radiance_cascade3d.comp.hlsl
 radiance_cascade_temporal.comp hlsl compute  main   radiance_cascade_temporal.comp.hlsl
+radiance_cascade_producer.comp hlsl compute main  radiance_cascade_producer.comp.hlsl
 decal.comp          hlsl      compute    main   decal.comp.hlsl
 procedural_material.comp hlsl compute    main   procedural_material.comp.hlsl
 procedural_material_pack.comp hlsl compute main procedural_material_pack.comp.hlsl

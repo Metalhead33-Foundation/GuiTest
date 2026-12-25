@@ -283,7 +283,9 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->sampledTextures[14].type == Kld::TextureBindingType::Texture2D);
 	// The 64 x 64 LTC table is a storage buffer at slot 3 (two float4 texels per cell), not two
 	// more sampled textures: the fragment stage is already at the 32-sampler ceiling.
-	REQUIRE(op.bindingLayout->storageBufferCount == 6);
+	// Slots 0..5 plus the radiance-cascade read-out at 7 and 8 (its ladder descriptor and its
+	// intervals): a non-morph pipeline does not declare the vertex-stage morph slot.
+	REQUIRE(op.bindingLayout->storageBufferCount == 8);
 	{
 		bool found = false;
 		for (std::uint32_t index = 0; index < op.bindingLayout->storageBufferCount; ++index) {
@@ -424,7 +426,10 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		// The palette fallback, the identity instance-record fallback, cluster counts, the LTC area
-	// table, cluster indices and the probe grid are storage buffers in set 3.
+	// table, cluster indices and the probe grid are storage buffers in set 3, then the
+	// cascade read-out: its intervals at slot 8 and its ladder descriptor at slot 7.
+		Kld::Opcode::BindStorageBuffer,
+		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
@@ -635,7 +640,7 @@ REQUIRE(create < created.size());
 const Kld::PipelineBindingLayout* binding =
 created[create].opt.opCreatePipeline.bindingLayout;
 REQUIRE(binding != nullptr);
-REQUIRE(binding->storageBufferCount == 6);
+REQUIRE(binding->storageBufferCount == 8);
 const Kld::StorageBufferBindingLayout* instances = nullptr;
 for (std::uint32_t index = 0; index < binding->storageBufferCount; ++index) {
 if (binding->storageBuffers[index].slot == 1u)
@@ -775,6 +780,64 @@ TEST_CASE("The probe grid is bound at storage slot 5 and the constant ambient is
 			}
 		}
 		CHECK(found);
+	}
+
+	// The radiance-cascade read-out: with no cascade the pass binds its zeroed ladder header at
+	// slot 7 and its single zeroed interval at slot 8, so the shader reads "no cascade".
+	{
+		const std::size_t cascadeBefore = writeOps(commands).size();
+		pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+			uploaded.view(mesh), ranges.front());
+		const std::vector<Kld::GfxOp> ops = writeOps(commands);
+		bool ladder = false;
+		bool intervals = false;
+		for (std::size_t index = cascadeBefore; index < ops.size(); ++index) {
+			const Kld::GfxOp& op = ops[index];
+			if (op.opcode != Kld::Opcode::BindStorageBuffer) {
+				continue;
+			}
+			if (op.opt.opBindStorageBuffer.slot == 7u) {
+				ladder = true;
+				CHECK(op.opt.opBindStorageBuffer.size
+					== sizeof(glm::fvec4) * 3u * (ForwardPassCascadeMaxLevels + 1u));
+				CHECK(op.opt.opBindStorageBuffer.access == Kld::StorageAccess::ReadOnly);
+			}
+			if (op.opt.opBindStorageBuffer.slot == 8u) {
+				intervals = true;
+				CHECK(op.opt.opBindStorageBuffer.size == sizeof(glm::fvec4));
+				CHECK(op.opt.opBindStorageBuffer.access == Kld::StorageAccess::ReadOnly);
+			}
+		}
+		CHECK(ladder);
+		CHECK(intervals);
+	}
+	// With a cascade both slots bind the caller's handles and their byte sizes.
+	{
+		const std::size_t cascadeBefore = writeOps(commands).size();
+		pass.setCascadeBuffer(5151, 48, 5252, 1024);
+		pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+			uploaded.view(mesh), ranges.front());
+		const std::vector<Kld::GfxOp> ops = writeOps(commands);
+		bool ladder = false;
+		bool intervals = false;
+		for (std::size_t index = cascadeBefore; index < ops.size(); ++index) {
+			const Kld::GfxOp& op = ops[index];
+			if (op.opcode != Kld::Opcode::BindStorageBuffer) {
+				continue;
+			}
+			if (op.opt.opBindStorageBuffer.slot == 7u) {
+				ladder = true;
+				CHECK(op.opt.opBindStorageBuffer.buffer == 5151u);
+				CHECK(op.opt.opBindStorageBuffer.size == 48u);
+			}
+			if (op.opt.opBindStorageBuffer.slot == 8u) {
+				intervals = true;
+				CHECK(op.opt.opBindStorageBuffer.buffer == 5252u);
+				CHECK(op.opt.opBindStorageBuffer.size == 1024u);
+			}
+		}
+		CHECK(ladder);
+		CHECK(intervals);
 	}
 }
 
@@ -1361,7 +1424,8 @@ TEST_CASE("A morphing forward pass declares and binds the morph target blocks",
 	CHECK(op.bindingLayout->uniformBuffers[6].size
 		  == sizeof(Lotte::Gfx::MorphUniforms));
 	CHECK(op.bindingLayout->uniformBuffers[6].stages == Kld::ShaderStage::Vertex);
-	REQUIRE(op.bindingLayout->storageBufferCount == 7u);
+	// 0..6 plus the cascade read-out at 7 and 8.
+	REQUIRE(op.bindingLayout->storageBufferCount == 9u);
 	CHECK(op.bindingLayout->storageBuffers[6].slot == 6u);
 	CHECK(op.bindingLayout->storageBuffers[6].stages == Kld::ShaderStage::Vertex);
 

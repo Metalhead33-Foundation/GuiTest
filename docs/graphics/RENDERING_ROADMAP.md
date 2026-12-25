@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 53 — 2026-12-25). **Documentation only.** It plans the feature
+Status: roadmap note (revision 54 — 2026-12-25). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -56,6 +56,7 @@ the contract moved. `Lib/Lotte/README.md` has the module-level detail.
 | 51 | this log compacted to one table row per revision; the detail lives in the record it points at |
 | 52 | 3D radiance-cascade tier (`RadianceCascadeDomain::Volume`, `VoxelRadianceField`, the vector overloads, `radiance_cascade3d.comp`, `Material::cubemapFaceUv`/`cubemapFaceDirection`) |
 | 53 | cascade producer, specular read-out, cost model, temporal blend and the `IrradianceField` adapter (`voxeliseRadianceVolume`, `specularRadiance`, `radianceCascadeCost`, `blendRadianceCascades`, `radiance_cascade_temporal.comp`) |
+| 54 | screen-space cascade producer and the forward pass read-out (`traceScreenRadianceInterval`, `buildScreenRadianceChain`, `RadianceCascadeProducerPass`, `radiance_cascade_producer.comp`, `radiance_cascade.hlsl`, `ForwardPass::setCascadeBuffer`, `radianceCascadeReadout`) |
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -673,9 +674,9 @@ G-buffer, and blended transparency stays in the forward path because a G-buffer 
 pixel.
 
 - **Radiance cascades** - *2D and 3D tiers landed (tiers 6, 52); producer, specular read-out, cost
-  model and temporal reuse landed (tier 53); a screen-space producer and the shader read-out
-  still planned.* The consumer contract is placed (§10) as `IrradianceField`, so a cascade
-  implementation has a caller to satisfy before it has a pass.
+  model and temporal reuse landed (tier 53); the screen-space producer and the forward pass's
+  shader read-out landed (tier 54).* The consumer contract is placed (§10) as `IrradianceField`,
+  so a cascade implementation has a caller to satisfy before it has a pass.
   `GFX/LteRadianceCascades.hpp/.cpp` holds both tiers on one ladder and one interval algebra:
   `RadianceInterval` (`radiance` + `transmittance`) with
   `mergeRadianceIntervals`/`extendRadianceInterval`, `RadianceCascadeSettings` with
@@ -712,11 +713,25 @@ pixel.
   `[gi][cascades]` pins the algebra, both ladders, the memory bound (growth 2 inside, Radiant
   2D's 4x flagged outside), closed-form uniform-field chains, the opaque-wall cut, the cube-map
   angular grid, the cone prefix arithmetic, the producer's rasterisation, the cost numbers, the
-  temporal blend, the irradiance contract and the recorded dispatches - 17 cases. Still open: a
-  screen-space producer (marching the forward pass's depth/emissive buffer from the camera,
-  which needs the camera and the depth target the field does not carry), a shader read-out that
-  binds the cascade buffer where `ForwardPass::setProbeBuffer` binds the probe grid, and
-  wall-clock GPU timing from a Sandbox capture (the cost model is the deterministic half).
+  temporal blend, the irradiance contract and the recorded dispatches - 17 cases.
+  **Tier 54 - the screen-space producer and the forward read-out:** `ScreenRadianceScene` +
+  `traceScreenRadianceInterval` + `buildScreenRadianceChain` are the producer's CPU twin (a depth
+  buffer and a linear emission buffer, projected with the canonical view-projection: a sample in
+  front of the recorded depth by more than the tolerance is empty space, the first sample at or
+  behind it is the hit and its pixel's emission ends the interval); `RadianceCascadeProducerPass`
+  + `radiance_cascade_producer.comp` trace cascade 0 that way - one invocation per (probe,
+  cube-map texel), the SAME ladder, layout and derive as the voxel tier through
+  `RadianceCascadePass::recordDerived`; and the forward shader now reads a bound cascade:
+  `radiance_cascade.hlsl` is the HLSL twin of `sampleRadianceCascade` / `mergeRadianceCascades` /
+  `CascadeIrradianceField`, `ForwardPass::setCascadeBuffer(ladder, intervals)` binds the
+  ladder descriptor (`RadianceCascadeReadoutEntry`, `radianceCascadeReadout(ladder)`) and the
+  interval buffer at set 3 slots 7 and 8 (zeroed fallbacks read as "no cascade"), and
+  `lambert.frag` answers its diffuse ambient term from the cascade ahead of the probe grid. What
+  the producer reads is the caller's choice - the lit scene colour double counts direct light, an
+  emissive-only target does not; the pass binds whatever image it is handed, like
+  `ScreenSpaceReflectionPass`. Still open: wall-clock GPU timing from a Sandbox capture (the cost
+  model is the deterministic half) and wiring the producer into Sandbox's `HdrChain` frame, which
+  is where the emission buffer and the bounding extent would have to come from.
   The idea is a hierarchy
   of *cascades* over the screen or the world, each storing radiance for an interval of
   directions and distances, merged bottom-up until the intervals widen enough to cover the
@@ -1656,7 +1671,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **exposure readback and a filmic curve (§5.7)** - `GFX/LteColorGrading.hpp/.cpp` (`ToneMap::Uchimura`, `uchimura`), `Shaders/grading.comp.hlsl` (`tonemapUchimura`), `Sandbox/GltfSceneView.hpp/.cpp` (`bAutoExposure`, `onExposureReadback`, `exposureState()`, the `hdrDescription.autoExposure` enable + resize copy), `Sandbox/GameSystem.cpp` (the config flag and the `hud_exposure` readout), `Sandbox/localization/english/menu_l_english.yml` (`hud_exposure`), tests `[grading][gfx]`.
 - **scene producers (§5.8)** - `Scene/LteScenePaging.hpp/.cpp` (`ScenePageResidency`, `ScenePagePolicy`, `ScenePagerStats`, `ScenePager`, `SceneProxy::touch`/`lastTouchedFrame`), `Scene/LteSceneTerrain.hpp/.cpp` (`setMaterialParams`/`setElevationField`/`recordMaterial`), `Scene/LteSceneParticles.hpp/.cpp` (`createPass`/`recordCompute`/`recordDraw`), `GFX/LteVolume.hpp/.cpp` + `Shaders/volume.comp.hlsl` + `Manifest` (`volume.comp`) + `Scene/LteSceneVolume.hpp/.cpp` (`volumeSettings`/`recordVolume`), `Scene/LteSceneManipulator.hpp/.cpp` (`SceneManipulatorConstraints`, `SceneTransformEdit`, `SceneManipulatorHistory`, `constrain`), `Scene/LteSceneAnimation.hpp/.cpp` (`priority`, `weight`, `additive`), `Scene/LteSceneNode.cpp` (`SceneTransform::setLocalMatrix` decomposition), `GFX/LteForwardPass.hpp/.cpp` (`createInstancedMorphed`) + `Shaders/lambert_instanced_morph.vert.hlsl`, `Scene/LteSceneTraversal.cpp` + `SceneInstancedMesh::morphTargets`, `GFX/LteMorphTarget.*` (`previousWeights`, `rememberWeights`, `previousDisplacement`, `motionDelta`) and `GFX/LteMorphUpload.*` (`MorphPreviousWeights`); tests `[scene][seams]`, `[scene][animation]`, `[scene][render][morph][instanced]`, `[morph][mesh][motion]`.
 - **emissive radiance and the bright-pass threshold (§5.2, §5.7)** - `Material/LteMaterialModel.hpp` (`EmissiveReferenceNits`, `MinEmitterNits`, `emissiveRadiance`, `isEmitter`), `Shaders/lambert.frag.hlsl` + `wboit_common.hlsl` (the 100-nit factor), `GFX/LtePostChain.hpp/.cpp` (`BloomSettings::threshold` exposed units, `bloomPrefilter(..., exposure)`, `BloomPyramid::build(..., exposure)`, `BloomUniforms::exposure`/`autoExposure`, `BloomPass::record(scene, exposure, exposureImage)` + `fallbackExposure_`, the prefilter on the dual layout), `Shaders/bloom_prefilter.comp.hlsl` (slot-1 exposure image); tests `[bloom][postchain][exposure]`, `[material][emissive][lighting]`.
-- **radiance cascades, flatland and volume tiers (§5.5)** - `GFX/LteRadianceCascades.hpp/.cpp` (`RadianceInterval`, `mergeRadianceIntervals`, `extendRadianceInterval`, `RadianceCascadeDomain`, `RadianceCascadeSettings`, `RadianceCascadeLevel`, `radianceCascadeLadder`, `radianceCascadeBudget`, `FlatlandRadianceField`, `VoxelRadianceField`, `traceRadianceInterval`, `RadianceCascadeChain`, `buildRadianceCascadeChain`, `sampleRadianceCascade`, `mergeRadianceCascades`, `diffuseRadiance`, `radianceCascadeTexelAngle`, `radianceCascadeConeLevel`, `specularRadiance`, `blendRadianceCascades`, `RadianceCascadeTemporal`, `RadianceCascadeCost`, `radianceCascadeCost`, `RadianceVolumeSource`, `voxeliseRadianceVolume`, `flatlandRadianceFieldAt`, `CascadeIrradianceField`, `RadianceCascadePass` - the 2D and 3D tiers are overloads on the field and argument types), `Material/LteEnvironment.hpp/.cpp` (`cubemapFaceUv`, `cubemapFaceDirection` - the public cube-face convention the volume angular grid uses), `Shaders/radiance_cascade.comp.hlsl`, `Shaders/radiance_cascade3d.comp.hlsl`, `Shaders/radiance_cascade_temporal.comp.hlsl`; tests `[gi][cascades]` (17 cases, the angular-grid one tagged `[ibl]` too).
+- **radiance cascades, flatland and volume tiers (§5.5)** - `GFX/LteRadianceCascades.hpp/.cpp` (`RadianceInterval`, `mergeRadianceIntervals`, `extendRadianceInterval`, `RadianceCascadeDomain`, `RadianceCascadeSettings`, `RadianceCascadeLevel`, `radianceCascadeLadder`, `radianceCascadeBudget`, `FlatlandRadianceField`, `VoxelRadianceField`, `traceRadianceInterval`, `RadianceCascadeChain`, `buildRadianceCascadeChain`, `sampleRadianceCascade`, `mergeRadianceCascades`, `diffuseRadiance`, `radianceCascadeTexelAngle`, `radianceCascadeConeLevel`, `specularRadiance`, `blendRadianceCascades`, `RadianceCascadeTemporal`, `RadianceCascadeCost`, `radianceCascadeCost`, `RadianceVolumeSource`, `voxeliseRadianceVolume`, `flatlandRadianceFieldAt`, `CascadeIrradianceField`, `RadianceCascadePass` (`recordDerived`), the screen-space producer (`ScreenRadianceScene`, `ScreenRadianceTrace`, `traceScreenRadianceInterval`, `buildScreenRadianceChain`, `ScreenRadianceTraceSettings`, `RadianceCascadeProducerPass`), the read-out descriptor (`RadianceCascadeReadoutEntry`, `radianceCascadeReadout`) - the 2D and 3D tiers are overloads on the field and argument types), `Material/LteEnvironment.hpp/.cpp` (`cubemapFaceUv`, `cubemapFaceDirection` - the public cube-face convention the volume angular grid uses), `GFX/LteForwardPass.hpp/.cpp` (`setCascadeBuffer`, `ForwardPassCascadeMaxLevels`, storage slots 7/8 and their fallbacks), `Shaders/radiance_cascade.comp.hlsl`, `Shaders/radiance_cascade3d.comp.hlsl`, `Shaders/radiance_cascade_temporal.comp.hlsl`, `Shaders/radiance_cascade_producer.comp.hlsl`, `Shaders/radiance_cascade.hlsl` (+ `lambert.frag`); tests `[gi][cascades]` (21 cases, the angular-grid one tagged `[ibl]` too), `[forwardpass]` (the cascade read-out binding).
 - **render-pass subpasses and dependencies (§5.7)** - `Lib/Kaldi/KaldiOperation.hpp` (`RenderPassSubpass`, `RenderPassDependency`, `RenderPassDescriptor::subpasses`/`dependencies`, `kRenderPassExternalSubpass`, `OpNextSubpass`, `OpCreatePipeline::subpass`), `Lib/Kaldi/KldRenderPassPlan.hpp` (`Kld::RenderPassPlan`), KaldiVK (`buildRenderPass`, `acquireRenderPass`, `nextSubpass`), KaldiGLCommon/KaldiD3D11/KaldiD3D12 (`nextSubpass`), `GFX/LteRenderTarget.*` (`RenderSubpassDescription`, `RenderPassScope::nextSubpass`) - `[rendertarget][gfx]`, `[kaldi][dispatch]`.
 - **cascaded, spot and point shadow maps (§5.3)** - `GFX/LteShadowMap.hpp` (`SpotShadowArray`, `PointShadowArray`, `ShadowQualityTier`, `ShadowFilterMode`, `cullPointShadowFaces`, `ShadowPass::createInstanced`, `shadow_instanced.vert.hlsl`, shared `instance_common.hlsl`), `GFX/LteShadowCascades.hpp` (`CascadeShadowAtlas`), `GFX/LteShadowStability.hpp`, `Shaders/shadow_visibility.hlsl` - `[shadow]`, `[shadow][stability]`, `[cascades]`, `[shadow][arrays]`, `[shadow][atlas][cascades]`, `[shadow][tiers]`, `[shadow][filters]`, `[shadow][culling]`, `[shadow][instanced]`, `[shadow][instanced][shader]`.
 - **reflections and refractions (§5.4)** - `GFX/LteReflection.*` + `ssr.comp.hlsl`, `GFX/LteDepthHierarchy.*` + `depth_hierarchy.comp.hlsl`, `GFX/LteTransmission.*` + `transmission.comp.hlsl`, the one `HdrChain` chain - `[reflection]`, `[reflection][ssr][hiz]`, `[transmission][screenspace][hiz]`.

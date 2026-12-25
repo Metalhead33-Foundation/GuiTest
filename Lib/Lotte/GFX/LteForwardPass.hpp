@@ -291,6 +291,8 @@ inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 32;
 /// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`); each probe
 ///        is `Material::ShProbeFloat4s` `float4`s (its L2 spherical-harmonic irradiance).
 inline constexpr std::uint32_t ForwardPassProbeLimit = 1024;
+/** @brief Levels a cascade read-out descriptor describes (`RadianceCascadeReadoutMaxLevels`). */
+inline constexpr std::uint32_t ForwardPassCascadeMaxLevels = 8;
 /**
  * @brief Most instances the instanced pipeline's storage binding declares.
  *
@@ -740,6 +742,32 @@ public:
 	}
 
 	/**
+	 * @brief Selects the radiance cascade the fragment shader's ambient term reads.
+	 *
+	 * @param ladder The ladder descriptor (`RadianceCascadeReadoutEntry` entries, 48 bytes each):
+	 *        entry 0 is the header whose `layout.x` is the level count, entries `1..count` the
+	 *        levels. Build it with `Gfx::radianceCascadeReadout(ladder)` and upload it to a
+	 *        storage buffer.
+	 * @param ladderBytes Its byte size.
+	 * @param intervals The chain's interval buffer (`RadianceCascadePass::cascadeBuffer()`).
+	 * @param intervalBytes Its byte size (`cascadeTexels() * sizeof(float4)`).
+	 *
+	 * `0` for either handle binds the pass's zeroed fallbacks, whose zeroed header reads as "no
+	 * cascade" - the probe grid and the constant ambient path stay active. When a cascade is
+	 * bound the shader answers the diffuse ambient term from it, ahead of the probe grid: the
+	 * HLSL twin of `CascadeIrradianceField` (`radiance_cascade.hlsl`). The cascade buffers are
+	 * fragment-stage read-only storage buffers at slots 6 and 7 of set 3.
+	 */
+	void setCascadeBuffer(Kld::HandleId ladder, std::uint32_t ladderBytes,
+			Kld::HandleId intervals, std::uint32_t intervalBytes) noexcept
+	{
+		cascadeLadder_ = ladder;
+		cascadeLadderBytes_ = ladderBytes;
+		cascadeIntervals_ = intervals;
+		cascadeIntervalBytes_ = intervalBytes;
+	}
+
+	/**
 	 * @brief Selects the depth image of the first point light's cube shadow atlas.
 	 *
 	 * The six faces (+X, -X, +Y, -Y, +Z, -Z) live as tiles of one 2D depth target at sampled
@@ -1140,6 +1168,11 @@ private:
 	/// @brief Probe grid storage buffer and its byte size; 0 selects the zeroed fallback.
 	Kld::HandleId probeBuffer_ = 0;
 	std::uint32_t probeBytes_ = 0;
+	/// @brief Cascade ladder descriptor and interval buffers; 0 selects the zeroed fallbacks.
+	Kld::HandleId cascadeLadder_ = 0;
+	std::uint32_t cascadeLadderBytes_ = 0;
+	Kld::HandleId cascadeIntervals_ = 0;
+	std::uint32_t cascadeIntervalBytes_ = 0;
 	/// @brief The default 64 x 64 LTC table bound at storage slot 3 of set 3.
 	Buffer ltcTableBuffer_;
 	std::shared_ptr<std::vector<glm::fvec4>> ltcTableData_;
@@ -1153,6 +1186,12 @@ private:
 	/// @brief Zeroed probe grid bound when the caller sets no probe buffer.
 	Buffer probeFallback_;
 	std::shared_ptr<std::vector<glm::fvec4>> probeFallbackData_;
+	/// @brief Zeroed cascade ladder header (reads as "no cascade") bound when none is set.
+	Buffer cascadeLadderFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> cascadeLadderFallbackData_;
+	/// @brief One zeroed interval bound when no cascade interval buffer is set.
+	Buffer cascadeIntervalFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> cascadeIntervalFallbackData_;
 };
 
 } // namespace Gfx

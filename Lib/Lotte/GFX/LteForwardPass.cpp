@@ -238,7 +238,7 @@ struct ForwardPass::Layout {
 	 * non-instanced pass an identity record fallback at slot 1, which costs one descriptor each
 	 * and no branch in the shader.
 	 */
-	std::array<Kld::StorageBufferBindingLayout, 7> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 9> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
 										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		// The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per record,
@@ -269,6 +269,15 @@ struct ForwardPass::Layout {
 		Kld::StorageBufferBindingLayout { 6,
 			static_cast<std::uint32_t>(sizeof(glm::fvec4)),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+		// The radiance-cascade read-out (`setCascadeBuffer`, `radiance_cascade.hlsl`): the ladder
+		// descriptor at slot 7 and the packed intervals at slot 8, fragment stage.
+		Kld::StorageBufferBindingLayout { 7,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * 3u
+						   * (ForwardPassCascadeMaxLevels + 1u)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		Kld::StorageBufferBindingLayout { 8,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 	} };
 	/// @brief The layout the pipeline is created with.
 	Kld::PipelineBindingLayout binding {};
@@ -494,8 +503,13 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	layout->binding.samplerCount = static_cast<std::uint32_t>(layout->samplers.size());
 	// The palette slot is harmless for an unskinned pass: a one-word fallback keeps the declared
 	// descriptor valid, and the vertex shader never selects it.
+	if (!morphing) {
+		// The morph slot is vertex-stage only: a non-morph pipeline declares 0..5 and 7, 8.
+		std::rotate(layout->storageBuffers.begin() + 6, layout->storageBuffers.begin() + 7,
+				layout->storageBuffers.end());
+	}
 	layout->binding.storageBuffers = layout->storageBuffers.data();
-	layout->binding.storageBufferCount = morphing ? 7u : 6u;
+	layout->binding.storageBufferCount = morphing ? 9u : 8u;
 	factory.retain(layout);
 
 	if (cache != nullptr) {
@@ -576,6 +590,20 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	pass.probeFallback_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 		Kld::BUFFER_USAGE_STORAGE, pass.probeFallbackData_->data(), pass.probeFallbackData_);
+	// A zeroed cascade ladder header reads as "no cascade bound": the read-out binds these at
+	// slots 7 and 8 until `setCascadeBuffer` hands it a chain.
+	pass.cascadeLadderFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(
+		std::size_t(3u) * (ForwardPassCascadeMaxLevels + 1u), glm::fvec4(0.0f));
+	pass.cascadeLadderFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * pass.cascadeLadderFallbackData_->size()),
+		Kld::BUFFER_USAGE_STORAGE, pass.cascadeLadderFallbackData_->data(),
+		pass.cascadeLadderFallbackData_);
+	pass.cascadeIntervalFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(1u,
+		glm::fvec4(0.0f));
+	pass.cascadeIntervalFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+		Kld::BUFFER_USAGE_STORAGE, pass.cascadeIntervalFallbackData_->data(),
+		pass.cascadeIntervalFallbackData_);
 	// The 64 x 64 LTC area-light table at storage slot 3: decoded from the bundled Heitz data,
 	// two `float4` texels per cell, so `lambert.frag` evaluates LTC without extra samplers.
 	pass.ltcTableData_ = std::make_shared<std::vector<glm::fvec4>>(Material::ltcTableTexels());
@@ -1184,6 +1212,22 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 															   : static_cast<std::uint32_t>(
 																	 sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 												Kld::StorageAccess::ReadOnly } } });
+	// The cascade read-out: a zeroed ladder header reads as "no cascade".
+	const bool hasCascade = cascadeLadder_ != 0 && cascadeLadderBytes_ != 0
+		&& cascadeIntervals_ != 0 && cascadeIntervalBytes_ != 0;
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 8,
+				hasCascade ? cascadeIntervals_ : cascadeIntervalFallback_.id(), 0,
+				hasCascade ? cascadeIntervalBytes_
+					   : static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+				Kld::StorageAccess::ReadOnly } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 7,
+				hasCascade ? cascadeLadder_ : cascadeLadderFallback_.id(), 0,
+				hasCascade ? cascadeLadderBytes_
+					   : static_cast<std::uint32_t>(sizeof(glm::fvec4) * 3u
+									* (ForwardPassCascadeMaxLevels + 1u)),
+				Kld::StorageAccess::ReadOnly } } });
 	if (morphing_) {
 		const Kld::HandleId buffer = morphBuffer_ != 0 ? morphBuffer_ : morphFallback_.id();
 		const std::uint32_t bytes = morphBuffer_ != 0 ? morphBytes_

@@ -19,6 +19,7 @@
  * | the consumer side | `Material::IrradianceField` - `CascadeIrradianceField` implements it | a cascade-only consumer contract |
  * | the specular read-out | `mergeRadianceIntervals` over a prefix of the ladder | a second cone integrator |
  * | temporal reuse | `glm::mix` per interval (`blendRadianceCascades`) | a reprojection matrix - a world-space cascade has no camera in its indices |
+ * | the shader read-out | `radiance_cascade.hlsl` + `ForwardPass::setCascadeBuffer`, answering the same ambient term the probe grid answers | a second ambient path in the forward shader |
  *
  * ## What the tiers are, and what they are not
  *
@@ -52,13 +53,20 @@
  *
  * - **Producer**: `voxeliseRadianceVolume` rasterises scene boxes (`Elv::Util::Aabb` plus emission
  *   and opacity) into a `VoxelRadianceField`, and `flatlandRadianceFieldAt` slices a layer for the
- *   2D tier, so neither tier has to be authored voxel by voxel. The screen-space producer - a
- *   march over the forward pass's depth/emissive buffer - is *not* built: it needs the camera and
- *   the depth target, which a field does not carry.
+ *   2D tier, so neither tier has to be authored voxel by voxel. The **screen-space producer** goes
+ *   the other way: `traceScreenRadianceInterval` / `buildScreenRadianceChain` (CPU) and
+ *   `RadianceCascadeProducerPass` over `radiance_cascade_producer.comp` (GPU) trace cascade 0
+ *   against the rendered depth and emission buffers - one invocation per (probe, cube-map texel),
+ *   the hit rule "first sample at or behind the recorded surface" - and derive the rest through
+ *   `RadianceCascadePass::recordDerived`. What the emission buffer holds is the caller's call: the
+ *   lit scene colour double counts the direct light, an emissive-only target does not.
  * - **Read-outs**: `mergeRadianceCascades` at a direction, `diffuseRadiance` (the L0 band),
- *   `specularRadiance` (the cone prefix `0..radianceCascadeConeLevel`), and `CascadeIrradianceField`,
+ *   `specularRadiance` (the cone prefix `0..radianceCascadeConeLevel`), `CascadeIrradianceField`,
  *   which answers the `Material::IrradianceField` seam so a caller that takes a probe grid can be
- *   handed a cascade.
+ *   handed a cascade, and - for a shader - `radianceCascadeReadout(ladder)`, the 48-byte ladder
+ *   descriptor `radiance_cascade.hlsl`'s `CascadeLevelInfo` mirrors. `ForwardPass::setCascadeBuffer`
+ *   binds it and the interval buffer at set 3 slots 7 and 8; `lambert.frag`'s ambient term reads
+ *   the cascade ahead of the probe grid.
  * - **Cost**: `radianceCascadeCost` reports what one frame's dispatches, invocations, samples and
  *   bytes are, from the ladder and the trace settings alone - the denominator §5.5 asks for.
  * - **Temporal reuse**: `blendRadianceCascades` (and the pass's `RadianceCascadeTemporal`) mixes the
@@ -643,6 +651,81 @@ struct RadianceVolumeSource {
 		const VoxelRadianceField& field, std::uint32_t z);
 
 /**
+ * @brief The screen-space scene the producer marches: a depth buffer and a linear emission buffer,
+ *        plus the camera that maps between them and the world.
+ *
+ * The CPU twin of what the producer shader binds: `depth` is the normalized `[0, 1]` depth every
+ * backend's depth target holds (after `Gfx::depthToViewSpace` / the sampled `sceneDepth`),
+ * `emission` the linear colour the ray collects when it reaches a surface, and the two matrices the
+ * **canonical** (y-up, `[0, 1]`-depth) pair `Gfx::Camera::canonicalViewProjection()` and its
+ * inverse - the same convention `ScreenSpaceReflectionPass` marches with. Pixels are row-major
+ * `y * width + x` from the top-left corner.
+ */
+struct ScreenRadianceScene {
+	std::uint32_t width = 0;
+	std::uint32_t height = 0;
+	/** @brief Normalized depth per pixel, `0` at the near plane and `1` at the far plane. */
+	std::vector<float> depth;
+	/** @brief Linear emission (radiance) per pixel; an empty buffer reads as black. */
+	std::vector<glm::fvec3> emission;
+	/** @brief Canonical view-projection: world -> clip. */
+	glm::mat4 viewProjection { 1.0f };
+	/** @brief Its inverse: clip -> world. */
+	glm::mat4 inverseViewProjection { 1.0f };
+	/** @brief Eye position, world space. */
+	glm::vec3 cameraPosition { 0.0f };
+};
+
+/** @brief What the screen-space march needs to know: samples per interval and the hit tolerance. */
+struct ScreenRadianceTrace {
+	/** @brief Samples along an interval; at least one. */
+	std::uint32_t steps = 8;
+	/** @brief Normalized-depth slack before a sample counts as behind the recorded surface. */
+	float tolerance = 0.02f;
+};
+
+/**
+ * @brief Traces one radiance interval against a screen-space scene: the producer's CPU twin.
+ * @param scene Depth and emission buffers plus the camera.
+ * @param origin Where the ray starts, world space.
+ * @param direction Direction; normalized here, a zero vector returns the vacuum interval.
+ * @param rangeStart Where the interval begins along the ray.
+ * @param rangeLength How long it is.
+ * @param trace Samples per interval and the hit tolerance.
+ * @return The interval: the emission of the first surface the ray reaches, plus the transmittance
+ *         through the interval (`1` when no sample reached a surface).
+ *
+ * A sample is `origin + direction * (rangeStart + (i + 0.5) * step)`. It is projected with
+ * `viewProjection`; a sample outside the frustum, or in front of the recorded depth by more than
+ * `tolerance`, is empty space and the march continues. The first sample at or behind the recorded
+ * surface is a hit: its pixel's emission is added with the transmittance in front of it, the
+ * transmittance becomes zero and the march stops. That is the screen-space counterpart of
+ * `traceRadianceInterval`'s "emission in front of the cell that occludes it", and like it the
+ * result is a `RadianceInterval` so the same ladder, derive, merge and read-out apply.
+ */
+[[nodiscard]] MH_LOTTE_API RadianceInterval traceScreenRadianceInterval(
+		const ScreenRadianceScene& scene, glm::vec3 origin, glm::vec3 direction,
+		float rangeStart, float rangeLength, const ScreenRadianceTrace& trace);
+
+/**
+ * @brief Builds a volume chain whose level 0 is traced against a screen-space scene.
+ * @param scene The depth and emission buffers to march.
+ * @param extent World size the cascade covers from the origin; the ladder's probes are
+ *        `ceil(extent / probeSpacing)` per axis, exactly as they are for a voxel field.
+ * @param settings Cascade counts and ladder start values (`domain` is forced to `Volume`).
+ * @param trace Samples per interval and the hit tolerance.
+ * @return The chain: level 0 traced through @p scene by @ref traceScreenRadianceInterval, every
+ *         higher level derived from the level before it by the paper's shift - the same ladder,
+ *         layout and derive as the voxel builder, without a voxel field.
+ *
+ * This is the producer's reference: the chain layout, the derive and every read-out are the ones
+ * the voxel tier already uses.
+ */
+[[nodiscard]] MH_LOTTE_API RadianceCascadeChain buildScreenRadianceChain(
+		const ScreenRadianceScene& scene, const glm::vec3& extent,
+		const RadianceCascadeSettings& settings, const ScreenRadianceTrace& trace);
+
+/**
  * @brief The radiance-cascade chain as the `Material::IrradianceField` seam (§5.5, §10).
  *
  * `irradiance(position, normal)` answers the contract `shadeIrradiance` and the forward pass's
@@ -675,6 +758,41 @@ public:
 private:
 	const RadianceCascadeChain* chain_ = nullptr;
 };
+
+/** @brief Levels a shader read-out descriptor can describe (`RadianceCascadeReadoutEntry`). */
+inline constexpr std::uint32_t RadianceCascadeReadoutMaxLevels = 8;
+
+/**
+ * @brief One entry of the ladder descriptor a shader read-out binds (48 bytes).
+ *
+ * The HLSL twin is `CascadeLevelInfo` in `radiance_cascade.hlsl`, which the forward shader includes.
+ * Entry 0 of a descriptor is a **header**: `layout.x` is the level count (`0` = no cascade bound, so
+ * a zeroed fallback buffer reads as "no cascade" without a frame-uniform flag) and `layout.y` the
+ * total interval count. Entries `1..count` carry one level each: `layout = (probesX, probesY,
+ * probesZ, angularCount)`, `offset.x` = the level's first interval in the chain buffer, and
+ * `range = (probeSpacing, rangeStart, rangeEnd, 0)`.
+ */
+struct RadianceCascadeReadoutEntry {
+	glm::uvec4 layout { 0u };
+	glm::uvec4 offset { 0u };
+	glm::fvec4 range { 0.0f };
+};
+static_assert(sizeof(RadianceCascadeReadoutEntry) == 48,
+	      "a read-out entry must stay the 48 bytes `CascadeLevelInfo` declares");
+
+/**
+ * @brief Builds the ladder descriptor a shader read-out binds from a ladder.
+ * @param ladder The chain's ladder (`RadianceCascadeChain::ladder` or
+ *        `RadianceCascadePass::ladder()`).
+ * @return `1 + min(ladder.size(), RadianceCascadeReadoutMaxLevels)` entries: the header and one per
+ *         level; an empty ladder yields a single zeroed header, which every read-out reads as "no
+ *         cascade".
+ *
+ * The descriptor is the CPU half of the forward pass's `setCascadeBuffer`: upload the entries to a
+ * storage buffer and hand both it and the chain's interval buffer to the pass.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<RadianceCascadeReadoutEntry> radianceCascadeReadout(
+		const std::vector<RadianceCascadeLevel>& ladder);
 
 /**
  * @brief Records the cascade passes into one storage buffer of `float4` intervals.
@@ -757,8 +875,23 @@ public:
 	 *        with temporal reuse, one blend dispatch after them.
 	 */
 	void record(CommandBuffer& commands);
+	/**
+	 * @brief Records only the dispatches above level 0: the derive of `1..cascadeCount-1` (and
+	 *        the temporal blend, when temporal reuse is on).
+	 *
+	 * A producer that traced level 0 itself (the screen-space producer, or a future scene
+	 * producer) calls this instead of @ref record so the same ladder, layout and derive finish
+	 * its chain. The offsets still address the slices the earlier levels occupy.
+	 */
+	void recordDerived(CommandBuffer& commands);
 
 private:
+	/**
+	 * @brief The per-level dispatches from @p firstLevel on, then the temporal blend.
+	 * @param commands The command buffer to record into.
+	 * @param firstLevel `0` for @ref record, `1` for @ref recordDerived.
+	 */
+	void recordLevels(CommandBuffer& commands, std::uint32_t firstLevel);
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t totalTexels_ = 0;
 	std::uint32_t fieldWidth_ = 0;
@@ -779,6 +912,85 @@ private:
 	Buffer uniforms_;
 	Buffer history_;
 	Buffer temporalUniforms_;
+};
+
+/** @brief What the screen-space producer's march needs to know. */
+struct ScreenRadianceTraceSettings {
+	/** @brief Samples along level 0's interval; at least one. */
+	std::uint32_t steps = 8;
+	/** @brief Normalized-depth slack before a sample counts as behind the recorded surface. */
+	float tolerance = 0.02f;
+};
+
+/**
+ * @brief The screen-space producer: traces level 0 of a volume chain against the rendered depth and
+ *        colour buffers, then derives the rest.
+ *
+ * The GPU twin of @ref traceScreenRadianceInterval + @ref buildScreenRadianceChain.
+ * `radiance_cascade_producer.comp` runs one invocation per (probe, cube-map texel) of cascade 0:
+ * the sample is projected with the canonical view-projection, compared against the depth buffer
+ * and - on the first sample at or behind the recorded surface - replaced by that pixel's emission.
+ * Every higher level is the existing derive (`radiance_cascade3d.comp` mode 1) over the same
+ * buffer, recorded through @ref RadianceCascadePass::recordDerived - so the chain layout, the
+ * ladder and every read-out are the voxel tier's.
+ *
+ * What it does *not* do: it reads the opaque scene the caller hands it. Whether the emission
+ * buffer is the lit scene colour (double counting the direct light) or an emissive-only target is
+ * the caller's choice - the pass binds whatever image it is given, as `ScreenSpaceReflectionPass`
+ * does for its reflection source.
+ */
+class MH_LOTTE_API RadianceCascadeProducerPass {
+public:
+	RadianceCascadeProducerPass();
+	~RadianceCascadeProducerPass();
+	RadianceCascadeProducerPass(const RadianceCascadeProducerPass&) = delete;
+	RadianceCascadeProducerPass& operator=(const RadianceCascadeProducerPass&) = delete;
+	RadianceCascadeProducerPass(RadianceCascadeProducerPass&&) noexcept;
+	RadianceCascadeProducerPass& operator=(RadianceCascadeProducerPass&&) noexcept;
+
+	/**
+	 * @brief Creates the producer and the chain it fills.
+	 * @param factory The resource factory.
+	 * @param extent World size the cascade covers from the origin.
+	 * @param settings Cascade counts and ladder start values (`domain` is read as `Volume`).
+	 * @param trace Samples per interval and the hit tolerance.
+	 * @throws std::invalid_argument When @p extent is not positive or there is no cascade.
+	 */
+	[[nodiscard]] static RadianceCascadeProducerPass create(ResourceFactory& factory,
+			const glm::vec3& extent, const RadianceCascadeSettings& settings,
+			const ScreenRadianceTraceSettings& trace = {});
+	/** @brief True when the chain and the producer pipeline exist. */
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	/** @brief The chain the producer fills: ladder, intervals and the derive pass. */
+	[[nodiscard]] const RadianceCascadePass& cascade() const noexcept { return cascade_; }
+	/** @brief The interval buffer the producer writes (also @ref cascade().cascadeBuffer). */
+	[[nodiscard]] Kld::HandleId cascadeBuffer() const noexcept
+	{
+		return cascade_.cascadeBuffer();
+	}
+	/** @brief Total intervals in @ref cascadeBuffer. */
+	[[nodiscard]] std::uint32_t cascadeTexels() const noexcept
+	{
+		return cascade_.cascadeTexels();
+	}
+	/**
+	 * @brief Records one frame: the producer's dispatch for level 0, then the derive dispatches.
+	 * @param commands The command buffer to record into.
+	 * @param sceneColour Linear scene colour: `rgb` is the emission a hit collects.
+	 * @param sceneDepth Sampleable scene depth, normalized `[0, 1]`.
+	 * @param viewProjection Canonical (y-up, `[0, 1]`-depth) view-projection.
+	 * @param inverseViewProjection Its inverse.
+	 */
+	void record(CommandBuffer& commands, Kld::HandleId sceneColour, Kld::HandleId sceneDepth,
+			const glm::mat4& viewProjection, const glm::mat4& inverseViewProjection);
+
+private:
+	RadianceCascadePass cascade_;
+	Lotte::ComputePipeline pipeline_;
+	Buffer uniforms_;
+	ScreenRadianceTraceSettings trace_ {};
+	/// @brief Level-0 invocations: the probes x cube-map texels the producer dispatch covers.
+	std::uint32_t traceItems_ = 0;
 };
 
 } // namespace Gfx
