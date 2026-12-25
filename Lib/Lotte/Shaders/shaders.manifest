@@ -32,6 +32,7 @@ lambert_skinned_dq_tex.vert hlsl      vertex     main   lambert_skinned_dq_tex.v
 lambert_skinned_dq.vert    hlsl      vertex     main   lambert_skinned_dq.vert.hlsl
 lambert_skinned_tex.vert   hlsl      vertex     main   lambert_skinned_tex.vert.hlsl
 lambert_instanced.vert hlsl   vertex     main   lambert_instanced.vert.hlsl
+lambert_instanced_morph.vert hlsl vertex main lambert_instanced_morph.vert.hlsl
 lambert_morph.vert  hlsl      vertex     main   lambert_morph.vert.hlsl
 lambert_morph_skinned.vert hlsl vertex    main   lambert_morph_skinned.vert.hlsl
 lambert_morph_skinned_dq_tex.vert hlsl      vertex     main   lambert_morph_skinned_dq_tex.vert.hlsl
@@ -67,6 +68,7 @@ blur.comp           hlsl      compute    main   blur.comp.hlsl
 dual_kawase.comp    hlsl      compute    main   dual_kawase.comp.hlsl
 ssr.comp            hlsl      compute    main   ssr.comp.hlsl
 fog.comp            hlsl      compute    main   fog.comp.hlsl
+volume.comp         hlsl      compute    main   volume.comp.hlsl
 fog.fill            hlsl      compute    main   fog_fill.comp.hlsl
 transmission.resolve hlsl     compute    main   transmission.comp.hlsl
 wboit.resolve       hlsl      compute    main   wboit_resolve.comp.hlsl

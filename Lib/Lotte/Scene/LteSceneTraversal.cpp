@@ -414,6 +414,13 @@ void SceneCullVisitor::emit(SceneInstancedMesh& node)
 		draw.instanced = true;
 		draw.castsShadow = node.castsShadow();
 		draw.receivesShadow = node.receivesShadow();
+		// An instanced node with morph targets is the instanced morph draw
+		// (`ForwardPass::createInstancedMorphed`): the adapter sets both the instance buffer and
+		// the morph target set per draw.
+		if (node.morphTargets()) {
+			draw.morphTargets = node.morphTargets().get();
+			draw.morphVertexBase = node.morphVertexBase();
+		}
 		draws_.push_back(std::move(draw));
 	}
 }

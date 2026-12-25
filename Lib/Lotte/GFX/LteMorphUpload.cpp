@@ -88,5 +88,53 @@ void UploadedMorphTargets::recordBind(CommandBuffer& commands, std::uint32_t slo
 			Kld::StorageAccess::ReadOnly } } });
 }
 
+MorphPreviousWeights::~MorphPreviousWeights() = default;
+MorphPreviousWeights::MorphPreviousWeights(MorphPreviousWeights&&) noexcept = default;
+MorphPreviousWeights& MorphPreviousWeights::operator=(MorphPreviousWeights&&) noexcept = default;
+
+MorphPreviousWeights MorphPreviousWeights::create(ResourceFactory& factory,
+		const MorphTargetSet& set)
+{
+	MorphPreviousWeights result;
+	result.targetCount_ = set.targetCount();
+	if (result.targetCount_ == 0u)
+		return result;
+	result.texelCount_ = (result.targetCount_ + 3u) / 4u;
+	result.texels_ = std::make_shared<std::vector<glm::fvec4>>(
+		std::size_t(result.texelCount_), glm::fvec4(0.0f));
+	result.uploadedWeights_.assign(set.previousWeights().begin(), set.previousWeights().end());
+	result.uploadedWeights_.resize(result.targetCount_, 0.0f);
+	for (std::uint32_t target = 0; target < result.targetCount_; ++target)
+		(*result.texels_)[target / 4u][target % 4u] = result.uploadedWeights_[target];
+	result.buffer_ = factory.createBuffer(result.byteSize(), Kld::BUFFER_USAGE_STORAGE,
+		result.texels_->data(), result.texels_);
+	return result;
+}
+
+void MorphPreviousWeights::recordUpdate(CommandBuffer& commands,
+		const MorphTargetSet& set) const
+{
+	if (!isValid() || set.targetCount() != targetCount_)
+		return;
+	std::vector<float> next(set.previousWeights().begin(), set.previousWeights().end());
+	next.resize(targetCount_, 0.0f);
+	if (next == uploadedWeights_)
+		return;
+	for (std::uint32_t target = 0; target < targetCount_; ++target)
+		(*texels_)[target / 4u][target % 4u] = next[target];
+	uploadedWeights_ = std::move(next);
+	buffer_.update(0u, byteSize(), texels_->data());
+	(void)commands;
+}
+
+void MorphPreviousWeights::recordBind(CommandBuffer& commands, std::uint32_t slot) const
+{
+	if (!isValid())
+		return;
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+		{ .opBindStorageBuffer = { slot, buffer_.id(), 0, byteSize(),
+			Kld::StorageAccess::ReadOnly } } });
+}
+
 } // namespace Gfx
 } // namespace Lotte

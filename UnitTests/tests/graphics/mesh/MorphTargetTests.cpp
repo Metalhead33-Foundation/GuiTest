@@ -221,3 +221,66 @@ TEST_CASE("Morph target upload packs weights before deltas and updates weights o
 	upload.recordUpdateWeights(commands, set);
 	CHECK(morphWriteOps(commands).size() == afterFirst);
 }
+
+TEST_CASE("Morph weights remember the previous frame and expose the motion delta",
+"[morph][mesh][motion]")
+{
+	MorphTargetSet set;
+	set.setVertexCount(2);
+	MorphTarget target;
+	target.positions = { glm::fvec3(1.0f, 0.0f, 0.0f), glm::fvec3(0.0f, 2.0f, 0.0f) };
+	REQUIRE(set.addTarget(target));
+	REQUIRE(set.previousWeights().size() == 1u);
+	CHECK(set.previousWeights()[0] == Catch::Approx(0.0f));
+	set.setWeight(0, 0.5f);
+	set.rememberWeights();
+	CHECK(set.previousWeights()[0] == Catch::Approx(0.5f));
+	// The weights did not move yet: the motion delta is zero.
+	CHECK(set.motionDelta(0).x == Catch::Approx(0.0f));
+	set.setWeight(0, 1.0f);
+	CHECK(set.previousDisplacement(0).x == Catch::Approx(0.5f));
+	CHECK(set.displacement(0).x == Catch::Approx(1.0f));
+	CHECK(set.motionDelta(0).x == Catch::Approx(0.5f));
+	CHECK(set.motionDelta(1).y == Catch::Approx(1.0f));
+}
+
+TEST_CASE("MorphPreviousWeights packs the previous weights and updates only on change",
+"[morph][mesh][motion]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	MorphTargetSet set;
+	set.setVertexCount(2);
+	MorphTarget target;
+	target.positions = { glm::fvec3(1.0f, 0.0f, 0.0f), glm::fvec3(0.0f, 1.0f, 0.0f) };
+	REQUIRE(set.addTarget(target));
+	set.setWeight(0, 0.25f);
+	set.rememberWeights();
+	Lotte::Gfx::MorphPreviousWeights previous =
+		Lotte::Gfx::MorphPreviousWeights::create(factory, set);
+	REQUIRE(previous.isValid());
+	CHECK(previous.targetCount() == 1u);
+	CHECK(previous.texelCount() == 1u);
+	CHECK(previous.byteSize() == static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+
+	// No change: no update op.
+	const std::size_t before = morphWriteOps(commands).size();
+	previous.recordUpdate(commands, set);
+	CHECK(morphWriteOps(commands).size() == before);
+
+	set.setWeight(0, 0.75f);
+	set.rememberWeights();
+	previous.recordUpdate(commands, set);
+	const std::vector<Kld::GfxOp> after = morphWriteOps(commands);
+	CHECK(after.size() > before);
+	CHECK(after.back().opcode == Kld::Opcode::UpdateBufferObject);
+	CHECK(after.back().opt.opUpdateBufferObject.size
+		== static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+
+	// The binding is a read-only storage buffer at the caller's slot.
+previous.recordBind(commands, 7u);
+const std::vector<Kld::GfxOp> bound = morphWriteOps(commands);
+REQUIRE(bound.back().opcode == Kld::Opcode::BindStorageBuffer);
+CHECK(bound.back().opt.opBindStorageBuffer.slot == 7u);
+CHECK(bound.back().opt.opBindStorageBuffer.buffer == previous.handle());
+}

@@ -282,8 +282,25 @@ void SceneTransform::setTransform(const glm::dvec3& position, const glm::dquat& 
 
 void SceneTransform::setLocalMatrix(const glm::dmat4& matrix)
 {
-	localMatrix_ = matrix;
-	markTransformDirty();
+	// The TRS fields are what the manipulator and its undo history read back (`position()`,
+	// `rotation()`, `scale()`), so a matrix handed in is decomposed instead of being stored
+	// beside stale components: translation from the fourth column, scale from the base column
+	// lengths and the rotation from the normalised basis. A negative determinant folds into the
+	// rotation, so a mirrored transform needs `SceneMatrixTransform`.
+	const glm::dvec3 axisX(matrix[0]);
+	const glm::dvec3 axisY(matrix[1]);
+	const glm::dvec3 axisZ(matrix[2]);
+	const double scaleX = glm::length(axisX);
+	const double scaleY = glm::length(axisY);
+	const double scaleZ = glm::length(axisZ);
+	position_ = glm::dvec3(matrix[3]);
+	scale_ = glm::dvec3(scaleX > 1e-12 ? scaleX : 1.0, scaleY > 1e-12 ? scaleY : 1.0,
+		scaleZ > 1e-12 ? scaleZ : 1.0);
+	const glm::dmat3 basis(scaleX > 1e-12 ? axisX / scaleX : glm::dvec3(1.0, 0.0, 0.0),
+		scaleY > 1e-12 ? axisY / scaleY : glm::dvec3(0.0, 1.0, 0.0),
+		scaleZ > 1e-12 ? axisZ / scaleZ : glm::dvec3(0.0, 0.0, 1.0));
+	rotation_ = glm::normalize(glm::quat_cast(basis));
+	rebuildLocalMatrix();
 }
 
 void SceneTransform::rebuildLocalMatrix() noexcept

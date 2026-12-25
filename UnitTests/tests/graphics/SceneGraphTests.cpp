@@ -331,6 +331,52 @@ TEST_CASE("Scene animation tracks drive transforms and visibility", "[scene][ani
 	CHECK(events.front().name == "footstep");
 }
 
+TEST_CASE("Scene animation clips blend by weight and apply in priority order", "[scene][animation]")
+{
+	SceneGraph graph;
+	auto node = std::make_shared<SceneTransform>("animated");
+	REQUIRE(graph.addChild(node));
+	const auto makeClip = [&node](double x, int priority, float weight, bool additive) {
+		auto clip = std::make_shared<SceneAnimation>();
+		clip->duration = 1.0;
+		clip->loop = false;
+		clip->priority = priority;
+		clip->weight = weight;
+		clip->additive = additive;
+		SceneAnimationTrack translation;
+		translation.target = node->id();
+		translation.path = SceneAnimationPath::Translation;
+		translation.keys = { { 0.0, glm::dvec4(x, 0.0, 0.0, 0.0) } };
+		clip->tracks.push_back(translation);
+		return clip;
+	};
+	SceneAnimationManager manager;
+	// Added high priority first: the manager sorts, so the low priority clip writes first and
+	// the high priority clip blends over it.
+	auto high = makeClip(10.0, 5, 1.0f, false);
+	auto low = makeClip(0.0, 0, 1.0f, false);
+	manager.add(high);
+	manager.add(low);
+	SceneUpdateContext context;
+	context.simulationTime = 0.0;
+	manager.update(graph, context);
+	CHECK(node->position().x == Catch::Approx(10.0));
+	// A half-weighted high priority clip lands on the midpoint of the low one's value.
+	high->weight = 0.5f;
+	manager.update(graph, context);
+	CHECK(node->position().x == Catch::Approx(5.0));
+	// An additive layer adds its weighted amount on top of whatever the lower clips wrote.
+	auto additive = makeClip(2.0, 9, 0.25f, true);
+	manager.add(additive);
+	manager.update(graph, context);
+	CHECK(node->position().x == Catch::Approx(5.5));
+	// A faded-out clip does nothing at all.
+	high->weight = 0.0f;
+	additive->weight = 0.0f;
+	manager.update(graph, context);
+	CHECK(node->position().x == Catch::Approx(0.0));
+}
+
 TEST_CASE("SceneSkinNode composes the joint palette from animated joint world transforms",
 	"[scene][skin]")
 {
@@ -552,6 +598,71 @@ TEST_CASE("SceneRenderAdapter records an instanced draw through createInstanced"
 	CHECK(pass.instanceCount() == 2u);
 	const std::vector<Kld::GfxOp> ops = writeOps(commands);
 	CHECK(hasBoundObjectUniforms(ops));
+}
+
+TEST_CASE("SceneRenderAdapter records an instanced morph draw through createInstancedMorphed",
+	"[scene][render][morph][instanced]")
+{
+	CommandBuffer commands;
+	Gfx::ResourceFactory factory(commands);
+	const auto resource = quadResource();
+	auto morphSet = std::make_shared<Gfx::MorphTargetSet>();
+	morphSet->setVertexCount(4);
+	Gfx::MorphTarget morphTarget;
+	morphTarget.positions = { glm::fvec3(0.1f, 0.0f, 0.0f), glm::fvec3(0.0f, 0.1f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, 0.1f), glm::fvec3(0.1f, 0.1f, 0.0f) };
+	REQUIRE(morphSet->addTarget(morphTarget));
+	morphSet->setWeight(0, 0.5f);
+	const Gfx::Pipeline pipeline = pipelineFor(resource->mesh->vertexLayout(),
+		"lambert_instanced_morph.vert", "lambert.frag");
+	Gfx::ForwardPass pass = Gfx::ForwardPass::createInstancedMorphed(factory, pipeline);
+	REQUIRE(pass.isValid());
+	CHECK(pass.instanced());
+	CHECK(pass.morphing());
+	Gfx::RenderTargetDescription description;
+	description.width = 64;
+	description.height = 32;
+	const Gfx::RenderTarget target = Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+
+	Gfx::InstanceRecord first;
+	first.model = glm::translate(glm::mat4(1.0f), glm::vec3(-2.0f, 0.0f, 0.0f));
+	Gfx::InstanceRecord second;
+	second.model = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f));
+	const std::vector<Gfx::InstanceRecord> records { first, second };
+	auto instanced = std::make_shared<SceneInstancedMesh>(resource, nullptr, records, "instanced");
+	instanced->setMorphTargets(morphSet);
+	instanced->setMorphVertexBase(0u);
+	SceneGraph graph;
+	REQUIRE(graph.addChild(instanced));
+	updateScene(graph, SceneUpdateContext {});
+	const SceneDrawList draws = cullScene(graph, cameraLookingAtOrigin());
+	REQUIRE(draws.size() == 1u);
+	CHECK(draws.front().instanced);
+	CHECK(draws.front().morphTargets == morphSet.get());
+	SceneRenderCache cache;
+	SceneRenderAdapter adapter(factory, cache);
+	adapter.recordForward(pass, target, Gfx::FrameUniforms {}, draws);
+	CHECK(pass.instanceCount() == 2u);
+	// Both bindings are recorded: the instance buffer at storage slot 1 and the morph texels
+	// at slot 6, next to the morph uniform block at slot 5.
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	bool instanceStorage = false;
+	bool morphStorage = false;
+	bool morphUniform = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindStorageBuffer
+			&& op.opt.opBindStorageBuffer.slot == 1u)
+			instanceStorage = true;
+		if (op.opcode == Kld::Opcode::BindStorageBuffer
+			&& op.opt.opBindStorageBuffer.slot == 6u)
+			morphStorage = true;
+		if (op.opcode == Kld::Opcode::BindUniformBuffer && op.opt.opBindUniformBuffer.slot == 5u)
+			morphUniform = true;
+	}
+	CHECK(instanceStorage);
+	CHECK(morphStorage);
+	CHECK(morphUniform);
 }
 
 TEST_CASE("SceneRenderAdapter feeds ObjectUniforms into the shadow pass",

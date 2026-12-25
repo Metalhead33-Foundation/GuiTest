@@ -18,6 +18,7 @@ bool MorphTargetSet::addTarget(MorphTarget target, float weight)
 	}
 	targets_.push_back(std::move(target));
 	weights_.push_back(std::clamp(weight, targets_.back().minWeight, targets_.back().maxWeight));
+	previousWeights_.push_back(0.0f);
 	return true;
 }
 
@@ -62,6 +63,26 @@ glm::fvec3 MorphTargetSet::normalDelta(std::uint32_t vertex) const noexcept
 		}
 	}
 	return result;
+}
+
+glm::fvec3 MorphTargetSet::previousDisplacement(std::uint32_t vertex) const noexcept
+{
+	glm::fvec3 result(0.0f);
+	if (vertex >= vertexCount_ || previousWeights_.size() != targets_.size()) {
+		return result;
+	}
+	for (std::size_t target = 0; target < targets_.size(); ++target) {
+		const auto& positions = targets_[target].positions;
+		if (vertex < positions.size()) {
+			result += previousWeights_[target] * positions[vertex];
+		}
+	}
+	return result;
+}
+
+glm::fvec3 MorphTargetSet::motionDelta(std::uint32_t vertex) const noexcept
+{
+	return displacement(vertex) - previousDisplacement(vertex);
 }
 
 } // namespace Gfx

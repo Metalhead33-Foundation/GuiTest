@@ -55,6 +55,29 @@ const SceneTerrainTile* SceneTerrainNode::findTile(const SceneTerrainTileKey& ke
 	return found == tiles_.end() ? nullptr : &*found;
 }
 
+bool SceneTerrainNode::setElevationField(std::span<const float> elevation, std::uint32_t width,
+		std::uint32_t height)
+{
+	if (width == 0u || height == 0u)
+		return false;
+	const std::size_t required = std::size_t(width) * std::size_t(height);
+	if (elevation.size() < required)
+		return false;
+	elevation_.assign(elevation.begin(), elevation.begin() + static_cast<std::ptrdiff_t>(required));
+	elevationWidth_ = width;
+	elevationHeight_ = height;
+	return true;
+}
+
+bool SceneTerrainNode::recordMaterial(Procedural::TerrainMaterialPass& pass,
+		CommandBuffer& commands) const
+{
+	if (!hasMaterial() || !pass.isValid())
+		return false;
+	pass.record(commands, materialParams_, elevation_);
+	return true;
+}
+
 void SceneTerrainNode::accept(SceneVisitor& visitor)
 {
 	SceneGroup::accept(visitor);
@@ -62,8 +85,8 @@ void SceneTerrainNode::accept(SceneVisitor& visitor)
 
 void SceneTerrainNode::traverse(SceneVisitor& visitor)
 {
-	// TODO: integrate height fields, terrain LOD selection and Procedural::TerrainMaterialPass
-	// draws; the tile table and bounds seam are ready for that renderer without adding one yet.
+	// The node's own producer is the material composition (`recordMaterial`); the traversal
+	// still walks the tile content subtrees a caller attached.
 	SceneGroup::traverse(visitor);
 }
 

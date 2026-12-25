@@ -9,31 +9,32 @@
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
  * | CPU particle state/update | `Gfx::ParticlePool`, `Gfx::updateParticles`, `ParticleSettings` (`GFX/LteParticles.hpp`) | a second particle simulation |
- * | GPU compute/indirect draw (future) | `Gfx::ParticlesPass` | a second particle pass |
+ * | GPU compute and indirect draw | `Gfx::ParticlesPass` (`GFX/LteParticles.hpp`) | a second particle pass |
+ * | pass ownership | `Gfx::ResourceFactory`, `Gfx::ParticlesPass::create` | a second pipeline cache |
  * | scene ownership/time | `SceneNode`, `SceneUpdateContext` | a second frame clock |
  *
- * The CPU update runs in `SceneNode::update`; binding the pool to `Gfx::ParticlesPass` through the
- * render adapter is TODO.
+ * The CPU update runs in `SceneNode::update`; @ref Lotte::Scene::SceneParticleNode::createPass sizes a
+ * `Gfx::ParticlesPass` to the node's capacity and @ref Lotte::Scene::SceneParticleNode::recordCompute /
+ * @ref Lotte::Scene::SceneParticleNode::recordDraw are the GPU binding - the node uploads its settings and
+ * draws through the one pass the application owns.
  */
 #include <Lotte/Scene/LteSceneNode.hpp>
 #include <Lotte/Scene/LteSceneTypes.hpp>
+#include <Lotte/GFX/LteParticles.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
 
 namespace Lotte {
-namespace Gfx {
-struct ParticlePool;
-struct ParticleSettings;
-}
-
 namespace Scene {
 
 /**
- * @brief Particle node seam around `Gfx::ParticlePool` / `ParticlesPass`.
+ * @brief Particle node around `Gfx::ParticlePool` / `Gfx::ParticlesPass`.
  *
- * The CPU update runs in `SceneNode::update`; GPU pass recording is TODO and remains the
- * render adapter's or application's job. No second particle pool/update rule is added.
+ * The CPU pool and its update rule are the existing ones. The GPU half is the binding:
+ * @ref createPass makes a pass sized to the pool, @ref recordCompute records the compute
+ * integration with the node's own @ref settings, and @ref recordDraw records the
+ * indexed-indirect billboard draw. No second particle pool/update rule is added.
  */
 class MH_LOTTE_API SceneParticleNode : public SceneNode {
 public:
@@ -46,6 +47,20 @@ public:
 	[[nodiscard]] const Gfx::ParticlePool& particles() const noexcept;
 	[[nodiscard]] Gfx::ParticleSettings& settings() noexcept;
 	[[nodiscard]] const Gfx::ParticleSettings& settings() const noexcept;
+	/** @brief Creates a `Gfx::ParticlesPass` holding this node's pool capacity. */
+	[[nodiscard]] Gfx::ParticlesPass createPass(Gfx::ResourceFactory& factory) const;
+	/**
+	 * @brief Records the particle compute integration into @p pass with this node's settings.
+	 * @return True when a dispatch was recorded; false for an invalid pass.
+	 */
+	bool recordCompute(Gfx::ParticlesPass& pass, CommandBuffer& commands, float deltaSeconds) const;
+	/**
+	 * @brief Records the indirect billboard draw of @p pass.
+	 * @return True when a draw was recorded; false for an invalid pass.
+	 */
+	bool recordDraw(Gfx::ParticlesPass& pass, CommandBuffer& commands, Kld::HandleId sceneDepth,
+			const glm::mat4& viewProjection, const glm::vec3& cameraRight,
+			const glm::vec3& cameraUp, float fadeDistance = 1.0f) const;
 	void update(const SceneUpdateContext& context) override;
 	void accept(SceneVisitor& visitor) override;
 

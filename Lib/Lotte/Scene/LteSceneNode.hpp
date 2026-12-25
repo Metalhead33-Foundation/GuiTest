@@ -335,6 +335,18 @@ public:
 		return material_;
 	}
 	void setInstances(std::span<const Gfx::InstanceRecord> instances);
+	/** @brief Morph targets an instanced draw applies to every instance, or null. */
+	void setMorphTargets(std::shared_ptr<Gfx::MorphTargetSet> morphTargets) noexcept
+	{
+		morphTargets_ = std::move(morphTargets);
+	}
+	[[nodiscard]] const std::shared_ptr<Gfx::MorphTargetSet>& morphTargets() const noexcept
+	{
+		return morphTargets_;
+	}
+	/** @brief First vertex of the morph range in the mesh's vertex buffer. */
+	void setMorphVertexBase(std::uint32_t base) noexcept { morphVertexBase_ = base; }
+	[[nodiscard]] std::uint32_t morphVertexBase() const noexcept { return morphVertexBase_; }
 	[[nodiscard]] const std::vector<Gfx::InstanceRecord>& instances() const noexcept
 	{
 		return instances_;
@@ -352,6 +364,8 @@ private:
 	std::vector<Gfx::InstanceRecord> instances_;
 	std::vector<Gfx::MeshDrawRange> ranges_;
 	std::uint64_t instancesRevision_ = 1;
+	std::shared_ptr<Gfx::MorphTargetSet> morphTargets_;
+	std::uint32_t morphVertexBase_ = 0u;
 };
 
 /** @brief Camera node: projection settings and a local/world pose. */

@@ -560,6 +560,20 @@ public:
 	static ForwardPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 									   GraphicsPipelineCache* cache = nullptr);
 	/**
+	 * @brief Creates the instanced morph pass (`lambert_instanced_morph.vert` + `lambert.frag`).
+	 * @param factory Resource factory that owns the buffers and pipeline.
+	 * @param pipeline `lambert_instanced_morph.vert` + the unchanged `lambert.frag`.
+	 * @param cache Optional pipeline cache.
+	 *
+	 * The layout is the instanced one (uniform slot 4 `ObjectUniforms`, storage slot 1 of set 3
+	 * for the `InstanceBuffer`) plus the morph pair (uniform slot 5 `MorphUniforms`, storage slot
+	 * 6 of set 3 for the morph texels): @ref setInstanceBuffer and @ref setMorphTargets are
+	 * both required per draw, and `SV_VertexID` addresses the morph vertices exactly as in the
+	 * non-instanced morph pass.
+	 */
+	static ForwardPass createInstancedMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+										GraphicsPipelineCache* cache = nullptr);
+	/**
 	 * @brief Creates a pass with the morph-target bindings (`lambert_morph[_skinned].vert`).
 	 * @param factory Resource factory that owns the buffers and pipeline.
 	 * @param pipeline `lambert_morph.vert` or `lambert_morph_skinned.vert` + `lambert.frag`.

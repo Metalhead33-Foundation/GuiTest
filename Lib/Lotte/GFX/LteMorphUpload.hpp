@@ -104,6 +104,52 @@ private:
 	std::uint32_t weightTexelCount_ = 0;
 };
 
+/**
+ * @brief The previous frame's morph weights as a storage buffer, for a motion-vector pass.
+ *
+ * Layout: `ceil(targetCount / 4)` `float4` texels - the same packing as the weight region of
+ * @ref UploadedMorphTargets, written from `MorphTargetSet::previousWeights` (so the caller
+ * calls `MorphTargetSet::rememberWeights` once per frame after sampling). A morph
+ * motion-vector pass binds this buffer beside the morph deltas: where a vertex was
+ * (`MorphTargetSet::previousDisplacement`) and where it is now (`displacement`) differ by
+ * `MorphTargetSet::motionDelta`.
+ */
+class MH_LOTTE_API MorphPreviousWeights {
+public:
+	MorphPreviousWeights() = default;
+	~MorphPreviousWeights();
+	MorphPreviousWeights(const MorphPreviousWeights&) = delete;
+	MorphPreviousWeights& operator=(const MorphPreviousWeights&) = delete;
+	MorphPreviousWeights(MorphPreviousWeights&&) noexcept;
+	MorphPreviousWeights& operator=(MorphPreviousWeights&&) noexcept;
+
+	/** @brief Packs and uploads @p set's previous weights into a storage buffer. */
+	[[nodiscard]] static MorphPreviousWeights create(ResourceFactory& factory,
+			const MorphTargetSet& set);
+
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return buffer_.id() != 0 && targetCount_ != 0u;
+	}
+	[[nodiscard]] std::uint32_t targetCount() const noexcept { return targetCount_; }
+	[[nodiscard]] std::uint32_t texelCount() const noexcept { return texelCount_; }
+	[[nodiscard]] std::uint32_t byteSize() const noexcept { return texelCount_ * 16u; }
+	[[nodiscard]] Kld::HandleId handle() const noexcept { return buffer_.id(); }
+
+	/** @brief Records a weight texel update when the set's previous weights changed. */
+	void recordUpdate(CommandBuffer& commands, const MorphTargetSet& set) const;
+
+	/** @brief Records a read-only storage buffer binding at @p slot. */
+	void recordBind(CommandBuffer& commands, std::uint32_t slot) const;
+
+private:
+	Lotte::Buffer buffer_;
+	std::shared_ptr<std::vector<glm::fvec4>> texels_;
+	mutable std::vector<float> uploadedWeights_;
+	std::uint32_t targetCount_ = 0;
+	std::uint32_t texelCount_ = 0;
+};
+
 } // namespace Gfx
 } // namespace Lotte
 

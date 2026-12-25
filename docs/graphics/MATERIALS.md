@@ -1047,8 +1047,11 @@ and CPU weighted sum.
   zero weights skip reads and bounds checks keep invalid indices inert.
 - **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`; there is
   no new asset concept, only the existing weight vector. `SceneMorphNode`/`MorphWeights` and the
-  scene render adapter connect the scene weights to the upload; instanced and motion-vector
-  previous-weight support remain future extensions.
+  scene render adapter connect the scene weights to the upload. Instanced morph is
+  `ForwardPass::createInstancedMorphed` over `lambert_instanced_morph.vert`, and the
+  previous-weight half of a morph motion vector is `MorphTargetSet::rememberWeights`/
+  `previousDisplacement`/`motionDelta` with `Gfx::MorphPreviousWeights`; a GPU motion-vector
+  pass that consumes that buffer is still the follow-up.
 
 ### 8.3 The mesh pipeline: three inputs, one type, one file
 

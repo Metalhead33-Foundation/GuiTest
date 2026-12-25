@@ -433,6 +433,13 @@ ForwardPass ForwardPass::createInstanced(ResourceFactory& factory, const Pipelin
 				 SkinPaletteBinding::StorageBuffer, true, false, cache);
 }
 
+ForwardPass ForwardPass::createInstancedMorphed(ResourceFactory& factory,
+		const Pipeline& pipeline, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, false, SkinPaletteForm::Matrix,
+				 SkinPaletteBinding::StorageBuffer, true, true, cache);
+}
+
 ForwardPass ForwardPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
 		bool skinned, GraphicsPipelineCache* cache)
 {
