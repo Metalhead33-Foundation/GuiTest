@@ -225,7 +225,7 @@ context.endFrame();
 
 | Header | Contents |
 |---|---|
-| `Material/LteMaterialModel.hpp` / `.cpp` | The unified `MaterialDescription`: PBR appearance, legacy Phong appearance (`ambientColour`, `specularColour`, `transparentColour`, `reflectiveColour`, `reflectivity`, `shininess`, `shininessStrength`, `shadingModel`), per-slot texture bindings and stacked layers (`stack`, `op`, `mapping`, `mappingAxis`, `flags`), a sampler, resolved `RenderState` (including `wireframe`), `MaterialStage`, and the core surface fields directly on the description (clearcoat, sheen, transmission/scatter/volume, IOR, iridescence, anisotropy, dispersion, specular) with `MaterialFeature` bits derived from them. 26 texture slots: the 19 glTF PBR slots plus the seven legacy slots; only the first 19 occupy the forward uniform block. glTF `KHR_materials_*` and Assimp `AI_MATKEY_*` names exist only at the importers; `.lss` and the renderer use the same core fields. `RefractionMode` (`ScreenSpace`/`Cubemap`) and `RefractionType` (`Solid`/`Thin`) with `MaterialFeature::RefractionCubemap`/`RefractionThin` and the name/parse tables are the §5.6 refraction tiers |
+| `Material/LteMaterialModel.hpp` / `.cpp` | The unified `MaterialDescription`: PBR appearance, legacy Phong appearance (`ambientColour`, `specularColour`, `transparentColour`, `reflectiveColour`, `reflectivity`, `shininess`, `shininessStrength`, `shadingModel`), per-slot texture bindings and stacked layers (`stack`, `op`, `mapping`, `mappingAxis`, `flags`), a sampler, resolved `RenderState` (including `wireframe`), `MaterialStage`, and the core surface fields directly on the description (clearcoat, sheen, transmission/scatter/volume, IOR, iridescence, anisotropy, dispersion, specular) with `MaterialFeature` bits derived from them. 26 texture slots: the 19 glTF PBR slots plus the seven legacy slots; only the first 19 occupy the forward uniform block. glTF `KHR_materials_*` and Assimp `AI_MATKEY_*` names exist only at the importers; `.lss` and the renderer use the same core fields. `RefractionMode` (`ScreenSpace`/`Cubemap`) and `RefractionType` (`Solid`/`Thin`) with `MaterialFeature::RefractionCubemap`/`RefractionThin` and the name/parse tables are the §5.6 refraction tiers  ; the emissive unit contract is `EmissiveReferenceNits` (100 nits a reference white), `MinEmitterNits`, `emissiveRadiance` and `isEmitter` (`[material][emissive][lighting]`) |
 | `Material/LteMaterialSurface.hpp` | The core material surface reference: `MaterialTextureSamples` (one named slot per map/channel contract), `MaterialSurfaceSample`, `shadeMaterial` (base `shadePbr` plus clearcoat with normal frame, sheen, transmission/scatter, volume, iridescence, specular/IOR and anisotropic GGX), `thinFilmTint`, `volumeTransmittance`, `parallaxOffset` and bounded `parallaxOcclusion` (POM/silhouette/self-shadow), `dispersionIor` and `distributionGgxAnisotropic`. Re-includes `Material/LteShell.hpp` (the shell model moved there) so `ShellSettings`/`shellOffset`/`shellOpacity` stay visible. `Material/LteTransmission.hpp` holds the screen-space refraction reference. `refractionOffsetLength`/`refractionAbsorptionLength` are the §5.6 `RefractionType` rules (`Solid`: thickness is the path length; `Thin`: no offset, micro thickness for the absorption) |
 | `Material/LteShell.hpp` | The shell-texturing model: `ShellSettings` (layers, thickness, density plus the Acerola height/curvature/noise/strand/AO/LOD fields, defaulted), `shellLayerHeight`, `shellLayerOffset` (normal extrusion + curvature displacement; `shellOffset` delegates for the left-out displacement), `shellBentNormal` (strand-tip shading normal, `ShellSettings::bentNormalStrength`, mirrored by `shellBentNormal` in `shell_common.hlsl`), `shellStrandSeed` (`Euph::Util::Noise::cellRandom2D`), `shellStrandCoverage` (continuous radial strand mask, layer 0 covered), `shellOpacity`, `shellAmbientOcclusion`, `shellLayerCountForDistance` and `shellShade` (`shadePbr` with only the ambient half scaled by the AO); `[shell][material]` |
 | `Material/LteLtc.hpp` / `.cpp` | The area-light LTC seam: `LtcMatrix` (normalised inverse transform + `(F0, grazing)` magnitude pair), `LtcTable` (64 x 64 Heitz GGX table decoded from the offline `LteLtcTableData.inc` binary16 data), `ltcTableTexels` (the two `float4` texels per cell the forward shader binds at storage slot 3), `LtcDetail` (`integrateEdgeVec`, `clipQuadToHorizon`, `evaluateQuad`), `areaLightCorners`, `clipQuadToHemisphere`, `areaLightLtcSpecular`, `areaLightLtc` and `shadeAreaLtc`; the HLSL twin is `Shaders/ltc_quad.hlsl`; `[material][lighting][ltc][area]` |
@@ -903,16 +903,17 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       already-open `Elv::Io::Device`, and `readStoredVectorImage()` /
       `writeStoredVectorImage()` are the `WODI` wrappers. The `.wodf` font face still has no
       saver wrapper.
-- [ ] **The renderer's TODO list is `docs/graphics/RENDERING_ROADMAP.md` §10.1**, not a second
-      copy here: the open rendering items (weighted-blend OIT weight scale, the unread depth
-      moment and `R16F`/`R32F` targets, single-pass emit, object-space hashed alpha, the
-      stochastic-transparency coverage probe, the moment-based OIT tier, render-pass load/store
-      and subpasses, specular multiscatter compensation, specular occlusion, logarithmic cluster
-      slices, physical light units with an EV camera, refraction mode and thickness semantics,
-      multi-bounce AO and SH irradiance, detail-normal blending / alpha-to-coverage / skinned
-      decals, exposure readback and a filmic curve, the scene seams above, and emissive radiance
-      against the bright-pass threshold) are rows 1-15 there, each with the seam and the tag
-      that would prove it.
+- [x] **The renderer's TODO list is `docs/graphics/RENDERING_ROADMAP.md` §10.1**, not a second
+      copy here, and it has no open rows left: all fifteen items that stood there (weighted-blend
+      OIT weight scale, the unread depth moment and `R16F`/`R32F` targets, single-pass emit,
+      object-space hashed alpha, the stochastic-transparency coverage probe, the moment-based OIT
+      tier, render-pass load/store and subpasses, specular multiscatter compensation, specular
+      occlusion, logarithmic cluster slices, physical light units with an EV camera, refraction
+      mode and thickness semantics, multi-bounce AO and SH irradiance, detail-normal blending /
+      alpha-to-coverage / skinned decals, exposure readback and a filmic curve, the scene seams
+      above, and emissive radiance against the bright-pass threshold) are closed and listed with
+      their seam and test tag in §10.2. What stays open is the "not rendering work" list below
+      that table and the quality tiers of §5.
 - [ ] **`ShaderGen` reports bytes, not instructions**, although its own comment says the scarce
       resource is instruction count. What is missing is a per-module statistics line - instruction
       count from the parsed SPIR-V (or `spirv-dis`), resource/binding and input/output counts, word

@@ -18,6 +18,7 @@
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
 #include <array>
 #include <cmath>
 #include <span>
@@ -1446,3 +1447,28 @@ TEST_CASE("Punctual lights shade as a set and ignore the sun's shadow",
 		== glm::vec3(0.0f));
 }
 
+
+TEST_CASE("An authored emissive is measured in reference whites of 100 nits",
+"[material][emissive][lighting]")
+{
+	// The unit contract: `emissiveFactor * emissiveStrength` is in `EmissiveReferenceNits`.
+	CHECK(EmissiveReferenceNits == Catch::Approx(100.0f));
+	CHECK(MinEmitterNits == Catch::Approx(EmissiveReferenceNits));
+	const glm::vec3 white(1.0f);
+	const glm::vec3 radiance = emissiveRadiance(white, 1.0f);
+	CHECK(radiance.x == Catch::Approx(100.0f));
+	CHECK(emissiveRadiance(glm::vec3(0.5f, 0.25f, 0.0f), 2.0f).g == Catch::Approx(50.0f));
+	// An authored white 1.0 at strength 1 is an emitter and clears the default bright-pass
+	// threshold at exposure 1 (an unexposed scene), so it glows.
+	CHECK(isEmitter(white, 1.0f));
+	Lotte::Gfx::BloomSettings bloom;
+	CHECK(Lotte::Gfx::bloomPrefilter(radiance, bloom, 1.0f).x > 0.0f);
+	// In a scene metered at 100 nits the adapted exposure is 0.18 / 100: the same emitter lands
+	// on middle grey and does not glow - an object as bright as the scene is not a light.
+	const float adaptedExposure = 0.18f / 100.0f;
+	CHECK(Lotte::Gfx::bloomPrefilter(radiance, bloom, adaptedExposure).x == Catch::Approx(0.0f));
+	// Below the floor: a 0.005 white is half a nit - a tint on a surface, not a light.
+	CHECK_FALSE(isEmitter(white, 0.005f));
+	CHECK_FALSE(isEmitter(white, 1.0f, 200.0f));
+	CHECK(isEmitter(white, 50.0f));
+}

@@ -677,6 +677,18 @@ a factor in `MaterialDescription` without importer and shader wiring is not cove
 Core secondary and extension maps are imported by `LteGltfIO`; the `.lss` dialect expresses
 them through named `textureSlot` bindings and the canonical writer round-trips those slots.
 
+**Emissive units.** `emissiveFactor * emissiveStrength` is measured in reference whites of
+`Material::EmissiveReferenceNits` (100 nits): the fragment shaders (`lambert.frag.hlsl`,
+`wboit_common.hlsl`) multiply the authored product by that constant, so an authored white `1.0` at
+strength 1 is a 100-nit emitter - 555x middle grey and above the default bright-pass threshold at
+exposure 1 - instead of a wash that only lightens a lit surface. `Material::MinEmitterNits` is the
+stated emitter floor (one reference white), `emissiveRadiance` returns the nits and `isEmitter`
+answers whether a material clears it. The bright pass compares in exposed units
+(`BloomSettings::threshold`, `bloomPrefilter(..., exposure)`), so the effective scene-radiance
+threshold is `threshold / exposure`: a 100-nit emitter glows at exposure 1 and sits on middle grey
+in a 100-nit scene, where the adapted exposure is `0.18 / 100` (`[material][emissive][lighting]`,
+`[bloom][postchain][exposure]`).
+
 **Extension properties** (ratified glTF 2.0 extensions)
 
 | Extension / property | Authoring fields and texture channels | Status in Lotte | Required work |

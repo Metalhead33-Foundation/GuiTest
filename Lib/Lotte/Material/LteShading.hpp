@@ -211,7 +211,10 @@ struct SurfaceConstants {
 	/// @brief Emissive radiance: `rgb` is the factor, `a` is `emissiveStrength`.
 	///
 	/// The emissive texture, when present, multiplies this factor; the shader adds the result after
-	/// the lit terms and before tonemapping.
+	/// the lit terms and before tonemapping. The product is in `Material::EmissiveReferenceNits`
+	/// (100 nits a reference white): `lambert.frag.hlsl` and `wboit_common.hlsl` multiply the
+	/// authored `rgb * a` by that constant, so an authored white `1.0` is a 100-nit emitter, and
+	/// the CPU twins are `Material::emissiveRadiance` / `Material::isEmitter`.
 	glm::fvec4 emissive { 0.0f, 0.0f, 0.0f, 0.0f };
 
 	/// @brief Bit of @ref flags that mirrors `MaterialDescription::unlit`.

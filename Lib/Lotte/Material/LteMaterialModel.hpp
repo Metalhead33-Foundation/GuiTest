@@ -793,6 +793,60 @@ struct LegacySurfaceOptions {
 };
 
 /**
+ * @brief The emissive unit contract: radiance (nits) of an authored emissive `1.0` at strength 1.
+ *
+ * glTF's `emissiveFactor` is a linear RGB colour without units and `KHR_materials_emissive_strength`
+ * scales it, so the product needs a unit before it means anything in a physically calibrated scene
+ * where one radiance unit is one nit (`LteLighting.hpp`). One **reference white**,
+ * @ref EmissiveReferenceNits, is 100 nits: an authored white `emissiveFactor` at `emissiveStrength` 1 emits
+ * 100 nits - a dim lamp or a bright screen - which is 555 times middle grey (`0.18`) and clears
+ * the default bright-pass threshold at exposure 1, so an authored `1.0` reads as an emitter that
+ * glows instead of a lighter, washed-out version of a lit surface. `emissiveStrength` is the
+ * multiplier a light author reaches for: a filament at `emissiveStrength = 30` is 3000 nits.
+ *
+ * The fragment shader multiplies the emissive term by this constant
+ * (`lambert.frag.hlsl`, `wboit_common.hlsl`), so the contract is the same on every material path;
+ * the CPU twin is @ref emissiveRadiance.
+ */
+inline constexpr float EmissiveReferenceNits = 100.0f;
+
+/**
+ * @brief The smallest emissive luminance (nits) that counts as an emitter: one reference white.
+ *
+ * The bright pass cuts scene radiance below `BloomSettings::threshold`, measured in the camera's
+ * exposed units, so at exposure 1 the smallest emitter that glows is `threshold` nits. This floor
+ * is the material-side statement of the same thing: an emissive below @ref MinEmitterNits is
+ * lighting, not a light - it may tint a surface but it is not a source. @ref isEmitter answers
+ * the question for a material's numbers.
+ */
+inline constexpr float MinEmitterNits = EmissiveReferenceNits;
+
+/**
+ * @brief The emissive radiance (nits) a material's numbers emit.
+ * @param emissiveFactor Linear RGB factor (`emissiveFactor`).
+ * @param emissiveStrength Multiplier (`emissiveStrength`).
+ * @return `emissiveFactor * emissiveStrength * EmissiveReferenceNits`.
+ */
+[[nodiscard]] inline glm::vec3 emissiveRadiance(const glm::vec3& emissiveFactor,
+		float emissiveStrength) noexcept
+{
+	return emissiveFactor * (emissiveStrength * EmissiveReferenceNits);
+}
+
+/**
+ * @brief Whether an emissive clears the emitter floor.
+ * @param emissiveFactor Linear RGB factor; @param emissiveStrength Multiplier.
+ * @param thresholdNits Floor in nits; the default is @ref MinEmitterNits (one reference white).
+ * @return True when the largest component of @ref emissiveRadiance reaches @p thresholdNits.
+ */
+[[nodiscard]] inline bool isEmitter(const glm::vec3& emissiveFactor, float emissiveStrength,
+		float thresholdNits = MinEmitterNits) noexcept
+{
+	const glm::vec3 radiance = emissiveRadiance(emissiveFactor, emissiveStrength);
+	return std::max(radiance.r, std::max(radiance.g, radiance.b)) >= thresholdNits;
+}
+
+/**
  * @brief The unified material: appearance, bindings and resolved state.
  *
  * Produced by [`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp) for glTF and by
@@ -816,9 +870,13 @@ struct MaterialDescription {
 	float metallicFactor = 1.0f;
 	/// @brief Perceptual roughness factor in `[0, 1]`.
 	float roughnessFactor = 1.0f;
-	/// @brief Linear RGB emissive factor.
+	/// @brief Linear RGB emissive factor; with @ref emissiveStrength in reference whites.
+	///
+	/// The product `emissiveFactor * emissiveStrength` is measured in @ref EmissiveReferenceNits
+	/// (100 nits) - an authored white `1.0` at strength 1 is a 100-nit emitter, @ref isEmitter
+	/// tells whether a value clears the emitter floor and @ref emissiveRadiance returns the nits.
 	glm::vec3 emissiveFactor { 0.0f, 0.0f, 0.0f };
-	/// @brief Emissive multiplier (`KHR_materials_emissive_strength`).
+	/// @brief Emissive multiplier (`KHR_materials_emissive_strength`); see @ref emissiveFactor.
 	float emissiveStrength = 1.0f;
 	/// @brief Normal-map scale (`normalTexture.scale`).
 	float normalScale = 1.0f;

@@ -88,13 +88,20 @@ std::uint16_t halve(std::uint16_t value) noexcept
 
 } // namespace
 
-glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) noexcept
+glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings,
+		float exposure) noexcept
 {
+	// The threshold is in exposed (display-referred) units: the test reads `hdr * exposure`,
+	// and only the dimensionless contribution ratio reaches the result, so the returned colour
+	// stays in scene radiance units and the effective scene-radiance threshold is
+	// `threshold / exposure`.
+	const glm::fvec3 colour = glm::max(hdr, glm::fvec3(0.0f));
+	const glm::fvec3 exposed = colour * std::max(exposure, 0.0f);
 	// The physical variant divides by the luminance-weighted exponent so a very bright
 	// source does not dominate the bloom by its raw value; the default keeps the classic
 	// thresholded soft-knee contract pinned by `[bloom]`.
 	if (settings.physical) {
-		const float brightness = std::max({ hdr.x, hdr.y, hdr.z });
+		const float brightness = std::max({ exposed.x, exposed.y, exposed.z });
 		if (brightness <= settings.threshold) return glm::fvec3(0.0f);
 		const float knee = std::max(settings.softKnee, 0.0f);
 		float contribution = brightness - settings.threshold;
@@ -104,11 +111,10 @@ glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) 
 			soft = soft * soft / (4.0f * knee + 1e-5f);
 			contribution = std::max(soft, contribution);
 		}
-		const float luma = std::max(Elv::Util::rec709Luminance(hdr), 1e-4f);
-		return hdr * (contribution / brightness / std::sqrt(luma));
+		const float luma = std::max(Elv::Util::rec709Luminance(exposed), 1e-4f);
+		return colour * (contribution / brightness / std::sqrt(luma));
 	}
-	const glm::fvec3 colour = glm::max(hdr, glm::fvec3(0.0f));
-	const float brightness = std::max(colour.r, std::max(colour.g, colour.b));
+	const float brightness = std::max(exposed.r, std::max(exposed.g, exposed.b));
 	if (brightness <= settings.threshold) {
 		// Exactly zero, not "nearly": the test that pins the curve reads this boundary.
 		return glm::fvec3(0.0f);
@@ -127,7 +133,7 @@ glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) 
 }
 
 BloomPyramid BloomPyramid::build(std::span<const glm::fvec3> hdr, std::uint32_t width,
-								 std::uint32_t height, const BloomSettings& settings)
+								 std::uint32_t height, const BloomSettings& settings, float exposure)
 {
 	BloomPyramid pyramid;
 	if (width == 0 || height == 0 || hdr.size() < std::size_t(width) * height) {
@@ -141,7 +147,7 @@ BloomPyramid BloomPyramid::build(std::span<const glm::fvec3> hdr, std::uint32_t 
 	// same two steps the GPU takes (one prefilter fragment per half-res pixel).
 	std::vector<glm::fvec3> bright(std::size_t(width) * height);
 	for (std::size_t texel = 0; texel < bright.size(); ++texel) {
-		bright[texel] = bloomPrefilter(hdr[texel], settings);
+		bright[texel] = bloomPrefilter(hdr[texel], settings, exposure);
 	}
 
 	const std::uint32_t levels = std::clamp<std::uint32_t>(
@@ -860,7 +866,7 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	factory.retain(layout);
 
 	pass.prefilterPipeline_ = factory.createComputePipeline("LotteBloomPrefilter",
-		&layout->prefilter, &layout->singleBinding);
+		&layout->prefilter, &layout->dualBinding);
 	pass.downsamplePipeline_ = factory.createComputePipeline("LotteBloomDownsample",
 		&layout->downsample, &layout->singleBinding);
 	pass.combinePipeline_ = factory.createComputePipeline("LotteBloomCombine",
@@ -889,7 +895,7 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 									  1.0f / static_cast<float>(levelHeight));
 		block->threshold = settings.threshold;
 		block->softKnee = settings.softKnee;
-		block->padding[0] = settings.physical ? 1.0f : 0.0f;
+		block->physical = settings.physical ? 1.0f : 0.0f;
 		block->weight = kCombineWeight;
 		block->targetRect = glm::fvec4(
 			1.0f / static_cast<float>(description.width),
@@ -945,9 +951,10 @@ void BloomPass::recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::Hand
 					{ .opBindComputePipeline = { handle.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, source0, Kld::TextureBindingType::Texture2D } } });
-	if (combining) {
-		// Only the combine pipeline declares slot 1, and a pipeline that declares a binding needs a
-		// resource there - so the second fetch is bound exactly when the layout has it.
+	if (pipeline != 1) {
+		// The prefilter (exposure image) and the combine (second level) declare slot 1, and a
+		// pipeline that declares a binding needs a resource there - so the second fetch is bound
+		// exactly when the layout has it.
 		commands.push({ Kld::Opcode::BindTexture,
 						{ .opBindTexture = { 1, source1, Kld::TextureBindingType::Texture2D } } });
 	}
@@ -967,7 +974,8 @@ void BloomPass::recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::Hand
 					   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
-Kld::HandleId BloomPass::record(Kld::HandleId scene)
+Kld::HandleId BloomPass::record(Kld::HandleId scene, float exposure,
+		Kld::HandleId exposureImage)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("BloomPass: the pass is invalid");
@@ -975,11 +983,27 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 	if (levelCount_ == 0) {
 		return 0;
 	}
+	// The bright-pass threshold is in exposed units: the prefilter multiplies this frame's
+	// exposure (`GradeSettings::exposure` and, when bound, the 1x1 auto-exposure state's `g`)
+	// into the scene before the test. A declared sampled texture needs a descriptor even with
+	// auto exposure off, so slot 1 is always bound: the state image or a neutral one.
+	bool autoExposure = exposureImage != 0;
+	if (exposureImage == 0) {
+		if (!fallbackExposure_) {
+			fallbackExposure_.emplace(factory_->createTexture2D(Kld::TextureFormat::RGBA32F,
+				1, 1, fallbackExposurePixels_.data()));
+		}
+		exposureImage = fallbackExposure_->id();
+	}
+	bufferData_[0]->exposure = exposure;
+	bufferData_[0]->autoExposure = autoExposure ? 1.0f : 0.0f;
+	buffers_[0].update(0, static_cast<std::uint32_t>(sizeof(BloomUniforms)),
+		bufferData_[0].get());
 	// Down: the bright pass writes level 0 from the scene, then each level halves the previous one.
 	for (std::uint8_t level = 0; level < levelCount_; ++level) {
 		const Kld::HandleId source =
 			level == 0 ? scene : downPoly_[level - 1].colorImage().id();
-		recordLevel(level, level == 0 ? 0 : 1, source, 0);
+		recordLevel(level, level == 0 ? 0 : 1, source, level == 0 ? exposureImage : 0);
 	}
 	// Up: the topmost level is already accumulated; each step below mixes its own level with the
 	// upsampled accumulator, which is the same convex pair the CPU reference walks.
@@ -1654,7 +1678,9 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//    scene colour image.
 	//    Every level is its own pass, so the chain is a graph of passes rather than one shader -
 	//    which is what `buildPlan` describes.
-	const Kld::HandleId bloom = bloom_.record(sceneColour);
+	// The bright-pass threshold is in the camera's exposed units, so the exposure the grading
+	// pass will apply - the manual multiplier and the measured one - goes in here too.
+	const Kld::HandleId bloom = bloom_.record(sceneColour, grade.exposure, exposureImage);
 
 	// 2. Tonemap + exposure + the CLUT as a compute dispatch. With no AA selected the composite
 	//    writes the caller's target directly; otherwise it writes the LDR intermediate.

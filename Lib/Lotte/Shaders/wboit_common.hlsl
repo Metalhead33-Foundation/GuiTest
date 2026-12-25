@@ -134,7 +134,10 @@ bool wboitShade(VsOutput input, out WboitFragment fragment) {
     const float4 metallicRoughness = metallicRoughnessTexture.Sample(wboitSampler, input.uv);
     const float metallic = saturate(surface.surfaceParameters.x * metallicRoughness.b);
     const float roughness = saturate(surface.surfaceParameters.y * metallicRoughness.g);
-    const float3 emissive = surface.emissive.rgb * surface.emissive.a;
+    // The emissive unit contract (`Material/LteMaterialModel.hpp`, `EmissiveReferenceNits`):
+    // the authored factor and strength are in reference whites of 100 nits, the same rule
+    // `lambert.frag.hlsl` applies on the opaque path.
+    const float3 emissive = surface.emissive.rgb * (surface.emissive.a * 100.0);
     float3 radiance;
     if (surface.flags.x != 0) {
         radiance = albedo + emissive;

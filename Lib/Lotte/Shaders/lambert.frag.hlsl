@@ -573,7 +573,11 @@ FragmentOutput main(VsOutput input) {
     const float occlusion = lerp(1.0,
         occlusionTexture.Sample(occlusionSampler, uvFor(3u, input.uv, input.uv1)).r,
         saturate(surface.flags.z));
-    const float3 emissive = surface.emissive.rgb * surface.emissive.a *
+    // The emissive unit contract (`Material/LteMaterialModel.hpp`, `EmissiveReferenceNits`): the
+    // authored `emissiveFactor * emissiveStrength` is in reference whites of 100 nits, so an
+    // authored white 1.0 is a 100-nit emitter - 555x middle grey, above the bright-pass
+    // threshold at exposure 1 - instead of a wash that only lightens a lit surface.
+    const float3 emissive = surface.emissive.rgb * (surface.emissive.a * 100.0) *
         srgbToLinear(emissiveTexture.Sample(emissiveSampler,
             uvFor(4u, input.uv, input.uv1)).rgb);
 
