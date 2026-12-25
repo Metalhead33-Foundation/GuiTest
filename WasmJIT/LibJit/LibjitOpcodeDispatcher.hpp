@@ -371,6 +371,8 @@ private:
 	//! The declared index type (i32/i64) of memory `memidx`, for the address
 	//! widening in effectiveMemoryAddress.
 	WASM::MemoryIndexType memoryIndexTypeForIndex(WASM::MemIdx memidx) const;
+	/** \brief Returns true when memory \p memidx is declared shared. \param memidx Memory index in the module's memory space. \return True if the memory has the shared flag set. */
+	bool memoryIsSharedForIndex(WASM::MemIdx memidx) const;
 	//! True when table `tableidx` declares a 64-bit index (flag bit 2).
 	bool tableIs64Bit(WASM::TableIdx tableidx) const;
 
@@ -561,8 +563,9 @@ public:
 	//! check that turns a guard trap into an early return. Call before readCode().
 /**
  * \brief Emits LibJIT IR for FunctionEntry.
+ * \param needsExceptionSlot True to cache the thread-local pending-exception slot in the prologue.
  */
-	void emitFunctionEntry();
+	void emitFunctionEntry(bool needsExceptionSlot = true);
 
 	//! Charges one fuel unit and turns exhaustion into a pending-trap return
 	//! (CFG-8). Emitted at function entry and on every loop back-edge when the

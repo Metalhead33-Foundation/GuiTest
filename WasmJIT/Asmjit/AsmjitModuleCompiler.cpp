@@ -466,48 +466,6 @@ asmjit::ujit::Gp newIntegerRegister(asmjit::ujit::BackendCompiler& compiler,
 			? compiler.new_gp64(name) : compiler.new_gp32(name);
 }
 
-int64_t asmjitI64DivS(int64_t lhs, int64_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	if (lhs == INT64_MIN && rhs == -1) {
-		WASM::reportTrap(WASM::TrapKind::IntegerOverflow);
-		return 0;
-	}
-	return lhs / rhs;
-}
-
-uint64_t asmjitI64DivU(uint64_t lhs, uint64_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	return lhs / rhs;
-}
-
-int64_t asmjitI64RemS(int64_t lhs, int64_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	if (lhs == INT64_MIN && rhs == -1)
-		return 0;
-	return lhs % rhs;
-}
-
-uint64_t asmjitI64RemU(uint64_t lhs, uint64_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	return lhs % rhs;
-}
-
 uint32_t asmjitI32Popcnt(uint32_t value) noexcept
 {
 	value -= (value >> 1) & 0x55555555u;
@@ -521,48 +479,6 @@ uint32_t asmjitI32Popcnt(uint32_t value) noexcept
 uint64_t asmjitI64Popcnt(uint64_t value) noexcept
 {
 	return static_cast<uint64_t>(__builtin_popcountll(value));
-}
-
-int32_t asmjitI32DivS(int32_t lhs, int32_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	if (lhs == INT32_MIN && rhs == -1) {
-		WASM::reportTrap(WASM::TrapKind::IntegerOverflow);
-		return 0;
-	}
-	return lhs / rhs;
-}
-
-uint32_t asmjitI32DivU(uint32_t lhs, uint32_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	return lhs / rhs;
-}
-
-int32_t asmjitI32RemS(int32_t lhs, int32_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	if (lhs == INT32_MIN && rhs == -1)
-		return 0;
-	return lhs % rhs;
-}
-
-uint32_t asmjitI32RemU(uint32_t lhs, uint32_t rhs) noexcept
-{
-	if (rhs == 0) {
-		WASM::reportTrap(WASM::TrapKind::IntegerDivideByZero);
-		return 0;
-	}
-	return lhs % rhs;
 }
 
 WASM::Callable* asmjitResolveIndirectCallable(WASM::VMContext* vm, uint32_t tableIndex,
@@ -1418,7 +1334,7 @@ public:
 		checkError(compiler.invoke(asmjit::Out(trapSlotCall),
 				reinterpret_cast<uint64_t>(&WASM::wasm_trap_slot), trapSlotSignature),
 				"AsmJit failed to emit pending-trap slot lookup");
-		asmjit::ujit::Gp trapSlot = compiler.new_gp_ptr("trapSlot");
+		trapSlot = compiler.new_gp_ptr("trapSlot");
 		trapSlotCall->set_ret(0, trapSlot);
 		asmjit::ujit::Gp pending = compiler.new_gp32("pendingTrap");
 		emitter.mov(pending, asmjit::ujit::mem_ptr(trapSlot,
@@ -1441,6 +1357,26 @@ public:
 			checkError(compiler.ret(zero), "AsmJit trap-path result return emission failed");
 		}
 		checkError(compiler.bind(bodyLabel), "AsmJit body label binding failed");
+
+		// Conservative scan: only cache `wasm_exn_slot()` in functions that may
+		// invoke another function or execute exception/continuation instructions.
+		bool mayUseExceptions = false;
+		for (uint8_t b : body.code) {
+			if (b == 0x06 || b == 0x08 || b == 0x09 || b == 0x0A || b == 0x1F
+					|| (b >= 0x10 && b <= 0x15) || (b >= 0xE0 && b <= 0xE6)) {
+				mayUseExceptions = true;
+				break;
+			}
+		}
+		if (mayUseExceptions) {
+			asmjit::InvokeNode* exnSlotCall = nullptr;
+			checkError(compiler.invoke(asmjit::Out(exnSlotCall),
+					reinterpret_cast<uint64_t>(&::wasm_exn_slot), trapSlotSignature),
+					"AsmJit failed to emit pending-exception slot lookup");
+			exceptionSlot = compiler.new_gp_ptr("exceptionSlot");
+			exnSlotCall->set_ret(0, exceptionSlot);
+			hasExceptionSlot = true;
+		}
 
 		if (frameAbi) {
 			// Staging-frame ABI (step 5b): the parameters are already in the
@@ -1617,6 +1553,7 @@ public:
 						"AsmJit function return emission failed");
 			}
 		}
+		emitColdTrapStubs();
 		(void)type;
 	}
 
@@ -2971,44 +2908,98 @@ protected:
 		invoke->set_arg(2, asmjit::Imm(reinterpret_cast<uint64_t>(functionName)));
 	}
 
-	void emitPendingTrapReturn()
+	asmjit::Label requestZeroReturnLabel()
+	{
+		if (!zeroReturnUsed) {
+			zeroReturnLabel = compiler.new_label();
+			zeroReturnUsed = true;
+		}
+		return zeroReturnLabel;
+	}
+
+	asmjit::Label requestOobTrapLabel()
+	{
+		if (!oobTrapUsed) {
+			oobTrapLabel = compiler.new_label();
+			oobTrapUsed = true;
+		}
+		return oobTrapLabel;
+	}
+
+	asmjit::Label requestDivZeroTrapLabel()
+	{
+		if (!divZeroTrapUsed) {
+			divZeroTrapLabel = compiler.new_label();
+			divZeroTrapUsed = true;
+		}
+		return divZeroTrapLabel;
+	}
+
+	asmjit::Label requestIntOverflowTrapLabel()
+	{
+		if (!intOverflowTrapUsed) {
+			intOverflowTrapLabel = compiler.new_label();
+			intOverflowTrapUsed = true;
+		}
+		return intOverflowTrapLabel;
+	}
+
+	void emitColdTrapReport(WASM::TrapKind kind)
 	{
 		asmjit::FuncSignature signature(asmjit::CallConvId::kCDecl);
-		signature.set_ret(asmjit::TypeId::kUIntPtr);
-		asmjit::InvokeNode* slotCall = nullptr;
-		checkError(compiler.invoke(asmjit::Out(slotCall),
-				reinterpret_cast<uint64_t>(&WASM::wasm_trap_slot), signature),
-				"AsmJit failed to emit post-call trap-slot lookup");
-		auto slot = compiler.new_gp_ptr("postCallTrapSlot");
-		slotCall->set_ret(0, slot);
+		signature.set_ret(asmjit::TypeId::kVoid);
+		signature.add_arg(asmjit::TypeId::kUInt32);
+		signature.add_arg(asmjit::TypeId::kUIntPtr);
+		signature.add_arg(asmjit::TypeId::kUInt32);
+		signature.add_arg(asmjit::TypeId::kUInt32);
+		signature.add_arg(asmjit::TypeId::kUIntPtr);
+		asmjit::InvokeNode* invoke = nullptr;
+		checkError(compiler.invoke(asmjit::Out(invoke),
+				reinterpret_cast<uint64_t>(&WASM::wasm_trap_report_at), signature),
+				"AsmJit cold trap report emission failed");
+		invoke->set_arg(0, asmjit::Imm(static_cast<uint32_t>(kind)));
+		invoke->set_arg(1, asmjit::Imm(reinterpret_cast<uint64_t>(WASM::trapKindName(kind))));
+		invoke->set_arg(2, asmjit::Imm(functionIndex));
+		invoke->set_arg(3, asmjit::Imm(static_cast<uint32_t>(0)));
+		invoke->set_arg(4, asmjit::Imm(reinterpret_cast<uint64_t>(functionName)));
+	}
+
+	void emitColdTrapStubs()
+	{
+		if (!oobTrapUsed && !divZeroTrapUsed && !intOverflowTrapUsed && !zeroReturnUsed)
+			return;
+		if (oobTrapUsed) {
+			checkError(compiler.bind(oobTrapLabel), "AsmJit OOB trap stub binding failed");
+			emitColdTrapReport(WASM::TrapKind::OutOfBoundsMemoryAccess);
+			emitter.jmp(requestZeroReturnLabel());
+		}
+		if (divZeroTrapUsed) {
+			checkError(compiler.bind(divZeroTrapLabel), "AsmJit div-zero trap stub binding failed");
+			emitColdTrapReport(WASM::TrapKind::IntegerDivideByZero);
+			emitter.jmp(requestZeroReturnLabel());
+		}
+		if (intOverflowTrapUsed) {
+			checkError(compiler.bind(intOverflowTrapLabel), "AsmJit overflow trap stub binding failed");
+			emitColdTrapReport(WASM::TrapKind::IntegerOverflow);
+			emitter.jmp(requestZeroReturnLabel());
+		}
+		if (zeroReturnUsed) {
+			checkError(compiler.bind(zeroReturnLabel), "AsmJit zero-return stub binding failed");
+			emitZeroReturn();
+		}
+	}
+
+	void emitPendingTrapReturn()
+	{
+		if (releasingTrapLocals)
+			return;
 		auto pending = compiler.new_gp32("postCallPending");
-		emitter.mov(pending, asmjit::ujit::mem_ptr(slot,
+		emitter.mov(pending, asmjit::ujit::mem_ptr(trapSlot,
 				static_cast<int32_t>(offsetof(WASM::TrapSlot, pending))));
 		auto noTrap = compiler.new_label();
 		emitter.j(noTrap, asmjit::ujit::test_z(pending, pending));
 		emitTrapSiteAnnotation();
-		// A trap leaves through the return below, so the frame's reference
-		// locals give their counts back here instead of at an epilogue that
-		// never runs (see `emitTrapLocalRelease`).
-		emitTrapLocalRelease();
-		if (frameMode || resultCount == 0) {
-			// Frame mode returns void: the results live in the caller's frame, and
-			// on a trap they are undefined, so there is nothing to return
-			// (step 5d). Without this the post-call trap return disagrees with the
-			// signature and finalisation fails with error 25 at EVERY call site.
-			checkError(compiler.ret(), "AsmJit post-call void trap return failed");
-		} else if (isFloatKind(resultType)) {
-			auto zero = compiler.new_vec128("postCallTrapFloatResult");
-			emitter.vectorZero(zero);
-			checkError(compiler.ret(zero),
-					"AsmJit post-call trap float result return failed");
-		} else {
-			auto zero = kindWidth(resultType) == 8
-					? compiler.new_gp64("postCallTrapResult")
-					: compiler.new_gp32("postCallTrapResult");
-			emitter.xor_(zero, zero);
-			checkError(compiler.ret(zero), "AsmJit post-call trap result return failed");
-		}
+		emitter.jmp(requestZeroReturnLabel());
 		checkError(compiler.bind(noTrap), "AsmJit post-call continuation binding failed");
 	}
 
@@ -3144,14 +3135,32 @@ protected:
 
 	void emitPendingExceptionCheck()
 	{
-		asmjit::FuncSignature signature(asmjit::CallConvId::kCDecl);
-		signature.set_ret(asmjit::TypeId::kUIntPtr);
-		asmjit::InvokeNode* call = nullptr;
-		checkError(compiler.invoke(asmjit::Out(call),
-				reinterpret_cast<uint64_t>(&::wasm_exn_pending), signature),
-				"AsmJit failed to emit pending-exception lookup");
 		auto exn = compiler.new_gp_ptr("pendingException");
-		call->set_ret(0, exn);
+		if (hasExceptionSlot) {
+			emitter.mov(exn, asmjit::ujit::mem_ptr(exceptionSlot, 0));
+		} else {
+			asmjit::FuncSignature signature(asmjit::CallConvId::kCDecl);
+			signature.set_ret(asmjit::TypeId::kUIntPtr);
+			asmjit::InvokeNode* call = nullptr;
+			checkError(compiler.invoke(asmjit::Out(call),
+					reinterpret_cast<uint64_t>(&::wasm_exn_pending), signature),
+					"AsmJit failed to emit pending-exception lookup");
+			call->set_ret(0, exn);
+		}
+		bool hasTryTable = false;
+		for (const ControlFrame& frame : controls) {
+			if (frame.tryTable) {
+				hasTryTable = true;
+				break;
+			}
+		}
+		if (!hasTryTable) {
+			// No enclosing try_table: any pending exception leaves this frame
+			// immediately through the shared zero-return stub without calling
+			// `wasm_exn_tag_id`.
+			emitter.j(requestZeroReturnLabel(), asmjit::ujit::test_nz(exn, exn));
+			return;
+		}
 		auto none = compiler.new_label();
 		emitter.j(none, asmjit::ujit::test_z(exn, exn));
 		emitter.mov(exceptionPtrSlot, exn);
@@ -8152,10 +8161,71 @@ emitSharedAtomicCmpxchg(ordering, width, valueWidth, address, expected, replacem
 		if (inDeadCode()) return;
 		emitUnaryCall(&asmjitI32Popcnt, "i32.popcnt");
 	}
-	void dispatchI32DivS() override { emitCheckedBinaryCall(&asmjitI32DivS, "i32.div_s"); }
-	void dispatchI32DivU() override { emitCheckedBinaryCall(&asmjitI32DivU, "i32.div_u"); }
-	void dispatchI32RemS() override { emitCheckedBinaryCall(&asmjitI32RemS, "i32.rem_s"); }
-	void dispatchI32RemU() override { emitCheckedBinaryCall(&asmjitI32RemU, "i32.rem_u"); }
+	void emitInlineDivRem(int width, bool isSigned, bool isRem, const char* operation)
+	{
+		if (inDeadCode())
+			return;
+		if (values.size() < 2)
+			throw std::runtime_error(std::string("AsmJit ") + operation + " operand stack underflow");
+		auto rhs = values.back(); values.pop_back();
+		auto lhs = values.back(); values.pop_back();
+		emitter.j(requestDivZeroTrapLabel(), asmjit::ujit::test_z(rhs, rhs));
+		auto result = width == 8 ? compiler.new_gp64("divRemResult64")
+				: compiler.new_gp32("divRemResult32");
+		if (!isSigned) {
+			if (isRem)
+				emitter.umod(result, lhs, rhs);
+			else
+				emitter.udiv(result, lhs, rhs);
+			values.push_back(result);
+			return;
+		}
+		if (!isRem) {
+			// Signed division overflows only when lhs == INT_MIN && rhs == -1.
+			auto safeDiv = compiler.new_label();
+			emitter.j(safeDiv, asmjit::ujit::cmp_ne(rhs, asmjit::Imm(-1)));
+			auto minVal = width == 8 ? compiler.new_gp64("intMin64") : compiler.new_gp32("intMin32");
+			if (width == 8)
+				emitter.movImm(minVal, std::numeric_limits<int64_t>::min());
+			else
+				emitter.movImm(minVal, std::numeric_limits<int32_t>::min());
+			emitter.j(requestIntOverflowTrapLabel(), asmjit::ujit::cmp_eq(lhs, minVal));
+			checkError(compiler.bind(safeDiv), "AsmJit signed div overflow label binding failed");
+		}
+		const int signShift = width * 8 - 1;
+		auto signA = width == 8 ? compiler.new_gp64("signA64") : compiler.new_gp32("signA32");
+		auto signB = width == 8 ? compiler.new_gp64("signB64") : compiler.new_gp32("signB32");
+		auto absA = width == 8 ? compiler.new_gp64("absA64") : compiler.new_gp32("absA32");
+		auto absB = width == 8 ? compiler.new_gp64("absB64") : compiler.new_gp32("absB32");
+		emitter.mov(signA, lhs);
+		emitter.sar(signA, signShift);
+		emitter.mov(absA, lhs);
+		emitter.xor_(absA, signA);
+		emitter.sub(absA, signA);
+
+		emitter.mov(signB, rhs);
+		emitter.sar(signB, signShift);
+		emitter.mov(absB, rhs);
+		emitter.xor_(absB, signB);
+		emitter.sub(absB, signB);
+
+		if (isRem) {
+			emitter.umod(result, absA, absB);
+			emitter.xor_(result, signA);
+			emitter.sub(result, signA);
+		} else {
+			emitter.udiv(result, absA, absB);
+			emitter.xor_(signA, signB);
+			emitter.xor_(result, signA);
+			emitter.sub(result, signA);
+		}
+		values.push_back(result);
+	}
+
+	void dispatchI32DivS() override { emitInlineDivRem(4, true, false, "i32.div_s"); }
+	void dispatchI32DivU() override { emitInlineDivRem(4, false, false, "i32.div_u"); }
+	void dispatchI32RemS() override { emitInlineDivRem(4, true, true, "i32.rem_s"); }
+	void dispatchI32RemU() override { emitInlineDivRem(4, false, true, "i32.rem_u"); }
 
 	void dispatchI64Const(int64_t value) override
 	{
@@ -9622,10 +9692,10 @@ emitSharedAtomicCmpxchg(ordering, width, valueWidth, address, expected, replacem
 		if (inDeadCode()) return;
 		emitUnaryCall64(&asmjitI64Popcnt, "i64.popcnt");
 	}
-	void dispatchI64DivS() override { emitCheckedI64Call(&asmjitI64DivS, "i64.div_s"); }
-	void dispatchI64DivU() override { emitCheckedI64Call(&asmjitI64DivU, "i64.div_u"); }
-	void dispatchI64RemS() override { emitCheckedI64Call(&asmjitI64RemS, "i64.rem_s"); }
-	void dispatchI64RemU() override { emitCheckedI64Call(&asmjitI64RemU, "i64.rem_u"); }
+	void dispatchI64DivS() override { emitInlineDivRem(8, true, false, "i64.div_s"); }
+	void dispatchI64DivU() override { emitInlineDivRem(8, false, false, "i64.div_u"); }
+	void dispatchI64RemS() override { emitInlineDivRem(8, true, true, "i64.rem_s"); }
+	void dispatchI64RemU() override { emitInlineDivRem(8, false, true, "i64.rem_u"); }
 
 	void dispatchI32Eqz() override
 	{
@@ -10965,8 +11035,52 @@ private:
 			const asmjit::ujit::Gp& wasmAddress)
 	{
 		validateMemoryArg(arg, width);
-		const bool is64 = validateMemoryIndex(arg.memidx).indexType
-				== WASM::MemoryIndexType::I64;
+		const WASM::MemoryType& memType = validateMemoryIndex(arg.memidx);
+		const bool is64 = memType.indexType == WASM::MemoryIndexType::I64;
+		const bool isShared = (memType.limits.flags & 0x02) != 0;
+		if (!isShared) {
+			// Fast inline path for non-shared memory: read `memoryBase` and
+			// `memorySize` directly from `VMContext::memories[memidx]`, check
+			// bounds inline, and jump to the shared cold OOB stub on failure.
+			auto memories = compiler.new_gp_ptr("memories");
+			emitter.mov(memories, asmjit::ujit::mem_ptr(vmContext,
+					static_cast<int32_t>(offsetof(WASM::VMContext, memories))));
+			auto lm = compiler.new_gp_ptr("linearMemory");
+			emitter.mov(lm, asmjit::ujit::mem_ptr(memories,
+					static_cast<int32_t>(arg.memidx * sizeof(WASM::LinearMemory*))));
+			auto memSize = compiler.new_gp64("memorySize");
+			emitter.mov(memSize, asmjit::ujit::mem_ptr(lm,
+					static_cast<int32_t>(offsetof(WASM::LinearMemory, memorySize))));
+			auto idx64 = compiler.new_gp64("memIdx64");
+			emitter.mov(idx64, wasmAddress);
+
+			auto byteOff = compiler.new_gp64("memByteOff");
+			emitter.mov(byteOff, idx64);
+			if (arg.offset != 0) {
+				if (arg.offset <= static_cast<uint64_t>(INT32_MAX)) {
+					emitter.add(byteOff, static_cast<int64_t>(arg.offset));
+				} else {
+					auto offReg = compiler.new_gp64("memOffset64");
+					emitter.movImm(offReg, static_cast<int64_t>(arg.offset));
+					emitter.add(byteOff, offReg);
+				}
+				if (is64)
+					emitter.j(requestOobTrapLabel(), asmjit::ujit::ucmp_lt(byteOff, idx64));
+			}
+			auto endOff = compiler.new_gp64("memEndOff");
+			emitter.mov(endOff, byteOff);
+			if (width > 0) {
+				emitter.add(endOff, static_cast<int64_t>(width));
+				if (is64)
+					emitter.j(requestOobTrapLabel(), asmjit::ujit::ucmp_lt(endOff, byteOff));
+			}
+			emitter.j(requestOobTrapLabel(), asmjit::ujit::ucmp_gt(endOff, memSize));
+			auto pointer = compiler.new_gp_ptr("memoryAddress");
+			emitter.mov(pointer, asmjit::ujit::mem_ptr(lm,
+					static_cast<int32_t>(offsetof(WASM::LinearMemory, memoryBase))));
+			emitter.add(pointer, byteOff);
+			return pointer;
+		}
 		asmjit::FuncSignature signature(asmjit::CallConvId::kCDecl);
 		signature.set_ret(asmjit::TypeId::kUIntPtr);
 		signature.add_arg(asmjit::TypeId::kUIntPtr);
@@ -11484,6 +11598,21 @@ private:
 	//! Loop target of a direct self tail call.
 	asmjit::Label bodyStart;
 	asmjit::ujit::Gp vmContext;
+	//! Cached per-agent `TrapSlot*` resolved once in the function prologue.
+	asmjit::ujit::Gp trapSlot;
+	//! Cached per-agent `wasm_exn_slot()` pointer when the function may call or throw.
+	asmjit::ujit::Gp exceptionSlot;
+	//! True when `exceptionSlot` was initialised in the prologue.
+	bool hasExceptionSlot = false;
+	//! Shared cold stubs emitted once at the end of the function body.
+	asmjit::Label oobTrapLabel;
+	bool oobTrapUsed = false;
+	asmjit::Label divZeroTrapLabel;
+	bool divZeroTrapUsed = false;
+	asmjit::Label intOverflowTrapLabel;
+	bool intOverflowTrapUsed = false;
+	asmjit::Label zeroReturnLabel;
+	bool zeroReturnUsed = false;
 	//! The frame pointer in frame mode (docs/ABI.md).
 	asmjit::ujit::Gp framePointer;
 	//! Whether *this* function is compiled in the staging-frame form.
