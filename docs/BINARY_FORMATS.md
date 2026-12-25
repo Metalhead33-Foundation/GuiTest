@@ -2,7 +2,7 @@
 
 *The rules a new engine-owned binary payload follows*
 
-Status: policy note (revision 2 — 2026-12-24). It is the companion to [`REUSE.md`](REUSE.md)
+Status: policy note - It is the companion to [`REUSE.md`](REUSE.md)
 (which type), [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) (which file) and
 [`ASSET_STREAMING.md`](ASSET_STREAMING.md) (where a game's world begins): those decide *what*
 exists; this note decides how a new binary payload is shaped. It is written against the two

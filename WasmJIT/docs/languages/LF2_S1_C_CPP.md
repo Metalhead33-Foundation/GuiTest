@@ -1,6 +1,6 @@
 # `S1` — C/C++ Toolchain and ABI {#lf2_s1}
 
-Status: `LF-2` cluster report (revision 1 — 2026-10-30). Cluster `L1` of
+Status: `LF-2` cluster report. Cluster `L1` of
 [`CLUSTERING.md`](CLUSTERING.md) §3.1; rows `T01`–`T05` of
 [`TRIAGE.md`](TRIAGE.md) §5.1, with `T36`/`T94` as fixtures. Five arms were
 built and run through the documented recipe. Verdicts, with the engine at

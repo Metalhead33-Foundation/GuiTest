@@ -108,7 +108,7 @@ experiment (what it measured, deleted and kept) and
 
 | Header | Contents |
 |---|---|
-| `GFX/LteKaldiContext.hpp` / `.cpp` | `KaldiContext` - the promoted `Sandbox/KaldiContext`: `dlopen`s a Kaldi backend, creates its device, owns one `CommandBuffer` plus a `ResourceFactory`, and provides the `beginFrame()` (BeginFrame + clear) / `endFrame()` (EndFrame + Present + swap + submit) protocol; `KaldiContextSettings::tenBitOutput` forwards `MhRenderingDeviceCreationInfo::tenBitOutput`, the 10-bit presentation opt-in |
+| `GFX/LteKaldiContext.hpp` / `.cpp` | `KaldiContext` — `dlopen`s a Kaldi backend, creates its device, owns one `CommandBuffer` plus a `ResourceFactory`, and provides the `beginFrame()` (BeginFrame + clear) / `endFrame()` (EndFrame + Present + swap + submit) protocol; `KaldiContextSettings::tenBitOutput` forwards `MhRenderingDeviceCreationInfo::tenBitOutput`, the 10-bit presentation opt-in |
 | `GFX/LteResourceFactory.hpp` / `.cpp` | `ResourceFactory` - the one place Lotte allocates Kaldi handles through `Kld::oop_detail`: `createTexture2D` (raw pixels, `DecodeTarget`, or a shared `DecodeTarget` the factory retains), `createTexture2DArray` (per-layer uploads through the proxy's `update2DArray`; the `IMAGE_USAGE_*` mask adds storage so the array is a compute target), `createTexture3D` (plus `createBuffer`, `createSampler` (raw fields or a `Material::SamplerDescription`), `createPipeline`, `createImage2D`, `createFramebuffer`, plus `retain()`/`submit()` for the payload lifetime Kaldi requires. It also hands out `conventions()`, the backend's resolved clip-space/winding/depth conventions, so renderers never read capabilities themselves |
 | `GFX/LteWriteableTexture2D.hpp` / `.cpp` | `WriteableTexture2D` - CPU RGBA8 surface mirrored by a Kaldi texture with a dirty rectangle: `setPixel`, `fill`, `blitRgba8` (atlas stamping), `resize`, and `recordUpdate()` which records one `UpdateTexture2D` per dirty row (one for a full-width rectangle) |
 | `GFX/LteImageConvert.hpp` | Header-only Euphemy → GUI conversion: `Rgba8Image`, `toRgba8()` for the 8-bit `RGBA/BGRA/RGB/BGR/RG/R` layouts, and `isRgba8Convertible()` |
@@ -954,7 +954,7 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       `docs/graphics/OFFLINE_SHADERS.md` §4).
 - [x] **Low-level authoring habits and an interpolation-qualifier audit live in
       `docs/graphics/SHADERS.md`** §1 ("Low-level authoring habits", "Interpolation
-      qualifiers", revision 4): MAD-form expressions, scalar/vector split, dependency trees,
+      qualifiers"): MAD-form expressions, scalar/vector split, dependency trees,
       explicit `[branch]`, `nointerpolation` on per-primitive data, conditional assignment
       instead of `sign`/`step`, explicit `w = 1`, matrix chains merged on the CPU,
       fetch-near-use and short register lifetimes, the order of a float expression as part of

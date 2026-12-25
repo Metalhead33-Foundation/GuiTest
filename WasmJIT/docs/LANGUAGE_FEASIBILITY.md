@@ -2,10 +2,10 @@
 
 *Pre-Feasibility, Full Feasibility, and the Entry-Gate Readiness Audit*
 
-Status: process definition / study charter (revision 6 — 2026-11-11: §5.1
+Status: process definition / study charter - §5.1
 states how a verdict renders on GitHub and gains a guard). `LF-0a` has been
 run ([`READINESS_AUDIT.md`](READINESS_AUDIT.md)), `LF-1` produced the
-[`languages/`](languages/index.md) screen, and `LF-2` produced the `LF2_*`
+[`languages/`](languages/index.md screen, and `LF-2` produced the `LF2_*`
 reports. **This note defines the studies and the audit that gates them; it runs
 none of them.** No language is evaluated here, no candidate is screened, and
 there are no verdicts. It contains **no code** and changes no build.

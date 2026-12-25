@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 2 — reference types is
+Status: design note / implementation reference - reference types is
 shipped as the substrate GC and typed function references build on; RT-1…RT-5
-are closed and the curated reference/table scripts are green).
+are closed and the curated reference/table scripts are green.
 Audience: anyone touching `WasmType`, `WasmTable`, `WasmModuleInstance`,
 `LibjitOpcodeDispatcher`, or the test harness.
 

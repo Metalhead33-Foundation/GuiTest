@@ -1,6 +1,6 @@
 # `S4` — Rust through `wasm32-wasip2` {#lf4_s4}
 
-Status: `LF-4` arm report (revision 2 — 2026-11-16). Arm of
+Status: `LF-4` arm report. Arm of
 [`LF4_INDEX.md`](LF4_INDEX.md); toolchain pinned in
 [`LF4_EVIDENCE.md`](LF4_EVIDENCE.md) §2. **Verdict: 🟩 Green** — the component
 loads, instantiates and returns 42.

@@ -2,7 +2,7 @@
 
 *A Second Code Generator, and the Language-Study Entry Gate*
 
-Status: **audit performed 2026-10-30** (revision 2 — 2026-11-10). The structural
+Status: **audit performed 2026-10-30**. The structural
 rows were measured on `5c3d194`; the **current** suite/backend/documentation rows
 were re-measured on 2026-11-10 (`2cce7b9`: 22,533 assertions / 824 cases, all
 three backends production-ready). The audit's original commit evidence is kept

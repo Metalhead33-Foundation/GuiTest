@@ -1,6 +1,6 @@
 # `S2` — LLVM-Family Languages {#lf2_s2}
 
-Status: `LF-2` cluster report (revision 1 — 2026-10-30). Cluster `L2` of
+Status: `LF-2` cluster report. Cluster `L2` of
 [`CLUSTERING.md`](CLUSTERING.md) §3.1; rows `T06`, `T07`, `T10`, `T33` were run;
 `T34` (Ada), `T38` (Crystal), `T39` (D), `T56` (Pascal), `T72` (Swift) and `T88`
 (Nim) share the cluster and were not run ([`LF2_L6_L12.md`](LF2_L6_L12.md) §5).

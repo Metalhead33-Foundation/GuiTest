@@ -2,14 +2,14 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 2 — 2026-11-17: the
+Status: design note / implementation reference - the
 policy is public and honoured. The SLJIT backend converts the accesses it emits,
 the atomic helpers convert the values they exchange, the GC header keeps one
 layout on every host, AsmJIT converts like SLJIT (`BE-7`), and LibJIT — which
 has neither a big-endian target nor a reversal op — refuses instead of
 misreading it. No big-endian runner exists, so the target stays **unsupported**
 and this note is what the remaining milestones — a runner, then the matrix —
-follow).
+follow.
 Audience: anyone touching a backend's load/store emission, the atomic helpers,
 `WasmGcHeader`, `WasmMemory`, or the byte-order switch an embedder sees.
 

@@ -2,7 +2,7 @@
 
 *The Comment Policy in the Headers, the Module Pages, and the Note Tree*
 
-Status: policy note (revision 4 — 2026-12-19). Every header outside `extern/` and
+Status: policy - governs header Doxygen blocks, module READMEs, and the note tree (`UnitTests "[docs]"` + `doxygen Doxyfile`).
 `build/` is covered by §4–§7; the Markdown note tree is part of the generated site with
 six index pages (`docs/`, plus `graphics/`, `gui/`, `text/`, `networking/`, `modules/`),
 stable page ids, and §11 carries the rules that keep the sidebar readable. Revision
@@ -273,10 +273,9 @@ sed -e 's/^EXTRACT_ALL .*/EXTRACT_ALL = NO/' \
 
 The output goes to `build/doxygen/` (and `build/doxygen-strict/` for the strict pass) —
 never into the source tree, like every other artefact (`AGENTS.md` requires it). The
-strict pass is a *work list*, not a gate: at revision 1 (2026-11-24) it reports **3,293
-warnings**, of which 2,492 are declarations with no block at all and 756 are partial
-`@param` gaps in a documented declaration; §10 classifies them. The **default** render is
-the gate, and it is warning-free.
+strict pass is a *work list*, not a gate (run step 3 above to list declarations with no
+block or partial `@param` gaps). The **default** render is the gate, and it is
+warning-free.
 
 The HTML theme is read from `extern/doxygen-awesome-css`, a submodule of this tree: the
 `Doxyfile` names its stylesheets and scripts by path, so a checkout that skipped
@@ -317,12 +316,11 @@ visible on the run rather than silently ignored.
 
 ## 10. What is deliberately not done
 
-- **Not every declaration has a block yet.** The default render is clean, but the strict
-  pass (§8, step 3) reports **2,492 declarations with no block** across the tree at
-  revision 1 (2026-11-24), plus 756 partial `@param` gaps in declarations that do have
-  one. Both are work lists, not gates: pay them down when touching a file, and document
-  every new public declaration immediately. Do not mass-generate empty `@brief` lines to
-  drive the counter down.
+- **Not every declaration has a block yet.** The default render is clean, while the strict
+  pass (§8, step 3) reports undocumented declarations and partial `@param` gaps across the
+  tree as a work list, not a gate: pay them down when touching a file, and document every
+  new public declaration immediately. Do not mass-generate empty `@brief` lines to drive the
+  counter down.
 - **A doc block must say something.** A block of the form "`@brief Performs the
   operation. @param x Input value.`" is *worse than no block*: it renders, it counts as
   documented, and it states nothing (or, on a `void` handler, states something false).

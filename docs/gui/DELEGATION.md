@@ -3,7 +3,7 @@
 *Implementing a C++ interface in TypeScript: models, composites, and the bridge between a
 virtual call and a script method*
 
-Status: guide (revision 2 — 2026-12-13). Audience: anyone adding a script-driven control or
+Status: guide - Audience: anyone adding a script-driven control or
 another abstract class the sandbox should be able to implement. It describes the two
 delegation shapes the sandbox ships, the lifetime rules behind them, and the limits a new
 implementation has to respect.

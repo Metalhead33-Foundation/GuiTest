@@ -1,6 +1,6 @@
 # `S3` — AssemblyScript and TypeScript {#lf2_s3}
 
-Status: `LF-2` cluster report (revision 1 — 2026-10-30). Cluster `L3` of
+Status: `LF-2` cluster report. Cluster `L3` of
 [`CLUSTERING.md`](CLUSTERING.md) §3.1; rows `T15` and `T30` of
 [`TRIAGE.md`](TRIAGE.md) §5.2/§5.4.
 

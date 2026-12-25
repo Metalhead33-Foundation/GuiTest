@@ -1,6 +1,6 @@
 # `S3` — Go and TinyGo {#lf4_s3}
 
-Status: `LF-4` cluster report (revision 3 — 2026-11-16). Two arms of
+Status: `LF-4` cluster report. Two arms of
 [`LF4_INDEX.md`](LF4_INDEX.md); toolchains pinned in
 [`LF4_EVIDENCE.md`](LF4_EVIDENCE.md) §2.
 

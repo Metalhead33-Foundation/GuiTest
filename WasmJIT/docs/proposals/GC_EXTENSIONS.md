@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 2 — Multibyte Array
+Status: design note / implementation reference - Multibyte Array
 Access and More Array Constructors are implemented; Frozen Values stays
-deferred because the upstream proposal has no stable encoding or phase model.)
+deferred because the upstream proposal has no stable encoding or phase model.
 
 Audience: anyone touching `WasmType` (`ArrayType`/`FieldType`), `WasmOpcode`,
 `WasmModule` (memory immediates), `ModuleInstance` array allocation, or the GC

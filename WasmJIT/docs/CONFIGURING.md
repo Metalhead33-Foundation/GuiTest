@@ -2,7 +2,7 @@
 
 *The INI Channel, the Keys It Carries, and the Settings Screen Around It*
 
-Status: embedder guide (revision 1 — 2026-11-13). It records what a configuration
+Status: embedder guide. It records what a configuration
 file can set, which keys the readers accept, and the three tasks an embedder
 actually performs around them: read the settings, offer the backends in a
 selector, and persist the choice. The design record for the knobs themselves is

@@ -2,27 +2,11 @@
 
 *Running our own D3D11 and D3D12 backends on Linux, through DXVK Native and vkd3d-proton*
 
-Status: measurement (revision 4 — 2026-12-18). Revision 2 adds §6: the Direct3D 11 **command
-executor** runs under DXVK Native and reads its own framebuffer back. Revision 3 adds §7: the
-Direct3D 12 executor runs headless under vkd3d-proton through a PSO built from SPIR-V → HLSL →
-DXIL, and both executors now implement transform feedback, because the HAL grew the varying list
-that `CreateGeometryShaderWithStreamOutput` and `D3D12_STREAM_OUTPUT_DESC` need. Revision 4
-re-runs both probes with the swapchain and render-pass contract checks: D3D11 acquires, resizes
-and presents the real DXGI swapchain, D3D12 exercises the offscreen clear/load/dont-care path and
-explicit swapchain lifecycle, the D3D12 capability-probe compile error and executor-teardown leak
-were fixed, and D3D12 destroy commands now retire COM objects behind their frame fences. Both
-results are reproducible with the commands in §4, and the harness lives in `/tmp`. Revision 5 wires
-the same translation units into the Linux qmake build: when the meson-built DXVK Native /
-vkd3d-proton installs exist under `build/`, the `linux` blocks of `KaldiD3D11.pro` and
-`KaldiD3D12.pro` compile and link the executors against them, with the Win32 shim now living in the
-tree as `Lib/KaldiD3DCommon/NativeWin32Shim.hpp` (§8).
+Status: measurement - D3D11 (DXVK Native) and D3D12 (vkd3d-proton) command executors compile and run headless on Linux when meson-built installs exist under `build/` (see §4 for reproducible probe commands, §8 for `NativeWin32Shim.hpp`).
 
 ## 1. Why this exists
 
-Before revision 5, `KaldiD3D11` and `KaldiD3D12` were `win32`-gated, so on this host they compiled
-exactly one translation unit each (the portable SPIR-V → HLSL half): everything that touches a real
-`ID3D11Device` had never been compiled here, let alone run. Two vendored submodules promise to
-change that, and since revision 5 the ordinary Linux build compiles the executors through them:
+When the meson-built DXVK Native / vkd3d-proton installs exist under `build/`, the ordinary Linux qmake build compiles the `KaldiD3D11` and `KaldiD3D12` executors against them:
 
 | Submodule | What it is | What it gives a Linux host |
 |---|---|---|
@@ -94,7 +78,7 @@ two `.pro` files, so no Kaldi source is aware of it.
 
 ## 4. Results
 
-The harness is a single `/tmp` translation unit per API. Since revision 5 the ordinary qmake build
+The harness is a single `/tmp` translation unit per API. The ordinary qmake build
 already compiles (and links) the same translation units on this host, so these commands exist only
 to *run* a probe; they are kept as the record of what was measured:
 
@@ -280,7 +264,7 @@ backend's "state does not survive Reset" rule requires.
 
 ## 8. What this is and is not
 
-Since revision 5 the Linux build shares the work: when the meson-built installs exist under
+The Linux build shares the work: when the meson-built installs exist under
 `build/` (`build/dxvk-native/install`, `build/vkd3d-native/install`), the `linux` blocks of
 `KaldiD3D11.pro` and `KaldiD3D12.pro` compile the same executor translation units against them,
 with `Lib/KaldiD3DCommon/NativeWin32Shim.hpp` force-included, `DXVK_WSI_XCB` / `KALDI_D3D12_WINE_ABI`
@@ -332,7 +316,7 @@ done
 `windows.h` does not carry; the qmake build uses the same file). All six units compile clean (the
 only diagnostics are pre-existing `-Wnarrowing` warnings in `updateTexture2D` /
 `copyBufferToImage2D`, untouched by the array work). The loop above is worth keeping as a probe
-command, but since revision 5 the regular Linux build compiles these units as part of the module
+command, and the regular Linux build compiles these units as part of the module
 (§8), so a mistake there fails `make`.
 
 What the array path is, per backend: `OpCreateTexture2DArray::usage` adds

@@ -2,7 +2,7 @@
 
 *What `WasmBase/` May Know, and What Only a Backend May*
 
-Status: policy note (revision 3 — 2026-11-04). It records that `WasmBase/` is
+Status: policy note. It records that `WasmBase/` is
 backend-agnostic, the vocabulary for talking about a backend in core code, and
 the automated `[layering]` check that enforces the rule, including the core
 build/package descriptors and their link flags.

@@ -2,7 +2,7 @@
 
 *Workaround and long-term options*
 
-Status: deep-study note (revision 2 — 2026-10-30: **`F2` is fixed**). `LE-8` now
+Status: deep-study note - **`F2` is fixed**. `LE-8` now
 translates the delegating shape in place, so `T05` (C++ with libc++, default
 flags) is 🟩 green without a flag and without `wasm-opt`. The note verifies the
 `wasm-opt --translate-to-exnref` workaround, states the toolchain flags that

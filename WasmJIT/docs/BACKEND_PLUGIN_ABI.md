@@ -2,7 +2,7 @@
 
 *Dynamically Loaded Code Generators Behind a Minimal C ABI*
 
-Status: implementation reference (revision 4 — 2026-11-19). `BP-1`…`BP-5` are
+Status: implementation reference. `BP-1`…`BP-5` are
 shipped: the POD views, the name-based registry, the `dlopen` loader, its refusal
 tests, and the plugin packaging. §4 now quotes the interface as it is, including
 the C signature/layout views that closed the last gap this note tracked, and §4.5

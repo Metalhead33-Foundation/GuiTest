@@ -2,7 +2,7 @@
 
 *Doxygen Style in the Headers, and the Note Tree*
 
-Status: policy note (revision 5 — 2026-11-13). Every header outside `extern/` is
+Status: policy note. Every header outside `extern/` is
 covered by the Doxygen rules and the `[headerdoc]` check; the Markdown note tree
 is part of the generated site with four index pages (`docs/`, `proposals/`,
 `languages/`, `backends/`), stable page ids, and §9 carries the current

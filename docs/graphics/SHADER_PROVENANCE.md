@@ -3,21 +3,8 @@
 *Which languages can sing in which backend: every toolchain that can emit Vulkan SPIR-V,
 measured against this tree's five targets*
 
-Status: study (revision 5 — 2026-11-30). Audience: anyone choosing an authoring
-language, adding a backend, or wondering whether a favourite compiler is viable here.
-Every claim below was measured on this machine with the versions in §3; nothing is quoted
-from a manual. Revision 2 made the study **executable**: the probes are checked into
-`UnitTests/shaders/provenance/`, every producer is re-run at build time, and
-`UnitTests/tests/graphics/shaders/ShaderProvenanceTests.cpp` asserts the matrix - including the rows that
-fail, on purpose (§9). Revision 3 re-ran everything after the host's SPIRV-Tools and
-SPIRV-Cross were rebuilt: validation now happens in the tests, and the validator column
-corrected itself from 12/15 to **14/15** because the old validator was rejecting a source
-language rather than a module (§5.3). Revision 4 finally **measured Rust** instead of
-declining to: `cargo-gpu` works, and the answer is "Vulkan 1.1, not 1.0" (§5.6). Revision 5
-corrects the **ES target**: the engine has always asked for an OpenGL ES **3.2** context and
-translates to `#version 320 es` (§2), so the study's fourth target is ESSL 3.20, not 3.10. The
-column was re-measured at 320 and **every verdict is unchanged** - the one failure is an ES
-*profile* restriction (`BaseVertex`), not a version one.
+Status: study - executable matrix of every toolchain that can emit Vulkan SPIR-V, measured against this tree's five targets (`UnitTests/shaders/provenance/`, `UnitTests/tests/graphics/shaders/ShaderProvenanceTests.cpp`).
+Audience: anyone choosing an authoring language, adding a backend, or evaluating a shader compiler.
 
 **The rule that frames all of it:** `glslang`, `dxc`, `slangc`, `naga`, `llc`,
 `llvm-spirv` and `cargo-gpu` are **host tooling, never vendored**
@@ -127,7 +114,7 @@ SPIR-V release itself. `glslang -V --target-env vulkan1.0 -S <stage>` produces a
 
 Its HLSL mode (`glslang -D -V ...`) also works for all three probes, but **that front
 end is deprecated upstream** (KhronosGroup/glslang issue #4210, April 2026) and this
-tree already replaced it with dxc (`SHADERS.md` §3). It is listed here because the
+tree already replaced it with `dxc` (`SHADERS.md` §1, §3). It is listed here because the
 deprecation is a *policy* decision, not a capability one: the mode still compiles
 these shaders today.
 

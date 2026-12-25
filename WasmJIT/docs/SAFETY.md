@@ -1,8 +1,8 @@
 # Safety, Guardrails, and Known Pitfalls {#doc_safety}
 
-Status: policy / implementation reference (revision 3 — adds the trap-cleanup
+Status: policy / implementation reference - adds the trap-cleanup
 design pointer and records that a Go-style defer stack is a candidate, not
-current behaviour; the guardrails themselves are unchanged).
+current behaviour; the guardrails themselves are unchanged.
 Audience: anyone adding a feature to `WasmBase/` or a backend (currently
 `LibJit/`), and anyone embedding the library in a process that must stay up.
 

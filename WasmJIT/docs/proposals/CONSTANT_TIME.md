@@ -2,12 +2,12 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — CT-0 safe
+Status: design note / implementation reference - CT-0 safe
 rejection only: the provisional secret *value-type* markers are recognized and
 rejected with named errors. The provisional secret-memory flag was withdrawn
 because limits bit 3 is the standard custom-page-size flag now
 (`CUSTOM_PAGE_SIZES.md`); no secret instruction or constant-time guarantee is
-implemented).
+implemented.
 Audience: anyone touching `WasmType` (value/memory types), `WasmOpcode`, the JIT
 backends, or an embedder that needs side-channel guarantees.
 

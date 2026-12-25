@@ -2,7 +2,7 @@
 
 *Where the engine's responsibility for assets ends and a game's world begins*
 
-Status: boundary study (revision 5 — 2026-12-24). This note answers one design question:
+Status: boundary study - This note answers one design question:
 should a generic engine own a *world-data format*? It records the boundary the tree follows,
 the runtime pieces that already cross it, what a game owns instead, and why the question of
 serialising a scene graph is deliberately deferred.
@@ -223,7 +223,7 @@ They are **application or tooling policy**, not engine schema:
 
 | Question | State |
 |---|---|
-| Does a concrete consumer need a generic chunk table on the package/archive layer now? | yes: §4 fixes the shape of the generic chunk container (`.epak`: header, chunked data, a chunk-length table, an `ElvVersionedArchive` manifest, a TOC and a footer, mounted through a PhysFS archiver). Implemented: `EuphPackageArchive.hpp/.cpp`, the `epak` archiver of `EuphPackageArchivePhysFs.hpp/.cpp`, `Tools/AssetPacker` and `UnitTests '[epak]'` (revision 4) |
+| Does a concrete consumer need a generic chunk table on the package/archive layer now? | yes: §4 fixes the shape of the generic chunk container (`.epak`: header, chunked data, a chunk-length table, an `ElvVersionedArchive` manifest, a TOC and a footer, mounted through a PhysFS archiver). Implemented: `EuphPackageArchive.hpp/.cpp`, the `epak` archiver of `EuphPackageArchivePhysFs.hpp/.cpp`, `Tools/AssetPacker` and `UnitTests '[epak]'` |
 | Which renderer payloads deserve first-class engine codecs? | start with `IrradianceProbeGrid`; add fog/sky/portal/occluder codecs only when a game needs to ship them |
 | Where does the reference world model live? | Sandbox or a game module; JSON schema and cell policy are game-owned |
 | How are frames scheduled between `StreamingScheduler` and `GpuAssetStreamer`? | application owns the frame loop and thread pool; render-thread batches only |
@@ -265,7 +265,7 @@ They are **application or tooling policy**, not engine schema:
   zstd proxies; §4's archiver and chunk codec live next to them (the proxies cannot seek, so the
   container calls libzstd directly).
 - `Lib/Euphemy/Io/EuphPackageArchive.hpp`, `EuphPackageArchivePhysFs.hpp` — the container's reader
-  and writer and the `epak` PhysicsFS archiver (§4, implemented in revision 4).
+  and writer and the `epak` PhysicsFS archiver (§4).
 - `Tools/AssetPacker/README.md` — \ref mod_assetpacker, the offline packer (`directory`/`.zip`/
   `.tar` to `.epak`).
 - `Lib/Lotte/GFX/LteWorldData.hpp`, `Lib/Lotte/Material/LteProbeGrid.hpp` — renderer runtime payloads

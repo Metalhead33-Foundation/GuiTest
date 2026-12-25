@@ -1,6 +1,6 @@
 # `S5` — Guest Scripting VMs {#lf2_s5}
 
-Status: `LF-2` cluster report (revision 1 — 2026-10-30). Cluster `L5` of
+Status: `LF-2` cluster report. Cluster `L5` of
 [`CLUSTERING.md`](CLUSTERING.md) §3.1; rows `T26` (Lua), `T35` (Berry), `T43`
 (Janet), `T60` (MicroPython) and `T67` (mruby). **Lua was built from source and
 run**; the other four were not (`LF2_L6_L12.md` §5).

@@ -2,12 +2,12 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — PP-1…PP-3 are
+Status: design note / implementation reference - PP-1…PP-3 are
 implemented: the three compilation-hint sections parse as inert metadata, and
 Relaxed Dead-Code Validation is available as an opt-in validation policy. The
 default validator stays conservative, because the curated suite still encodes
 the historical result for a few dead `return_call*` cases and §3 permits a
-stricter engine.)
+stricter engine.
 
 Audience: anyone touching `WasmModule` (custom sections), `WasmValidator`,
 `WasmOpcodeDispatcher`, or the validation test surface.

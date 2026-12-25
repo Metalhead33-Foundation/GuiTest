@@ -2,7 +2,7 @@
 
 *Spec Status, Design Space, and a QVM-Style Scope*
 
-Status: proposal + implementation note (revision 19 — 2026-11-05). `CM-0`…`CM-8`
+Status: proposal + implementation note. `CM-0`…`CM-8`
 are complete: the parser, the thirteen-index-space validator (including Canonical
 ABI flattenability), the component runtime (nested components, resources and the
 single-agent async surface) and the green reference corpus (516 cases, 0

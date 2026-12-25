@@ -2,7 +2,7 @@
 
 *Toolchains for the Untested Rows*
 
-Status: documentation note (revision 1 — 2026-10-30). It lists, for **every
+Status: documentation note. It lists, for **every
 non-killed row that `LF-2` did not run**, the producer that would turn that
 language into a module and the site the producer is obtained from, so the next
 arm can start with an install instead of a search. **Nothing here was installed,

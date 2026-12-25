@@ -2,7 +2,7 @@
 
 *Equivalence, canonicalisation, and matching*
 
-Status: design note / implementation reference (revision 4; §13 study added
+Status: design note / implementation reference (; §13 study added
 2026-11-12).
 Audience: anyone touching `WasmType`, `WasmTypeRegistry`, `ModuleInstance`,
 `RegistryImportResolver`, or `LibJitTypeTranslator`.

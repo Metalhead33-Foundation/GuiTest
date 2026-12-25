@@ -2,7 +2,7 @@
 
 *Host-Registered Object Types, the GObject Precedent, and What the Component Model Already Covers*
 
-Status: design note / implementation reference (**revision 15 — 2026-11-19**).
+Status: design note / implementation reference ().
 This is `EMBEDDING_SURFACE.md` §16 promoted to a note of its own. The question is
 whether a host may register an object type and allocate instances of it, and the
 answer is an opt-in feature: a host object is an ordinary Wasm `struct` or `array`,

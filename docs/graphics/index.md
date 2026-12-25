@@ -2,7 +2,7 @@
 
 *The Kaldi walkthrough, the shader pipeline, and the passes a renderer is built on*
 
-Status: index (revision 17 — 2026-12-19). Seventeen notes cover the graphics stack; the API
+Status: index - Seventeen notes cover the graphics stack; the API
 itself is in the headers and in the [`Kaldi`](../modules/index.md) and
 [`Lotte`](../modules/index.md) module pages. Start with the Kaldi tutorial.
 

@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — M64-1…M64-3 and M2
+Status: design note / implementation reference - M64-1…M64-3 and M2
 implemented: 64-bit `size`/`grow` plumbing, the unsigned address widening, a
 manual 64-bit test, and index-type typing in the validator plus link-time
-matching).
+matching.
 Audience: anyone touching `WasmType` (`Limits`, `MemoryType`, `TableType`),
 `WasmMemory`, `WasmModuleInstance`, `LibjitOpcodeDispatcher`, or the test
 harness.
@@ -160,8 +160,8 @@ ran: before that, every trap case was skipped. See `docs/TESTING.md`.
 - Spec — Types (`limits`, 64-bit index flag) and Instructions:
   https://webassembly.github.io/spec/core/syntax/types.html
   https://webassembly.github.io/spec/core/syntax/instructions.html
-- In-repo: [`docs/MULTI_MEMORY.md`](MULTI_MEMORY.md),
-  [`docs/BULK_MEMORY.md`](BULK_MEMORY.md), [`docs/THREADS.md`](THREADS.md)
+- In-repo: [`docs/proposals/MULTI_MEMORY.md`](MULTI_MEMORY.md),
+  [`docs/proposals/BULK_MEMORY.md`](BULK_MEMORY.md), [`docs/proposals/THREADS.md`](THREADS.md)
   (shared-memory cap), [`CUSTOM_PAGE_SIZES.md`](CUSTOM_PAGE_SIZES.md)
   (the page-size dimension on top of `MemoryType`), [`docs/ABI.md`](../ABI.md);
   sources `WasmBase/WasmType.hpp` (`Limits`, `MemoryType`),

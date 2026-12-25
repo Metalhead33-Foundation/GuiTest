@@ -2,7 +2,7 @@
 
 *The MML language specification and its CSS integration study*
 
-Status: index (revision 3 — 2026-12-23). Lotte owns the rich-text pipeline; this folder
+Status: index - Lotte owns the rich-text pipeline; this folder
 holds the language-level document it is written against. The parser, layout and renderer
 are described in the [`Lotte`](../modules/index.md) module page and in the headers.
 

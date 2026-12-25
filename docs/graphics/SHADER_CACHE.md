@@ -2,7 +2,7 @@
 
 *What is cached today, in the OpenGL backends, and what the retired front-end cache taught*
 
-Status: revision 2 — 2026-11-28. Two caches have existed in this tree. **One survives:**
+Status: note - the per-driver program-binary cache (`gl/`, `gles/`) is active; the earlier runtime-compiler cache was retired with runtime compilation.
 the OpenGL and OpenGL ES backends store the driver's linked program and install it again
 on the next launch, which is the only artefact that removes the driver's own compile.
 The front-end SPIR-V cache of the `naga-experiment` branch is **gone**, because the
@@ -115,7 +115,7 @@ Feeding it the module Lotte embeds was tried on this tree: the driver's link rep
 success and the frame came out near black. A legal chain would be Vulkan SPIR-V →
 SPIRV-Cross → GLSL → **glslang** → OpenGL SPIR-V, which does not skip the translation at
 all - which is why the program binary, that does skip it, won.
-[`SHADERS.md`](SHADERS.md) §5.1 keeps the measurement.
+[`SHADERS.md`](SHADERS.md) §4 keeps the measurement.
 
 ## 5. History: the run-time SPIR-V cache (retired)
 
@@ -167,7 +167,7 @@ which became §1.
 
 - [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md) - the experiment that removed the run-time
   compiler and left this cache as the only live one.
-- [`SHADERS.md`](SHADERS.md) - the shader pipeline, and §5.1's record of the
+- [`SHADERS.md`](SHADERS.md) - the shader pipeline, and §4's record of the
   `GL_ARB_gl_spirv` attempt.
 - [`../../KaldiGLCommon/GlProgramCache.hpp`](../../Lib/KaldiGLCommon/GlProgramCache.hpp) -
   the store, documented where it lives.

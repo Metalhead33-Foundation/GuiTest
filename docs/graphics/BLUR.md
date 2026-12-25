@@ -2,7 +2,7 @@
 
 *Ping-pong buffers, box and Gaussian convolution, Kawase downsampling, and the bokeh exception*
 
-Status: note (revision 3 — 2026-12-20). It records the reasoning behind the blur family and the
+Status: note - It records the reasoning behind the blur family and the
 pieces that are implemented: the **ping-pong buffer** (`Lib/Lotte/GFX/LtePingPong.hpp`), the
 separable **box and Gaussian blur** (`Lib/Lotte/GFX/LteBlur.hpp`), the **bloom chain**
 (`Lib/Lotte/GFX/LtePostChain.hpp`, §7) and the **dual Kawase** blur as a compute pass over

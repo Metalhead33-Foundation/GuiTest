@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 2 — the upstream
+Status: design note / implementation reference - the upstream
 proposal now has a binary draft, but its lane prefixes are already core
 opcodes in WebAssembly 2.0/3.0 and its value-type bytes collide with GC packed
-types; implementation is therefore blocked before FV-2).
+types; implementation is therefore blocked before FV-2.
 Audience: anyone touching `WasmType`, `WasmOpcode` (SIMD), the SIMD helpers, or
 the JIT backend selection.
 
@@ -53,7 +53,7 @@ Flexible Vectors proposes length-agnostic vector operations beyond 128 bits.
 
 - Fixed-width **128-bit SIMD** is complete: all 236 handlers execute, all
   `simd_*` and relaxed scripts in the snapshot are green, and `SIMD.md` records
-  the lowering (`docs/SIMD.md`, `docs/proposals/SIMD.md`).
+  the lowering (`docs/proposals/SIMD.md`, `docs/proposals/SIMD.md`).
 - The value type is `v128` with a fixed lane layout; there is no vector-length
   concept, no runtime vlen and no length-agnostic opcode.
 - The upstream binary draft was reviewed. Its **instruction prefixes are not

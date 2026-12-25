@@ -1,6 +1,6 @@
 # `S1` — C# through `componentize-dotnet` {#lf4_s1}
 
-Status: `LF-4` arm report (revision 3 — 2026-11-16). Arm `S1` of
+Status: `LF-4` arm report. Arm `S1` of
 [`LF4_INDEX.md`](LF4_INDEX.md); toolchain pinned in
 [`LF4_EVIDENCE.md`](LF4_EVIDENCE.md) §2. **Verdict: 🟩 Green** — the toolchain
 produces a valid, self-describing component with the guide's own steps. The engine

@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — MM-1…MM-4
+Status: design note / implementation reference - MM-1…MM-4
 implemented: `memidx` bounds checks, curated `memory-multi`, cross-memory copy,
-and multi-memory import/export linking with independent address spaces).
+and multi-memory import/export linking with independent address spaces.
 Audience: anyone touching `WasmType` (`MemArg`), `WasmVMContext`,
 `WasmMemory`, `WasmStore`, `LibjitOpcodeDispatcher`, or the test harness.
 
@@ -135,8 +135,8 @@ destination `MemIdx` differ) with correct overlap behaviour within each memory.
   https://webassembly.github.io/spec/core/appendix/changes.html
 - Spec — Instructions (`memarg` with memory index):
   https://webassembly.github.io/spec/core/syntax/instructions.html
-- In-repo: [`docs/MEMORY64.md`](MEMORY64.md), [`docs/BULK_MEMORY.md`](BULK_MEMORY.md),
-  [`docs/THREADS.md`](THREADS.md), [`docs/ABI.md`](../ABI.md);
+- In-repo: [`docs/proposals/MEMORY64.md`](MEMORY64.md), [`docs/proposals/BULK_MEMORY.md`](BULK_MEMORY.md),
+  [`docs/proposals/THREADS.md`](THREADS.md), [`docs/ABI.md`](../ABI.md);
   sources `WasmBase/WasmType.hpp` (`MemArg`, `MemoryType`),
   `WasmBase/WasmVMContext.hpp` (`memories`, `memoryCount`),
   `WasmBase/WasmMemory.{hpp,cpp}`, `WasmBase/WasmStore.{hpp,cpp}`,

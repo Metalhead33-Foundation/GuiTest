@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 2 — engine-reserved
+Status: design note / implementation reference - engine-reserved
 encoding, NOP lowering and optional compile-time callback implemented; the
-upstream proposal still assigns no encoding).
+upstream proposal still assigns no encoding.
 Audience: anyone touching `WasmOpcode`, `WasmOpcodeDispatcher`, the JIT compiler,
 or an embedder that wants trace hooks.
 

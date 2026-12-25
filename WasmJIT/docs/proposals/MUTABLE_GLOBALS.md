@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — MG-1…MG-5
+Status: design note / implementation reference - MG-1…MG-5
 implemented: imported globals resolve, mutable imports alias the exporter, and
-the link-time type/mutability match is enforced).
+the link-time type/mutability match is enforced.
 Audience: anyone touching `WasmModuleInstance` (globals), `WasmImport`,
 `WasmRegistryImportResolver`, `WasmModule`, or the test harness.
 
@@ -127,8 +127,8 @@ rule in [`ABI.md`](../ABI.md).
   https://webassembly.github.io/spec/core/appendix/changes.html
 - Spec — Modules (import matching):
   https://webassembly.github.io/spec/core/valid/modules.html
-- In-repo: [`docs/GC.md`](GC.md) G6, [`docs/EXTENDED_CONST.md`](EXTENDED_CONST.md) EC2,
-  [`docs/THREADS.md`](THREADS.md) §2.6, [`docs/ABI.md`](../ABI.md);
+- In-repo: [`docs/proposals/GC.md`](GC.md) G6, [`docs/proposals/EXTENDED_CONST.md`](EXTENDED_CONST.md) EC2,
+  [`docs/proposals/THREADS.md`](THREADS.md) §2.6, [`docs/ABI.md`](../ABI.md);
   sources `WasmBase/WasmType.hpp` (`GlobalType`, `Global`),
   `WasmBase/WasmModuleInstance.{hpp,cpp}` (`globalsStorage`,
   `initializeGlobals`, `registerExports`), `WasmBase/WasmImport.hpp`,

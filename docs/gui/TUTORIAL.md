@@ -2,7 +2,7 @@
 
 *Putting a screen together: the canvas, the two arrays, roles, and the pop-up surface*
 
-Status: guide (revision 1 — 2026-12-13). Audience: someone writing their first screen
+Status: guide - Audience: someone writing their first screen
 against Lotte's GUI through the sandbox. It walks through one settings row and the chrome
 around it. The widget contracts are in
 [`CONTROL_MODEL.md`](CONTROL_MODEL.md) and the headers under `Lib/Lotte/Gui/`; the module

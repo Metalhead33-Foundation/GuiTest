@@ -1,6 +1,6 @@
 # Language-Study Evidence Log {#lf_evidence}
 
-Status: evidence log for the `LF-1` screen (revision 1 — 2026-10-30). One row
+Status: evidence log for the `LF-1` screen. One row
 per source, with the retrieval date, the evidence tier it earns, the claims in
 [`TRIAGE.md`](TRIAGE.md) it may be used for, and what it may *not* be used for.
 The tiers and their rules are

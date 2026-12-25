@@ -2,7 +2,7 @@
 
 *Escaping the POD-Only Trap Path*
 
-Status: design note / implementation reference (revision 4 — **implemented**).
+Status: design note / implementation reference - **implemented**.
 The trap path is a per-agent pending status that unwinds by returning: generated
 code and engine helpers report and return a benign value, callers check the
 slot, and the host boundary throws `WASM::Trap` once the generated frames are

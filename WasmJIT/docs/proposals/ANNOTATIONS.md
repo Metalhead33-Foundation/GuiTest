@@ -2,13 +2,13 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — **binary-only is a
+Status: design note / implementation reference - **binary-only is a
 permanent architectural rule. This project will never implement WAT parsing or
 an annotation frontend.** The proposal is tooling-side only: `wasm-tools` (or
 another producer) consumes annotations and emits a binary. The engine now parses
 every core and extended name subsection, handles `metadata.code.branch_hint`,
 and skips every other custom section by size; `(@custom ...)` tolerance is
-covered by a fixture.)
+covered by a fixture.
 
 Audience: anyone touching `Test/Test.pro`/WAT fixture generation, `WasmModule`
 custom sections, the extended name section, or tooling that emits annotations.

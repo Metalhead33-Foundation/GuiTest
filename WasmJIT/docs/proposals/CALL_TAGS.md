@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 2 — CTA-2 canonical
+Status: design note / implementation reference - CTA-2 canonical
 tag identity is implemented in the Store; the proposal has no binary encoding
 yet, so opcodes, tag references, `call_tag.*` section entries and
-`func_switch` remain blocked).
+`func_switch` remain blocked.
 Audience: anyone touching `WasmModule` (tag section), `WasmType`, `WasmStore`,
 `WasmRegistryImportResolver`, `WasmOpcode`, or the dispatcher.
 

@@ -2,7 +2,7 @@
 
 *Passes, resources and dependencies - the interface, and the stub that proves the ordering*
 
-Status: revision 2 — 2026-12-04. `Lib/Lotte/GFX/LteFrameGraph.hpp` and `.cpp` hold the interface and
+Status: note - `Lib/Lotte/GFX/LteFrameGraph.hpp` and `.cpp` hold the interface and
 one implementation, `LinearFrameGraph`, covered by `UnitTests '[lotte][framegraph]'`. The graph now
 schedules, derives a barrier plan, plans transient aliasing, assigns passes to the graphics/compute
 queues and optionally culls dead passes. Recording the plan into `Kld::GfxOp` remains the renderer's

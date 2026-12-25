@@ -2,7 +2,7 @@
 
 *Straight mirrors: a reflected camera, a clip plane, and the pieces already in the tree*
 
-Status: plan note (revision 2 — 2026-12-21). The library path of §3 is implemented - oblique
+Status: plan note - The library path of §3 is implemented - oblique
 clipping, per-view culling and the child-target recorder; the host wiring and GPU capture pair
 remain open. It answers one question: **how a straight mirror — one that reflects the viewer
 and the world behind the camera — is produced without ray tracing**, and which seams own each

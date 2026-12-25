@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — the packed-struct
+Status: design note / implementation reference - the packed-struct
 return lowering was replaced by a caller-provided result buffer (MV5), and the
-host-facing multi-result helper is documented and tested (MV4)).
+host-facing multi-result helper is documented and tested (MV4).
 Audience: anyone touching `WasmType`, `WasmModuleInstance`,
 `LibJitTypeTranslation`, `LibjitOpcodeDispatcher`, or the test harness.
 
@@ -140,8 +140,8 @@ must move exactly the target's values; the result-tuple layout
 - Spec — Types / Instructions (block types as function types):
   https://webassembly.github.io/spec/core/syntax/types.html
   https://webassembly.github.io/spec/core/syntax/instructions.html
-- In-repo: [`docs/BULK_MEMORY.md`](BULK_MEMORY.md),
-  [`docs/FUNCTION_REFERENCES.md`](FUNCTION_REFERENCES.md),
+- In-repo: [`docs/proposals/BULK_MEMORY.md`](BULK_MEMORY.md),
+  [`docs/proposals/FUNCTION_REFERENCES.md`](FUNCTION_REFERENCES.md),
   [`docs/ABI.md`](../ABI.md); sources `WasmBase/WasmType.hpp` (`FuncType`,
   `BlockType`), `WasmBase/WasmModuleInstance.cpp` (`PreparedFunctionStack`),
   `LibJit/LibJitTypeTranslation.cpp` (result-buffer signatures),

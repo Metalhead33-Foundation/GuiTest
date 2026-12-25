@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 5 — fixed-width and
+Status: design note / implementation reference - fixed-width and
 relaxed SIMD are implemented and validated; S6's relaxed ternary rules are
 typed, and the only remaining milestones are the optional SIMD-7 performance
-measurement and the optional SIMD-8 native path).
+measurement and the optional SIMD-8 native path.
 Audience: anyone touching `WasmType`, `WasmValue`, `WasmOpcode`,
 `WasmOpcodeDispatcher`, `LibJitTypeTranslation`, `LibjitOpcodeDispatcher`, or
 the test harness.
@@ -469,9 +469,9 @@ In-repo:
 - §4.5–§4.10 above — the helper ABI, the LibJIT lowering (D3+D5), the SIMD
   library and core files, the relaxed-SIMD laxness budget, the measured cost and
   the engine survey.
-- [`docs/GC.md`](GC.md) — the companion design note (and §4.4/SIMD-0 interplay
+- [`docs/proposals/GC.md`](GC.md) — the companion design note (and §4.4/SIMD-0 interplay
   for `v128` inside aggregates).
-- [`docs/THREADS.md`](THREADS.md) — the companion note for the other
+- [`docs/proposals/THREADS.md`](THREADS.md) — the companion note for the other
   "post-2.0 / non-3.0" feature area.
 - [`NUMERIC_PROPOSALS.md`](NUMERIC_PROPOSALS.md) — the adjacent FP16 lane and
   rounding-variant proposals, plus Wide Arithmetic; none is implemented.

@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — PR-1…PR-5 are
+Status: design note / implementation reference - PR-1…PR-5 are
 implemented: a marker/configuration model, the scalar gate, and the
 deterministic∩scalar profile with canonical NaN normalisation. The spec's
-`{N,T}` alone is not claimed; see §6/PRD6).
+`{N,T}` alone is not claimed; see §6/PRD6.
 Audience: anyone touching feature gating, the validator, float semantics,
 SIMD/threads availability, or a host that needs a restricted Wasm subset.
 

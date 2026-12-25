@@ -2,8 +2,8 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 5 — SET-1, SET-2,
-SET-3, SET-6 and SET-7 implemented). The engine has `shared`
+Status: design note / implementation reference - SET-1, SET-2,
+SET-3, SET-6 and SET-7 implemented. The engine has `shared`
 table/global/segment annotations, shared `comptype`/heap-type encoding, the
 working draft's `0xFE 0x4F–0x71` atomics and `ref.i31_shared`; the atomics run
 the GC retain/release barrier for reference slots. Agents are built: opt-in

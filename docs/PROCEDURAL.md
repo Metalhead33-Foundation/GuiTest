@@ -2,7 +2,7 @@
 
 *Textures, noise, the GUI forge and the theme schema: why they are shaped the way they are*
 
-Status: policy note (revision 4 - 2026-12-13). It owns the JSON rule, the "enums over
+Status: policy note - It owns the JSON rule, the "enums over
 strings" rule, the output pipeline and its non-goals, the
 structured-pattern primitives, the natural-material library that composes them, and the
 procedural icon pipeline. The API reference lives in the headers

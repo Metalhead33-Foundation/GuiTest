@@ -2,7 +2,7 @@
 
 *Screening the Whole Candidate List*
 
-Status: pre-feasibility / scoping study (revision 3 — 2026-10-30). This is the
+Status: pre-feasibility / scoping study. This is the
 screen `LANGUAGE_FEASIBILITY.md` §7 defines: every entry of the canonical
 candidate list, one row per *(language, toolchain)* pair, three quick-triage
 axes, an evidence tier, a study cost, a cluster and a trigger. It attempts no

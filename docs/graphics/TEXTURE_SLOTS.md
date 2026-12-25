@@ -2,7 +2,7 @@
 
 *Packing, array textures and permutations against the 32-sampler ceiling — and what deferred would change*
 
-Status: study note (revision 3 — 2026-12-19). Documentation only — it opens no work. It asks
+Status: study note - Documentation only — it opens no work. It asks
 two questions and answers both with the numbers this tree can measure: **how a surface with
 more maps than samplers is served** — the three levers are channel **packing**, **array
 textures** with a slice-index block, and **shader permutations** — and **whether the forward

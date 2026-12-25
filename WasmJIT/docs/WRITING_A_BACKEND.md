@@ -2,7 +2,7 @@
 
 *The checklist and the walkthrough*
 
-Status: how-to note, revision 5 (2026-11-10). It is both the checklist of what a
+Status: how-to note. It is both the checklist of what a
 code generator must provide and the walkthrough of how to provide it; §13 is the
 implementation record for the AsmJit and SLJIT backends and the post-mortem they
 produced. It contains no engine behaviour of its own.

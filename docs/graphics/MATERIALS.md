@@ -3,7 +3,7 @@
 *One material model, three border dialects (glTF, Assimp, the Quake-style surface script),
 and the divergences each of them records*
 
-Status: design note (revision 3 — 2026-12-19). It owns the unified material description,
+Status: design note - It owns the unified material description,
 the Lotte surface script dialect and its tutorial (§3.3) and divergence from Quake, the
 glTF 2.0 import and the dependency decision that currently keeps it switched off, the
 glTF 1.0 up-conversion plan, the full glTF PBR core/extension coverage matrix, and the

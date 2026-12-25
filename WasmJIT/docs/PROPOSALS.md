@@ -2,9 +2,8 @@
 
 _Meta-Document: the Shape of `docs/proposals/*.md`_
 
-Status: process guide / structural specification (revision 3 — 2026-11-13;
-revision 2 re-cut it to match the notes as they actually are, and it is rewritten
-in the shape it prescribes). Revision 3 puts one rule on the record and enforces
+Status: process guide / structural specification - re-cut it to match the notes as they actually are, and it is rewritten
+in the shape it prescribes. puts one rule on the record and enforces
 it: **References is always the last section**, in a note and in every other
 document under `docs/`.
 Audience: anyone adding a note to `docs/proposals/`, reviewing one, or editing

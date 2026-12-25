@@ -2,11 +2,11 @@
 
 *Current Surface, Gaps, and Plan*
 
-Status: design note / implementation plan (revision 7). DG-0…DG-8 and the
+Status: design note / implementation plan. DG-0…DG-8 and the
 terminal-facing extension of DG-3 are implemented: rule ids, the structured
 record, runtime/continuation/scheduler diagnostics, the bounded ring, text/JSON
 sinks and the harness's diagnose/options modes. The pretty terminal form is
-opt-in; the core default is off. Revision 7 adds the two reading tutorials: §5.5
+opt-in; the core default is off. adds the two reading tutorials: §5.5
 takes a record to the source line that emitted it, and §9.1 is the packet an
 embedder hands an AI coding agent.
 Audience: WasmJit developers, Wasm module authors, embedders (host applications
@@ -33,8 +33,8 @@ the repository's documentation conventions but is not constrained by
 | Continuations | `ContinuationStatus`, trap/exception transfer, provider state, worker generation/roots; resume and scheduler failures record `WASM.CONTINUATION.*` with provider/generation/state/tag/root context | `WasmBase/WasmContinuation.*`, `WasmBase/WasmDiagnostics.*` |
 | Tests | Named Catch2 cases, WAT fixtures, curated spec scripts, expected trap assertions, and the diagnostics cases in §7 | `Test/main.cpp`, `Test/wasm_wat/` |
 | Debug symbols | Native debug build (`-g`), but no Wasm call-chain metadata in a diagnostic API | build configuration |
-| Module diagnose | `Test/WasmJit --diagnose=PATH [--invoke=EXPORT] [--args=1,2]`: module shape, one call, structured failure report | `Test/Diagnose.*` |
-| Machine output | `--diagnostics=text\|json\|none`, `--diagnostics-file=PATH` and `--diagnostics-limit=N` on `Test/WasmJit`; the JSON envelope is the last stdout line or the whole file; spec failures attach the command's `[error ID: …]` reason | `Test/main.cpp`, `Test/SpecSuite.cpp`, `Test/WastScript.cpp` |
+| Module diagnose | `./WasmJit --diagnose=PATH [--invoke=EXPORT] [--args=1,2]` (from the build `WasmJIT/Test/` dir): module shape, one call, structured failure report | `Test/Diagnose.*` |
+| Machine output | `--diagnostics=text\|json\|none`, `--diagnostics-file=PATH` and `--diagnostics-limit=N` on `./WasmJit`; the JSON envelope is the last stdout line or the whole file; spec failures attach the command's `[error ID: …]` reason | `Test/main.cpp`, `Test/SpecSuite.cpp`, `Test/WastScript.cpp` |
 
 What is still missing is **correlation across an entire Wasm call chain**,
 runtime-trap source locations and a standalone module-author CLI. A module
