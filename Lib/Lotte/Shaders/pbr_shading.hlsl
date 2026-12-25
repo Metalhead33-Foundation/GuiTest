@@ -110,4 +110,23 @@ float3 shadeDirectionalPbr(float3 albedo, float metallic, float roughness, float
     return direct + albedo * (1.0 - metallic) * ambient * ambientOcclusion;
 }
 
+// `Material::specularOcclusion` (`Lotte/Material/LteLighting.hpp`): Lagarde's specular occlusion
+// factor from the diffuse AO, N.V and roughness ("Moving Frostbite to PBR" §5.6.2). `ao == 1`
+// gives exactly 1, so a caller without AO keeps every earlier result.
+float specularOcclusion(float nDotV, float ambientOcclusion, float roughness) {
+    const float ao = saturate(ambientOcclusion);
+    const float view = saturate(nDotV);
+    const float exponent = exp2(-16.0 * saturate(roughness) - 1.0);
+    return saturate(pow(view + ao, exponent) - 1.0 + ao);
+}
+
+// `Material::horizonFade`: Russell's one-term horizon fade for normal-mapped reflections,
+// `saturate(1 + dot(reflection, geometricNormal))^2` ("Horizon Occlusion for Normal Mapped
+// Reflections", 2015). 1 for an unbent normal, falling to 0 as the reflection dips below the
+// geometric horizon.
+float horizonFade(float3 reflection, float3 geometricNormal) {
+    const float horizon = saturate(1.0 + dot(reflection, geometricNormal));
+    return horizon * horizon;
+}
+
 #endif // LOTTE_PBR_SHADING_HLSL

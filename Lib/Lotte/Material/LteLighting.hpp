@@ -591,22 +591,72 @@ private:
 };
 
 /**
+ * @brief Lagarde's specular occlusion factor: how much of an indirect reflection the diffuse
+ *        ambient occlusion should hide (§5.4).
+ * @param nDotV `dot(shadingNormal, viewDirection)`; clamped to `[0, 1]`.
+ * @param ambientOcclusion Diffuse AO in `[0, 1]`; `1` is unoccluded.
+ * @param roughness Perceptual roughness in `[0, 1]`.
+ * @return `saturate(pow(nDotV + ao, exp2(-16 * roughness - 1)) - 1 + ao)`.
+ *
+ * "Moving Frostbite to PBR" §5.6.2: a mirror-like reflection is occluded nearly as much as the
+ * ambient term at normal incidence and much less at grazing angles, where the reflection leaves
+ * the surface sideways and the occluders the AO saw are not in its way. The exponent
+ * `2^(-16 r - 1)` is 0.5 at roughness 0 (the factor reduces to `ao`) and ~0 at roughness 1 (the
+ * factor is the diffuse AO itself, which is right for a diffuse-looking reflection). `ao == 1`
+ * gives exactly 1, so a caller without AO keeps every earlier result.
+ */
+[[nodiscard]] inline float specularOcclusion(float nDotV, float ambientOcclusion,
+		float roughness) noexcept
+{
+	const float ao = Elv::Util::clamp01(ambientOcclusion);
+	const float view = Elv::Util::clamp01(nDotV);
+	const float exponent = std::exp2(-16.0f * Elv::Util::clamp01(roughness) - 1.0f);
+	return Elv::Util::clamp01(std::pow(view + ao, exponent) - 1.0f + ao);
+}
+
+/**
+ * @brief Russell's horizon fade for normal-mapped reflections: `saturate(1 + dot(R, N))^2`.
+ * @param reflection The reflection vector the environment is sampled along
+ *        (`reflect(-viewDirection, shadingNormal)`).
+ * @param geometricNormal The unperturbed geometric normal.
+ * @return `1` when the reflection stays in the geometric normal's hemisphere, falling to `0` as it
+ *         dips below the horizon the geometry actually presents.
+ *
+ * "Horizon Occlusion for Normal Mapped Reflections" (Russell 2015): a normal map that bends the
+ * shading normal can leave the reflection vector pointing *below* the surface the geometry
+ * presents, where the environment lookup reads the hemisphere the diffuse AO has just darkened -
+ * the reflection light leak. For an unbent normal `dot(reflect(-v, n), n)` is `n.v >= 0`, so the
+ * fade is `1` and nothing changes.
+ */
+[[nodiscard]] inline float horizonFade(const glm::vec3& reflection,
+		const glm::vec3& geometricNormal) noexcept
+{
+	const float horizon = Elv::Util::clamp01(1.0f + glm::dot(reflection, geometricNormal));
+	return horizon * horizon;
+}
+
+/**
  * @brief The IBL shading term: split-sum diffuse plus split-sum specular.
  * @param surface The fragment; `viewDirection` is required.
  * @param material The metallic-roughness pair (its `dielectricF0` is honoured).
  * @param environment The environment to sample.
+ * @param ambientOcclusion Diffuse ambient occlusion in `[0, 1]`; scales the diffuse term directly
+ *        and the specular term by @ref specularOcclusion. `1` (the default) leaves both alone.
  * @return Linear radiance from the environment, in the same units as the ambient term of
  *         @ref shadePbr.
  *
- * `albedo (1 - metallic) E(n) + prefiltered(reflect(-v, n)) (F0 * scale + bias)`. The diffuse term
- * carries no `1/pi` for the same reason the ambient term does not: `E(n)` is the *irradiance*, and a
- * white Lambertian surface under it returns exactly `E(n)`. With a white uniform environment and a
- * white metal at low roughness the whole expression is 1, which is the white furnace `[ibl]`
- * asserts.
+ * `albedo (1 - metallic) E(n) + prefiltered(reflect(-v, n)) (F0 * scale + bias)`, the diffuse
+ * times `ao`, the specular times `specularOcclusion(n.v, ao, roughness) * horizonFade(reflect(-v,
+ * n), geometricNormal)`. The diffuse term carries no `1/pi` for the same reason the ambient term
+ * does not: `E(n)` is the *irradiance*, and a white Lambertian surface under it returns exactly
+ * `E(n)`. With a white uniform environment and a white metal at low roughness the whole expression
+ * is 1, which is the white furnace `[ibl]` asserts - at `ao == 1` and a flat normal, which is the
+ * default.
  */
 [[nodiscard]] inline glm::vec3 shadeEnvironment(const SurfaceInputs& surface,
 												const MaterialSample& material,
-												const EnvironmentLight& environment) noexcept
+												const EnvironmentLight& environment,
+												float ambientOcclusion = 1.0f) noexcept
 {
 	if (surface.unlit) {
 		return surface.albedo;
@@ -618,16 +668,21 @@ private:
 	const glm::fvec3 f0 =
 		glm::mix(glm::clamp(material.dielectricF0, glm::vec3(0.0f), glm::vec3(1.0f)), albedo,
 				 metallic);
+	const float ao = Elv::Util::clamp01(ambientOcclusion);
 
-	const glm::vec3 diffuse = albedo * (1.0f - metallic) * environment.irradiance(n);
+	const glm::vec3 diffuse = albedo * (1.0f - metallic) * environment.irradiance(n) * ao;
 	const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
 	const glm::fvec2 brdf = environment.brdf(nDotV, material.roughness);
 	const glm::vec3 reflection = glm::reflect(-v, n);
 	// The split-sum pair is the single-scatter lobe, so the multiple-scattering compensation
-	// scales it by `1 + f0 (1/r - 1)` with the environment's own directional albedo `r`.
+	// scales it by `1 + f0 (1/r - 1)` with the environment's own directional albedo `r`. The
+	// specular occlusion and the horizon fade (§5.4) keep the reflection from leaking through the
+	// surfaces the diffuse AO darkened.
 	const glm::vec3 specular = environment.prefiltered(reflection, material.roughness)
 		* (f0 * brdf.x + glm::vec3(brdf.y))
-		* specularMultiscatterScale(f0, environment.specularEnergy(nDotV, material.roughness));
+		* specularMultiscatterScale(f0, environment.specularEnergy(nDotV, material.roughness))
+		* specularOcclusion(nDotV, ao, material.roughness)
+		* horizonFade(reflection, surface.geometricNormal);
 	return diffuse + specular;
 }
 

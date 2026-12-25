@@ -13,6 +13,7 @@
 // dithering happen once, in the composite pass (`Gfx::ColorGradingPass`), never here.
 
 #include "pbr_shading.hlsl"
+#include "luminance.hlsl"
 #include "ibl_common.hlsl"
 #include "procedural_noise.hlsl"
 #include "ltc_quad.hlsl"
@@ -307,12 +308,15 @@ struct FragmentOutput {
 
 FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 normal,
                           uint hdr, float opacity, float4 transmissionInfo, float4 volumeInfo,
-                          float depth) {
+                          float depth, float roughness, float ambientShare) {
     FragmentOutput output;
     output.colour = float4(outputColour(linearRadiance, hdr), opacity);
     const float3 encoded = normalize(normal) * 0.5 + 0.5;
-    output.normal = float4(encoded, 1.0);
-    output.ambient = float4(ambientRadiance, 1.0);
+    // `normal.a` carries the roughness and `ambient.a` the specular share of the ambient term:
+    // the SSAO composite (`ssao.comp`) reads both to apply specular occlusion to the
+    // reflections only (`Material::specularOcclusion`). Neither alpha was used before.
+    output.normal = float4(encoded, roughness);
+    output.ambient = float4(ambientRadiance, ambientShare);
     output.surfaceData = transmissionInfo;
     output.volumeData = volumeInfo;
     output.depth = depth;
@@ -551,7 +555,8 @@ FragmentOutput main(VsOutput input) {
         // that has no light at all.
         return makeOutput(albedo + emissive, float3(0.0, 0.0, 0.0), normalize(input.normal),
                           surface.flags.w, outputAlpha, float4(0.0, 1.5, 0.0, 0.0),
-                          float4(1.0, 1.0, 1.0, 0.0), fragmentDepth);
+                          float4(1.0, 1.0, 1.0, 0.0), fragmentDepth,
+                          saturate(surface.surfaceParameters.y), 0.0);
     }
 
     // Named material surface slots: each map is sampled directly with its channel contract.
@@ -653,6 +658,8 @@ FragmentOutput main(VsOutput input) {
     // vector at a roughness-selected mip with the split-sum BRDF fit. When no sky cube is bound
     // (`environmentParameters.x == 0`) the legacy constant-ambient fallback remains.
     float3 ambientRadiance;
+    // The specular share of the ambient term, for `ambient.a` (`ssao.comp` reads it).
+    float ambientSpecularShare = 0.0;
     float3 sheenAmbientLight;
     float3 scatterAmbientLight;
     // The probe grid, when bound (`probeBoundsMin.w` and `probeCounts.x`), replaces the diffuse
@@ -719,9 +726,19 @@ FragmentOutput main(VsOutput input) {
         const float3 specularIblScale = specularMultiscatterScale(f0, brdf);
         const float3 diffuseIbl = albedo * (1.0 - metallic) * diffuseIrradiance *
             environmentParameters.y;
+        // Horizon fade (5.4): `saturate(1 + dot(R, N))^2` against the *geometric* normal, so a
+        // normal map that bends the shading normal cannot make the reflection sample the
+        // hemisphere the diffuse AO darkened (`Material::horizonFade`).
         const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) * specularIblScale *
-            environmentParameters.y;
+            environmentParameters.y * horizonFade(reflect(-v, shadingN), input.normal);
         ambientRadiance = diffuseIbl + specularIbl;
+        // The specular share of the indirect term: the SSAO composite needs the two parts
+        // apart to apply specular occlusion to the reflection and the plain AO to the diffuse,
+        // and `ambient.a` is the one channel free to say so (rgb stays their sum).
+        const float diffuseLuminance = rec709Luminance(diffuseIbl);
+        const float specularLuminance = rec709Luminance(specularIbl);
+        ambientSpecularShare = specularLuminance /
+            max(diffuseLuminance + specularLuminance, 1e-5);
         sheenAmbientLight = max(diffuseIrradiance * environmentParameters.y,
             float3(0.25, 0.25, 0.25)) * 0.35;
         scatterAmbientLight = diffuseIrradiance * environmentParameters.y;
@@ -998,7 +1015,8 @@ FragmentOutput main(VsOutput input) {
     const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb),
         attenuationDistanceValue);
     FragmentOutput result = makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
-                      surface.flags.w, outputAlpha, transmissionInfo, volumeInfo, fragmentDepth);
+                      surface.flags.w, outputAlpha, transmissionInfo, volumeInfo, fragmentDepth,
+                      roughness, ambientSpecularShare);
     if (materialSurface.portal.x > 0.5) {
         const float2 screenUv = input.position.xy * materialSurface.portal.yz;
         // Portal is an internal screen-space target: clamp/linear environment sampler.

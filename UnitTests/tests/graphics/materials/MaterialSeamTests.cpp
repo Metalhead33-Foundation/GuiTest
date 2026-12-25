@@ -502,6 +502,76 @@ TEST_CASE("A white furnace environment returns white", "[ibl]")
 	CHECK(shadeEnvironment(surface, metal, dark).x == Catch::Approx(0.0f));
 }
 
+TEST_CASE("Specular occlusion and the horizon fade keep reflections out of AO shadows",
+  "[shading][occlusion]")
+{
+	// ao == 1 is exactly 1 and ao == 0 is exactly 0, for every view angle and roughness.
+	for (float roughness = 0.0f; roughness <= 1.0f; roughness += 0.25f) {
+		for (float nDotV = 0.0f; nDotV <= 1.0f; nDotV += 0.25f) {
+			CHECK(specularOcclusion(nDotV, 1.0f, roughness) == Catch::Approx(1.0f).margin(1e-5f));
+			CHECK(specularOcclusion(nDotV, 0.0f, roughness) == Catch::Approx(0.0f).margin(1e-5f));
+		}
+	}
+	// At roughness 0 the exponent is 0.5: the factor is `sqrt(N.V + ao) - 1 + ao`.
+	CHECK(specularOcclusion(0.5f, 0.5f, 0.0f)
+== Catch::Approx(std::sqrt(0.5f + 0.5f) - 1.0f + 0.5f).margin(1e-4f));
+	// Grazing angles keep more of the reflection than normal incidence.
+	CHECK(specularOcclusion(0.9f, 0.4f, 0.2f) > specularOcclusion(0.2f, 0.4f, 0.2f));
+	// A rough reflection is occluded like the diffuse term; a smooth one keeps more than ao at
+	// grazing angles (where the reflection leaves sideways) and less at normal incidence.
+	CHECK(specularOcclusion(0.5f, 0.4f, 1.0f) == Catch::Approx(0.4f).margin(0.02f));
+	CHECK(specularOcclusion(0.9f, 0.4f, 0.0f) > 0.4f);
+	CHECK(specularOcclusion(0.5f, 0.4f, 0.0f) < 0.4f);
+
+	// The horizon fade: 1 inside the geometric hemisphere, 0 for a reflection straight down, and
+	// 0.25 when the reflection dips to dot(R, N) = -0.5.
+	const glm::vec3 up(0.0f, 1.0f, 0.0f);
+	CHECK(horizonFade(up, up) == Catch::Approx(1.0f));
+	CHECK(horizonFade(glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f)), up) == Catch::Approx(1.0f));
+	CHECK(horizonFade(glm::vec3(0.0f, -0.5f, 0.0f), up) == Catch::Approx(0.25f).margin(1e-4f));
+	CHECK(horizonFade(glm::vec3(0.0f, -1.0f, 0.0f), up) == Catch::Approx(0.0f));
+	// An unbent normal never fades: dot(reflect(-v, n), n) is n.v >= 0.
+	const glm::vec3 view = glm::normalize(glm::vec3(0.3f, 0.8f, 0.5f));
+	CHECK(horizonFade(glm::reflect(-view, up), up) == Catch::Approx(1.0f));
+
+	// `shadeEnvironment` applies both: the diffuse scales with ao, the specular with
+	// specularOcclusion - so an occluded pixel keeps more of a smooth reflection than of the
+	// diffuse term.
+	const ConstantEnvironment environment(glm::vec3(1.0f));
+	SurfaceInputs surface = whiteSurface();
+	surface.albedo = glm::vec3(1.0f);
+	MaterialSample metal;
+	metal.metallic = 1.0f;
+	metal.roughness = 0.1f;
+	const glm::vec3 open = shadeEnvironment(surface, metal, environment);
+	const glm::vec3 occluded = shadeEnvironment(surface, metal, environment, 0.4f);
+	CHECK(open.x == Catch::Approx(1.0f).margin(0.03f));
+	const float nDotV = glm::dot(surface.geometricNormal, glm::normalize(surface.viewDirection));
+	CHECK(occluded.x
+== Catch::Approx(open.x * specularOcclusion(nDotV, 0.4f, 0.1f)).margin(0.02f));
+	MaterialSample diffuse;
+	diffuse.metallic = 0.0f;
+	diffuse.dielectricF0 = glm::vec3(0.0f);
+	diffuse.roughness = 0.9f;
+	const glm::vec3 openDiffuse = shadeEnvironment(surface, diffuse, environment);
+	const glm::vec3 occludedDiffuse = shadeEnvironment(surface, diffuse, environment, 0.4f);
+	CHECK(occludedDiffuse.x < openDiffuse.x);
+	CHECK(occludedDiffuse.x > 0.39f * openDiffuse.x);
+
+	// A normal map that bends the shading normal more than 45 degrees puts the reflection below
+	// the geometric horizon (R.N = cos 2 theta < 0): the fade takes the reflection away and the
+	// diffuse term is untouched.
+	SurfaceInputs bent = surface;
+	bent.normalSample = glm::normalize(glm::vec3(0.9f, 0.0f, 0.44f));
+	const glm::vec3 bentNormal = shadingNormal(bent);
+	const glm::vec3 bentReflection = glm::reflect(-glm::normalize(bent.viewDirection), bentNormal);
+	CHECK(horizonFade(bentReflection, bent.geometricNormal) < 0.5f);
+	CHECK(shadeEnvironment(bent, metal, environment).x
+< shadeEnvironment(surface, metal, environment).x);
+	const glm::vec3 bentDiffuse = shadeEnvironment(bent, diffuse, environment);
+	CHECK(bentDiffuse.x == Catch::Approx(openDiffuse.x).margin(5e-3f));
+}
+
 TEST_CASE("A probe field's diffuse term is albedo times irradiance", "[gi]")
 {
 	SurfaceInputs surface = whiteSurface();

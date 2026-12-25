@@ -17,6 +17,9 @@
 // plane is 16384 and the near plane is 0.1, so a fixed NDC bias like 0.002 rejects neighbours up
 // to metres away. Distance and bias are both world units here; only the spiral itself is measured
 // in pixels.
+// `specularOcclusion` (`Material::specularOcclusion`) is the HLSL twin in `pbr_shading.hlsl`.
+#include "pbr_shading.hlsl"
+
 [[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
 [[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
@@ -67,6 +70,17 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     const float3 rawNormal = normalSample.rgb * 2.0 - 1.0;
     const float3 centreNormal = dot(rawNormal, rawNormal) > 1e-6
         ? normalize(rawNormal) : float3(0.0, 1.0, 0.0);
+    // `normal.a` is the surface roughness (`lambert.frag` writes it): the reflection needs it
+    // for `specularOcclusion`, next to the diffuse AO.
+    const float roughness = saturate(normalSample.a);
+    // The view direction from the reconstructed position towards the eye: the near-plane point
+    // on the same ray is `worldAt(topLeftUv, 0.0)` (`inverseViewProjection` unprojects [0, 1]
+    // depth, so 0 is the near plane).
+    const float3 toEye = worldAt(topLeftUv, 0.0) - centreWorld;
+    const float eyeDistance = length(toEye);
+    const float3 viewDirection = eyeDistance > 1e-6 ? toEye / eyeDistance
+        : float3(0.0, 0.0, 1.0);
+    const float nDotV = saturate(dot(centreNormal, viewDirection));
 
     // A low-discrepancy golden-angle spiral in screen space. The tap radius is derived from the
     // world-space radius below, so columns on a far wall get the same physical contact radius as
@@ -183,9 +197,20 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         ao = saturate(1.0 - parameters.y * occlusion / max(weightSum, 1.0));
     }
     const float3 colour = sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb;
-    const float3 ambient = sceneAmbient.SampleLevel(aoSampler, sampleUv, 0).rgb;
+    const float4 ambientSample = sceneAmbient.SampleLevel(aoSampler, sampleUv, 0);
+    const float3 ambient = ambientSample.rgb;
+    // `ambient.a` is the specular share of the indirect term (`lambert.frag`): the two parts
+    // are scaled apart below.
+    const float specularShare = saturate(ambientSample.a);
     const float3 direct = max(colour - ambient, 0.0);
-    // AO scales indirect/ambient radiance only: sunlit surfaces keep their direct highlight
-    // contrast while walls, crevices and recesses under the arches darken properly.
-    destinationImage[pixel] = float4(direct + ambient * ao, 1.0);
+    // AO scales the indirect diffuse only: sunlit surfaces keep their direct highlight
+    // contrast while walls, crevices and recesses under the arches darken properly. The
+    // reflection gets specular occlusion instead (5.4, `Material::specularOcclusion`) - less
+    // attenuation at grazing angles and for smooth surfaces, where the diffuse AO would
+    // over-darken the reflection. At `ao == 1` the specular factor is exactly 1, so an
+    // unoccluded pixel is unchanged.
+    const float3 diffuse = ambient * (1.0 - specularShare);
+    const float3 specular = ambient * specularShare;
+    const float specularAO = specularOcclusion(nDotV, ao, roughness);
+    destinationImage[pixel] = float4(direct + diffuse * ao + specular * specularAO, 1.0);
 }
