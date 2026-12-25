@@ -540,9 +540,13 @@ What it does per level: the vertex array is uploaded once, in the surface pass's
 (`Position`, `Normal`, `Tangent`, `Colour0`, `TexCoord0`, `TexCoord1` - the level's Z-up
 position, normal and UVs turned into the engine's Y-up space, tangent constant), and the index
 buffer is sized once and rewritten each frame from `BspDrawList`. Each frame `BspCuller::cull`
-walks the tree against the frustum and the level's visibility matrix; the resulting batches are
-recorded as one `ForwardPass::record` per `(texture, lightmap)` batch with the decoded
-`.tga`/`.jpg`/`.png` base colour. There is no per-node draw and no static whole-level mesh.
+walks the tree against the frustum and the level's visibility matrix; the scene then renders
+three camera-following directional shadow cascades (`CascadeShadowAtlas` + `ShadowPass` over a
+static full-level shadow index buffer), draws the shared cubemap skybox (`SkyboxPass` +
+GPU-prefiltered `IblPrefilterPass`), records one `ForwardPass` PBR draw per `(texture, lightmap)`
+batch into `HdrChain::sceneTarget()` with the decoded `.tga`/`.jpg`/`.png` base colour, and
+resolves the linear HDR buffer through SSAO, bloom, ACES tonemapping, FXAA and dithering into
+the display target. There is no per-node draw and no static whole-level mesh.
 
 The camera starts at the level's player entity: the entity's origin is at the player's feet, so
 the view is lifted by `kEyeHeight` (26 level units), and the level's `angle` (degrees

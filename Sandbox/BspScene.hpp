@@ -2,13 +2,17 @@
 #define SANDBOX_BSPSCENE_HPP
 /**
  * @file BspScene.hpp
- * @brief One IBSP level as a Sandbox scene: the plugin decides what is visible, this view draws it.
+ * @brief One IBSP level as a Sandbox scene: the plugin decides what is visible, this view draws it
+ *        through the same skybox, IBL, cascaded-shadow and HDR post-processing pipeline as the
+ *        glTF scenes.
  *
  * The plugin (`Plugins/Bsp`) parses the level and culls a frame. This view owns what a renderer
- * owns: one vertex buffer uploaded once, **one index buffer rewritten every frame** from the
- * culler's `BspDrawList`, one `ForwardPass` draw per `(texture, lightmap)` batch, and a base
- * colour texture per batch decoded from the mounted archive. There is no draw per BSP node and no
- * static whole-map mesh (`Plugins/Bsp/README.md` says why).
+ * owns: one vertex buffer uploaded once (`BspMap::vertices` followed by `BspCuller::extraVertices`),
+ * **one dynamic index buffer rewritten every frame** from the culler's `BspDrawList`, one static
+ * shadow index buffer for the three-cascade directional shadow pass, one `ForwardPass` PBR draw
+ * per `(texture, lightmap)` batch into `HdrChain::sceneTarget()`, the shared cubemap skybox with
+ * GPU-prefiltered IBL, and the HDR resolve (SSAO, bloom, ACES tonemapping, FXAA, dithering) into
+ * the presented target.
  *
  * @section sandbox_bspscene_space Space
  *
@@ -21,8 +25,11 @@
  *
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
- * | the level and its culling | `Lotte::Bsp::BspMap`, `BspCuller`, `BspDrawList` | a second traversal |
- * | the pass and its pipeline | `Lotte::Gfx::ForwardPass` | a second surface renderer |
+ * | the level and its culling | `Lotte::Bsp::BspMap`, `BspCuller`, `BspDrawList`, `BspShaderTable` | a second traversal |
+ * | the pass and its pipeline | `Lotte::Gfx::ForwardPass`, `ShadowPass` | a second surface/shadow renderer |
+ * | skybox and IBL | `Lotte::Gfx::SkyboxPass`, `IblPrefilterPass` | a second sky or cubemap prefilter |
+ * | directional shadows | `Lotte::Gfx::CascadeShadowAtlas`, `DirectionalShadowMap`, `computeCascades` | a second cascade splitter |
+ * | HDR, SSAO, bloom, tonemap | `Lotte::Gfx::HdrChain`, `GradeSettings` | a second post chain |
  * | the vertex layout and the mesh | `Lotte::Gfx::MeshData`, `VertexLayoutBuilder`, `MeshView` | a second stride |
  * | the camera and the frustum | `Sandbox::SceneCamera`, `Lotte::Gfx::Camera`, `Elv::Util::Frustum` | a second projection |
  * | the textures | `Lotte::Gfx::decodeImagePayload`, `ResourceFactory::createTexture2D` | a third image decoder |
@@ -34,13 +41,20 @@
 #include <Bsp/LteBspCull.hpp>
 #include <Bsp/LteBspMap.hpp>
 #include <Bsp/LteBspShader.hpp>
+#include <Lotte/GFX/LteColorGrading.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteIblPrefilter.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShadowCascades.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteSkybox.hpp>
 #include <Lotte/Material/LteLighting.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -56,9 +70,10 @@ class KaldiContext;
 namespace Sandbox {
 
 /**
- * @brief The BSP scene view: one level, one vertex buffer, an index buffer rewritten per frame.
+ * @brief The BSP scene view: one level, one vertex buffer, an index buffer rewritten per frame,
+ *        lit with the shared skybox, IBL, cascaded directional shadows and HDR post chain.
  *
- * Unlike `GltfSceneView` the level loads synchronously - a file read, a parse and two buffer
+ * Unlike `GltfSceneView` the level loads synchronously - a file read, a parse and buffer
  * creates - so @ref isReady is true the moment the view exists and @ref update does nothing.
  */
 class BspScene : public SceneSurface {
@@ -71,7 +86,8 @@ public:
 	/**
 	 * @brief Loads one level and creates its GPU resources.
 	 * @param context Kaldi context; must outlive the view.
-	 * @param io Mounted virtual filesystem carrying the level and its textures.
+	 * @param io Mounted virtual filesystem carrying the level, its textures, `.shader` scripts
+	 *        and the shared skybox cubemap.
 	 * @param levelPath Virtual path of the `.bsp` file.
 	 * @param textureRoot Virtual directory the level's shader names resolve against (trailing
 	 *        slash), for example `/rtcw/`: a surface named `textures/wall01` reads
@@ -129,7 +145,10 @@ private:
 
 	void loadShaders(Elv::Io::System& io, const std::string& textureRoot);
 	void loadTextures(Elv::Io::System& io, const std::string& textureRoot);
+	void loadSkybox(Elv::Io::System& io);
+	void recordEnvironmentIbl();
 	void buildVertexBuffer();
+	void createHdrChain(std::uint16_t width, std::uint16_t height);
 	/// @brief Rotates the world-space frustum and eye into the level's Z-up space.
 	[[nodiscard]] static Elv::Util::Frustum toLevelSpace(const Elv::Util::Frustum& worldFrustum) noexcept;
 	/// @brief Rotates one engine-space point into the level's Z-up space.
@@ -138,20 +157,38 @@ private:
 	Lotte::Gfx::KaldiContext* context_ = nullptr;
 	Lotte::Gfx::ResourceFactory* factory_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
+	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	Lotte::Gfx::GradeSettings grade_;
+	Kld::TextureFormat outputFormat_ = Kld::TextureFormat::RGBA8U;
 	Lotte::Gfx::ForwardPass pass_;
+	Lotte::Gfx::ShadowPass shadowPass_;
+	Lotte::Gfx::CascadeShadowAtlas cascadeShadowAtlas_;
+	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;
+	Lotte::Gfx::SkyboxPass skybox_;
+	Lotte::Texture skyCube_;
+	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
+	std::optional<Lotte::Gfx::IblPrefilterPass> iblPrefilter_;
+	bool environmentIbl_ = false;
+	std::uint32_t environmentMips_ = 1u;
+	float environmentIntensity_ = 0.65f;
 	Lotte::Bsp::BspMap map_;
 	Lotte::Bsp::BspShaderTable shaders_;
 	Lotte::Bsp::BspCuller culler_;
 	Lotte::Bsp::BspDrawList drawList_;
 	std::optional<Lotte::Gfx::MeshData> vertexData_;
 	Lotte::Gfx::MeshView meshView_;
+	Lotte::Gfx::MeshView shadowMeshView_;
 	std::optional<Lotte::Buffer> vertexBuffer_;
 	std::optional<Lotte::Buffer> indexBuffer_;
+	std::optional<Lotte::Buffer> shadowIndexBuffer_;
+	std::uint32_t shadowIndexCount_ = 0u;
 	std::vector<BatchTexture> batchTextures_;
 	std::size_t unresolvedTextures_ = 0u;
 	SceneCamera camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Material::SurfaceConstants surface_;
+	glm::mat4 previousCanonicalViewProjection_ { 1.0f };
+	std::uint32_t animFrame_ = 0u;
 	std::uint64_t revision_ = 1u;
 	std::uint32_t triangles_ = 0u;
 	std::size_t drawCount_ = 0u;
@@ -164,4 +201,3 @@ private:
 } // namespace Sandbox
 
 #endif // SANDBOX_BSPSCENE_HPP
-
