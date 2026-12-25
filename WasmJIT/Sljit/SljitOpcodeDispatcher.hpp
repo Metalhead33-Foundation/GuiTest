@@ -1098,6 +1098,13 @@ private:
 	 */
 	void emitCheckedBinary(sljit_sw address, int width, const char* operation);
 	/*!
+	 * \brief Emits inline checked integer division or remainder using native SLJIT divide ops.
+	 * \param width 4 for i32, 8 for i64.
+	 * \param isSigned True for signed division/remainder, false for unsigned.
+	 * \param isRem True for remainder, false for quotient.
+	 */
+	void emitInlineDivRem(int width, bool isSigned, bool isRem);
+	/*!
 	 * \brief Loads one operand-stack float slot into an `FR` register.
 	 * \param freg Destination floating-point register.
 	 * \param depth Zero-based operand-stack depth.
@@ -1759,6 +1766,12 @@ public:
 	std::size_t frameStackCapacity_ = 0;
 	std::vector<ControlFrame> controls_; //!< Active structured-control frames.
 	std::vector<sljit_jump*> trapJumps_; //!< Branches to the trap epilogue.
+	std::vector<sljit_jump*> oobTrapJumps_; //!< Branches to the cold OOB memory trap stub.
+	std::vector<sljit_jump*> divZeroTrapJumps_; //!< Branches to the cold divide-by-zero trap stub.
+	std::vector<sljit_jump*> intOverflowTrapJumps_; //!< Branches to the cold integer-overflow trap stub.
+	std::vector<sljit_jump*> zeroReturnJumps_; //!< Branches to the shared exception-propagation zero-return stub.
+	sljit_s32 trapSlotReg_ = 0; //!< Callee-saved register caching `WASM::TrapSlot*`, or 0 when unavailable.
+	sljit_s32 exnSlotReg_ = 0; //!< Callee-saved register caching `wasm_exn_slot()`, or 0 when unavailable.
 	//! Body-entry label, the target of a direct self tail call.
 	sljit_label* bodyStart_ = nullptr;
 

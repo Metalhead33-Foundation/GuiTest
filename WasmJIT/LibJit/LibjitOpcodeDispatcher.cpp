@@ -2581,6 +2581,13 @@ jit_value_t OpcodeDispatcher::emitPendingException()
 {
 	// The slot is thread-local and resolved once per function (`exceptionSlot`
 	// in the entry block); reading it inline costs one load.
+	if (exceptionSlot == nullptr) {
+		static const jit_type_t exnSlotSig = jit_type_create_signature(jit_abi_cdecl,
+				jit_type_void_ptr, nullptr, 0, 1);
+		jit_value_t exnSlot = jit_insn_call_native(function, "wasm_exn_slot",
+				reinterpret_cast<void*>(&wasm_exn_slot), exnSlotSig, nullptr, 0, 0);
+		return jit_insn_load_relative(function, exnSlot, 0, jit_type_void_ptr);
+	}
 	return jit_insn_load_relative(function, exceptionSlot, 0, jit_type_void_ptr);
 }
 
@@ -2595,7 +2602,7 @@ void OpcodeDispatcher::emitReturnZeroes()
 	emitFunctionReturn(true);
 }
 
-void OpcodeDispatcher::emitFunctionEntry()
+void OpcodeDispatcher::emitFunctionEntry(bool needsExceptionSlot)
 {
 	// ── Guest call-stack guard ──────────────────────────────────────────────
 	// Checked before the body runs. The prologue (and therefore the frame
@@ -2604,16 +2611,18 @@ void OpcodeDispatcher::emitFunctionEntry()
 	// `CallStackExhausted`; the check below turns that into an early return, so
 	// the whole chain unwinds by returning (WasmBase/WasmStack.hpp,
 	// docs/SAFETY.md §2.8).
-	jit_type_t params[1] = {jit_type_void_ptr};
-	jit_type_t signature = jit_type_create_signature(jit_abi_cdecl, jit_type_void, params, 1, 1);
+	static const jit_type_t stackCheckSig = []() {
+		jit_type_t params[1] = {jit_type_void_ptr};
+		return jit_type_create_signature(jit_abi_cdecl, jit_type_void, params, 1, 1);
+	}();
 	jit_value_t args[1] = {jit_value_get_param(function, 0)};
 	jit_insn_call_native(function, "wasm_stack_check",
-		reinterpret_cast<void*>(&WASM::wasm_stack_check), signature, args, 1, 0);
+		reinterpret_cast<void*>(&WASM::wasm_stack_check), stackCheckSig, args, 1, 0);
 
 	// The trap slot is thread-local; resolve it once and keep the address in a
 	// function local. Every later check loads `pending` through it, so the hot
 	// path is a load and a branch rather than a call.
-	jit_type_t slotSig = jit_type_create_signature(jit_abi_cdecl,
+	static const jit_type_t slotSig = jit_type_create_signature(jit_abi_cdecl,
 			jit_type_void_ptr, nullptr, 0, 1);
 	jit_value_t slot = jit_insn_call_native(function, "wasm_trap_slot",
 			reinterpret_cast<void*>(&WASM::wasm_trap_slot), slotSig, nullptr, 0, 0);
@@ -2621,13 +2630,14 @@ void OpcodeDispatcher::emitFunctionEntry()
 	jit_insn_store(function, trapSlot, slot);
 
 	// Same for the pending Wasm exception (a pointer slot the `throw` path
-	// writes and every call site checks).
-	jit_type_t exnSlotSig = jit_type_create_signature(jit_abi_cdecl,
-			jit_type_void_ptr, nullptr, 0, 1);
-	jit_value_t exnSlot = jit_insn_call_native(function, "wasm_exn_slot",
-			reinterpret_cast<void*>(&wasm_exn_slot), exnSlotSig, nullptr, 0, 0);
-	exceptionSlot = jit_value_create(function, jit_type_void_ptr);
-	jit_insn_store(function, exceptionSlot, exnSlot);
+	// writes and every call site checks). Leaf functions with no calls or
+	// exception instructions skip this prologue lookup.
+	if (needsExceptionSlot) {
+		jit_value_t exnSlot = jit_insn_call_native(function, "wasm_exn_slot",
+				reinterpret_cast<void*>(&wasm_exn_slot), slotSig, nullptr, 0, 0);
+		exceptionSlot = jit_value_create(function, jit_type_void_ptr);
+		jit_insn_store(function, exceptionSlot, exnSlot);
+	}
 
 	emitPendingTrapCheck();
 
@@ -2924,9 +2934,10 @@ void OpcodeDispatcher::emitPendingTrapCheck()
 	// (innermost) site, so a callee that already annotated the trap, or a precise
 	// generated `reportTrapAt`, is left untouched.
 	{
-		jit_type_t params[3] = {jit_type_uint, jit_type_uint, jit_type_void_ptr};
-		jit_type_t signature = jit_type_create_signature(jit_abi_cdecl, jit_type_void,
-				params, 3, 1);
+		static const jit_type_t signature = []() {
+			jit_type_t params[3] = {jit_type_uint, jit_type_uint, jit_type_void_ptr};
+			return jit_type_create_signature(jit_abi_cdecl, jit_type_void, params, 3, 1);
+		}();
 		jit_value_t args[3] = {
 			jit_value_create_nint_constant(function, jit_type_uint,
 					static_cast<jit_nint>(functionIndex)),
@@ -3225,6 +3236,17 @@ WASM::MemoryIndexType OpcodeDispatcher::memoryIndexTypeForIndex(WASM::MemIdx mem
 	return WASM::MemoryIndexType::I32; // out of range: rejected by memoryPointerForIndex
 }
 
+bool OpcodeDispatcher::memoryIsSharedForIndex(WASM::MemIdx memidx) const
+{
+	const size_t imported = module.importMemories.size();
+	if (memidx < imported)
+		return (module.importMemories[memidx].memory.limits.flags & 0x02) != 0;
+	const size_t local = memidx - imported;
+	if (local < module.memories.size())
+		return (module.memories[local].limits.flags & 0x02) != 0;
+	return false;
+}
+
 bool OpcodeDispatcher::tableIs64Bit(WASM::TableIdx tableidx) const
 {
 	// A 64-bit table declares flag bit 2 on its limits, exactly like a
@@ -3294,16 +3316,27 @@ jit_value_t OpcodeDispatcher::effectiveMemoryAddress(const WASM::MemArg& ma, jit
 	// Multi-memory: every access names its memory (defaulting to 0).
 	jit_value_t lm = memoryPointerForIndex(ma.memidx);
 	jit_value_t base = jit_insn_load_relative(function, lm, offsetof(WASM::LinearMemory, memoryBase), jit_type_void_ptr);
-	jit_type_t memorySizeParams[] = {jit_type_void_ptr};
-	jit_type_t memorySizeSig = jit_type_create_signature(jit_abi_cdecl,
-		jit_type_ulong, memorySizeParams, 1, 1);
-	jit_value_t memorySizeArgs[] = {lm};
-	jit_value_t memorySize = jit_insn_call_native(function, "wasm_memory_size",
-		reinterpret_cast<void*>(&WASM::wasm_memory_size), memorySizeSig,
-		memorySizeArgs, 1, 0);
-	// The helper reports a bad memory index; do not compute an address from the
-	// value it returned.
-	emitPendingTrapCheck();
+	jit_value_t memorySize = nullptr;
+	if (!memoryIsSharedForIndex(ma.memidx)) {
+		// Non-shared memory has a single owner, so `memorySize` is a plain
+		// 64-bit load directly out of `LinearMemory` (no C helper call or
+		// post-call pending-trap probe).
+		memorySize = jit_insn_load_relative(function, lm,
+				offsetof(WASM::LinearMemory, memorySize), jit_type_ulong);
+	} else {
+		static const jit_type_t memorySizeSig = []() {
+			jit_type_t memorySizeParams[] = {jit_type_void_ptr};
+			return jit_type_create_signature(jit_abi_cdecl,
+					jit_type_ulong, memorySizeParams, 1, 1);
+		}();
+		jit_value_t memorySizeArgs[] = {lm};
+		memorySize = jit_insn_call_native(function, "wasm_memory_size",
+			reinterpret_cast<void*>(&WASM::wasm_memory_size), memorySizeSig,
+			memorySizeArgs, 1, 0);
+		// The helper reports a bad memory index; do not compute an address from the
+		// value it returned.
+		emitPendingTrapCheck();
+	}
 	jit_value_t wasmOff = popValue();
 
 	// The address operand is the memory's *unsigned* index. Widen it through
@@ -3311,27 +3344,40 @@ jit_value_t OpcodeDispatcher::effectiveMemoryAddress(const WASM::MemArg& ma, jit
 	// to unsigned 64 sign-extends, and `addr + offset + width` then wraps the
 	// bounds check, letting a wild access through (address.wast's
 	// `8u_good3(i32.const -1)` and memory_trap64's `-1` cases).
+	const bool is64 = memoryIndexTypeForIndex(ma.memidx) == WASM::MemoryIndexType::I64;
 	jit_value_t indexValue = wasmOff;
-	if (memoryIndexTypeForIndex(ma.memidx) != WASM::MemoryIndexType::I64)
+	if (!is64)
 		indexValue = jit_insn_convert(function, jit_insn_convert(function, wasmOff, jit_type_uint, 0), jit_type_ulong, 0);
 	else
 		indexValue = jit_insn_convert(function, wasmOff, jit_type_ulong, 0);
 
-	jit_value_t off = jit_value_create_long_constant(function, jit_type_ulong, static_cast<jit_long>(ma.offset));
-	jit_value_t byteOff = jit_insn_add(function, indexValue, off);
+	jit_value_t byteOff = indexValue;
+	if (ma.offset != 0) {
+		jit_value_t off = jit_value_create_long_constant(function, jit_type_ulong, static_cast<jit_long>(ma.offset));
+		byteOff = jit_insn_add(function, indexValue, off);
+	}
 	jit_value_t endOff = byteOff;
 	if (accessSize > 0) {
 		jit_value_t width = jit_value_create_long_constant(function, jit_type_ulong, static_cast<jit_long>(accessSize));
 		endOff = jit_insn_add(function, byteOff, width);
 	}
 
-	// Three conditions, all unsigned 64-bit comparisons: the offset addition
-	// must not have wrapped, the width addition must not have wrapped, and the
-	// last byte must be inside the memory.
-	jit_value_t addrNoWrap = jit_insn_ge(function, byteOff, indexValue);
-	jit_value_t widthNoWrap = jit_insn_ge(function, endOff, byteOff);
-	jit_value_t inSize = jit_insn_le(function, endOff, memorySize);
-	jit_value_t inBounds = jit_insn_and(function, jit_insn_and(function, addrNoWrap, widthNoWrap), inSize);
+	jit_value_t inBounds = nullptr;
+	if (!is64 && ma.offset <= UINT32_MAX && accessSize >= 0 && accessSize <= 64) {
+		// For memory32, zero-extended u32 + u32 offset + small width <= 2^33 + 64
+		// and can never wrap uint64_t, so one unsigned comparison suffices.
+		inBounds = jit_insn_le(function, endOff, memorySize);
+	} else {
+		// Three conditions, all unsigned 64-bit comparisons: the offset addition
+		// must not have wrapped, the width addition must not have wrapped, and the
+		// last byte must be inside the memory.
+		jit_value_t inSize = jit_insn_le(function, endOff, memorySize);
+		inBounds = inSize;
+		if (ma.offset != 0)
+			inBounds = jit_insn_and(function, jit_insn_ge(function, byteOff, indexValue), inBounds);
+		if (accessSize > 0)
+			inBounds = jit_insn_and(function, jit_insn_ge(function, endOff, byteOff), inBounds);
+	}
 	jit_label_t cont = jit_label_undefined;
 	jit_insn_branch_if(function, inBounds, &cont);
 	emitTrap(WASM::TrapKind::OutOfBoundsMemoryAccess);

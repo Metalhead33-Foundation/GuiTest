@@ -1767,6 +1767,12 @@ bool OpcodeDispatcher::run(bool measure)
 	stackWidths_.clear();
 	controls_.clear();
 	trapJumps_.clear();
+	oobTrapJumps_.clear();
+	divZeroTrapJumps_.clear();
+	intOverflowTrapJumps_.clear();
+	zeroReturnJumps_.clear();
+	trapSlotReg_ = 0;
+	exnSlotReg_ = 0;
 	reachable_ = true;
 	ok_ = true;
 
@@ -1932,10 +1938,30 @@ bool OpcodeDispatcher::beginFunction()
 			+ ", so this signature needs fewer vector parameters";
 		return false;
 	}
+	// Reserve spare callee-saved registers for the thread-local trap slot and
+	// (when the body may call or throw) the pending-exception slot, so hot
+	// checks become inline loads instead of C helper calls.
+	sljit_s32 totalSavedCount = savedCount;
+	if (totalSavedCount < SLJIT_NUMBER_OF_SAVED_REGISTERS) {
+		trapSlotReg_ = SLJIT_S(totalSavedCount);
+		++totalSavedCount;
+	}
+	bool mayUseExceptions = false;
+	for (uint8_t b : body_.code) {
+		if (b == 0x06 || b == 0x08 || b == 0x09 || b == 0x0A || b == 0x1F
+				|| (b >= 0x10 && b <= 0x15) || (b >= 0xE0 && b <= 0xE6)) {
+			mayUseExceptions = true;
+			break;
+		}
+	}
+	if (mayUseExceptions && totalSavedCount < SLJIT_NUMBER_OF_SAVED_REGISTERS) {
+		exnSlotReg_ = SLJIT_S(totalSavedCount);
+		++totalSavedCount;
+	}
 	emit(sljit_emit_enter(compiler_, 0, argTypes,
 			4 | SLJIT_ENTER_FLOAT(static_cast<sljit_s32>(floatScratch))
 					| SLJIT_ENTER_VECTOR(2), // `SIMD-8` scratch: SLJIT_VR0/VR1
-			savedCount, static_cast<sljit_s32>(frameSlots * kSlotBytes)));
+			totalSavedCount, static_cast<sljit_s32>(frameSlots * kSlotBytes)));
 	if (!ok_) {
 		// A failed prologue leaves SLJIT in its error state; emitting more would
 		// only trip its own argument checks.
@@ -1943,8 +1969,9 @@ bool OpcodeDispatcher::beginFunction()
 		return false;
 	}
 
-	// Keep the context in the frame: helper calls use R0-R3 and the context is
-	// needed before every one of them.
+	// Keep the context in the frame as well as in SLJIT_S0 (which is callee-saved
+	// and never overwritten): `emitResolvedCall` reads `contextSlotOffset()` as a
+	// memory operand, while `loadContext` uses `SLJIT_S0` directly.
 	emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_MEM1(SLJIT_SP), contextSlotOffset(),
 			SLJIT_S0, 0));
 
@@ -1963,6 +1990,15 @@ bool OpcodeDispatcher::beginFunction()
 	if (frameAbi_) {
 		emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_MEM1(SLJIT_SP),
 				frameSlotOffset(), SLJIT_S(1), 0));
+	}
+
+	if (trapSlotReg_ != 0) {
+		emitHelper(SLJIT_ARGS0(P), &WASM::wasm_trap_slot);
+		emit(sljit_emit_op1(compiler_, SLJIT_MOV, trapSlotReg_, 0, SLJIT_R0, 0));
+	}
+	if (exnSlotReg_ != 0) {
+		emitHelper(SLJIT_ARGS0(P), &::wasm_exn_slot);
+		emit(sljit_emit_op1(compiler_, SLJIT_MOV, exnSlotReg_, 0, SLJIT_R0, 0));
 	}
 
 	// The guest stack guard (WasmStack.hpp): every compiled function calls it
@@ -2056,6 +2092,34 @@ bool OpcodeDispatcher::finish(void*& entry)
 		return false;
 	}
 
+	// Cold trap stubs for inline checks: each reports its trap kind and jumps
+	// into the shared `trapLabel` below.
+	auto emitColdTrapKindStub = [&](const std::vector<sljit_jump*>& jumps,
+			WASM::TrapKind kind) {
+		if (jumps.empty())
+			return;
+		sljit_label* stubLabel = sljit_emit_label(compiler_);
+		if (stubLabel == nullptr) {
+			ok_ = false;
+			return;
+		}
+		for (sljit_jump* jump : jumps) {
+			if (jump != nullptr)
+				sljit_set_label(jump, stubLabel);
+		}
+		emit(sljit_emit_op1(compiler_, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_IMM,
+				static_cast<sljit_sw>(kind)));
+		emitHelper(SLJIT_ARGS1V(32), &sljitReportTrap);
+		sljit_jump* toTrap = sljit_emit_jump(compiler_, SLJIT_JUMP);
+		if (toTrap == nullptr)
+			ok_ = false;
+		else
+			trapJumps_.push_back(toTrap);
+	};
+	emitColdTrapKindStub(oobTrapJumps_, WASM::TrapKind::OutOfBoundsMemoryAccess);
+	emitColdTrapKindStub(divZeroTrapJumps_, WASM::TrapKind::IntegerDivideByZero);
+	emitColdTrapKindStub(intOverflowTrapJumps_, WASM::TrapKind::IntegerOverflow);
+
 	// The trap path: every pending-trap branch joins here.
 	sljit_label* trapLabel = sljit_emit_label(compiler_);
 	if (trapLabel == nullptr) {
@@ -2075,12 +2139,26 @@ bool OpcodeDispatcher::finish(void*& entry)
 	emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_R2, 0, SLJIT_IMM,
 			codeAddress(functionName_)));
 	emitHelper(SLJIT_ARGS3V(32, 32, P), &WASM::wasm_trap_annotate);
+	// Shared zero-return epilogue: both traps (falling through after annotation)
+	// and uncaught exception propagation (`zeroReturnJumps_`) land here.
+	if (!zeroReturnJumps_.empty()) {
+		sljit_label* zeroLabel = sljit_emit_label(compiler_);
+		if (zeroLabel == nullptr) {
+			ok_ = false;
+		} else {
+			for (sljit_jump* jump : zeroReturnJumps_) {
+				if (jump != nullptr)
+					sljit_set_label(jump, zeroLabel);
+			}
+		}
+	}
 	// The frame leaves through the trap instead of the return epilogue, so the
 	// reference locals' counts have to be given back here as well -- otherwise
 	// every trap leaks one count per reference local. This label is reachable
-	// only from `trapJumps_`, and every normal exit path ends in a return, so no
-	// path runs both this release and the one in `emitReturnValue`. The release
-	// clobbers R0-R3, which is why it precedes the zero result below.
+	// only from `trapJumps_` / `zeroReturnJumps_`, and every normal exit path
+	// ends in a return, so no path runs both this release and the one in
+	// `emitReturnValue`. The release clobbers R0-R3, which is why it precedes
+	// the zero result below.
 	emitDropReferenceLocals();
 	if (frameAbi_ || resultWidth_ == 0 || resultWidth_ == 16) {
 		emit(sljit_emit_return_void(compiler_));
@@ -2436,8 +2514,7 @@ void OpcodeDispatcher::storeSlot(int reg, std::size_t depth, int width)
 
 void OpcodeDispatcher::loadContext(int reg)
 {
-	emit(sljit_emit_op1(compiler_, SLJIT_MOV, reg, 0, SLJIT_MEM1(SLJIT_SP),
-			contextSlotOffset()));
+	emit(sljit_emit_op1(compiler_, SLJIT_MOV, reg, 0, SLJIT_S0, 0));
 }
 
 void OpcodeDispatcher::transferToBase(const std::vector<int>& widths, std::size_t base,
@@ -2669,6 +2746,20 @@ void OpcodeDispatcher::emitPendingTrapCheck()
 {
 	if (measureOnly_)
 		return;
+	if (trapSlotReg_ != 0) {
+		// Fast inline probe: single load+compare against the cached TrapSlot*
+		// without clobbering R0-R3 or spilling the payload register.
+		sljit_jump* jump = sljit_emit_cmp(compiler_, SLJIT_NOT_EQUAL | SLJIT_32,
+				SLJIT_MEM1(trapSlotReg_),
+				static_cast<sljit_sw>(offsetof(WASM::TrapSlot, pending)),
+				SLJIT_IMM, 0);
+		if (jump == nullptr) {
+			ok_ = false;
+			return;
+		}
+		trapJumps_.push_back(jump);
+		return;
+	}
 	// The probe calls a helper, which clobbers R0-R3, and callers legitimately
 	// hold the value they just produced in R0 (a fresh allocation, typically).
 	// Park it in the reserved payload slot and restore it on the fallthrough
@@ -2740,7 +2831,31 @@ void OpcodeDispatcher::emitPendingExceptionCheck()
 	// `try_table` handler: a trap is not catchable by Wasm code (EXD2).
 	emitPendingTrapCheck();
 
-	emitHelper(SLJIT_ARGS0(P), &sljitExnPending);
+	bool hasTryTable = false;
+	for (const ControlFrame& frame : controls_) {
+		if (frame.tryTable) {
+			hasTryTable = true;
+			break;
+		}
+	}
+	if (!hasTryTable && exnSlotReg_ != 0) {
+		// No enclosing `try_table`: any pending exception propagates straight
+		// out through the shared zero-return epilogue in a single compare+jump.
+		sljit_jump* pending = sljit_emit_cmp(compiler_, SLJIT_NOT_EQUAL,
+				SLJIT_MEM1(exnSlotReg_), 0, SLJIT_IMM, 0);
+		if (pending == nullptr)
+			ok_ = false;
+		else
+			zeroReturnJumps_.push_back(pending);
+		return;
+	}
+
+	if (exnSlotReg_ != 0) {
+		emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_R0, 0,
+				SLJIT_MEM1(exnSlotReg_), 0));
+	} else {
+		emitHelper(SLJIT_ARGS0(P), &sljitExnPending);
+	}
 	sljit_jump* none = sljit_emit_cmp(compiler_, SLJIT_EQUAL,
 			SLJIT_R0, 0, SLJIT_IMM, 0);
 	if (none == nullptr)
@@ -3893,20 +4008,40 @@ void OpcodeDispatcher::emitCall(WASM::FuncIdx index, bool isTail)
 			&& internals_.importStorage[index].context == nullptr;
 
 	if (!measureOnly_) {
-		loadContext(SLJIT_R0);
-		emit(sljit_emit_op1(compiler_, SLJIT_MOV32, SLJIT_R1, 0, SLJIT_IMM,
-				static_cast<sljit_sw>(index)));
-		emitHelper(SLJIT_ARGS2(P, P, 32), &ModuleCompiler::resolveCallable);
-		sljit_jump* resolved = sljit_emit_cmp(compiler_, SLJIT_NOT_EQUAL,
-				SLJIT_R0, 0, SLJIT_IMM, 0);
-		if (resolved == nullptr)
-			ok_ = false;
-		emitTrapBranch();
-		sljit_label* continueLabel = sljit_emit_label(compiler_);
-		if (continueLabel == nullptr)
-			ok_ = false;
-		else if (resolved != nullptr)
-			sljit_set_label(resolved, continueLabel);
+		// Both `importStorage` and `internalCallables` are sized once before
+		// compilation and never reallocated for the instance's lifetime, so the
+		// `Callable*` address is a compile-time constant. Loading it directly
+		// eliminates a C++ helper call on every direct Wasm call while still
+		// observing post-compile `fnPtr` updates (forward calls & tail drivers).
+		WASM::Callable* targetCallable = nullptr;
+		if (index < importedCount) {
+			if (index < internals_.importStorage.size()
+					&& internals_.importStorage[index].fnPtr != nullptr)
+				targetCallable = &internals_.importStorage[index];
+		} else {
+			const std::size_t internalIdx = index - importedCount;
+			if (internalIdx < internals_.internalCallables.size())
+				targetCallable = &internals_.internalCallables[internalIdx];
+		}
+		if (targetCallable != nullptr) {
+			emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM,
+					codeAddress(targetCallable)));
+		} else {
+			loadContext(SLJIT_R0);
+			emit(sljit_emit_op1(compiler_, SLJIT_MOV32, SLJIT_R1, 0, SLJIT_IMM,
+					static_cast<sljit_sw>(index)));
+			emitHelper(SLJIT_ARGS2(P, P, 32), &ModuleCompiler::resolveCallable);
+			sljit_jump* resolved = sljit_emit_cmp(compiler_, SLJIT_NOT_EQUAL,
+					SLJIT_R0, 0, SLJIT_IMM, 0);
+			if (resolved == nullptr)
+				ok_ = false;
+			emitTrapBranch();
+			sljit_label* continueLabel = sljit_emit_label(compiler_);
+			if (continueLabel == nullptr)
+				ok_ = false;
+			else if (resolved != nullptr)
+				sljit_set_label(resolved, continueLabel);
+		}
 		emitResolvedCall(calledType, SLJIT_R0, stagedImport, calleeFrameForm);
 	}
 
@@ -4639,8 +4774,7 @@ void OpcodeDispatcher::emitIntegerBinary(sljit_s32 wordOp, int width)
 	const sljit_sw left = stackSlotOffset(stackWidths_.size() - 1);
 	const sljit_sw right = stackSlotOffset(stackWidths_.size());
 	emit(sljit_emit_op1(compiler_, load, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_SP), left));
-	emit(sljit_emit_op1(compiler_, load, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_SP), right));
-	emit(sljit_emit_op2(compiler_, op, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_R1, 0));
+	emit(sljit_emit_op2(compiler_, op, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_SP), right));
 	emit(sljit_emit_op1(compiler_, store, SLJIT_MEM1(SLJIT_SP), left, SLJIT_R0, 0));
 }
 
@@ -4668,20 +4802,14 @@ void OpcodeDispatcher::emitCompare(sljit_s32 condition, int width)
 		setTopOfStack(4, false);
 		return;
 	}
-	const sljit_s32 type = width == 4 ? (condition | SLJIT_32) : condition;
+	const sljit_s32 flagBit = (condition == SLJIT_EQUAL || condition == SLJIT_NOT_EQUAL)
+			? SLJIT_SET_Z : SLJIT_SET(condition & ~1);
+	const sljit_s32 subOp = (width == 4 ? SLJIT_SUB32 : SLJIT_SUB) | flagBit;
+	const sljit_sw left = stackSlotOffset(stackWidths_.size() - 1);
+	const sljit_sw right = stackSlotOffset(stackWidths_.size());
 	loadSlot(SLJIT_R0, stackWidths_.size() - 1, width);
-	loadSlot(SLJIT_R1, stackWidths_.size(), width);
-	emit(sljit_emit_op1(compiler_, SLJIT_MOV32, SLJIT_R2, 0, SLJIT_IMM, 1));
-	sljit_jump* taken = sljit_emit_cmp(compiler_, type, SLJIT_R0, 0, SLJIT_R1, 0);
-	if (taken == nullptr)
-		ok_ = false;
-	emit(sljit_emit_op1(compiler_, SLJIT_MOV32, SLJIT_R2, 0, SLJIT_IMM, 0));
-	sljit_label* done = sljit_emit_label(compiler_);
-	if (done == nullptr)
-		ok_ = false;
-	else if (taken != nullptr)
-		sljit_set_label(taken, done);
-	storeSlot(SLJIT_R2, stackWidths_.size() - 1, 4);
+	emit(sljit_emit_op2u(compiler_, subOp, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_SP), right));
+	emit(sljit_emit_op_flags(compiler_, SLJIT_MOV32, SLJIT_MEM1(SLJIT_SP), left, condition));
 	setTopOfStack(4, false);
 }
 
@@ -4696,20 +4824,86 @@ void OpcodeDispatcher::emitEqz(int width)
 		setTopOfStack(4, false);
 		return;
 	}
-	const sljit_s32 type = width == 4 ? (SLJIT_EQUAL | SLJIT_32) : SLJIT_EQUAL;
-	loadSlot(SLJIT_R0, stackWidths_.size() - 1, width);
-	emit(sljit_emit_op1(compiler_, SLJIT_MOV32, SLJIT_R2, 0, SLJIT_IMM, 1));
-	sljit_jump* taken = sljit_emit_cmp(compiler_, type, SLJIT_R0, 0, SLJIT_IMM, 0);
-	if (taken == nullptr)
-		ok_ = false;
-	emit(sljit_emit_op1(compiler_, SLJIT_MOV32, SLJIT_R2, 0, SLJIT_IMM, 0));
-	sljit_label* done = sljit_emit_label(compiler_);
-	if (done == nullptr)
-		ok_ = false;
-	else if (taken != nullptr)
-		sljit_set_label(taken, done);
-	storeSlot(SLJIT_R2, stackWidths_.size() - 1, 4);
+	const sljit_s32 subOp = (width == 4 ? SLJIT_SUB32 : SLJIT_SUB) | SLJIT_SET_Z;
+	const sljit_sw slot = stackSlotOffset(stackWidths_.size() - 1);
+	emit(sljit_emit_op2u(compiler_, subOp, SLJIT_MEM1(SLJIT_SP), slot, SLJIT_IMM, 0));
+	emit(sljit_emit_op_flags(compiler_, SLJIT_MOV32, SLJIT_MEM1(SLJIT_SP), slot, SLJIT_EQUAL));
 	setTopOfStack(4, false);
+}
+
+void OpcodeDispatcher::emitInlineDivRem(int width, bool isSigned, bool isRem)
+{
+	if (!reachable_)
+		return;
+	requireStack(2);
+	pop();
+	if (measureOnly_)
+		return;
+	const sljit_s32 cmpEq = width == 4 ? (SLJIT_EQUAL | SLJIT_32) : SLJIT_EQUAL;
+	const sljit_s32 cmpNe = width == 4 ? (SLJIT_NOT_EQUAL | SLJIT_32) : SLJIT_NOT_EQUAL;
+	loadSlot(SLJIT_R0, stackWidths_.size() - 1, width);
+	loadSlot(SLJIT_R1, stackWidths_.size(), width);
+	sljit_jump* divZero = sljit_emit_cmp(compiler_, cmpEq, SLJIT_R1, 0, SLJIT_IMM, 0);
+	if (divZero == nullptr)
+		ok_ = false;
+	else
+		divZeroTrapJumps_.push_back(divZero);
+
+	if (!isSigned) {
+		const sljit_s32 op = isRem
+				? (width == 4 ? SLJIT_DIVMOD_U32 : SLJIT_DIVMOD_UW)
+				: (width == 4 ? SLJIT_DIV_U32 : SLJIT_DIV_UW);
+		emit(sljit_emit_op0(compiler_, op));
+		storeSlot(isRem ? SLJIT_R1 : SLJIT_R0, stackWidths_.size() - 1, width);
+		setTopOfStack(width, false);
+		return;
+	}
+
+	if (!isRem) {
+		sljit_jump* safeDiv = sljit_emit_cmp(compiler_, cmpNe, SLJIT_R1, 0, SLJIT_IMM, -1);
+		if (safeDiv == nullptr)
+			ok_ = false;
+		const sljit_sw minVal = width == 4
+				? static_cast<sljit_sw>(std::numeric_limits<std::int32_t>::min())
+				: static_cast<sljit_sw>(std::numeric_limits<std::int64_t>::min());
+		sljit_jump* overflow = sljit_emit_cmp(compiler_, cmpEq, SLJIT_R0, 0, SLJIT_IMM, minVal);
+		if (overflow == nullptr)
+			ok_ = false;
+		else
+			intOverflowTrapJumps_.push_back(overflow);
+		sljit_label* safeLabel = sljit_emit_label(compiler_);
+		if (safeLabel == nullptr)
+			ok_ = false;
+		else if (safeDiv != nullptr)
+			sljit_set_label(safeDiv, safeLabel);
+		emit(sljit_emit_op0(compiler_, width == 4 ? SLJIT_DIV_S32 : SLJIT_DIV_SW));
+		storeSlot(SLJIT_R0, stackWidths_.size() - 1, width);
+		setTopOfStack(width, false);
+		return;
+	}
+
+	// Signed remainder: `x % -1 == 0` (must avoid executing `INT_MIN % -1`).
+	sljit_jump* notNegOne = sljit_emit_cmp(compiler_, cmpNe, SLJIT_R1, 0, SLJIT_IMM, -1);
+	if (notNegOne == nullptr)
+		ok_ = false;
+	emit(sljit_emit_op1(compiler_, width == 4 ? SLJIT_MOV32 : SLJIT_MOV,
+			SLJIT_R1, 0, SLJIT_IMM, 0));
+	sljit_jump* doneNegOne = sljit_emit_jump(compiler_, SLJIT_JUMP);
+	if (doneNegOne == nullptr)
+		ok_ = false;
+	sljit_label* doRem = sljit_emit_label(compiler_);
+	if (doRem == nullptr)
+		ok_ = false;
+	else if (notNegOne != nullptr)
+		sljit_set_label(notNegOne, doRem);
+	emit(sljit_emit_op0(compiler_, width == 4 ? SLJIT_DIVMOD_S32 : SLJIT_DIVMOD_SW));
+	sljit_label* doneLabel = sljit_emit_label(compiler_);
+	if (doneLabel == nullptr)
+		ok_ = false;
+	else if (doneNegOne != nullptr)
+		sljit_set_label(doneNegOne, doneLabel);
+	storeSlot(SLJIT_R1, stackWidths_.size() - 1, width);
+	setTopOfStack(width, false);
 }
 
 void OpcodeDispatcher::emitCheckedBinary(sljit_sw address, int width,
@@ -8434,10 +8628,10 @@ void OpcodeDispatcher::dispatchI32Popcnt()
 	setTopOfStack(4, false);
 }
 
-void OpcodeDispatcher::dispatchI32DivS() { emitCheckedBinary(codeAddress(&sljitI32DivS), 4, "i32.div_s"); }
-void OpcodeDispatcher::dispatchI32DivU() { emitCheckedBinary(codeAddress(&sljitI32DivU), 4, "i32.div_u"); }
-void OpcodeDispatcher::dispatchI32RemS() { emitCheckedBinary(codeAddress(&sljitI32RemS), 4, "i32.rem_s"); }
-void OpcodeDispatcher::dispatchI32RemU() { emitCheckedBinary(codeAddress(&sljitI32RemU), 4, "i32.rem_u"); }
+void OpcodeDispatcher::dispatchI32DivS() { emitInlineDivRem(4, true, false); }
+void OpcodeDispatcher::dispatchI32DivU() { emitInlineDivRem(4, false, false); }
+void OpcodeDispatcher::dispatchI32RemS() { emitInlineDivRem(4, true, true); }
+void OpcodeDispatcher::dispatchI32RemU() { emitInlineDivRem(4, false, true); }
 
 void OpcodeDispatcher::dispatchI32Eqz() { emitEqz(4); }
 void OpcodeDispatcher::dispatchI32Eq() { emitCompare(SLJIT_EQUAL, 4); }
@@ -8662,10 +8856,10 @@ void OpcodeDispatcher::dispatchI64ShrU() { emitIntegerBinary(SLJIT_MLSHR, 8); }
 void OpcodeDispatcher::dispatchI64Rotl() { emitIntegerBinary(SLJIT_ROTL, 8); }
 void OpcodeDispatcher::dispatchI64Rotr() { emitIntegerBinary(SLJIT_ROTR, 8); }
 
-void OpcodeDispatcher::dispatchI64DivS() { emitCheckedBinary(codeAddress(&sljitI64DivS), 8, "i64.div_s"); }
-void OpcodeDispatcher::dispatchI64DivU() { emitCheckedBinary(codeAddress(&sljitI64DivU), 8, "i64.div_u"); }
-void OpcodeDispatcher::dispatchI64RemS() { emitCheckedBinary(codeAddress(&sljitI64RemS), 8, "i64.rem_s"); }
-void OpcodeDispatcher::dispatchI64RemU() { emitCheckedBinary(codeAddress(&sljitI64RemU), 8, "i64.rem_u"); }
+void OpcodeDispatcher::dispatchI64DivS() { emitInlineDivRem(8, true, false); }
+void OpcodeDispatcher::dispatchI64DivU() { emitInlineDivRem(8, false, false); }
+void OpcodeDispatcher::dispatchI64RemS() { emitInlineDivRem(8, true, true); }
+void OpcodeDispatcher::dispatchI64RemU() { emitInlineDivRem(8, false, true); }
 
 void OpcodeDispatcher::dispatchI64Clz() { emitIntegerUnary(SLJIT_CLZ, 8, 8); }
 void OpcodeDispatcher::dispatchI64Ctz() { emitIntegerUnary(SLJIT_CTZ, 8, 8); }
@@ -8875,8 +9069,68 @@ void OpcodeDispatcher::emitCheckedMemoryAddress(const WASM::MemArg& arg,
 	}
 	const WASM::MemoryType& memory = requireMemoryIndex(arg.memidx);
 	const bool is64 = memory.indexType == WASM::MemoryIndexType::I64;
+	const bool isShared = (memory.limits.flags & 0x02) != 0;
 	if (!is64)
 		require(arg.offset <= UINT32_MAX, "the memory32 offset exceeds the encoded u32 range");
+
+	if (!isShared) {
+		// Fast inline path for non-shared memory: load LinearMemory* via
+		// callee-saved VMContext* (SLJIT_S0), check bounds inline, and branch
+		// to the shared cold OOB stub on failure. Leaves the effective host
+		// address in SLJIT_R0 with zero C calls and zero stack spills.
+		emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_S0),
+				static_cast<sljit_sw>(offsetof(WASM::VMContext, memories))));
+		emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R1),
+				static_cast<sljit_sw>(arg.memidx * sizeof(WASM::LinearMemory*))));
+		emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_R2, 0, SLJIT_MEM1(SLJIT_R1),
+				static_cast<sljit_sw>(offsetof(WASM::LinearMemory, memorySize))));
+		loadSlot(SLJIT_R0, addressDepth, is64 ? 8 : 4);
+		if (arg.offset != 0) {
+			if (is64) {
+				emit(sljit_emit_op1(compiler_, SLJIT_MOV, SLJIT_R3, 0, SLJIT_R0, 0));
+				emit(sljit_emit_op2(compiler_, SLJIT_ADD, SLJIT_R0, 0, SLJIT_R0, 0,
+						SLJIT_IMM, static_cast<sljit_sw>(arg.offset)));
+				sljit_jump* wrap = sljit_emit_cmp(compiler_, SLJIT_LESS,
+						SLJIT_R0, 0, SLJIT_R3, 0);
+				if (wrap == nullptr)
+					ok_ = false;
+				else
+					oobTrapJumps_.push_back(wrap);
+			} else {
+				emit(sljit_emit_op2(compiler_, SLJIT_ADD, SLJIT_R0, 0, SLJIT_R0, 0,
+						SLJIT_IMM, static_cast<sljit_sw>(arg.offset)));
+			}
+		}
+		if (width > 0) {
+			emit(sljit_emit_op2(compiler_, SLJIT_ADD, SLJIT_R3, 0, SLJIT_R0, 0,
+					SLJIT_IMM, static_cast<sljit_sw>(width)));
+			if (is64) {
+				sljit_jump* wrap = sljit_emit_cmp(compiler_, SLJIT_LESS,
+						SLJIT_R3, 0, SLJIT_R0, 0);
+				if (wrap == nullptr)
+					ok_ = false;
+				else
+					oobTrapJumps_.push_back(wrap);
+			}
+			sljit_jump* oob = sljit_emit_cmp(compiler_, SLJIT_GREATER,
+					SLJIT_R3, 0, SLJIT_R2, 0);
+			if (oob == nullptr)
+				ok_ = false;
+			else
+				oobTrapJumps_.push_back(oob);
+		} else {
+			sljit_jump* oob = sljit_emit_cmp(compiler_, SLJIT_GREATER,
+					SLJIT_R0, 0, SLJIT_R2, 0);
+			if (oob == nullptr)
+				ok_ = false;
+			else
+				oobTrapJumps_.push_back(oob);
+		}
+		emit(sljit_emit_op2(compiler_, SLJIT_ADD, SLJIT_R0, 0, SLJIT_R0, 0,
+				SLJIT_MEM1(SLJIT_R1),
+				static_cast<sljit_sw>(offsetof(WASM::LinearMemory, memoryBase))));
+		return;
+	}
 
 	loadContext(SLJIT_R0);
 	if (is64) {
