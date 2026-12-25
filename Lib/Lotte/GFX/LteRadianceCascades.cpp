@@ -12,6 +12,19 @@ namespace Gfx {
 namespace {
 
 constexpr float kTwoPi = 6.283185307179586f;
+constexpr float kPi = 3.141592653589793f;
+
+/// @brief The six cube-face centres `+X,-X,+Y,-Y,+Z,-Z`: the angular quadrature the volume
+///        read-outs evaluate (equal solid angle, so an unweighted mean is the L0 band).
+const std::array<glm::fvec3, 6>& cubeAxes() noexcept
+{
+	static const std::array<glm::fvec3, 6> axes { {
+		glm::fvec3(1.0f, 0.0f, 0.0f), glm::fvec3(-1.0f, 0.0f, 0.0f),
+		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, -1.0f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, 1.0f), glm::fvec3(0.0f, 0.0f, -1.0f)
+	} };
+	return axes;
+}
 
 /** @brief Number of probes along one axis for a spacing: `ceil(extent / spacing)`, at least one. */
 std::uint32_t probesFor(float extent, float spacing) noexcept
@@ -628,17 +641,254 @@ glm::fvec3 diffuseRadiance(const RadianceCascadeChain& chain, glm::vec3 position
 	if (chain.ladder.empty()) {
 		return glm::fvec3(0.0f);
 	}
-	// The six cube-face centres: equal solid angle, so their mean is the radiance field's L0.
-	static const glm::fvec3 axes[6] = {
-		glm::fvec3(1.0f, 0.0f, 0.0f), glm::fvec3(-1.0f, 0.0f, 0.0f),
-		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, -1.0f, 0.0f),
-		glm::fvec3(0.0f, 0.0f, 1.0f), glm::fvec3(0.0f, 0.0f, -1.0f)
-	};
 	glm::fvec3 sum(0.0f);
-	for (const glm::fvec3& axis : axes) {
+	for (const glm::fvec3& axis : cubeAxes()) {
 		sum += mergeRadianceCascades(chain, position, axis).radiance;
 	}
 	return sum / static_cast<float>(6u);
+}
+
+float radianceCascadeTexelAngle(const RadianceCascadeLevel& level) noexcept
+{
+	const float angular = static_cast<float>(std::max(level.angularCount, 1u));
+	// Flatland: the fan wraps the whole turn. Volume: one cube face spans pi/2 across its edge.
+	return (level.domain == RadianceCascadeDomain::Volume ? 0.5f * kPi : kTwoPi) / angular;
+}
+
+std::uint32_t radianceCascadeConeLevel(const RadianceCascadeChain& chain, float coneWidth) noexcept
+{
+	if (chain.ladder.empty()) {
+		return 0u;
+	}
+	const float width = std::clamp(coneWidth, 0.0f, kPi);
+	for (std::uint32_t index = 0; index < chain.ladder.size(); ++index) {
+		if (radianceCascadeTexelAngle(chain.ladder[index]) <= width) {
+			return index;
+		}
+	}
+	// No cascade resolves the cone: use the finest data there is, i.e. the whole ladder.
+	return static_cast<std::uint32_t>(chain.ladder.size() - 1u);
+}
+
+RadianceInterval specularRadiance(const RadianceCascadeChain& chain, glm::vec2 position,
+		float angle, float coneWidth)
+{
+	if (chain.ladder.empty()) {
+		return RadianceInterval {};
+	}
+	const std::uint32_t last = radianceCascadeConeLevel(chain, coneWidth);
+	RadianceInterval merged;
+	for (std::uint32_t level = 0; level <= last; ++level) {
+		const RadianceInterval interval = sampleRadianceCascade(chain, level, position, angle);
+		merged = level == 0u ? interval : mergeRadianceIntervals(merged, interval);
+	}
+	return merged;
+}
+
+RadianceInterval specularRadiance(const RadianceCascadeChain& chain, glm::vec3 position,
+		glm::vec3 direction, float coneWidth)
+{
+	if (chain.ladder.empty()) {
+		return RadianceInterval {};
+	}
+	const std::uint32_t last = radianceCascadeConeLevel(chain, coneWidth);
+	RadianceInterval merged;
+	for (std::uint32_t level = 0; level <= last; ++level) {
+		const RadianceInterval interval = sampleRadianceCascade(chain, level, position, direction);
+		merged = level == 0u ? interval : mergeRadianceIntervals(merged, interval);
+	}
+	return merged;
+}
+
+namespace {
+
+/// @brief True when two chains hold the same interval arrays: same levels, same layout, same size.
+bool sameCascadeShape(const RadianceCascadeChain& left, const RadianceCascadeChain& right) noexcept
+{
+	if (left.levels.size() != right.levels.size() || left.ladder.size() != right.ladder.size()) {
+		return false;
+	}
+	for (std::size_t index = 0; index < left.levels.size(); ++index) {
+		if (left.levels[index].size() != right.levels[index].size()) {
+			return false;
+		}
+		const RadianceCascadeLevel& a = left.ladder[index];
+		const RadianceCascadeLevel& b = right.ladder[index];
+		if (a.domain != b.domain || a.probesX != b.probesX || a.probesY != b.probesY
+		    || a.probesZ != b.probesZ || a.angularCount != b.angularCount) {
+			return false;
+		}
+	}
+	return true;
+}
+
+} // namespace
+
+RadianceCascadeChain blendRadianceCascades(const RadianceCascadeChain& previous,
+		const RadianceCascadeChain& current, float alpha)
+{
+	const float weight = std::clamp(alpha, 0.0f, 1.0f);
+	if (weight >= 1.0f || !sameCascadeShape(previous, current)) {
+		return current;
+	}
+	RadianceCascadeChain blended = current;
+	for (std::size_t level = 0; level < blended.levels.size(); ++level) {
+		const std::vector<RadianceInterval>& history = previous.levels[level];
+		std::vector<RadianceInterval>& out = blended.levels[level];
+		for (std::size_t texel = 0; texel < out.size(); ++texel) {
+			out[texel].radiance = glm::mix(history[texel].radiance, out[texel].radiance, weight);
+			out[texel].transmittance = glm::mix(history[texel].transmittance,
+							    out[texel].transmittance, weight);
+		}
+	}
+	return blended;
+}
+
+RadianceCascadeCost radianceCascadeCost(const std::vector<RadianceCascadeLevel>& ladder,
+		const RadianceCascadeSettings& settings, std::uint32_t fieldCells)
+{
+	RadianceCascadeCost cost;
+	if (ladder.empty()) {
+		return cost;
+	}
+	cost.dispatches = static_cast<std::uint32_t>(ladder.size());
+	cost.traceInvocations = ladder.front().texels();
+	for (std::size_t index = 0; index < ladder.size(); ++index) {
+		const RadianceCascadeLevel& level = ladder[index];
+		cost.intervalWrites += level.texels();
+		if (index == 0u) {
+			continue;
+		}
+		// The corners a derived texel reads: probes x directions, 2 in each axis of each.
+		const std::uint32_t corners = level.domain == RadianceCascadeDomain::Volume ? 32u : 8u;
+		cost.deriveInvocations += level.texels();
+		cost.deriveReads += level.texels() * corners;
+	}
+	cost.traceSamples = cost.traceInvocations * std::max(1u, settings.angularCount);
+	cost.cascadeBytes = static_cast<std::uint64_t>(cost.intervalWrites) * 16u;
+	cost.fieldBytes = static_cast<std::uint64_t>(fieldCells) * 16u;
+	cost.trafficBytes = cost.cascadeBytes
+		+ static_cast<std::uint64_t>(cost.traceSamples) * 16u
+		+ static_cast<std::uint64_t>(cost.deriveReads) * 16u;
+	return cost;
+}
+
+VoxelRadianceField voxeliseRadianceVolume(const glm::vec3& extent, float cellSize,
+		std::span<const RadianceVolumeSource> sources)
+{
+	if (!(extent.x > 0.0f) || !(extent.y > 0.0f) || !(extent.z > 0.0f) || !(cellSize > 0.0f)) {
+		return VoxelRadianceField {};
+	}
+	const auto cells = [cellSize](float size) {
+		return static_cast<std::uint32_t>(std::max(1.0f, std::ceil(size / cellSize)));
+	};
+	VoxelRadianceField field = VoxelRadianceField::create(cells(extent.x), cells(extent.y),
+			cells(extent.z), cellSize);
+	for (const RadianceVolumeSource& source : sources) {
+		if (source.bounds.isEmpty()) {
+			continue;
+		}
+		// Only the voxels whose centre the box covers: the same nearest-cell rule the trace uses.
+		// Voxel `i` sits at `(i + 0.5) * cellSize`, so the span is `ceil(min/c - 0.5)` to
+		// `floor(max/c - 0.5)`, clamped to the field; the exact centre test below is the authority.
+		const auto span = [](float minimum, float maximum, std::uint32_t count,
+				     std::uint32_t& first, std::uint32_t& last) {
+			const float worst = static_cast<float>(count) - 1.0f;
+			first = static_cast<std::uint32_t>(
+				std::clamp(std::ceil(minimum - 0.5f), 0.0f, worst));
+			last = static_cast<std::uint32_t>(
+				std::clamp(std::floor(maximum - 0.5f), 0.0f, worst));
+		};
+		std::uint32_t firstX = 0u;
+		std::uint32_t lastX = 0u;
+		std::uint32_t firstY = 0u;
+		std::uint32_t lastY = 0u;
+		std::uint32_t firstZ = 0u;
+		std::uint32_t lastZ = 0u;
+		span(source.bounds.minimum.x / cellSize, source.bounds.maximum.x / cellSize,
+				field.width, firstX, lastX);
+		span(source.bounds.minimum.y / cellSize, source.bounds.maximum.y / cellSize,
+				field.height, firstY, lastY);
+		span(source.bounds.minimum.z / cellSize, source.bounds.maximum.z / cellSize,
+				field.depth, firstZ, lastZ);
+		const float opacity = std::clamp(source.opacity, 0.0f, 1.0f);
+		for (std::uint32_t z = firstZ; z <= lastZ && z < field.depth; ++z) {
+			for (std::uint32_t y = firstY; y <= lastY && y < field.height; ++y) {
+				for (std::uint32_t x = firstX; x <= lastX && x < field.width; ++x) {
+					const glm::vec3 centre((static_cast<float>(x) + 0.5f) * cellSize,
+							(static_cast<float>(y) + 0.5f) * cellSize,
+							(static_cast<float>(z) + 0.5f) * cellSize);
+					if (centre.x < source.bounds.minimum.x
+					    || centre.x > source.bounds.maximum.x
+					    || centre.y < source.bounds.minimum.y
+					    || centre.y > source.bounds.maximum.y
+					    || centre.z < source.bounds.minimum.z
+					    || centre.z > source.bounds.maximum.z) {
+						continue;
+					}
+					const std::size_t index = (static_cast<std::size_t>(z)
+						* field.height + y) * field.width + x;
+					field.emission[index] += source.emission;
+					field.opacity[index] = std::max(field.opacity[index], opacity);
+				}
+			}
+		}
+	}
+	return field;
+}
+
+FlatlandRadianceField flatlandRadianceFieldAt(const VoxelRadianceField& field, std::uint32_t z)
+{
+	if (z >= field.depth || field.width == 0u || field.height == 0u) {
+		return FlatlandRadianceField {};
+	}
+	FlatlandRadianceField slice = FlatlandRadianceField::create(field.width, field.height,
+			field.cellSize);
+	for (std::uint32_t y = 0; y < field.height; ++y) {
+		for (std::uint32_t x = 0; x < field.width; ++x) {
+			const std::size_t source = (static_cast<std::size_t>(z) * field.height + y)
+				* field.width + x;
+			const std::size_t cell = static_cast<std::size_t>(y) * field.width + x;
+			if (source < field.emission.size()) {
+				slice.emission[cell] = field.emission[source];
+			}
+			if (source < field.opacity.size()) {
+				slice.opacity[cell] = field.opacity[source];
+			}
+		}
+	}
+	return slice;
+}
+
+glm::vec3 CascadeIrradianceField::meanRadiance(const glm::vec3& position) const
+{
+	return chain_ != nullptr ? diffuseRadiance(*chain_, position) : glm::vec3(0.0f);
+}
+
+glm::vec3 CascadeIrradianceField::irradiance(const glm::vec3& position,
+		const glm::vec3& normal) const
+{
+	if (chain_ == nullptr || chain_->ladder.empty()) {
+		return glm::vec3(0.0f);
+	}
+	const float length = glm::dot(normal, normal);
+	const glm::vec3 unit = length > 1e-12f ? normal / std::sqrt(length) : glm::vec3(0.0f);
+	float weightSum = 0.0f;
+	glm::vec3 weighted(0.0f);
+	for (const glm::fvec3& axis : cubeAxes()) {
+		const float weight = glm::dot(unit, axis);
+		if (weight <= 0.0f) {
+			continue;
+		}
+		weighted += weight * mergeRadianceCascades(*chain_, position, axis).radiance;
+		weightSum += weight;
+	}
+	// A normal with no support among the six axes (zero, or orthogonal to all of them) has no
+	// hemisphere to integrate: answer the direction-independent mean rather than zero.
+	if (!(weightSum > 1e-6f)) {
+		return meanRadiance(position);
+	}
+	return weighted / weightSum;
 }
 
 namespace {
@@ -705,13 +955,70 @@ struct VolumeCascadeLayout {
 
 } // namespace
 
+/** @brief The 16-byte block `radiance_cascade_temporal.comp.hlsl` reads. */
+struct TemporalUniforms {
+	/** @brief Intervals in both buffers. */
+	std::uint32_t count { 0u };
+	/** @brief Weight of the current frame in `[0, 1]`. */
+	float blend { 1.0f };
+	std::uint32_t reserved0 { 0u };
+	std::uint32_t reserved1 { 0u };
+};
+static_assert(sizeof(TemporalUniforms) == 16,
+	      "the temporal block must stay one 16-byte storage block");
+
+struct TemporalLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::StorageBufferBindingLayout, 3> storage { {
+		Kld::StorageBufferBindingLayout { 0, 16, Kld::StorageAccess::ReadWrite,
+			Kld::ShaderStage::Compute },
+		Kld::StorageBufferBindingLayout { 1, 16, Kld::StorageAccess::ReadWrite,
+			Kld::ShaderStage::Compute },
+		Kld::StorageBufferBindingLayout { 2, 16, Kld::StorageAccess::ReadOnly,
+			Kld::ShaderStage::Compute },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+/** @brief The temporal pass's pipeline, history buffer and block, for a chain of @p cascadeBytes. */
+struct TemporalResources {
+	Lotte::ComputePipeline pipeline {};
+	Buffer history {};
+	Buffer uniforms {};
+};
+
+TemporalResources createTemporalResources(ResourceFactory& factory, std::uint32_t cascadeBytes)
+{
+	TemporalResources resources;
+	auto layout = std::make_shared<TemporalLayout>();
+	layout->shader = embeddedShader("radiance_cascade_temporal.comp").descriptor();
+	layout->storage[0].size = cascadeBytes;
+	layout->storage[1].size = cascadeBytes;
+	layout->storage[2].size = static_cast<std::uint32_t>(sizeof(TemporalUniforms));
+	layout->binding.storageBuffers = layout->storage.data();
+	layout->binding.storageBufferCount = static_cast<std::uint32_t>(layout->storage.size());
+	factory.retain(layout);
+	resources.pipeline = factory.createComputePipeline("LotteRadianceCascadeTemporal",
+			&layout->shader, &layout->binding);
+	resources.history = factory.createBuffer(cascadeBytes, Kld::BUFFER_USAGE_STORAGE);
+	resources.uniforms = factory.createBuffer(layout->storage[2].size, Kld::BUFFER_USAGE_STORAGE);
+	// The vacuum interval `(0, 0, 0, 1)`: no radiance, full transmittance. A caller that never
+	// sets the blend to 1 starts from an empty history rather than from zeros that would eat the
+	// transmittance on the first frames.
+	const std::size_t intervals = static_cast<std::size_t>(cascadeBytes / sizeof(glm::fvec4));
+	const std::vector<glm::fvec4> vacuum(intervals, glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f));
+	resources.history.update(0, cascadeBytes, vacuum.data());
+	return resources;
+}
+
 RadianceCascadePass::RadianceCascadePass() = default;
 RadianceCascadePass::~RadianceCascadePass() = default;
 RadianceCascadePass::RadianceCascadePass(RadianceCascadePass&&) noexcept = default;
 RadianceCascadePass& RadianceCascadePass::operator=(RadianceCascadePass&&) noexcept = default;
 
 RadianceCascadePass RadianceCascadePass::create(ResourceFactory& factory,
-		const FlatlandRadianceField& field, const RadianceCascadeSettings& settings)
+		const FlatlandRadianceField& field, const RadianceCascadeSettings& settings,
+		const RadianceCascadeTemporal& temporal)
 {
 	if (field.width == 0u || field.height == 0u) {
 		throw std::invalid_argument("RadianceCascadePass: the field is empty");
@@ -721,6 +1028,7 @@ RadianceCascadePass RadianceCascadePass::create(ResourceFactory& factory,
 	}
 	RadianceCascadePass pass;
 	pass.factory_ = &factory;
+	pass.temporal_ = temporal;
 	pass.fieldWidth_ = field.width;
 	pass.fieldHeight_ = field.height;
 	pass.fieldCellSize_ = field.cellSize > 0.0f ? field.cellSize : 1.0f;
@@ -758,11 +1066,19 @@ RadianceCascadePass RadianceCascadePass::create(ResourceFactory& factory,
 		cells[index] = glm::fvec4(cellEmission, cellOpacity);
 	}
 	pass.field_.update(0, fieldBytes, cells.data());
+	if (pass.temporal_.enabled) {
+		pass.temporal_.blend = std::clamp(pass.temporal_.blend, 0.0f, 1.0f);
+		TemporalResources resources = createTemporalResources(factory, cascadeBytes);
+		pass.temporalPipeline_ = std::move(resources.pipeline);
+		pass.history_ = std::move(resources.history);
+		pass.temporalUniforms_ = std::move(resources.uniforms);
+	}
 	return pass;
 }
 
 RadianceCascadePass RadianceCascadePass::create(ResourceFactory& factory,
-		const VoxelRadianceField& field, const RadianceCascadeSettings& settings)
+		const VoxelRadianceField& field, const RadianceCascadeSettings& settings,
+		const RadianceCascadeTemporal& temporal)
 {
 	if (field.width == 0u || field.height == 0u || field.depth == 0u) {
 		throw std::invalid_argument("RadianceCascadePass: the volume is empty");
@@ -772,6 +1088,7 @@ RadianceCascadePass RadianceCascadePass::create(ResourceFactory& factory,
 	}
 	RadianceCascadePass pass;
 	pass.factory_ = &factory;
+	pass.temporal_ = temporal;
 	pass.domain_ = RadianceCascadeDomain::Volume;
 	pass.fieldWidth_ = field.width;
 	pass.fieldHeight_ = field.height;
@@ -811,7 +1128,21 @@ RadianceCascadePass RadianceCascadePass::create(ResourceFactory& factory,
 		cells[index] = glm::fvec4(cellEmission, cellOpacity);
 	}
 	pass.field_.update(0, fieldBytes, cells.data());
+	if (pass.temporal_.enabled) {
+		pass.temporal_.blend = std::clamp(pass.temporal_.blend, 0.0f, 1.0f);
+		TemporalResources resources = createTemporalResources(factory, cascadeBytes);
+		pass.temporalPipeline_ = std::move(resources.pipeline);
+		pass.history_ = std::move(resources.history);
+		pass.temporalUniforms_ = std::move(resources.uniforms);
+	}
 	return pass;
+}
+
+void RadianceCascadePass::setTemporalBlend(float blend) noexcept
+{
+	if (temporal_.enabled) {
+		temporal_.blend = std::clamp(blend, 0.0f, 1.0f);
+	}
 }
 
 void RadianceCascadePass::record(CommandBuffer& commands)
@@ -819,6 +1150,35 @@ void RadianceCascadePass::record(CommandBuffer& commands)
 	if (!isValid() || factory_ == nullptr) {
 		return;
 	}
+	// The temporal blend, recorded after the ladder: `blendRadianceCascades`'s GPU twin, one
+	// flat dispatch over every interval of the chain.
+	const auto recordTemporalBlend = [this, &commands]() {
+		if (!temporal_.enabled || temporalPipeline_.id() == 0) {
+			return;
+		}
+		TemporalUniforms block {};
+		block.count = totalTexels_;
+		block.blend = temporal_.blend;
+		temporalUniforms_.update(0, static_cast<std::uint32_t>(sizeof(TemporalUniforms)),
+					  &block);
+		const std::uint32_t bytes = totalTexels_
+			* static_cast<std::uint32_t>(sizeof(glm::fvec4));
+		const std::uint32_t groups = std::max((totalTexels_ + 63u) / 64u, 1u);
+		commands.push({ Kld::Opcode::BindComputePipeline,
+			{ .opBindComputePipeline = { temporalPipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 0, cascade_.id(), 0, bytes,
+				Kld::StorageAccess::ReadWrite } } });
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 1, history_.id(), 0, bytes,
+				Kld::StorageAccess::ReadWrite } } });
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 2, temporalUniforms_.id(), 0,
+				static_cast<std::uint32_t>(sizeof(TemporalUniforms)),
+				Kld::StorageAccess::ReadOnly } } });
+		commands.push({ Kld::Opcode::DispatchCompute,
+			{ .opDispatchCompute = { groups, 1u, 1u } } });
+	};
 	if (domain_ == RadianceCascadeDomain::Volume) {
 		// One dispatch per cascade, `radiance_cascade3d.comp`: trace level 0, derive the rest.
 		std::uint32_t offset = 0;
@@ -868,6 +1228,7 @@ void RadianceCascadePass::record(CommandBuffer& commands)
 			previousOffset = offset;
 			offset += level.texels();
 		}
+		recordTemporalBlend();
 		return;
 	}
 	std::uint32_t offset = 0;
@@ -909,6 +1270,7 @@ void RadianceCascadePass::record(CommandBuffer& commands)
 		previousOffset = offset;
 		offset += level.texels();
 	}
+	recordTemporalBlend();
 }
 
 } // namespace Gfx
