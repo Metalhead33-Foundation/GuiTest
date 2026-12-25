@@ -305,6 +305,15 @@ TEST_CASE("Probe updates support multiple lights, diffuse bounces and a GPU budg
 	CHECK(grid.probe(glm::uvec3(4u, 0u, 0u)).b
 		> grid.probe(glm::uvec3(4u, 0u, 0u)).r);
 
+	// L2 spherical-harmonic probes (§5.5): the fill projects each light into the band, so the
+	// probe under the red light is redder facing it than facing away - a single vector per probe
+	// could not say that.
+	const glm::vec3 redProbe(0.0f, 0.0f, 0.0f);
+	const glm::vec3 towardsRed = glm::normalize(glm::vec3(0.0f, 0.5f, 0.0f) - redProbe);
+	CHECK(grid.irradiance(redProbe, towardsRed).r
+		> grid.irradiance(redProbe, -towardsRed).r);
+	CHECK(grid.irradiance(redProbe, towardsRed).r > grid.irradiance(redProbe, towardsRed).b);
+
 	settings.lights.clear();
 	settings.lightPosition = glm::vec3(0.0f);
 	settings.lightColour = glm::vec3(1.0f);

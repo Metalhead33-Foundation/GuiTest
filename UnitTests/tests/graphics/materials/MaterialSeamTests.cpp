@@ -572,6 +572,30 @@ TEST_CASE("Specular occlusion and the horizon fade keep reflections out of AO sh
 	CHECK(bentDiffuse.x == Catch::Approx(openDiffuse.x).margin(5e-3f));
 }
 
+TEST_CASE("Multi-bounce AO lifts a cavity by the albedo it bounces", "[shading][occlusion]")
+{
+	// The endpoints are exact: no occlusion is no change, full occlusion is black.
+	for (const glm::vec3 albedo : { glm::vec3(0.0f), glm::vec3(0.5f), glm::vec3(1.0f) }) {
+		CHECK(multiBounceAO(1.0f, albedo) == glm::vec3(1.0f));
+		CHECK(multiBounceAO(0.0f, albedo) == glm::vec3(0.0f));
+	}
+	// A white cavity keeps more than the scalar AO - the light bounces off its own walls - while a
+	// black one keeps less, because it absorbs what it bounces.
+	const glm::vec3 whiteCavity = multiBounceAO(0.2f, glm::vec3(1.0f));
+	const glm::vec3 blackCavity = multiBounceAO(0.2f, glm::vec3(0.0f));
+	CHECK(whiteCavity.x > 0.5f);
+	CHECK(blackCavity.x < 0.2f);
+	// The factor is coloured: a red albedo lifts the red channel only, so a red wall's crevice
+	// picks up the red bounce instead of only darkening.
+	const glm::vec3 redWall = multiBounceAO(0.3f, glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(redWall.r > redWall.g);
+	CHECK(redWall.g == Catch::Approx(redWall.b));
+	// A brighter cavity bounces more at the same occlusion.
+	CHECK(multiBounceAO(0.5f, glm::vec3(0.9f)).x > multiBounceAO(0.5f, glm::vec3(0.1f)).x);
+	// It is a factor on the ambient term: a material without an occlusion map multiplies by 1.
+	CHECK(multiBounceAO(1.0f, glm::vec3(0.7f, 0.2f, 0.1f)) == glm::vec3(1.0f));
+}
+
 TEST_CASE("A probe field's diffuse term is albedo times irradiance", "[gi]")
 {
 	SurfaceInputs surface = whiteSurface();

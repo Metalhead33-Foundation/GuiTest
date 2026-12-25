@@ -137,4 +137,57 @@ float3 refractionDirection(float3 incident, float3 outwardNormal, float ior) {
     return dot(refracted, refracted) < 1e-8 ? reflect(incident, outwardNormal) : refracted;
 }
 
+// `Material::multiBounceAO` (`Lotte/Material/LteLighting.hpp`): Jimenez et al. 2016's coloured
+// multi-bounce ambient-occlusion cubic, normalised so `occlusion == 1` returns exactly 1.
+float3 multiBounceAO(float occlusion, float3 albedo) {
+    const float ao = saturate(occlusion);
+    const float3 reflectance = saturate(albedo);
+    const float3 a = 2.0404 * reflectance - 0.3324;
+    const float3 b = -4.7951 * reflectance + 0.6417;
+    const float3 c = 2.7552 * reflectance + 0.6903;
+    const float3 open = a + b + c;
+    return saturate(((a * ao + b) * ao + c) * ao / open);
+}
+
+// `Material::ShIrradiance` (`Lotte/Material/LteSphericalHarmonics.hpp`): the L2 irradiance basis
+// with the real-SH normalisation folded into the coefficients, so `coefficients[0]` is the mean
+// irradiance and a direction multiplies the nine basis polynomials `shIrradianceBasis` returns.
+// The `float4` slots per probe (`ShProbeFloat4s`): one per coefficient, `rgb` used.
+static const uint kShProbeFloat4s = 9u;
+static const float kShIrradianceProjection[9] = {
+    0.25, 0.5, 0.5, 0.5, 0.9375, 0.9375, 0.078125, 0.9375, 0.234375
+};
+
+struct ShIrradianceBasis {
+    float c0; float c1; float c2; float c3; float c4;
+    float c5; float c6; float c7; float c8;
+};
+
+float shIrradianceBasisTerm(ShIrradianceBasis basis, uint index) {
+    if (index == 0u) { return basis.c0; }
+    if (index == 1u) { return basis.c1; }
+    if (index == 2u) { return basis.c2; }
+    if (index == 3u) { return basis.c3; }
+    if (index == 4u) { return basis.c4; }
+    if (index == 5u) { return basis.c5; }
+    if (index == 6u) { return basis.c6; }
+    if (index == 7u) { return basis.c7; }
+    return basis.c8;
+}
+
+// `Material::shBasis`: `B_i(n)` for a unit @p n.
+ShIrradianceBasis shIrradianceBasis(float3 n) {
+    ShIrradianceBasis basis;
+    basis.c0 = 1.0;
+    basis.c1 = n.y;
+    basis.c2 = n.z;
+    basis.c3 = n.x;
+    basis.c4 = n.x * n.y;
+    basis.c5 = n.y * n.z;
+    basis.c6 = 3.0 * n.z * n.z - 1.0;
+    basis.c7 = n.x * n.z;
+    basis.c8 = n.x * n.x - n.y * n.y;
+    return basis;
+}
+
 #endif // LOTTE_PBR_SHADING_HLSL

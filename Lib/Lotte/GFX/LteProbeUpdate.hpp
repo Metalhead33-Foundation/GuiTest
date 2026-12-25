@@ -26,6 +26,7 @@ namespace Gfx {
  * | punctual lights and attenuation | `Material::PunctualLight`, `Material::incidentLight` (`Material/LteLighting.hpp`) | a probe-only light/falloff model |
  * | GPU buffers and pipeline layout | `ResourceFactory`, `Buffer`, `Lotte::ComputePipeline`, `CommandBuffer` (`GFX/LteResourceFactory.hpp`) | a second storage-buffer wrapper |
  * | host-side light packing | `ProbeUpdateSettings`, `ProbeBudget`, `Settings` | a separate light upload path |
+ * | what one probe holds | `Material::ShIrradiance`, `kShIrradianceProjection` (`Material/LteSphericalHarmonics.hpp`) | a second SH basis in the shader |
  *
  * The probe fill's direct term is the same inverse-square window and spot cone the forward
  * punctual loop uses; the multi-bounce pass is a bounded Jacobi diffusion over the six grid
@@ -75,17 +76,20 @@ struct ProbeBudget {
 	std::uint32_t maxBounces = 4;
 };
 
-/** @brief Fills every probe of @p grid from @p settings; returns the number written. */
+/** @brief Fills every probe of @p grid with the L2 spherical-harmonic irradiance of @p settings;
+ *         returns the number written. */
 [[nodiscard]] MH_LOTTE_API std::uint32_t updateProbeGrid(
 		Lotte::Material::IrradianceProbeGrid& grid, const ProbeUpdateSettings& settings) noexcept;
 
 /**
- * @brief Records the probe compute update into flat `float4` storage buffers.
+ * @brief Records the probe compute update into the `float4` storage buffers.
  *
- * Direct fill writes one buffer; each bounce ping-pongs through a second buffer, and
- * @ref probeBuffer returns the final handle for that record. A caller binding the buffer to
- * the forward pass therefore re-reads @ref probeBuffer after @ref record (Sandbox does this
- * each frame).
+ * A probe is `Material::ShProbeFloat4s` `float4`s - one per spherical-harmonic coefficient of its
+ * L2 irradiance, `rgb` used - so a buffer is `probeCount() * ShProbeFloat4s * sizeof(float4)`
+ * bytes (@ref probeBufferBytes). Direct fill writes one buffer; each bounce ping-pongs through a
+ * second buffer coefficient-wise, and @ref probeBuffer returns the final handle for that record.
+ * A caller binding the buffer to the forward pass therefore re-reads @ref probeBuffer after
+ * @ref record (Sandbox does this each frame).
  */
 class MH_LOTTE_API ProbeUpdatePass {
 public:
@@ -107,6 +111,12 @@ public:
 	/** @brief Final probe storage buffer produced by the last @ref record. */
 	[[nodiscard]] Kld::HandleId probeBuffer() const noexcept { return finalBuffer_; }
 	[[nodiscard]] std::uint32_t probeCount() const noexcept { return probeCount_; }
+	/// @brief Byte size of the @ref probeBuffer storage: `probeCount * ShProbeFloat4s * sizeof(float4)`.
+	[[nodiscard]] std::uint32_t probeBufferBytes() const noexcept
+	{
+		return probeCount_ * Lotte::Material::ShProbeFloat4s
+			* static_cast<std::uint32_t>(sizeof(glm::fvec4));
+	}
 	/// @brief Budget this pass was created with.
 	[[nodiscard]] const ProbeBudget& budget() const noexcept { return budget_; }
 	/// @brief Bounce count the last @ref record actually dispatched (clamped to the budget).

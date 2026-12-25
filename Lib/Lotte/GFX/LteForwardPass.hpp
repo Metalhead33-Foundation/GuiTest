@@ -279,7 +279,8 @@ static_assert(sizeof(MaterialSurfaceUniforms) == 880,
 inline constexpr std::uint32_t ForwardPassSampledTextureSlotLimit = 32;
 /// @brief Rows of the pass's sampled-texture table: 0..14 and 17..33 of the shader's slots.
 inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 32;
-/// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`).
+/// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`); each probe
+///        is `Material::ShProbeFloat4s` `float4`s (its L2 spherical-harmonic irradiance).
 inline constexpr std::uint32_t ForwardPassProbeLimit = 1024;
 /**
  * @brief Most instances the instanced pipeline's storage binding declares.
@@ -699,10 +700,13 @@ public:
 	}
 
 	/**
-	 * @brief Selects the `float4`-per-probe storage buffer bound at storage-buffer slot 5.
+	 * @brief Selects the spherical-harmonic probe storage bound at storage-buffer slot 5.
 	 *
-	 * Pass `ProbeUpdatePass::probeBuffer()` and its byte size; `0` binds the pass's zeroed
-	 * fallback of @ref ForwardPassProbeLimit probes. The shader reads the buffer only when
+	 * Pass `ProbeUpdatePass::probeBuffer()` and `ProbeUpdatePass::probeBufferBytes()`; `0` binds
+	 * the pass's zeroed fallback of @ref ForwardPassProbeLimit probes. A probe is its L2
+	 * spherical-harmonic irradiance (`Material::ShProbeFloat4s` `float4`s, one per coefficient -
+	 * `Material/LteSphericalHarmonics.hpp`), which `lambert.frag` samples trilinearly and
+	 * evaluates along the shading (bent) normal. The shader reads the buffer only when
 	 * `FrameUniforms::probeBoundsMin.w > 0.5` and `probeCounts.x > 0.5`, so the binding is
 	 * always valid and the constant ambient path stays the default.
 	 */

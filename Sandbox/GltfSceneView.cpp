@@ -939,7 +939,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		if (view->probesEnabled_) {
 			view->configureForwardPasses([&view](Lotte::Gfx::ForwardPass& pass) {
 				pass.setProbeBuffer(view->probePass_->probeBuffer(),
-					view->probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+					view->probePass_->probeBufferBytes());
 			});
 		} else {
 			view->probePass_.reset();
@@ -3615,8 +3615,7 @@ void GltfSceneView::render()
 		}
 		probePass_->record(commands, probeSettings);
 		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
-			pass.setProbeBuffer(probePass_->probeBuffer(),
-				probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+			pass.setProbeBuffer(probePass_->probeBuffer(), probePass_->probeBufferBytes());
 		});
 	}
 	// Build the CPU cluster map and record its upload before the render pass opens. The shader

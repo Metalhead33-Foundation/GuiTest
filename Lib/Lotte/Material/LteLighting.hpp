@@ -37,6 +37,7 @@
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  * | vectors and reflection | `glm` | a hand-rolled vector type |
  * | photometric units (§5.2) | `PhotometricUnit`, `coneSolidAngle`, `lumenToCandela`, `photometricIntensity`, `lightIntensity` | a lumen/lux conversion in every importer |
+ * | the ambient-occlusion combine (§5.4) | `multiBounceAO` (coloured multi-bounce cubic, `pbr_shading.hlsl` twin), `specularOcclusion`, `horizonFade` | a second AO model in each shader or caller |
  *
  * The *cluster grid* (`GFX/LteLightClusters.hpp`) decides which of these lights a cell has to
  * consider; this header only says what a light contributes once it is in the list.
@@ -589,6 +590,34 @@ public:
 private:
 	glm::vec3 radiance_ { 0.0f };
 };
+
+/**
+ * @brief Coloured multi-bounce ambient occlusion: what an occluded surface still receives from
+ *        the light it bounces off itself (§5.4).
+ * @param occlusion Diffuse AO in `[0, 1]`; `1` is unoccluded.
+ * @param albedo Linear surface albedo: the colour the occluded light bounces off.
+ * @return Per-channel visibility in `[0, 1]`: exactly `1` at `occlusion == 1`, exactly `0` at
+ *         `occlusion == 0`.
+ *
+ * Jimenez, Wu, Pesce & Jarabo, "Practical Realtime Strategies for Accurate Indirect Occlusion"
+ * (SIGGRAPH 2016 course): `((a ao + b) ao + c) ao` with `a = 2.0404 albedo - 0.3324`,
+ * `b = -4.7951 albedo + 0.6417`, `c = 2.7552 albedo + 0.6903`. The cubic replaces the scalar AO in
+ * the ambient combine: a white cavity at `ao = 0.2` keeps 0.54 (the light bounces), a black one
+ * 0.16 (it absorbs), and because the factor is per channel a red wall's crevice picks up the red
+ * bounce instead of only darkening. The fit is normalised by its `ao == 1` value so an occlusion
+ * of `1` - every material without an occlusion map - multiplies the ambient term by exactly 1.
+ */
+[[nodiscard]] inline glm::vec3 multiBounceAO(float occlusion, const glm::vec3& albedo) noexcept
+{
+	const float ao = Elv::Util::clamp01(occlusion);
+	const glm::vec3 reflectance = glm::clamp(albedo, glm::vec3(0.0f), glm::vec3(1.0f));
+	const glm::vec3 a = 2.0404f * reflectance - glm::vec3(0.3324f);
+	const glm::vec3 b = -4.7951f * reflectance + glm::vec3(0.6417f);
+	const glm::vec3 c = 2.7552f * reflectance + glm::vec3(0.6903f);
+	const glm::vec3 open = a + b + c;
+	const glm::vec3 factor = ((a * ao + b) * ao + c) * ao;
+	return glm::clamp(factor / open, glm::vec3(0.0f), glm::vec3(1.0f));
+}
 
 /**
  * @brief Lagarde's specular occlusion factor: how much of an indirect reflection the diffuse

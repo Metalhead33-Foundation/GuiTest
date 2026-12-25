@@ -23,6 +23,7 @@
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Lotte/Material/LteLtc.hpp>
+#include <Lotte/Material/LteSphericalHarmonics.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -744,7 +745,8 @@ TEST_CASE("The probe grid is bound at storage slot 5 and the constant ambient is
 					&& op.opt.opBindStorageBuffer.slot == 5u) {
 				found = true;
 				CHECK(op.opt.opBindStorageBuffer.size
-					== ForwardPassProbeLimit * sizeof(glm::fvec4));
+					== ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s
+						* sizeof(glm::fvec4));
 				CHECK(op.opt.opBindStorageBuffer.access == Kld::StorageAccess::ReadOnly);
 			}
 		}

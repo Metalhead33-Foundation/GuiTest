@@ -116,9 +116,10 @@ float clusterSliceCoordinate(uint4 grid, float4 sliceDepth, float unitDepth) {
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
-// The irradiance probe grid (`Gfx::IrradianceProbeGrid` through `Gfx::ProbeUpdatePass`): one
-// `float4` per probe (rgb irradiance), x-major. Read when `probeBoundsMin.w > 0.5` and
-// `probeCounts.x > 0.5`; the constant `ambient` term (or the sky cube) is the fallback.
+// The irradiance probe grid (`Material::IrradianceProbeGrid` through `Gfx::ProbeUpdatePass`):
+// one probe is its L2 spherical-harmonic irradiance, one `float4` per coefficient, nine per probe,
+// x-major. Read when `probeBoundsMin.w > 0.5` and `probeCounts.x > 0.5`; the constant `ambient`
+// term (or the sky cube) is the fallback.
 [[vk::binding(5, 3)]] StructuredBuffer<float4> probeIrradiance : register(t9);
 // Material samplers: the forward pass declares 16 sampler bindings (the D3D11/12 per-stage
 // cap): 0 shadow, 6 environment/IBL/portal, and 14 material channels. The five core textures
@@ -348,15 +349,34 @@ float3 environmentSample(float3 direction, float mip) {
 }
 
 // One probe of the grid, x-major: `(z * cy + y) * cx + x` - the index `probe_update.comp.hlsl`
-// writes.
-float3 probeAt(uint x, uint y, uint z, uint cx, uint cy) {
-    return probeIrradiance[(z * cy + y) * cx + x].rgb;
+// writes. Each probe holds its L2 spherical-harmonic irradiance, one `float4` per coefficient
+// (`Material::ShProbeFloat4s`, `Material/LteSphericalHarmonics.hpp`).
+uint probeIndex(uint x, uint y, uint z, uint cx, uint cy) {
+    return (z * cy + y) * cx + x;
 }
 
-// Trilinear probe-grid lookup, mirroring `Lotte::Material::sampleTrilinearGrid`
-// (`Material/LteProbeGrid.hpp`): clamp to the grid bounds, floor the fractional coordinate and
-// mix the eight corners.
-float3 sampleProbeIrradiance(float3 worldPosition) {
+// `Material::ShIrradiance::evaluate` for one probe: the nine coefficients weighted by @p basis.
+float3 probeShIrradiance(uint probe, ShIrradianceBasis basis) {
+    const uint base = probe * kShProbeFloat4s;
+    float3 irradiance = probeIrradiance[base + 0u].rgb * basis.c0;
+    irradiance += probeIrradiance[base + 1u].rgb * basis.c1;
+    irradiance += probeIrradiance[base + 2u].rgb * basis.c2;
+    irradiance += probeIrradiance[base + 3u].rgb * basis.c3;
+    irradiance += probeIrradiance[base + 4u].rgb * basis.c4;
+    irradiance += probeIrradiance[base + 5u].rgb * basis.c5;
+    irradiance += probeIrradiance[base + 6u].rgb * basis.c6;
+    irradiance += probeIrradiance[base + 7u].rgb * basis.c7;
+    irradiance += probeIrradiance[base + 8u].rgb * basis.c8;
+    return irradiance;
+}
+
+// Trilinear L2 spherical-harmonic probe sample, mirroring `Lotte::Material::trilinearCell` +
+// `Material::ShIrradiance::evaluate` (`Material/LteProbeGrid.hpp`, `Material/LteSphericalHarmonics.hpp`):
+// clamp to the grid bounds, floor the fractional coordinate, blend the eight corners' irradiance
+// and clamp to non-negative (the bands ring below zero behind a light). @p normal is the shading
+// normal - the bent normal of a normal-mapped surface - which is what makes the probes answer a
+// direction rather than one number per position.
+float3 sampleProbeIrradiance(float3 worldPosition, float3 normal) {
     const uint3 counts = uint3(max(probeCounts.xyz, 1.0) + 0.5);
     const float3 extent = probeBoundsMax.xyz - probeBoundsMin.xyz;
     const float3 normalized = float3(
@@ -370,17 +390,19 @@ float3 sampleProbeIrradiance(float3 worldPosition) {
     const uint3 low = uint3(floor(coordinate));
     const uint3 high = min(low + uint3(1u, 1u, 1u), counts - uint3(1u, 1u, 1u));
     const float3 fraction = coordinate - float3(low);
-    const float3 c00 = lerp(probeAt(low.x, low.y, low.z, counts.x, counts.y),
-        probeAt(high.x, low.y, low.z, counts.x, counts.y), fraction.x);
-    const float3 c10 = lerp(probeAt(low.x, high.y, low.z, counts.x, counts.y),
-        probeAt(high.x, high.y, low.z, counts.x, counts.y), fraction.x);
-    const float3 c01 = lerp(probeAt(low.x, low.y, high.z, counts.x, counts.y),
-        probeAt(high.x, low.y, high.z, counts.x, counts.y), fraction.x);
-    const float3 c11 = lerp(probeAt(low.x, high.y, high.z, counts.x, counts.y),
-        probeAt(high.x, high.y, high.z, counts.x, counts.y), fraction.x);
+    const ShIrradianceBasis basis = shIrradianceBasis(
+        dot(normal, normal) > 1e-8 ? normalize(normal) : float3(0.0, 1.0, 0.0));
+    const float3 c00 = lerp(probeShIrradiance(probeIndex(low.x, low.y, low.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, low.y, low.z, counts.x, counts.y), basis), fraction.x);
+    const float3 c10 = lerp(probeShIrradiance(probeIndex(low.x, high.y, low.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, high.y, low.z, counts.x, counts.y), basis), fraction.x);
+    const float3 c01 = lerp(probeShIrradiance(probeIndex(low.x, low.y, high.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, low.y, high.z, counts.x, counts.y), basis), fraction.x);
+    const float3 c11 = lerp(probeShIrradiance(probeIndex(low.x, high.y, high.z, counts.x, counts.y), basis),
+        probeShIrradiance(probeIndex(high.x, high.y, high.z, counts.x, counts.y), basis), fraction.x);
     const float3 y0 = lerp(c00, c10, fraction.y);
     const float3 y1 = lerp(c01, c11, fraction.y);
-    return lerp(y0, y1, fraction.z);
+    return max(lerp(y0, y1, fraction.z), 0.0);
 }
 
 FragmentOutput main(VsOutput input) {
@@ -675,7 +697,7 @@ FragmentOutput main(VsOutput input) {
             : environmentCube.SampleLevel(environmentSampler, shadingN,
                 environmentParameters.z).rgb;
         const float3 diffuseIrradiance = probesActive
-            ? sampleProbeIrradiance(input.worldPosition) : skyIrradiance;
+            ? sampleProbeIrradiance(input.worldPosition, shadingN) : skyIrradiance;
         const float mip = roughness * environmentParameters.w;
         float3 prefiltered;
         if (anisotropyStrength > 0.001 && alphaT > alphaB + 1e-4) {
@@ -745,7 +767,7 @@ FragmentOutput main(VsOutput input) {
     } else {
         const float3 constantAmbient = ambient.rgb * (0.75 + 0.35 * shadingN.y);
         const float3 diffuseIrradiance = probesActive
-            ? sampleProbeIrradiance(input.worldPosition) : constantAmbient;
+            ? sampleProbeIrradiance(input.worldPosition, shadingN) : constantAmbient;
         ambientRadiance = albedo * (1.0 - metallic) * diffuseIrradiance;
         sheenAmbientLight = max(diffuseIrradiance, float3(0.25, 0.25, 0.25)) * 0.35;
         scatterAmbientLight = diffuseIrradiance;
@@ -756,7 +778,11 @@ FragmentOutput main(VsOutput input) {
     if (ambientShadowStrength > 0.0) {
         ambientRadiance *= lerp(1.0, visibility, ambientShadowStrength);
     }
-    float3 radiance = ambientRadiance * occlusion;
+    // Multi-bounce AO (§5.4, `Material::multiBounceAO`): the occlusion map's scalar AO becomes a
+    // coloured factor, so a cavity keeps what its own albedo bounces back into it - a red wall's
+    // crevice picks up the red bounce instead of only darkening. At `occlusion == 1` (every
+    // material without an occlusion map) the factor is exactly 1.
+    float3 radiance = ambientRadiance * multiBounceAO(occlusion, albedo);
     const float3 ambientContribution = radiance;
     if (nDotL > 0.0 && nDotV > 0.0) {
         float d;

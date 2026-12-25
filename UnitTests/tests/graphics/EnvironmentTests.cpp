@@ -247,3 +247,38 @@ TEST_CASE("IrradianceProbeGrid interpolates, clamps and falls back", "[gi][probe
 	CHECK(empty.irradiance(glm::vec3(0.0f), glm::vec3(0.0f)) == glm::vec3(0.0f));
 	CHECK(grid.probe(glm::uvec3(9u)) == fallback);
 }
+
+TEST_CASE("A probe grid holds L2 spherical harmonics and answers a bent normal", "[gi][probes]")
+{
+	IrradianceProbeGrid grid(glm::vec3(0.0f), glm::vec3(1.0f), glm::uvec3(2u));
+	// A constant probe (the L0 band alone) is direction-independent and exact.
+	REQUIRE(grid.setProbe(glm::uvec3(0u), glm::vec3(0.5f)));
+	CHECK(grid.irradiance(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)) == glm::vec3(0.5f));
+	CHECK(grid.irradiance(glm::vec3(0.0f), glm::vec3(0.0f, -1.0f, 0.0f)) == glm::vec3(0.5f));
+
+	// One light along +y: the irradiance is highest facing it and vanishes behind it. A grid that
+	// stored one vector per probe returned the same number for both normals.
+	ShIrradiance light;
+	light.addDirectionalLight(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f));
+	REQUIRE(grid.setProbeSh(glm::uvec3(0u), light));
+	const glm::vec3 towards = grid.irradiance(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::vec3 away = grid.irradiance(glm::vec3(0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+	const glm::vec3 sideways = grid.irradiance(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	// The three bands along the light: 0.25 + 0.5 + 0.078125 + 0.234375 (the L0, y, 3z^2-1 and
+	// x^2-y^2 terms). Behind it a 6 % leak is left - what three bands cannot remove.
+	CHECK(towards.x == Catch::Approx(1.0625f).margin(1e-4f));
+	CHECK(away.x == Catch::Approx(0.0625f).margin(1e-4f));
+	CHECK(sideways.x > 0.0f);
+	CHECK(sideways.x < towards.x);
+
+	// The mean irradiance is the L0 band: a delta light of unit radiance contributes 0.25.
+	CHECK(grid.probe(glm::uvec3(0u)).x == Catch::Approx(0.25f).margin(1e-5f));
+	// The bands are blended trilinearly: halfway to the dark probe at (1, 0, 0) is half the value.
+	CHECK(grid.irradiance(glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)).x
+		== Catch::Approx(0.5f * 1.0625f).margin(1e-4f));
+	// The probe's coefficients round-trip, and an out-of-range index is the fallback as a constant.
+	CHECK(grid.probeSh(glm::uvec3(0u)).coefficients[1].x
+		== Catch::Approx(light.coefficients[1].x));
+	CHECK(grid.probeSh(glm::uvec3(5u)).evaluate(glm::vec3(0.0f, 1.0f, 0.0f)) == glm::vec3(0.0f));
+}
+

@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LtePortalConsumer.hpp>
 #include <Lotte/Material/LteLtc.hpp>
+#include <Lotte/Material/LteSphericalHarmonics.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <array>
 #include <cmath>
@@ -259,9 +260,10 @@ struct ForwardPass::Layout {
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
 						   * MaxPunctualLights),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
-		// The probe grid (`ProbeUpdatePass::probeBuffer()`): `float4` per probe, `ForwardPassProbeLimit`.
+		// The probe grid (`ProbeUpdatePass::probeBuffer()`): `ShProbeFloat4s` `float4`s per probe
+		// (its L2 spherical-harmonic irradiance), `ForwardPassProbeLimit` probes.
 		Kld::StorageBufferBindingLayout { 5,
-			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 		// Morph target texels (`UploadedMorphTargets`): vertex stage, only in morph pipelines.
 		Kld::StorageBufferBindingLayout { 6,
@@ -554,10 +556,10 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	}
 	// A zeroed probe grid keeps the slot-5 binding valid for callers that set no probe buffer;
 	// the shader's `probeBoundsMin.w`/`probeCounts.x` gate keeps the constant ambient term active.
-	pass.probeFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(ForwardPassProbeLimit,
-		glm::fvec4(0.0f));
+	pass.probeFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(
+		ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s, glm::fvec4(0.0f));
 	pass.probeFallback_ = factory.createBuffer(
-		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 		Kld::BUFFER_USAGE_STORAGE, pass.probeFallbackData_->data(), pass.probeFallbackData_);
 	// The 64 x 64 LTC area-light table at storage slot 3: decoded from the bundled Heitz data,
 	// two `float4` texels per cell, so `lambert.frag` evaluates LTC without extra samplers.
@@ -1139,7 +1141,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 												hasProbeBuffer ? probeBuffer_ : probeFallback_.id(), 0,
 												hasProbeBuffer ? probeBytes_
 															   : static_cast<std::uint32_t>(
-																	 sizeof(glm::fvec4) * ForwardPassProbeLimit),
+																	 sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
 												Kld::StorageAccess::ReadOnly } } });
 	if (morphing_) {
 		const Kld::HandleId buffer = morphBuffer_ != 0 ? morphBuffer_ : morphFallback_.id();
