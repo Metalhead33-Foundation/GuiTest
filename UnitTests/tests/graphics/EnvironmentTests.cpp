@@ -542,3 +542,359 @@ TEST_CASE("The radiance cascade pass records one dispatch per cascade", "[gi][ca
 	CHECK_THROWS_AS(RadianceCascadePass::create(factory, field, noCascade),
 		std::invalid_argument);
 }
+
+TEST_CASE("The cascade angular grid is the tree's cube-map convention", "[gi][cascades][ibl]")
+{
+	using namespace Lotte::Material;
+	// The six axes are the six face centres, in the +X,-X,+Y,-Y,+Z,-Z order `CubemapImage` uses.
+	const glm::vec3 axes[6] = {
+		glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f),
+		glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f),
+		glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f)
+	};
+	for (std::uint32_t face = 0; face < 6u; ++face) {
+		std::uint32_t mapped = 99u;
+		glm::fvec2 uv(0.0f);
+		cubemapFaceUv(axes[face], mapped, uv);
+		CHECK(mapped == face);
+		CHECK(uv.x == Catch::Approx(0.5f));
+		CHECK(uv.y == Catch::Approx(0.5f));
+		// The inverse puts the face centre back on the axis.
+		const glm::vec3 back = cubemapFaceDirection(face, glm::fvec2(0.5f, 0.5f));
+		CHECK(back.x == Catch::Approx(axes[face].x).margin(1e-5f));
+		CHECK(back.y == Catch::Approx(axes[face].y).margin(1e-5f));
+		CHECK(back.z == Catch::Approx(axes[face].z).margin(1e-5f));
+	}
+	// A round trip over a spread of directions stays on the unit sphere and maps back.
+	for (const glm::vec3& direction : { glm::vec3(1.0f, 0.5f, -0.25f),
+					    glm::vec3(-0.3f, -1.0f, 0.7f),
+					    glm::vec3(0.2f, 0.4f, -1.0f),
+					    glm::vec3(-0.6f, 0.2f, -0.9f) }) {
+		std::uint32_t face = 0u;
+		glm::fvec2 uv(0.0f);
+		cubemapFaceUv(direction, face, uv);
+		CHECK(face < 6u);
+		CHECK(uv.x >= 0.0f);
+		CHECK(uv.x <= 1.0f);
+		CHECK(uv.y >= 0.0f);
+		CHECK(uv.y <= 1.0f);
+		const glm::vec3 back = cubemapFaceDirection(face, uv);
+		const glm::vec3 unit = glm::normalize(direction);
+		CHECK(glm::length(back) == Catch::Approx(1.0f));
+		CHECK(glm::dot(back, unit) == Catch::Approx(1.0f).margin(1e-5f));
+	}
+	// A zero direction has no face; it maps to the `+Z` centre rather than escaping uninitialised.
+	std::uint32_t zeroFace = 99u;
+	glm::fvec2 zeroUv(0.0f);
+	cubemapFaceUv(glm::vec3(0.0f), zeroFace, zeroUv);
+	CHECK(zeroFace == 4u);
+	CHECK(zeroUv.x == Catch::Approx(0.5f));
+	CHECK(zeroUv.y == Catch::Approx(0.5f));
+}
+
+TEST_CASE("A volume cascade ladder eighths its probes and quadruples the direction grid",
+	  "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	RadianceCascadeSettings settings;
+	settings.domain = RadianceCascadeDomain::Volume;
+	settings.cascadeCount = 3;
+	settings.angularCount = 2;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	settings.angularGrowth = 2.0f;
+	const std::vector<RadianceCascadeLevel> ladder =
+		radianceCascadeLadder(settings, 64u, 64u, 64u);
+	REQUIRE(ladder.size() == 3u);
+	CHECK(ladder[0].domain == RadianceCascadeDomain::Volume);
+	// Probes: 64/8 = 8 per axis, then 4, then 2 - one eighth per level.
+	CHECK(ladder[0].probesX == 8u);
+	CHECK(ladder[0].probesY == 8u);
+	CHECK(ladder[0].probesZ == 8u);
+	CHECK(ladder[1].probesX == 4u);
+	CHECK(ladder[1].probesZ == 4u);
+	CHECK(ladder[2].probesX == 2u);
+	CHECK(ladder[2].probesZ == 2u);
+	// Angular: the face edge doubles, so a probe's cube map quadruples: 6*2^2, 6*4^2, 6*8^2.
+	CHECK(ladder[0].angularCount == 2u);
+	CHECK(ladder[1].angularCount == 4u);
+	CHECK(ladder[2].angularCount == 8u);
+	CHECK(ladder[0].directionsPerProbe() == 24u);
+	CHECK(ladder[1].directionsPerProbe() == 96u);
+	CHECK(ladder[2].directionsPerProbe() == 384u);
+	CHECK(ladder[0].probes() == 512u);
+	CHECK(ladder[0].texels() == 512u * 24u);
+	CHECK(ladder[1].texels() == 64u * 96u);
+	CHECK(ladder[2].texels() == 8u * 384u);
+	// The ranges are the same doubling ladder as the flatland domain: 4, 8, 16.
+	CHECK(ladder[0].rangeEnd == Catch::Approx(4.0f));
+	CHECK(ladder[1].rangeStart == Catch::Approx(4.0f));
+	CHECK(ladder[1].rangeEnd == Catch::Approx(12.0f));
+	CHECK(ladder[2].rangeStart == Catch::Approx(12.0f));
+	CHECK(ladder[2].rangeEnd == Catch::Approx(28.0f));
+
+	// The paper's 3D bound: probes eighth while the angular grid quadruples, so M_i ~ M_0 / 2^i.
+	const RadianceCascadeBudget budget = radianceCascadeBudget(ladder);
+	CHECK(budget.texels0 == 512u * 24u);
+	CHECK(budget.totalTexels == 12288u + 6144u + 3072u);
+	CHECK(budget.ratio == Catch::Approx(1.75f));
+	CHECK(budget.withinMemoryBound);
+	// Growth 4 turns the per-level cost into M_0 * 2^i: the bound breaks and is reported.
+	settings.angularGrowth = 4.0f;
+	settings.cascadeCount = 4;
+	const RadianceCascadeBudget runaway = radianceCascadeBudget(
+		radianceCascadeLadder(settings, 64u, 64u, 64u));
+	CHECK(runaway.texels0 == 512u * 24u);
+	CHECK(runaway.totalTexels == 12288u * (1u + 2u + 4u + 8u));
+	CHECK_FALSE(runaway.withinMemoryBound);
+	// A flatland ladder keeps `probesZ == 1` and the fan's `angularCount` directions whatever the
+	// depth argument says.
+	settings.domain = RadianceCascadeDomain::Flatland;
+	settings.angularGrowth = 2.0f;
+	settings.cascadeCount = 2;
+	const std::vector<RadianceCascadeLevel> flat =
+		radianceCascadeLadder(settings, 64u, 64u, 64u);
+	REQUIRE(flat.size() == 2u);
+	CHECK(flat[0].probesZ == 1u);
+	CHECK(flat[0].probes() == 64u);
+	CHECK(flat[0].directionsPerProbe() == 2u);
+	CHECK(flat[0].texels() == 128u);
+}
+
+TEST_CASE("A voxel trace accumulates emission in front of the voxel's opacity", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	VoxelRadianceField field = VoxelRadianceField::create(8u, 1u, 1u, 1.0f);
+	// Voxel 2 emits, voxel 3 is opaque, voxel 4 emits behind the barrier.
+	field.setCell(2u, 0u, 0u, glm::fvec3(1.0f, 0.0f, 0.0f), 0.0f);
+	field.setCell(3u, 0u, 0u, glm::fvec3(0.0f), 1.0f);
+	field.setCell(4u, 0u, 0u, glm::fvec3(0.0f, 1.0f, 0.0f), 0.0f);
+	const RadianceInterval seen = traceRadianceInterval(field, glm::vec3(0.5f, 0.5f, 0.5f),
+		glm::vec3(1.0f, 0.0f, 0.0f), 0.0f, 8.0f, 8u);
+	CHECK(seen.radiance.x == Catch::Approx(1.0f));
+	CHECK(seen.radiance.y == Catch::Approx(0.0f));
+	CHECK(seen.transmittance == Catch::Approx(0.0f));
+	// From the far side the barrier hides the red voxel and the green one shows.
+	const RadianceInterval fromRight = traceRadianceInterval(field, glm::vec3(7.5f, 0.5f, 0.5f),
+		glm::vec3(-1.0f, 0.0f, 0.0f), 0.0f, 8.0f, 8u);
+	CHECK(fromRight.radiance.y == Catch::Approx(1.0f));
+	CHECK(fromRight.radiance.x == Catch::Approx(0.0f));
+	CHECK(fromRight.transmittance == Catch::Approx(0.0f));
+	// Off the volume is vacuum; a zero direction is too.
+	const RadianceInterval vacuum = traceRadianceInterval(field, glm::vec3(0.5f, 100.0f, 0.5f),
+		glm::vec3(1.0f, 0.0f, 0.0f), 0.0f, 8.0f, 8u);
+	CHECK(vacuum.radiance == glm::fvec3(0.0f));
+	CHECK(vacuum.transmittance == Catch::Approx(1.0f));
+	CHECK(traceRadianceInterval(field, glm::vec3(0.5f), glm::vec3(0.0f), 0.0f, 8.0f, 8u).radiance
+		== glm::fvec3(0.0f));
+	// A short ray inside the emitters, along the volume's thin axis, still sees the red voxel.
+	const RadianceInterval inLayer = traceRadianceInterval(field,
+		glm::vec3(2.5f, 0.5f, 0.5f), glm::vec3(0.0f, 0.0f, 1.0f), 0.0f, 0.5f, 1u);
+	CHECK(inLayer.radiance.x == Catch::Approx(1.0f));
+	// Sampling outside the volume is vacuum; setCell clamps opacity and ignores bad voxels.
+	CHECK(field.emissionAt(glm::vec3(2.5f, 0.5f, 0.5f)).x == Catch::Approx(1.0f));
+	CHECK(field.emissionAt(glm::vec3(-1.0f, 0.5f, 0.5f)) == glm::fvec3(0.0f));
+	CHECK(field.emissionAt(glm::vec3(2.5f, 0.5f, 1.5f)) == glm::fvec3(0.0f));
+	CHECK(field.opacityAt(glm::vec3(3.5f, 0.5f, 0.5f)) == Catch::Approx(1.0f));
+	CHECK(field.opacityAt(glm::vec3(0.5f, 0.5f, 99.0f)) == Catch::Approx(0.0f));
+	field.setCell(2u, 0u, 0u, glm::fvec3(1.0f), 5.0f);
+	CHECK(field.opacityAt(glm::vec3(2.5f, 0.5f, 0.5f)) == Catch::Approx(1.0f));
+	field.setCell(99u, 99u, 99u, glm::fvec3(1.0f), 1.0f);
+	CHECK(field.extent() == glm::vec3(8.0f, 1.0f, 1.0f));
+}
+
+TEST_CASE("A volume cascade chain traces level 0 and derives the rest by shifting",
+	  "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	VoxelRadianceField field = VoxelRadianceField::create(64u, 64u, 64u, 1.0f);
+	// A uniformly emissive volume: every cube-map texel of every probe sees the same voxels, so
+	// the chain has a closed form - `steps * emission` per level.
+	for (std::uint32_t z = 0; z < field.depth; ++z) {
+		for (std::uint32_t y = 0; y < field.height; ++y) {
+			for (std::uint32_t x = 0; x < field.width; ++x) {
+				field.setCell(x, y, z, glm::fvec3(0.25f), 0.0f);
+			}
+		}
+	}
+	RadianceCascadeSettings settings;
+	settings.domain = RadianceCascadeDomain::Volume;
+	settings.cascadeCount = 3;
+	settings.angularCount = 2;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	const RadianceCascadeChain chain = buildRadianceCascadeChain(field, settings);
+	REQUIRE(chain.ladder.size() == 3u);
+	REQUIRE(chain.levels.size() == 3u);
+	CHECK(chain.ladder[0].domain == RadianceCascadeDomain::Volume);
+	// Level 0: 8^3 probes x 24 cube-map texels. With two trace steps over a 4-unit span both
+	// samples land inside the volume, so every texel reads `2 * 0.25`.
+	REQUIRE(chain.levels[0].size() == 512u * 24u);
+	for (const RadianceInterval& interval : chain.levels[0]) {
+		CHECK(interval.radiance.x == Catch::Approx(0.5f));
+		CHECK(interval.transmittance == Catch::Approx(1.0f));
+	}
+	// Higher levels are derived: the shifted trilinear/bilinear sample of a uniform field is the
+	// same interval again, on quarter the probes with the face edge doubled.
+	REQUIRE(chain.levels[1].size() == 64u * 96u);
+	REQUIRE(chain.levels[2].size() == 8u * 384u);
+	for (const RadianceInterval& interval : chain.levels[2]) {
+		CHECK(interval.radiance.x == Catch::Approx(0.5f));
+		CHECK(interval.transmittance == Catch::Approx(1.0f));
+	}
+	// The read-out merges every level: three levels of 0.5 = 1.5 along one direction, and the
+	// six-axis diffuse mean agrees.
+	const glm::vec3 probeAt(4.0f, 4.0f, 4.0f);
+	const RadianceInterval merged =
+		mergeRadianceCascades(chain, probeAt, glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(merged.radiance.x == Catch::Approx(1.5f));
+	CHECK(merged.transmittance == Catch::Approx(1.0f));
+	const glm::fvec3 diffuse = diffuseRadiance(chain, probeAt);
+	CHECK(diffuse.x == Catch::Approx(1.5f));
+	CHECK(diffuse.y == Catch::Approx(diffuse.x));
+
+	// An opaque slab cuts the probes whose trace lands in it, and the derived levels inherit the
+	// cut because they sample the traced level.
+	VoxelRadianceField slabbed = VoxelRadianceField::create(64u, 64u, 64u, 1.0f);
+	for (std::uint32_t z = 0; z < slabbed.depth; ++z) {
+		for (std::uint32_t y = 0; y < slabbed.height; ++y) {
+			for (std::uint32_t x = 0; x < slabbed.width; ++x) {
+				const bool inside = x >= 4u && x < 8u;
+				slabbed.setCell(x, y, z, inside ? glm::fvec3(0.0f) : glm::fvec3(0.25f),
+						inside ? 1.0f : 0.0f);
+			}
+		}
+	}
+	const RadianceCascadeChain blocked = buildRadianceCascadeChain(slabbed, settings);
+	// Probe (4, 4, 4) is probe index 0; face 0 is the +X face, so its texels look into the slab.
+	CHECK(blocked.levels[0][0u].transmittance == Catch::Approx(0.0f));
+	CHECK(blocked.levels[0][0u].radiance.x == Catch::Approx(0.0f));
+	// Face 1 (-X) looks out of the slab: two vacuum samples of 0.25 each, no occlusion.
+	CHECK(blocked.levels[0][4u].transmittance == Catch::Approx(1.0f));
+	CHECK(blocked.levels[0][4u].radiance.x == Catch::Approx(0.5f));
+
+	// Sampling out of range is vacuum; clamping keeps an off-grid position finite.
+	CHECK(sampleRadianceCascade(chain, 9u, probeAt, glm::vec3(1.0f, 0.0f, 0.0f)).transmittance
+		== Catch::Approx(1.0f));
+	CHECK(sampleRadianceCascade(chain, 0u, probeAt, glm::vec3(1.0f, 0.0f, 0.0f)).radiance.x
+		== Catch::Approx(0.5f));
+	CHECK(sampleRadianceCascade(chain, 0u, glm::vec3(10000.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+		.radiance.x == Catch::Approx(0.5f));
+	CHECK(sampleRadianceCascade(chain, 0u, probeAt, glm::vec3(0.0f)).radiance.x
+		== Catch::Approx(0.0f));
+	// An empty settings chain builds nothing and reads vacuum.
+	RadianceCascadeSettings none;
+	none.cascadeCount = 0u;
+	const RadianceCascadeChain empty = buildRadianceCascadeChain(field, none);
+	CHECK(empty.levels.empty());
+	CHECK(diffuseRadiance(empty, probeAt) == glm::fvec3(0.0f));
+}
+
+TEST_CASE("The volume cascade pass records one dispatch per cascade", "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	VoxelRadianceField field = VoxelRadianceField::create(32u, 32u, 32u, 1.0f);
+	field.setCell(4u, 4u, 4u, glm::fvec3(1.0f), 0.0f);
+	RadianceCascadeSettings settings;
+	settings.cascadeCount = 3;
+	settings.angularCount = 2;
+	settings.probeSpacing = 8.0f;
+	settings.baseRange = 4.0f;
+	RadianceCascadePass pass = RadianceCascadePass::create(factory, field, settings);
+	REQUIRE(pass.isValid());
+	CHECK(pass.cascadeCount() == 3u);
+	CHECK(pass.ladder()[0].domain == RadianceCascadeDomain::Volume);
+	const RadianceCascadeBudget budget = radianceCascadeBudget(pass.ladder());
+	CHECK(pass.cascadeTexels() == budget.totalTexels);
+	CHECK(pass.cascadeBuffer() != 0);
+	const std::vector<Kld::GfxOp> created = writeOps(commands);
+	bool namedVolume = false;
+	for (const Kld::GfxOp& op : created) {
+		if (op.opcode == Kld::Opcode::CreateComputePipeline
+		    && op.opt.opCreateComputePipeline.name != nullptr
+		    && std::string(op.opt.opCreateComputePipeline.name) == "LotteRadianceCascade3D") {
+			namedVolume = true;
+		}
+	}
+	CHECK(namedVolume);
+	const std::size_t before = created.size();
+	pass.record(commands);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(ops.size() > before);
+	// Three dispatches; each binds the pipeline, the three storage buffers and dispatches once.
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 9u);
+	// Cascade 0 is 4^3 probes x 24 cube-map texels = 1536 invocations -> 24 groups of 64.
+	const auto firstDispatch = std::find_if(ops.begin() + static_cast<std::ptrdiff_t>(before),
+		ops.end(), [](const Kld::GfxOp& op) {
+			return op.opcode == Kld::Opcode::DispatchCompute;
+		});
+	REQUIRE(firstDispatch != ops.end());
+	CHECK(firstDispatch->opt.opDispatchCompute.groupCountX == 24u);
+	// Degenerate inputs are refused, not silently accepted.
+	VoxelRadianceField emptyVolume;
+	CHECK_THROWS_AS(RadianceCascadePass::create(factory, emptyVolume, settings),
+		std::invalid_argument);
+	RadianceCascadeSettings noCascade = settings;
+	noCascade.cascadeCount = 0u;
+	CHECK_THROWS_AS(RadianceCascadePass::create(factory, field, noCascade),
+		std::invalid_argument);
+}
+
+TEST_CASE("A volume level samples trilinearly and picks the face the direction names",
+	  "[gi][cascades]")
+{
+	using namespace Lotte::Gfx;
+	// A hand-built 2 x 2 x 2 level: probe value = `0.1 * face + z`, so the direction decides the
+	// face and the position decides the trilinear weights. `angularCount == 1` puts the single
+	// texel of each face on that face's centre - the six axes.
+	RadianceCascadeChain chain;
+	chain.settings.domain = RadianceCascadeDomain::Volume;
+	RadianceCascadeLevel level;
+	level.domain = RadianceCascadeDomain::Volume;
+	level.angularCount = 1u;
+	level.probeSpacing = 1.0f;
+	level.rangeEnd = 1.0f;
+	level.probesX = 2u;
+	level.probesY = 2u;
+	level.probesZ = 2u;
+	chain.ladder.push_back(level);
+	std::vector<RadianceInterval> grid(2u * 2u * 2u * 6u);
+	for (std::uint32_t z = 0; z < 2u; ++z) {
+		for (std::uint32_t y = 0; y < 2u; ++y) {
+			for (std::uint32_t x = 0; x < 2u; ++x) {
+				const std::size_t probe = (static_cast<std::size_t>(z) * 2u + y) * 2u + x;
+				for (std::uint32_t face = 0; face < 6u; ++face) {
+					grid[probe * 6u + face] = RadianceInterval {
+						glm::fvec3(0.1f * static_cast<float>(face)
+							   + static_cast<float>(z)),
+						1.0f };
+				}
+			}
+		}
+	}
+	chain.levels.push_back(std::move(grid));
+	// Probe centres are at (i + 0.5) * 1: the +X face centre of probe (0,0,0) is 0.0, and the
+	// lattice's middle - one cell further along each axis - is the average of the z=0 and z=1
+	// probes at that face (0.5 for value = z).
+	const RadianceInterval low = sampleRadianceCascade(chain, 0u, glm::vec3(0.5f),
+		glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(low.radiance.x == Catch::Approx(0.0f));
+	const RadianceInterval high = sampleRadianceCascade(chain, 0u, glm::vec3(1.5f),
+		glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(high.radiance.x == Catch::Approx(1.0f));
+	const RadianceInterval middle = sampleRadianceCascade(chain, 0u, glm::vec3(1.0f),
+		glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(middle.radiance.x == Catch::Approx(0.5f));
+	// Same point, the -Z face: `0.1 * 5 + z` averaged over z -> 1.0.
+	const RadianceInterval back = sampleRadianceCascade(chain, 0u, glm::vec3(1.0f),
+		glm::vec3(0.0f, 0.0f, -1.0f));
+	CHECK(back.radiance.x == Catch::Approx(1.0f));
+	// A point inside the lower z slab keeps z = 0 on the +X face.
+	const RadianceInterval slab = sampleRadianceCascade(chain, 0u, glm::vec3(1.0f, 1.0f, 0.5f),
+		glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(slab.radiance.x == Catch::Approx(0.0f));
+}

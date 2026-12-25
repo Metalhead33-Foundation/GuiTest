@@ -95,6 +95,22 @@ float texelClamp(float coordinate, std::uint32_t size, std::uint32_t& index) noe
 
 } // namespace
 
+void cubemapFaceUv(const glm::vec3& direction, std::uint32_t& face, glm::fvec2& uv) noexcept
+{
+	if (glm::dot(direction, direction) < 1e-24f) {
+		// A zero direction has no face; the `+Z` centre is the documented stand-in.
+		face = 4u;
+		uv = glm::fvec2(0.5f, 0.5f);
+		return;
+	}
+	directionToFaceUv(glm::normalize(direction), face, uv);
+}
+
+glm::vec3 cubemapFaceDirection(std::uint32_t face, glm::fvec2 uv) noexcept
+{
+	return faceUvDirection(face, uv);
+}
+
 CubemapImage CubemapImage::constant(std::uint32_t faceSize, const glm::vec3& radiance)
 {
 	CubemapImage cube;
