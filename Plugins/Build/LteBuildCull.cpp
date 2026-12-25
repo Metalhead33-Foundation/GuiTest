@@ -363,10 +363,15 @@ bool BuildCuller::build(const BuildMap& map, const BuildArtBank* art)
 
 				// Register portal opening if non-zero height and leads to a different sector.
 				if (nSec != secIdx) {
-					const float pTop0 = std::max(cz0, ncz0);
-					const float pTop1 = std::max(cz1, ncz1);
-					const float pBot0 = std::min(fz0, nfz0);
-					const float pBot1 = std::min(fz1, nfz1);
+					// When both sectors have parallax sky ceilings, keep the portal open up to the
+					// higher of the two ceilings (more negative Z in Build) so adjacent buildings
+					// stay visible when looking up into the sky.
+					const bool bothSkyCeil = sec.isCeilingParallax() && neighbor.isCeilingParallax();
+					const bool bothSkyFloor = sec.isFloorParallax() && neighbor.isFloorParallax();
+					const float pTop0 = bothSkyCeil ? std::min(cz0, ncz0) : std::max(cz0, ncz0);
+					const float pTop1 = bothSkyCeil ? std::min(cz1, ncz1) : std::max(cz1, ncz1);
+					const float pBot0 = bothSkyFloor ? std::max(fz0, nfz0) : std::min(fz0, nfz0);
+					const float pBot1 = bothSkyFloor ? std::max(fz1, nfz1) : std::min(fz1, nfz1);
 					if (pBot0 > pTop0 + 1.0f || pBot1 > pTop1 + 1.0f) {
 						Portal portal;
 						portal.targetSector = static_cast<std::uint32_t>(nSec);
@@ -376,6 +381,10 @@ bool BuildCuller::build(const BuildMap& map, const BuildArtBank* art)
 						portal.vertices[3] = buildToEngine(float(w0.x), float(w0.y), pBot0);
 						portal.center = 0.25f * (portal.vertices[0] + portal.vertices[1] +
 												 portal.vertices[2] + portal.vertices[3]);
+						glm::vec3 pNorm = glm::cross(portal.vertices[1] - portal.vertices[0],
+													 portal.vertices[3] - portal.vertices[0]);
+						const float pLen = glm::length(pNorm);
+						portal.normal = pLen > 1e-6f ? (pNorm / pLen) : glm::vec3(0.0f, 0.0f, 1.0f);
 						for (const glm::vec3& v : portal.vertices)
 							expandBox(portal.bounds, v);
 						sectors_[secIdx].portals.push_back(portal);
@@ -509,8 +518,9 @@ std::int32_t BuildCuller::sectorAt(const glm::vec3& enginePoint) const noexcept
 	const float by = enginePoint.z / kBuildXyToMetres;
 	const float bz = -enginePoint.y / kBuildZToMetres;
 
-	// First pass: exact 2D point-in-polygon + vertical [ceilingZ, floorZ] containment.
-	std::int32_t fallback2D = -1;
+	// Exact 2D point-in-polygon + vertical [ceilingZ, floorZ] containment. Never fall back to a
+	// vertically-mismatched overlapping sector (Build room-over-room): returning -1 in the void
+	// gap between stacked sectors lets `cull` fall back to frustum-culling all sectors cleanly.
 	for (std::size_t i = 0; i < map_->sectors.size(); ++i) {
 		const Elv::Util::Aabb& box = sectors_[i].bounds;
 		if (box.isEmpty())
@@ -524,10 +534,8 @@ std::int32_t BuildCuller::sectorAt(const glm::vec3& enginePoint) const noexcept
 		const float fz = map_->heightAt(i, false, bx, by);
 		if (bz >= cz - 1024.0f && bz <= fz + 1024.0f)
 			return static_cast<std::int32_t>(i);
-		if (fallback2D < 0)
-			fallback2D = static_cast<std::int32_t>(i);
 	}
-	return fallback2D;
+	return -1;
 }
 
 void BuildCuller::traverseSector(std::uint32_t sectorIndex, const glm::vec3& eye,
@@ -560,8 +568,11 @@ void BuildCuller::traverseSector(std::uint32_t sectorIndex, const glm::vec3& eye
 			continue;
 
 		++out.traversedPortals;
-		constexpr float kPortalNearEpsSq = 0.04f;
-		if (clipPlanes.empty() || squaredDistanceToBox(eye, portal.bounds) <= kPortalNearEpsSq) {
+		constexpr float kPortalNearEpsSq = 0.25f;
+		constexpr float kPortalPlaneEps = 0.15f;
+		const float planeDist = std::fabs(glm::dot(portal.normal, eye - portal.center));
+		if (clipPlanes.empty() || planeDist <= kPortalPlaneEps ||
+			squaredDistanceToBox(eye, portal.bounds) <= kPortalNearEpsSq) {
 			traverseSector(portal.targetSector, eye, clipPlanes, depth + 1u, out);
 			continue;
 		}

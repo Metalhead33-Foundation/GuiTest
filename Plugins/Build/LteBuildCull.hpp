@@ -188,6 +188,7 @@ private:
 		std::uint32_t targetSector = 0;
 		Elv::Util::Aabb bounds {};
 		glm::vec3 center { 0.0f };
+		glm::vec3 normal { 0.0f, 0.0f, 1.0f };
 		glm::vec3 vertices[4] {};
 	};
 
