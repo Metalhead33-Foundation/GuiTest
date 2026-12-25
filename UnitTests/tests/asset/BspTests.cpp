@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Bsp/LteBspCull.hpp>
 #include <Bsp/LteBspMap.hpp>
+#include <Bsp/LteBspShader.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstring>
@@ -818,5 +819,323 @@ TEST_CASE("An empty or missing map builds no culler", "[bsp]")
 	culler.cull(Elv::Util::Frustum {}, glm::vec3(0.0f), list);
 	CHECK(list.indices.empty());
 	CHECK(list.batches.empty());
+}
+
+TEST_CASE("PVS probe radius unions nearby cluster rows and prevents cluster poisoning", "[bsp]")
+{
+	// Cluster 0 has an empty PVS row (`0x00`), simulating a thin void cell whose cluster cannot
+	// see the adjacent room. Cluster 1 sees itself (`0x02`). With `eye` at z = 10 (10 units from
+	// leaf 1's box z in [-64, 0]), single-leaf lookup sees nothing, while a 16-unit probe radius
+	// unions cluster 1's row and rescues leaf 1 without needing `pvsNearRadius`.
+	const Archive archive = makeChamber(Chamber { 46, true, true, false, 0x8u, false, 0x00u });
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	BspCuller culler(map);
+	REQUIRE(culler.isValid());
+	CHECK(culler.pvsProbeRadius() == 0.0f);
+	CHECK(culler.pvsEnabled());
+
+	const Elv::Util::Frustum frustum;
+	BspDrawList list;
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 10.0f), list);
+	CHECK(list.visibleLeafs == 0u);
+	CHECK(list.indices.empty());
+
+	culler.setPvsProbeRadius(16.0f);
+	CHECK(culler.pvsProbeRadius() == 16.0f);
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 10.0f), list);
+	CHECK(list.visibleLeafs == 1u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 3u, 4u, 5u });
+
+	culler.setPvsProbeRadius(0.0f);
+	culler.setPvsEnabled(false);
+	CHECK_FALSE(culler.pvsEnabled());
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 10.0f), list);
+	CHECK(list.visibleLeafs == 2u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u, 3u, 4u, 5u });
+}
+
+TEST_CASE("Quadratic Bezier patch surfaces are tessellated into extraVertices", "[bsp]")
+{
+	Archive archive(46);
+	{
+		std::vector<std::byte> data(kTextureBytes, std::byte { 0 });
+		std::memcpy(data.data(), "textures/test/arch", 18);
+		archive.lump(Textures, data);
+	}
+	{
+		// 3x3 control grid: flat in x/y from 0..16, center row arches up to z = 32.
+		std::vector<Vertex> vertices(9);
+		for (int r = 0; r < 3; ++r) {
+			for (int c = 0; c < 3; ++c) {
+				Vertex& v = vertices[static_cast<std::size_t>(r * 3 + c)];
+				v.position[0] = float(c * 8);
+				v.position[1] = float(r * 8);
+				v.position[2] = (r == 1 && c == 1) ? 32.0f : 0.0f;
+				v.uv[0] = float(c) * 0.5f;
+				v.uv[1] = float(r) * 0.5f;
+				v.normal[2] = 1.0f;
+			}
+		}
+		std::vector<std::byte> data(vertices.size() * kVertexBytes, std::byte { 0 });
+		for (std::size_t i = 0; i < vertices.size(); ++i) {
+			const std::size_t at = i * kVertexBytes;
+			std::memcpy(data.data() + at, vertices[i].position, 12);
+			std::memcpy(data.data() + at + 12, vertices[i].uv, 8);
+			std::memcpy(data.data() + at + 20, vertices[i].lightmapUv, 8);
+			std::memcpy(data.data() + at + 28, vertices[i].normal, 12);
+			std::memcpy(data.data() + at + 40, vertices[i].colour, 4);
+		}
+		archive.lump(Vertices, data);
+	}
+	{
+		std::vector<std::byte> data(kSurfaceBytes, std::byte { 0 });
+		putU32(data, 0, 0u);  // texture
+		putI32(data, 4, -1);  // fog
+		putU32(data, 8, 2u);  // BspSurfaceKind::Patch
+		putU32(data, 12, 0u); // firstVertex
+		putU32(data, 16, 9u); // vertexCount
+		putI32(data, 28, -1); // lightmap
+		putU32(data, 96, 3u); // patchWidth
+		putU32(data, 100, 3u); // patchHeight
+		archive.lump(Surfaces, data);
+	}
+	{
+		std::vector<std::byte> data(kModelBytes, std::byte { 0 });
+		putU32(data, 24, 0u);
+		putU32(data, 28, 1u);
+		archive.lump(Models, data);
+	}
+
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	REQUIRE(map.surfaces.size() == 1u);
+	CHECK(map.surfaces[0].kind == BspSurfaceKind::Patch);
+	CHECK(map.surfaces[0].patchWidth == 3u);
+	CHECK(map.surfaces[0].patchHeight == 3u);
+
+	BspCuller culler;
+	culler.setPatchSubdivision(2u);
+	REQUIRE(culler.build(map));
+	CHECK(culler.drawableSurfaceCount() == 1u);
+	// 2x2 quads -> 3x3 = 9 tessellated vertices, 4 quads * 6 = 24 indices.
+	REQUIRE(culler.extraVertices().size() == 9u);
+	CHECK(culler.indexCount() == 24u);
+	// Center vertex (u = 0.5, v = 0.5): weight on (1,1) is 0.5 * 0.5 = 0.25 -> z = 8.0.
+	CHECK(culler.extraVertices()[4].position.x == Catch::Approx(8.0f));
+	CHECK(culler.extraVertices()[4].position.y == Catch::Approx(8.0f));
+	CHECK(culler.extraVertices()[4].position.z == Catch::Approx(8.0f));
+
+	BspDrawList list;
+	culler.cull(Elv::Util::Frustum {}, glm::vec3(0.0f), list);
+	CHECK(list.visibleSurfaces == 1u);
+	CHECK(list.indices.size() == 24u);
+	for (const std::uint32_t idx : list.indices) {
+		CHECK(idx >= map.vertices.size());
+		CHECK(idx < map.vertices.size() + culler.extraVertices().size());
+	}
+}
+
+TEST_CASE("Brush submodels are drawn with entity origins and trigger volumes are skipped", "[bsp]")
+{
+	Archive archive(46);
+	{
+		const std::string text =
+			"{ \"classname\" \"worldspawn\" }\n"
+			"{ \"classname\" \"func_static\" \"model\" \"*1\" \"origin\" \"100 0 0\" }\n"
+			"{ \"classname\" \"trigger_multiple\" \"model\" \"*2\" }\n";
+		std::vector<std::byte> data(text.size());
+		std::memcpy(data.data(), text.data(), text.size());
+		archive.lump(Entities, data);
+	}
+	{
+		std::vector<std::byte> data(kTextureBytes, std::byte { 0 });
+		std::memcpy(data.data(), "textures/test/wall", 18);
+		archive.lump(Textures, data);
+	}
+	{
+		std::vector<std::byte> data(kPlaneBytes, std::byte { 0 });
+		putF32(data, 8, 1.0f);
+		archive.lump(Planes, data);
+	}
+	{
+		// 3 surfaces x 3 vertices each: world (0..2), func_static (3..5), trigger (6..8).
+		std::vector<Vertex> vertices(9);
+		for (std::size_t i = 0; i < 9; ++i) {
+			vertices[i].position[0] = float((i % 3) * 8);
+			vertices[i].position[1] = (i % 3 == 2) ? 8.0f : 0.0f;
+			vertices[i].position[2] = 16.0f;
+		}
+		std::vector<std::byte> data(vertices.size() * kVertexBytes, std::byte { 0 });
+		for (std::size_t i = 0; i < vertices.size(); ++i) {
+			const std::size_t at = i * kVertexBytes;
+			std::memcpy(data.data() + at, vertices[i].position, 12);
+			std::memcpy(data.data() + at + 28, vertices[i].normal, 12);
+		}
+		archive.lump(Vertices, data);
+	}
+	{
+		std::vector<std::byte> data(9 * 4, std::byte { 0 });
+		for (std::size_t i = 0; i < 9; ++i)
+			putI32(data, i * 4, static_cast<std::int32_t>(i % 3));
+		archive.lump(Indices, data);
+	}
+	{
+		std::vector<std::byte> data(3 * kSurfaceBytes, std::byte { 0 });
+		for (std::uint32_t s = 0; s < 3u; ++s) {
+			const std::size_t at = s * kSurfaceBytes;
+			putU32(data, at + 0, 0u);
+			putI32(data, at + 4, -1);
+			putU32(data, at + 8, 1u); // Planar
+			putU32(data, at + 12, s * 3u);
+			putU32(data, at + 16, 3u);
+			putU32(data, at + 20, s * 3u);
+			putU32(data, at + 24, 3u);
+			putI32(data, at + 28, -1);
+		}
+		archive.lump(Surfaces, data);
+	}
+	{
+		// 3 models: world (surface 0), func_static (surface 1), trigger (surface 2).
+		std::vector<std::byte> data(3 * kModelBytes, std::byte { 0 });
+		for (std::uint32_t m = 0; m < 3u; ++m) {
+			const std::size_t at = m * kModelBytes;
+			putF32(data, at + 12, 16.0f);
+			putF32(data, at + 16, 8.0f);
+			putF32(data, at + 20, 16.0f);
+			putU32(data, at + 24, m);
+			putU32(data, at + 28, 1u);
+		}
+		archive.lump(Models, data);
+	}
+	{
+		std::vector<std::byte> data(kNodeBytes, std::byte { 0 });
+		putU32(data, 0, 0u);
+		putI32(data, 4, -1);
+		putI32(data, 8, -2);
+		for (int axis = 0; axis < 3; ++axis) {
+			putI32(data, 12 + axis * 4, -64);
+			putI32(data, 24 + axis * 4, 64);
+		}
+		archive.lump(Nodes, data);
+	}
+	{
+		// Only world surface 0 is in leafSurfaces.
+		std::vector<Leaf> leafs(2);
+		leafs[0].cluster = 0;
+		leafs[0].maxs[0] = 64;
+		leafs[0].maxs[1] = 64;
+		leafs[0].maxs[2] = 64;
+		leafs[0].firstSurface = 0;
+		leafs[0].surfaceCount = 1;
+		leafs[1].cluster = -1;
+		std::vector<std::byte> data(leafs.size() * kLeafBytes, std::byte { 0 });
+		for (std::size_t i = 0; i < leafs.size(); ++i) {
+			const std::size_t at = i * kLeafBytes;
+			putI32(data, at, leafs[i].cluster);
+			for (int axis = 0; axis < 3; ++axis) {
+				putI32(data, at + 8 + axis * 4, leafs[i].mins[axis]);
+				putI32(data, at + 20 + axis * 4, leafs[i].maxs[axis]);
+			}
+			putU32(data, at + 32, leafs[i].firstSurface);
+			putU32(data, at + 36, leafs[i].surfaceCount);
+		}
+		archive.lump(Leafs, data);
+	}
+	{
+		std::vector<std::byte> data(4, std::byte { 0 });
+		putI32(data, 0, 0);
+		archive.lump(LeafSurfaces, data);
+	}
+
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	const BspCuller culler(map);
+	REQUIRE(culler.isValid());
+	CHECK(culler.submodelCount() == 1u);
+	CHECK(culler.drawableSurfaceCount() == 2u); // world + func_static; trigger skipped
+	REQUIRE(culler.extraVertices().size() == 3u);
+	CHECK(culler.extraVertices()[0].position.x == Catch::Approx(100.0f));
+
+	BspDrawList list;
+	culler.cull(Elv::Util::Frustum {}, glm::vec3(0.0f, 0.0f, 16.0f), list);
+	CHECK(list.visibleSurfaces == 2u);
+	CHECK(list.indices.size() == 6u);
+}
+
+TEST_CASE("BspShaderTable resolves diffuse maps, inheritance and skip directives", "[bsp]")
+{
+	Lotte::Bsp::BspShaderTable shaders;
+	shaders.parse(R"(
+		// Terrain shader referencing a base shader defined below
+		textures/trenchtoast/terrain_0
+		{
+			q3map_baseshader textures/trenchtoast/terrain_base
+			{
+				map $lightmap
+				rgbGen identity
+			}
+			{
+				map textures/snow/Snow_01.tga
+				blendFunc GL_DST_COLOR GL_ZERO
+			}
+		}
+
+		textures/trenchtoast/terrain_base
+		{
+			qer_editorimage textures/snow/fallback.jpg
+		}
+
+		textures/test/back
+		{
+			surfaceparm sky
+			skyparms - 512 -
+		}
+
+		textures/common/caulk
+		{
+			surfaceparm nodraw
+		}
+
+		textures/test/implicit_only
+		{
+			implicitMap -
+		}
+	)");
+
+	const auto terrain = shaders.resolve("TEXTURES\\Trenchtoast\\terrain_0");
+	REQUIRE(terrain.has_value());
+	CHECK_FALSE(terrain->isSkipped());
+	CHECK(terrain->diffuseMap == "textures/snow/Snow_01");
+
+	const auto base = shaders.resolve("textures/trenchtoast/terrain_base");
+	REQUIRE(base.has_value());
+	CHECK(base->diffuseMap == "textures/snow/fallback");
+
+	const auto sky = shaders.resolve("textures/test/back");
+	REQUIRE(sky.has_value());
+	CHECK(sky->sky);
+	CHECK(sky->isSkipped());
+
+	const auto caulk = shaders.resolve("textures/common/caulk");
+	REQUIRE(caulk.has_value());
+	CHECK(caulk->nodraw);
+	CHECK(caulk->isSkipped());
+
+	const auto implicit = shaders.resolve("textures/test/implicit_only");
+	REQUIRE(implicit.has_value());
+	CHECK(implicit->diffuseMap == "textures/test/implicit_only");
+
+	// Culler skips surfaces whose shader script declares sky/nodraw even without BSP flag bits.
+	const Archive archive = makeChamber(Chamber { 46, false, false, false, 0x8u });
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	const BspCuller culler(map, &shaders);
+	REQUIRE(culler.isValid());
+	CHECK(culler.drawableSurfaceCount() == 1u);
+	BspDrawList list;
+	culler.cull(Elv::Util::Frustum {}, glm::vec3(0.0f, 0.0f, 10.0f), list);
+	CHECK(list.visibleSurfaces == 1u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u });
 }
 

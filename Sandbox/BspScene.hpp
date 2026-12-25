@@ -33,6 +33,7 @@
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <Bsp/LteBspCull.hpp>
 #include <Bsp/LteBspMap.hpp>
+#include <Bsp/LteBspShader.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
@@ -126,6 +127,7 @@ private:
 		Kld::HandleId handle = 0;
 	};
 
+	void loadShaders(Elv::Io::System& io, const std::string& textureRoot);
 	void loadTextures(Elv::Io::System& io, const std::string& textureRoot);
 	void buildVertexBuffer();
 	/// @brief Rotates the world-space frustum and eye into the level's Z-up space.
@@ -138,6 +140,7 @@ private:
 	Lotte::Gfx::RenderTarget target_;
 	Lotte::Gfx::ForwardPass pass_;
 	Lotte::Bsp::BspMap map_;
+	Lotte::Bsp::BspShaderTable shaders_;
 	Lotte::Bsp::BspCuller culler_;
 	Lotte::Bsp::BspDrawList drawList_;
 	std::optional<Lotte::Gfx::MeshData> vertexData_;

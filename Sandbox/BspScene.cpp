@@ -12,6 +12,7 @@
 #include <Lotte/GFX/LteKaldiContext.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -33,6 +34,13 @@ constexpr float kEyeHeight = 26.0f;
 /// the format leaves inside them, whose cluster's row is not the room's - from there the matrix
 /// hid the floor a few dozen units ahead. A leaf this close is kept whatever the row says.
 constexpr float kPvsNearRadius = 192.0f;
+
+/// @brief Radius around the camera used to union PVS rows of nearby non-solid leaves.
+///
+/// Prevents thin void cells inside walls or along trench rims from poisoning distant PVS rows
+/// beyond @ref kPvsNearRadius: any adjacent room/trench leaf within this radius contributes its
+/// visibility row to the frame's cluster union.
+constexpr float kPvsProbeRadius = 64.0f;
 
 /// @brief The vertex layout of a level: what the format carries and the pass reads.
 ///
@@ -107,11 +115,13 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 		view->error_ = "BSP: " + view->map_.error;
 		return view;
 	}
-	if (!view->culler_.build(view->map_)) {
+	view->loadShaders(io, textureRoot);
+	if (!view->culler_.build(view->map_, &view->shaders_)) {
 		view->error_ = "BSP: " + view->culler_.error();
 		return view;
 	}
 	view->culler_.setPvsNearRadius(kPvsNearRadius);
+	view->culler_.setPvsProbeRadius(kPvsProbeRadius);
 
 	Lotte::Gfx::RenderTargetDescription description;
 	description.width = width;
@@ -162,9 +172,12 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 	view->frame_.ambient = glm::fvec4(1.0f, 1.02f, 1.06f, 0.0f);
 	view->frame_.shadowParameters = glm::fvec4(0.0f);
 	view->surface_.baseColour = glm::fvec4(1.0f);
-	Sandbox::log("Bsp: %s, %u vertices in %u drawable surfaces, %zu textures unresolved",
+	Sandbox::log("Bsp: %s, %u vertices (+%u tessellated) in %u drawable surfaces (%u submodels), %zu shaders, %zu textures unresolved",
 			stemOf(levelPath).c_str(), unsigned(view->map_.vertices.size()),
-			unsigned(view->culler_.drawableSurfaceCount()), view->unresolvedTextures_);
+			unsigned(view->culler_.extraVertices().size()),
+			unsigned(view->culler_.drawableSurfaceCount()),
+			unsigned(view->culler_.submodelCount()),
+			view->shaders_.size(), view->unresolvedTextures_);
 	view->ready_ = true;
 	view->progress_.ready = true;
 	view->progress_.fraction = 1.0f;
@@ -175,7 +188,7 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 void BspScene::buildVertexBuffer()
 {
 	vertexData_.emplace(bspLayout());
-	for (const Lotte::Bsp::BspVertex& vertex : map_.vertices) {
+	const auto pushVertex = [this](const Lotte::Bsp::BspVertex& vertex) {
 		const std::uint32_t index = vertexData_->pushVertex();
 		const glm::vec3 position = toEngine(vertex.position);
 		const glm::vec3 normal = toEngine(vertex.normal);
@@ -207,7 +220,11 @@ void BspScene::buildVertexBuffer()
 			std::span<const float>(uv, 2));
 		vertexData_->setVertexChannel(index, Lotte::Gfx::VertexChannel::TexCoord1,
 			std::span<const float>(lightmap, 2));
-	}
+	};
+	for (const Lotte::Bsp::BspVertex& vertex : map_.vertices)
+		pushVertex(vertex);
+	for (const Lotte::Bsp::BspVertex& vertex : culler_.extraVertices())
+		pushVertex(vertex);
 	const std::span<const Lotte::Gfx::MeshByte> bytes = vertexData_->vertexBytes();
 	vertexBuffer_.emplace(factory_->createBuffer(static_cast<std::uint32_t>(bytes.size()),
 			Kld::BUFFER_USAGE_VERTEX, bytes.data()));
@@ -224,6 +241,40 @@ void BspScene::buildVertexBuffer()
 	meshView_.indexType = Kld::IndexType::Uint32;
 }
 
+void BspScene::loadShaders(Elv::Io::System& io, const std::string& textureRoot)
+{
+	shaders_.clear();
+	const std::string scriptsDir = textureRoot + "scripts";
+	if (!io.isDirectory(scriptsDir.c_str()))
+		return;
+	std::vector<std::string> files;
+	io.enumerate(scriptsDir.c_str(), false, [&files](const char* name) {
+		files.emplace_back(name);
+	});
+	std::sort(files.begin(), files.end());
+	for (const std::string& file : files) {
+		if (file.size() < 7u)
+			continue;
+		std::string suffix = file.substr(file.size() - 7u);
+		for (char& ch : suffix)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (suffix != ".shader")
+			continue;
+		const std::string path = scriptsDir + "/" + file;
+		Elv::Io::uDevice device = io.openUnique(path.c_str(), Elv::Io::Mode::READ);
+		if (!device || !device->isValid())
+			continue;
+		try {
+			const std::vector<std::byte> raw = device->readAllAsVector<std::byte>();
+			if (!raw.empty()) {
+				shaders_.parse(std::string_view(
+					reinterpret_cast<const char*>(raw.data()), raw.size()));
+			}
+		} catch (const std::exception&) {
+		}
+	}
+}
+
 void BspScene::loadTextures(Elv::Io::System& io, const std::string& textureRoot)
 {
 	batchTextures_.resize(map_.textures.size());
@@ -232,33 +283,53 @@ void BspScene::loadTextures(Elv::Io::System& io, const std::string& textureRoot)
 	// name the table spells - the name carries no extension.
 	static const char* const kExtensions[] { ".tga", ".jpg", ".png" };
 	static const char* const kFormats[] { "TGA", "JPEG", "PNG" };
+
+	const auto tryLoad = [&](std::size_t index, const std::string& stem) -> bool {
+		if (stem.empty())
+			return false;
+		const auto attempt = [&](const std::string& candidate) -> bool {
+			for (std::size_t codec = 0; codec < 3u; ++codec) {
+				const std::string path = textureRoot + candidate + kExtensions[codec];
+				Elv::Io::uDevice file = io.openUnique(path.c_str(), Elv::Io::Mode::READ);
+				if (!file || !file->isValid())
+					continue;
+				try {
+					const std::vector<std::byte> encoded = file->readAllAsVector<std::byte>();
+					const Lotte::Gfx::Rgba8Image image =
+						Lotte::Gfx::decodeImagePayload(encoded, kFormats[codec]);
+					auto decoded = std::make_shared<Euph::Media::Image::DecodeTarget>(
+						Euph::Media::Image::fromImageToDecodeTarget(image));
+					batchTextures_[index].texture.emplace(factory_->createTexture2D(decoded));
+					batchTextures_[index].handle = batchTextures_[index].texture->id();
+					return true;
+				} catch (const std::exception&) {
+				}
+			}
+			return false;
+		};
+		if (attempt(stem))
+			return true;
+		std::string lower = stem;
+		for (char& ch : lower)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		return lower != stem && attempt(lower);
+	};
+
 	for (std::size_t index = 0; index < map_.textures.size(); ++index) {
 		const std::string& name = map_.textures[index].name;
-		// A name that is empty, starts with `*` (a special surface) or is a sky shader is not a
-		// texture to load; the pass binds its white fallback for it.
+		// A name that is empty or starts with `*` / `{` (special surface) is not a texture.
 		if (name.empty() || name.front() == '*' || name.front() == '{') {
 			++unresolvedTextures_;
 			continue;
 		}
+		const std::optional<Lotte::Bsp::BspShaderInfo> shader = shaders_.resolve(name);
+		if (shader && shader->isSkipped())
+			continue;
 		bool loaded = false;
-		for (std::size_t codec = 0; codec < 3u && !loaded; ++codec) {
-			const std::string path = textureRoot + name + kExtensions[codec];
-			Elv::Io::uDevice file = io.openUnique(path.c_str(), Elv::Io::Mode::READ);
-			if (!file || !file->isValid())
-				continue;
-			try {
-				const std::vector<std::byte> encoded = file->readAllAsVector<std::byte>();
-				const Lotte::Gfx::Rgba8Image image =
-					Lotte::Gfx::decodeImagePayload(encoded, kFormats[codec]);
-				auto decoded = std::make_shared<Euph::Media::Image::DecodeTarget>(
-					Euph::Media::Image::fromImageToDecodeTarget(image));
-				batchTextures_[index].texture.emplace(factory_->createTexture2D(decoded));
-				batchTextures_[index].handle = batchTextures_[index].texture->id();
-				loaded = true;
-			} catch (const std::exception&) {
-				loaded = false;
-			}
-		}
+		if (shader && !shader->diffuseMap.empty())
+			loaded = tryLoad(index, shader->diffuseMap);
+		if (!loaded)
+			loaded = tryLoad(index, name);
 		if (!loaded)
 			++unresolvedTextures_;
 	}

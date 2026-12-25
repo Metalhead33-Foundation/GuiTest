@@ -52,7 +52,8 @@ That is why this page names the format and its revisions and nothing else.
 |---|---|
 | `BspLib.hpp` | The export macro (`MH_BSP_API`) |
 | `LteBspMap.hpp` / `.cpp` | The container: `BspMap::parse` (header and directory validation, every lump, entity text, the lightmaps and the visibility matrix), `BspVersion`, `BspLump`, `BspSurfaceKind`, and the decoded arrays (`BspPlane`, `BspNode`, `BspLeaf`, `BspSurface`, `BspVertex`, `BspModel`, `BspTexture`, `BspVisibility`, `BspEntity`). The reader is `Elv::Io::DataStream` over `Euph::Io::ConstBufferDevice`; the geometry types are `Elv::Util::Plane` and `Elv::Util::Aabb` |
-| `LteBspCull.hpp` / `.cpp` | `BspCuller`: builds the drawable surface table once (planar and triangle-soup surfaces with triangles, ranked by `(texture, lightmap)`), finds the leaf a point is in (`leafAt`), and per frame walks the tree against `Elv::Util::Frustum` plus the visibility matrix, writing `BspDrawList` - the index list and the `BspBatch` ranges over it |
+| `LteBspCull.hpp` / `.cpp` | `BspCuller`: builds the drawable surface table once (planar, triangle-soup and tessellated quadratic Bezier patch surfaces, plus brush submodels `models[1..]`, ranked by `(texture, lightmap)`), finds the leaf a point is in (`leafAt`), and per frame walks the tree against `Elv::Util::Frustum` plus the visibility matrix, writing `BspDrawList` - the index list and the `BspBatch` ranges over it |
+| `LteBspShader.hpp` / `.cpp` | `BspShaderTable`: clean-room `.shader` script parser resolving diffuse map paths, `q3map_baseshader` inheritance, and non-drawable `sky`/`nodraw`/`hint`/`skip` directives |
 
 **Why one index list and not one draw per node.** A level of this size is a few megabytes of
 small triangles sharing a handful of textures. The vertex array is uploaded once and the index
@@ -77,34 +78,36 @@ surface inside the frustum. `build` therefore grows every leaf's box with the bo
 surfaces it lists, and every node's box with its children's, so a frustum verdict can only drop a
 leaf whose *surfaces* are all out of view.
 
-**The visibility matrix comes from the eye's leaf, with two guards.** The row belongs to the
+**The visibility matrix comes from the eye's leaf, with three guards.** The row belongs to the
 cluster the eye is in, and the reference renderer only ever views a level from a player's leaf
 inside a room. A free camera breaks both halves of that:
 
-- A leaf with **no cluster** (solid - the camera clipped into a wall) keeps the last cluster the
-  eye had, instead of turning the matrix off: off shows everything behind the wall and snaps
-  back the frame after.
+- `setPvsProbeRadius` (default `0`, single-leaf lookup) unions the visibility rows of every
+  non-solid leaf whose partition box lies within the probe radius of the eye. Thin **void cells**
+  inside walls or along trench rims have a valid (`>= 0`) cluster whose row cannot see the room
+  beside them; unioning nearby leaves keeps the adjacent room's visibility row so distant walls
+  and terrain do not drop out.
+- A leaf with **no cluster** (solid - the camera clipped deep into a wall) keeps the last cluster
+  set the eye had, instead of turning the matrix off: off shows everything behind the wall and
+  snaps back the frame after.
 - `setPvsNearRadius` (default `0`, the matrix as compiled) keeps every leaf whose grown box is
-  closer than the radius. The format leaves thin **void cells** inside walls whose cluster's row
-  is not the room's; from one of those the matrix hid the floor a few dozen units ahead. Over 36
-  sampled poses on `mp_trenchtoast`, a 192-unit radius took the pixels where a nearer surface
-  was hidden from 1 148 of 7 089 to 58.
+  closer than the radius regardless of the visibility matrix.
 
 **Shaders flagged sky, nodraw, hint or skip are not drawable.** `SURF_SKY`, `SURF_NODRAW`,
 `SURF_HINT` and `SURF_SKIP` mark tool brushes and the sky shell; the reference loader refuses
 such a shader and the culler leaves them out of the drawable table (and out of the grown boxes).
-`mp_trenchtoast` carries none of them - its tool brushes are dropped by the compiler, and its
-sky, light panels and terrain shaders are *shader names* whose images live in `.shader` scripts
-this plugin does not read, so those draw with the caller's fallback texture.
+When a `BspShaderTable` is passed to `BspCuller::build`, `.shader` scripts declaring
+`surfaceparm sky`, `skyparms`, `surfaceparm nodraw`, `hint` or `skip` are excluded the same way
+even when the `.bsp` entry carries none of those flag bits.
 
 ## TODOs and known gaps
 
-- [ ] **Patches and flares are counted, not drawn.** `BspSurfaceKind::Patch` is a Bezier control
-      grid; tessellating it is a renderer feature, and `Flare` is a billboard. Both are skipped
-      (and never enter the drawable table).
-- [ ] **Submodels are not drawn.** `BspMap::models` is parsed (the world model and its
-      submodels) but the culler walks the world model's tree only: a door or a platform a
-      submodel describes needs its own transform and draw.
+- [ ] **Flares and foliage are counted, not drawn.** `BspSurfaceKind::Flare` (billboards) and
+      `BspSurfaceKind::Foliage` (revision 47 grass instances) are skipped. Quadratic Bezier
+      `Patch` grids are tessellated into `BspCuller::extraVertices()`.
+- [ ] **Submodel motion is static.** `BspMap::models[1..]` are drawn at their entity `origin`
+      (skipping `trigger_*`, `func_clip*` and `func_invisible*` volumes), but animated doors and
+      movers do not animate.
 - [ ] **Lightmaps are carried, not sampled.** `BspMap::lightmap` returns the 128 x 128 RGB image;
       the forward pass has no path that binds one yet.
 - [ ] **Collision data is skipped.** Planes and leaf brushes are read for the tree; the brush and

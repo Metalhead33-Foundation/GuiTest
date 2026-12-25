@@ -13,12 +13,14 @@ include($$PWD/../../Lib/Lotte/Lotte.pri)
 
 SOURCES += \
     LteBspMap.cpp \
-    LteBspCull.cpp
+    LteBspCull.cpp \
+    LteBspShader.cpp
 
 HEADERS += \
     BspLib.hpp \
     LteBspMap.hpp \
-    LteBspCull.hpp
+    LteBspCull.hpp \
+    LteBspShader.hpp
 
 DISTFILES += \
     README.md \
