@@ -2,7 +2,7 @@
 
 *What Runtimes Demand of the Host, What the Engine Already Offers, and Whether to Open the Seam*
 
-Status: engine-seam study, revision 4 (2026-10-31). `MP-0`/`MP-1` are
+Status: engine-seam study. `MP-0`/`MP-1` are
 implemented: a host-chosen allocation policy can reserve a non-shared memory's
 maximum and keep its base, with the old behaviour as the default. `MP-2` (a
 provider factory) shipped; `MP-3` stays rejected; `MP-4` is reopened as an

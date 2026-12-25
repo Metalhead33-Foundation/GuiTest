@@ -2,7 +2,7 @@
 
 *The `LF-1` Screen and the `LF-2` Studies*
 
-Status: study report set (revision 9 — 2026-11-16). The notes without an `LF2_`
+Status: study report set. The notes without an `LF2_`
 prefix are the **output of `LF-1`**, the pre-feasibility / scoping study defined in
 [`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §7: they screen the whole
 canonical candidate list on three axes, cluster the candidates by shared blocker,

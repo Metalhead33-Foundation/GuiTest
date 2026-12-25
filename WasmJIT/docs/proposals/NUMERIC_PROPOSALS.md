@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 4 — Wide Arithmetic,
+Status: design note / implementation reference - Wide Arithmetic,
 Rounding-Mode Control and Half Precision are implemented. `f16x8` is a `v128`
-lane shape; there is still no first-class `f16` value type by design.)
+lane shape; there is still no first-class `f16` value type by design.
 
 Audience: anyone touching `WasmType`, `WasmOpcode`, `WasmOpcodeDispatcher`,
 `LibjitOpcodeDispatcher`, SIMD lowering, or the numeric test surface.

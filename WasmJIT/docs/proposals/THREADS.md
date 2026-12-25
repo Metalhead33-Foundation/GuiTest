@@ -2,12 +2,12 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 13 — TH-1…TH-6 are
-implemented). TH-5 (real agents) is an opt-in `ConcurrencyModel::Agents` with a
+Status: design note / implementation reference - TH-1…TH-6 are
+implemented). TH-5 (real agents is an opt-in `ConcurrencyModel::Agents` with a
 guest-address-keyed waiter table, concurrent entry into the one instance,
 per-agent trap state and a multi-mutator-safe GC path. `Single` stays the default
 and is bit-identical to the previous revision; at most one instance per module
-is allowed, and concurrent compilation is rejected as a feature. Revision 13 adds
+is allowed, and concurrent compilation is rejected as a feature. adds
 §4.6, the opt-in written as an embedder uses it.
 Audience: anyone touching `WasmMemory`, `WasmStore`, `WasmOpcode`,
 `WasmOpcodeDispatcher`, `LibjitOpcodeDispatcher`, or the test harness.
@@ -600,7 +600,7 @@ WebAssembly 3.0 spec (for contrast — threads is *not* in it):
 
 In-repo:
 
-- [`docs/GC.md`](GC.md) — the companion design note and the format this one
+- [`docs/proposals/GC.md`](GC.md) — the companion design note and the format this one
   follows; §6.1 "hunks" also applies to the runtime data model.
 - [`ACQUIRE_RELEASE_ATOMICS.md`](ACQUIRE_RELEASE_ATOMICS.md) — the weaker
   ordering/`pause` extension to the baseline atomics.

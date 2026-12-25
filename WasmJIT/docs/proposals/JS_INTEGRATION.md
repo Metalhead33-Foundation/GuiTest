@@ -2,7 +2,7 @@
 
 *Implementation Notes, Spec Status, and Deliberate Non-Integration*
 
-Status: design note / implementation reference (revision 11). It consolidates
+Status: design note / implementation reference. It consolidates
 JS-BigInt, JS String Builtins, JSPI, custom descriptors, ESM integration, JS
 Primitive Builtins and JS Types, plus the shipped generic host-bridge
 groundwork. No JavaScript engine or JavaScript semantics is implemented inside
@@ -10,7 +10,7 @@ the engine: `WasmHostBridge`, `HostContinuation`, the wide scheduler hooks, the
 import/export descriptor views and the core Custom Descriptors instructions/RTT
 are the engine side; a JS engine, Promise/event loop, ESM loader and
 `js-prototypes` configuration belong to the embedder. `JS-0`…`JS-5` are
-complete. Revision 11 adds §6.8, the same seam written as an adapter skeleton, so
+complete. adds §6.8, the same seam written as an adapter skeleton, so
 an embedder that ships QuickJS, MuJS, Lua, Python or Ruby alongside this engine
 has one boundary to code against instead of a JavaScript-shaped one; §6.4 states
 the rule it obeys.

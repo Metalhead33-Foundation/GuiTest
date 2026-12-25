@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 2 — CPS-1…CPS-4 are
+Status: design note / implementation reference - CPS-1…CPS-4 are
 implemented: both page sizes decode, allocation/growth/matching use the per
 memory size, and the byte-exact fixtures pass. Only the two page sizes the
-proposal defines are accepted.)
+proposal defines are accepted.
 
 Audience: anyone touching `WasmType` (`MemoryType`/`Limits`), `WasmMemory`,
 `WasmStore`, `WasmModule` (memory section), `WasmModuleInstance` memory

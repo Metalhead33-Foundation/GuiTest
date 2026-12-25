@@ -2,7 +2,7 @@
 
 *What Is an Engine Gap, and What Is a Boundary*
 
-Status: policy note, revision 9 (2026-11-18). It is the canonical record of the
+Status: policy note. It is the canonical record of the
 surfaces WasmJit deliberately does **not** own and of the deviations it has
 chosen, so that none of them is counted as an implementation gap. Open defects
 and limitations live in one register,

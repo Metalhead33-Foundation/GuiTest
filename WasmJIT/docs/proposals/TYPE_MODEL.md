@@ -2,8 +2,8 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 14 — the type model is
-complete; the TM-0…TM-11 plan rows are closed). Core modules, component core
+Status: design note / implementation reference - the type model is
+complete; the TM-0…TM-11 plan rows are closed. Core modules, component core
 types and validated component declarations are Store-owned; closed component
 types intern with canonical `TypeId` payloads; schemes/resources/substitution
 have first-class identities; `[get]`/`[set]`/strong-uniqueness and Canonical ABI

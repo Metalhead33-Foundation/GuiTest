@@ -2,7 +2,7 @@
 
 *One page per module: what it implements, what is still a TODO*
 
-Status: index (revision 7 — 2026-12-25). Each module has exactly one document —
+Status: index - Each module has exactly one document —
 `<Module>/README.md` (under `Lib/` for the libraries, `Plugins/` for the plugins, `Tools/` for
 the offline tools, the root for the harnesses) — and that file is also its Doxygen page. It is the source of truth
 for **what exists and what is missing**; the headers are the API reference and

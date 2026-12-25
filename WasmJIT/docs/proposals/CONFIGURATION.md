@@ -2,13 +2,12 @@
 
 *The Hardcoded Values, What Became a Knob, and the Budget Model*
 
-Status: engine-seam study, revision 5 (2026-11-13). The work is implemented:
+Status: engine-seam study. The work is implemented:
 `CFG-1`…`CFG-9` and `CFG-4` ship a per-runtime memory budget (4 GiB default),
 opt-in category caps, an address-space counter, release paths, resolved-budget
 introspection, store/execution limits, string/exception/continuation counters,
 and `CFG-8`'s per-agent execution budget for LibJIT. §7 records the landed
-milestones and the places the implementation differs from the sketch in §9.
-Revision 5 adds the configuration-file *reader* (§3, §8.3): the structs this
+milestones and the places the implementation differs from the sketch in §9. adds the configuration-file *reader* (§3, §8.3): the structs this
 note defines are readable from an INI section through `Euph::Conf`, which is a
 way to fill them, not a second configuration surface.
 Audience: anyone touching `WasmStore` (`WasmBase/WasmStore.{hpp,cpp}`), the

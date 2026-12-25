@@ -2,7 +2,7 @@
 
 *The rule against a second copy of what the tree already has*
 
-Status: policy note (revision 3 — 2026-12-18). It governs every module: before a container,
+Status: policy note - It governs every module: before a container,
 a conversion, a geometry helper, a sampler or an interpolation rule is added, this note says
 what has to be searched, what has to be written down, and when a new type is legitimately the
 right answer. §7 is the inventory that makes the search cheap: every public header in Elvavena

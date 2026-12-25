@@ -2,7 +2,7 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 14). SS-0/SS-1/SS-2,
+Status: design note / implementation reference. SS-0/SS-1/SS-2,
 the per-execution-context Agent/ExecutionState refactor, the native-stack
 provider (default), the host-thread fallback, the `HostContinuation` /
 `HostContinuationScheduler` seam, multiple/loop handler dispatch, `cont.bind`,

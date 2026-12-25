@@ -1,6 +1,6 @@
 # Validation {#doc_validation}
 
-Status: design + status note, revision 3 (2026-11-03). The decoder sweep added
+Status: design + status note. The decoder sweep added
 UTF-8 names, the core version check, section order/size, limits flags and
 mutability; the GC aggregate and unreachable `select`/`br_table` rules landed;
 the linker's function/global/table import matching was tightened; and a failed

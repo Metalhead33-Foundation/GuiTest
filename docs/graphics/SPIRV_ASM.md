@@ -2,8 +2,7 @@
 
 *Building shader modules in `uint32_t` from code - no text in, no compiler anywhere*
 
-Status: experiment foundation (`spirv-asm-experiment`, revision 1 — 2026-11-28).
-Milestones **(i)-(iv)** of §5 are implemented and tested; **code generation from the
+Status: experiment foundation - Milestones **(i)-(iv)** of §5 are implemented and tested; **code generation from the
 node graph is not**, and is deliberately left undesigned (§7). Audience: whoever
 picks this up next - and that is the point of the note.
 

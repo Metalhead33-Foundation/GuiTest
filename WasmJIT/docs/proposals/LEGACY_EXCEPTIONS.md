@@ -2,7 +2,7 @@
 
 *Compatibility Notes, Encodings, and the Cost of Admission*
 
-Status: design note / compatibility study (revision 5 — 2026-10-30). The
+Status: design note / compatibility study. The
 superseded Phase-3 exception form is accepted through a load-time compatibility
 adapter: `LE-1`…`LE-9` cover the final-encoding rewrite, recovery is the default
 policy (strict and unconditional rewriting are opt-ins), and a recovery ise executes only

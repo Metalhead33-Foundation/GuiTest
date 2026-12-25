@@ -2,8 +2,8 @@
 
 *Sign-extension, non-trapping float→int, branch hinting*
 
-Status: design note / implementation reference (revision 3 — the trapping
-`div`/`rem`/`trunc_f*` forms now actually trap; see the note in §5).
+Status: design note / implementation reference - the trapping
+`div`/`rem`/`trunc_f*` forms now actually trap; see the note in §5.
 Audience: anyone touching `LibjitOpcodeDispatcher`, `WasmOpcode`,
 `WasmModule` (custom sections), or the test harness.
 
@@ -186,7 +186,7 @@ that check divide-by-zero, `INT_MIN / -1`, `NaN` and out-of-range and raise
   https://webassembly.github.io/spec/core/appendix/changes.html
 - Spec — Custom sections and annotations:
   https://webassembly.github.io/spec/core/appendix/custom.html
-- In-repo: [`docs/GC.md`](GC.md) / [`docs/SIMD.md`](SIMD.md) (same structure);
+- In-repo: [`docs/proposals/GC.md`](GC.md) / [`docs/proposals/SIMD.md`](SIMD.md) (same structure);
   [`PARSER_PROPOSALS.md`](PARSER_PROPOSALS.md) (compilation hints and relaxed
   dead-code validation), [`ANNOTATIONS.md`](ANNOTATIONS.md) (text-format
   annotations); sources `WasmBase/WasmOpcode.hpp` (opcode enum,

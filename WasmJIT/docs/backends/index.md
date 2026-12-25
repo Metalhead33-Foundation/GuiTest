@@ -2,7 +2,7 @@
 
 *Where the current backend facts live, and the one historical record*
 
-Status: index, revision 2 (2026-11-10). The per-slice reports, the capability
+Status: index. The per-slice reports, the capability
 probes, the production-gap ledger and the handoff were consolidated: **current**
 facts live in the documents below, and **history** lives in
 [`HISTORY.md`](HISTORY.md). This folder deliberately has only one note.

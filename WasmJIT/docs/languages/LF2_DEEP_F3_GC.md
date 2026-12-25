@@ -2,7 +2,7 @@
 
 *The GC subtyping gap and its fix*
 
-Status: deep-study + fix note (revision 1 — 2026-10-30). It investigates `F3` of
+Status: deep-study + fix note. It investigates `F3` of
 [`LF2_INDEX.md`](LF2_INDEX.md) §5 — a **valid** WasmGC module refused by the
 loader — states the rule the engine got wrong, and records the fix and its
 tests. This is the one finding `LF-2` classed as a serious engine gap, and it is

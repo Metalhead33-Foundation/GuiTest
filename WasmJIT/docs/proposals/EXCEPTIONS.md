@@ -2,7 +2,7 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 4 — the runtime and the
+Status: design note / implementation reference - the runtime and the
 full proposal surface are **complete**: EX-1 `exnref`, EX-2 tags, EX-3
 `throw`/`throw_ref`, EX-4 `try_table` catch routing (including `*_ref`), EX-5
 harness verification and table storage. `throw` **13/0**, `throw_ref` **15/0**,
@@ -220,8 +220,8 @@ cases**, green.
 - Spec — Instructions (`try_table`, tags) and Types (`exnref`):
   https://webassembly.github.io/spec/core/syntax/instructions.html
   https://webassembly.github.io/spec/core/syntax/types.html
-- In-repo: [`docs/GC.md`](GC.md) (hunks, `TypeId`), [`docs/MUTABLE_GLOBALS.md`](MUTABLE_GLOBALS.md)
-  (the `resolveTag`/`resolveGlobal` pattern), [`docs/FUNCTION_REFERENCES.md`](FUNCTION_REFERENCES.md)
+- In-repo: [`docs/proposals/GC.md`](GC.md) (hunks, `TypeId`), [`docs/proposals/MUTABLE_GLOBALS.md`](MUTABLE_GLOBALS.md)
+  (the `resolveTag`/`resolveGlobal` pattern), [`docs/proposals/FUNCTION_REFERENCES.md`](FUNCTION_REFERENCES.md)
   (reference types), [`docs/ABI.md`](../ABI.md);
   sources `WasmBase/WasmType.hpp` (`Tag`, `ImportTag`, `CatchClause`),
   `WasmBase/WasmModule.cpp` (`processTagSection`),

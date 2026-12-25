@@ -2,7 +2,7 @@
 
 *Producing and Running Components*
 
-Status: full-study report set (revision 3 — 2026-11-16). `LF-4` is the
+Status: full-study report set. `LF-4` is the
 component-model counterpart of `LF-2`: the same language-feasibility protocol
 ([`../LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §8) applied to a
 different artifact. `LF-2` asked whether a toolchain's **core module** reaches

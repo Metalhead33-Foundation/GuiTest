@@ -2,7 +2,7 @@
 
 *Optimization Degree, Strictness and Interpreter Fallback*
 
-Status: engine-seam study, revision 4 (2026-11-01). `CP-1`, `CP-2`, `CP-3` and
+Status: engine-seam study. `CP-1`, `CP-2`, `CP-3` and
 `CP-5` are implemented: a backend-neutral `CompilationPolicy` carried by
 `RuntimeConfig::compilation`, a capability query before code generation, the
 strict refusal as a named `CompileFailure`, and the lax retry ladder. `CP-4`'s

@@ -2,7 +2,7 @@
 
 *The long-form notes, the module pages, and the rules they are written under*
 
-Status: index (revision 10 — 2026-12-25). The root of the documentation tree. The headers
+Status: index - The root of the documentation tree. The headers
 are the API reference, `<Module>/README.md` is the status report for that module (**what
 exists, what is a TODO**), and the notes listed here are the *design reasoning* — the
 things that do not fit above a declaration. The policy they are all written under is

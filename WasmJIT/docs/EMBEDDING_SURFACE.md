@@ -2,7 +2,7 @@
 
 *`WASM::Runtime`, the Umbrella Header, Versioning, and the Include Set*
 
-Status: implementation reference + design note (revision 45 — 2026-11-19).
+Status: implementation reference + design note.
 `WASM::Runtime` is shipped (`ES-1`…`ES-6` closed), so §2, §4 and §4.7 describe
 the surface as it is rather than as it was planned. §2.1 is the embedder's
 walkthrough — engine, module, call — and §2.2 continues it to references,

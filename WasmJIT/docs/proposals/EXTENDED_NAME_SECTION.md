@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — every core and
+Status: design note / implementation reference - every core and
 extended name subsection is parsed and exposed through `Module::findName`, and
 the diagnostic consumers use the names: validation errors, runtime trap
-messages and the `WasmStub` listing).
+messages and the `WasmStub` listing.
 Audience: anyone touching `WasmModule` (custom sections), `WasmSection`, or any
 tooling that wants to read names.
 

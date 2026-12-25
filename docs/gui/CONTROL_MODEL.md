@@ -2,7 +2,7 @@
 
 *The tree, the pop-up surface, the list model and the input rules a widget is built under*
 
-Status: design note (revision 4 — 2026-12-13). Covers `Lib/Lotte/Gui/` and the scene that hosts it.
+Status: design note - Covers `Lib/Lotte/Gui/` and the scene that hosts it.
 Audience: anyone adding a control, or asking why a drop-down is not a child that draws in place.
 
 The control family grew one widget at a time: a label, a button, a slider, a field, a check box,

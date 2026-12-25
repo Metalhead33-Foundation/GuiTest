@@ -2,9 +2,9 @@
 
 *Keeping the Notes in Step with the Tree*
 
-Status: policy note (revision 1 — 2026-11-01, written on `8c87f5f` after a sweep
+Status: policy note - written after a sweep
 that found the §4 snapshots of the two engine-seam studies still describing the
-tree *before* the milestones their own front matter said had shipped). It defines
+tree *before* the milestones their own front matter said had shipped. It defines
 three kinds of statement, which of them may carry a number, the one place each
 such number lives, and the ten-minute sweep that re-measures them.
 Audience: anyone who edits code on a documented surface, marks a milestone
@@ -27,7 +27,7 @@ new one (§3).
 | §2 | What may a note say about the tree, and in what form? |
 | §3 | What does this rule not demand? |
 | §4 | Where does each kind of fact live, and how is it re-measured? |
-| §5 | Where do the notes fall short today, and what changed in revision 1? |
+| §5 | The remaining structural risk |
 | §6 | Where may we deliberately stay as we are? |
 | §7 | What is the procedure when code changes a documented surface? |
 | §8 | The probe: one block that prints every number the notes cite |
@@ -203,104 +203,7 @@ Reading: **the document that defines a fact owns it; every other document links.
 second authority — when it disagrees with a note, the note wins and the README
 row is the bug.
 
-## 5. Where the notes fall short, and what revision 1 changed
-
-Revision 1 swept every `README.md` and `docs/**/*.md` for present-tense state
-claims and checked the checkable ones against the tree. The findings, and what
-this revision did about them:
-
-### 5.1 Fixed: two §4 snapshots described the tree before their own milestones
-
-- **[`proposals/COMPILER_POLICY.md`](proposals/COMPILER_POLICY.md) §4** said the
-  engine's whole compilation policy was "a function-local `static`" read from
-  `WASMJIT_LIBJIT_OPT`, and that "one environment variable decides the level of
-  everything a process compiles". Since `CP-1`/`CP-2`/`CP-3` shipped that is
-  false: the level comes from `ModuleInstantiator::compilationPolicy()`, the
-  environment variable only seeds `Basic`'s mapping, and `Runtime` walks a tested
-  ladder. §4 now describes the shipped state and keeps the old one as a labelled
-  baseline.
-- **[`proposals/CONFIGURATION.md`](proposals/CONFIGURATION.md) §4** presented the
-  pre-`CFG-1` tree: a 2 GiB process-wide `static`, one undivided counter,
-  `allocationBudgetBytes` "refused", continuation limits "process-wide",
-  compilation "env var only". All four shipped. §4 now separates the *baseline
-  inventory* (kind 3, which is what a reader wants when asking why a knob exists)
-  from the *current surface* (kind 2).
-
-### 5.2 Fixed: hand-typed totals that had drifted
-
-| Claim | Was | Now |
-|---|---|---|
-| `PROPOSALS.md` §7 `PM-1` "Done: §8 classifies every note (all thirty-six)" | 36 | 39 at the time, re-measured 2026-11-18 as **42** (`§4`/`§8`) |
-| `DOCUMENTATION.md` §9 tree diagram "21 notes / 15 study notes / 36 proposals" | 21/15/36 | re-measured 2026-11-18: **20** in `docs/`, **24** in `languages/`, **42** in `proposals/`, with the convention stated ("every `.md` but `index.md`") |
-| `DOCUMENTATION.md` §8 and `README.md` "all 69 headers" | 69 | a predicate ("every header outside `extern/`") plus the measured count |
-| `DOCUMENTATION.md` §6 "the strict pass reports the gap counted in §8" vs §8's "0 undocumented declarations" | two contradictory claims | both replaced by the measured split: default render 0 warnings (the gate); strict pass 1,810 items (1,477 `\param`, 322 `\return`, 11 no-block, all `Asmjit/`) |
-| `README.md` "the default suite is 11,011 assertions / 442 cases" | 11,011 / 442 | the current run, dated |
-| `API_ABI_STABILITY.md` / `EMBEDDING_SURFACE.md` / `READINESS_AUDIT.md` `[docs]` 720 / 839 assertions | 720 / 839 | 1013 assertions / 2 cases, dated |
-| `EMBEDDING_SURFACE.md` §10 per-tag rows (`[plugin]` 17/5, `[tiers]` 210/3, `[concurrency]` 81/14) | stale | re-measured, dated |
-| `EMBEDDING_SURFACE.md` §4.3 "11,345 assertions at the time (11,454 today)" | ambiguous | "at the time" kept, "today" removed |
-| `README.md` "the installed layout and `wasmjit.pc` are still to come" | false | shipped; `Test/install-check.sh` proves it |
-| `BACKEND_PLUGIN_ABI.md` / `EMBEDDING_SURFACE.md` symbol counts (23,284 / 2,545 / 1,804) | stale | re-measured, dated |
-| `EMBEDDING_SURFACE.md` §10 "40 TUs under `Test/headers/`" | 40 | 43, dated |
-| `PROPOSALS.md` §8 reading "thirty / two / five / one" notes | the four counts summed to 38 but the middle ones were wrong and `JS_INTEGRATION.md` was unclassified | 27 exact / 2 reworded / 7 appendices / 1 survey / 1 grouped = 38, each named |
-| `AGENTS.md` "the full feasibility studies (`LF-2`) have not been started" | false — `docs/languages/LF2_*` exist (2026-10-30) | both studies recorded as run, with the "no support claim, `LF-3` not started" caveat kept |
-| `API_ABI_STABILITY.md` §6.3 "AsmJit: planned, no code yet … emits an empty `libAsmjit.so`" | false since `9a7b539` (2026-10-30) | described as the experimental executing i32/i64 backend, still uninstalled and unselectable |
-| `SIMD_LIBJIT.md` "an empty scaffold: no headers, no `-lasmjit`" / `SIMD_BACKENDS.md` "the backend does not exist yet" | false | "lowers no Wasm `v128` yet" — the accurate and durable form of the same statement |
-| `BACKEND_PLUGIN_ABI.md` §3 "nothing is installed" | false since `ES-4`/`ES-5` | §3 relabelled as the pre-work baseline; the install row says what shipped |
-| `EMBEDDING_SURFACE.md` §6.1.1 tier lists | missing `WasmCompilationPolicy.hpp` (added by `CP-1`) and `WasmLegacyEh.hpp`; internal count said 16 for a 17-item list | both added; 27 + 17 + 17 = the 61 `WasmBase/` header files `[tiers]` counts |
-| `TRAP_CLEANUP.md` §8 "this test fails today", while the suite is green | the row is a *planned* case, not a failing one | "the case the note plans; it is not in the tree" |
-| `COMPILER_POLICY.md` §8.1/§8.3 "operated rather than asserted", after §8.2 added the tests | self-contradictory | §8.3 rewritten as a dated reading of what `[compilation-policy]` pins |
-| `COMPILER_POLICY.md` §9.2 "the query is answered from the *descriptor* for a plugin" | false — the descriptor's `wasmjit_capabilities` carries SIMD/components/continuations/profiles/executed, not a compilation degree; the core calls the instantiator's virtual | stated plainly, and tied to the open `abi_version` item (§7.1 item 3 there) |
-
-### 5.3 Left as it is, deliberately
-
-- **Milestone notes keep their dated tallies.** `API_ABI_STABILITY.md` §11,
-  `BACKEND_PLUGIN_ABI.md` §10, `proposals/THREADS.md` §8 and the proposal
-  notes' §8 recite the suite as it stood on 2026-10-29. Each row says so. They
-  are kind 3 and re-running them would not make the milestone report truer; what
-  changed since is recorded once, in `TESTING.md` and in the probe below.
-- **The `LF-2` verdicts keep their pinned toolchain versions.** A study of "what
-  Kotlin/Wasm 2.2.20 does" is a measurement, and re-pinning it silently would
-  destroy its evidence.
-- **`TESTING.md`'s curated-script counts** are already regenerated by the recipe
-  it documents; the note says which step produces them (§7.2).
-
-### 5.4 Considered for deletion, and why each was kept
-
-Option (c) — delete or shorten the stale section — was applied where it was
-clearly right and rejected where the section is evidence rather than a claim:
-
-- **Kept:** `COMPILER_POLICY.md` §4.3 (the LibJIT crash measurement) — the
-  `CPD3` design rests on it; `CONFIGURATION.md` §4.3 (the 20-row inventory) —
-  relabelled as the revision-1 baseline, because it *is* the note's argument for
-  why each knob exists; `EMBEDDING_SURFACE.md` §4.3 (the C/B1/B2/B3 migration
-  history) — how the store-scoping was verified; every milestone note's dated
-  suite table (§5.3); the `LF-2` verdict tables.
-- **Removed or replaced by a link:** `EMBEDDING_SURFACE.md` §10's "covers
-  `docs/proposals/` only; this note is not linted" (false since the note-tree case
-  landed); `API_ABI_STABILITY.md` §6.6's "22 of 34 rows at 100%" (a *ratio* over a
-  table that is already summarised, and one that would have to be recomputed on
-  every row change); `EMBEDDING_SURFACE.md` §4.3's "(11,454 today)";
-  `READINESS_AUDIT.md` §9's "still build as empty subprojects"; `README.md`'s
-  "installed layout … still to come".
-- **Shortened to a predicate:** "all 69 headers" → "every header outside
-  `extern/`"; "the 34 proposal notes … 55 notes" (in an audit record) → "every
-  proposal note … every note"; `PROPOSALS.md` §4's note count → a stamped file
-  count so the relationship between the two numbers is explicit.
-- **Merged away (2026-11-01):** `BACKEND_WORK_ORDER.md` into
-  [`WRITING_A_BACKEND.md`](WRITING_A_BACKEND.md) (checklist + walkthrough answered
-  one question) and `UNMODELLED_VALUE_TYPES.md` into
-  [`VALIDATION.md`](VALIDATION.md) (its outcome is a validation rule; the
-  backtrace stayed in git history). Both are recorded in
-  [`index.md`](index.md) §3 so a reader does not go looking for them.
-- **Merged away (2026-11-10):** `SIMD_BACKENDS.md` + `SIMD_LIBJIT.md` into
-  [`proposals/SIMD.md`](proposals/SIMD.md); the backend status and gap notes into
-  [`API_ABI_STABILITY.md`](API_ABI_STABILITY.md) §8/§12; the fifteen slice
-  reports, probes and handoff into [`backends/HISTORY.md`](backends/HISTORY.md);
-  the ABI refactor study + post-mortem into [`backends/HISTORY.md`](backends/HISTORY.md).
-  [`index.md`](index.md) §3 records every merge so a reader does not go looking
-  for a deleted file.
-
-### 5.5 The remaining structural risk
+## 5. The remaining structural risk
 
 A §4 that is not re-opened when its §7 closes a gap is invisible to every test in
 the repository. The only defence is the trigger list in §7.1 — which is why that

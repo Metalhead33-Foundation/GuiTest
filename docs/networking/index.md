@@ -2,7 +2,7 @@
 
 *Netcode, the minimal HTTP layer, and the OS-facing I/O seams*
 
-Status: index (revision 2 — 2026-12-19). Platform-independent protocol contracts live in
+Status: index - Platform-independent protocol contracts live in
 Elvavena, the OS calls live in Euphemy; the module pages are
 [`Elvavena`](../modules/index.md) and [`Euphemy`](../modules/index.md).
 

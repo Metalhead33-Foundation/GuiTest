@@ -2,14 +2,14 @@
 
 *Host bindings and the scalar-to-GC difficulty scale*
 
-Status: cross-cutting `LF-2` amendment, revision 5 (2026-11-18). It adds the
+Status: cross-cutting `LF-2` amendment. It adds the
 ABI/interop dimension the cluster reports did not treat as one subject: how a
 language sees WasmJit's exports and synthetic host modules, how the C/C++ runtime
 and a JavaScript bridge see the language's exports, and where each language sits
 on the scalar-to-GC/reference difficulty scale. It points at
-`EMBEDDING_SURFACE.md` §12–§14 and adds the §11 ownership map. Revision 5 records
+`EMBEDDING_SURFACE.md` §12–§14 and adds the §11 ownership map. records
 the **host-registered object type** of
-[`../proposals/SYNTHETIC_OBJECTS.md`](../proposals/SYNTHETIC_OBJECTS.md) revision 2:
+[`../proposals/SYNTHETIC_OBJECTS.md`](../proposals/SYNTHETIC_OBJECTS.md):
 one row in §6, one sentence per affected language in §7, a test in §10 and two
 ownership rows (§11). It does **not** change any `LF-2` language verdict.
 

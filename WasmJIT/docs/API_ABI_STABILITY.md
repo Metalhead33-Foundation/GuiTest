@@ -2,7 +2,7 @@
 
 *The Milestone, and How Close We Are*
 
-Status: **milestone met 2026-10-29** (revision 17 — 2026-11-16). All four gates
+Status: **milestone met 2026-10-29**. All four gates
 pass, `G1` and `G3` are `✅`, and `AAS1`, `AAS8`, `AAS9` and `AAS11` are closed.
 The note re-measures the suite, records the `G3` re-check performed by
 [`READINESS_AUDIT.md`](READINESS_AUDIT.md), and owns the **central defect, gap and

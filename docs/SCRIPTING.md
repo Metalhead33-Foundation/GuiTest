@@ -2,7 +2,7 @@
 
 *The TypeScript sources, the native ES modules they import, and the QuickJS loader in between*
 
-Status: guide (revision 4 — 2026-12-22). Audience: anyone adding a screen, a control or a
+Status: guide - Audience: anyone adding a screen, a control or a
 handler to the sandbox. It describes the TypeScript project under `Sandbox/scripts/`, the
 QuickJS-backed native ES module contract `Sandbox/JS/JsCore.cpp` implements, the handwritten
 `.d.ts` surface, a worked example, and how to run the result headlessly. The API the modules

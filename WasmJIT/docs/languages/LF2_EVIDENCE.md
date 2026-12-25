@@ -2,7 +2,7 @@
 
 *Toolchains, Modules and Findings*
 
-Status: evidence log for the `LF-2` report set (revision 1 — 2026-10-30). Every
+Status: evidence log for the `LF-2` report set. Every
 verdict in this folder names a row here: the toolchain with its version and
 flags, the module with its SHA-256, the inspection command, and the transcript.
 The discipline is [`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §8.4:

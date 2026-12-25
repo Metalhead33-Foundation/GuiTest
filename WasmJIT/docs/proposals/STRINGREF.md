@@ -2,12 +2,12 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 7 — the value types,
+Status: design note / implementation reference - the value types,
 section 14, `string.const`, the core string instructions, the full
 `stringview_*` facility, the GC-array variants, the embedder bridge and
 reference-counted string lifetime are implemented. The engine keeps its own
 reserved value-type encodings because the proposal's current ones collide with
-GC — see §5 STR1 / §6 STRD5).
+GC — see §5 STR1 / §6 STRD5.
 Audience: anyone touching `WasmType`, `WasmModule` (sections), `WasmOpcode`,
 `LibjitOpcodeDispatcher`, the GC heap, or the host boundary.
 

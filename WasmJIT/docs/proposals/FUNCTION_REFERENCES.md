@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 5 — FR-1…FR-8 are
+Status: design note / implementation reference - FR-1…FR-8 are
 closed: typed references are stored in typed tables and globals, `call_ref` /
 `return_call_ref` consume them, and the manual fixture exercises both the
-table and global paths).
+table and global paths.
 Audience: anyone touching `WasmValue` (`Callable`), `WasmTypeSystem`,
 `WasmModuleInstance`, `LibjitOpcodeDispatcher`, or the test harness.
 
@@ -145,7 +145,7 @@ be the canonical, process-wide identity (not the module-local `typeidx`);
 - Spec — Types (`(ref null? $t)`) and Instructions (`call_ref`):
   https://webassembly.github.io/spec/core/syntax/types.html
   https://webassembly.github.io/spec/core/syntax/instructions.html
-- In-repo: [`docs/GC.md`](GC.md) §4.5/§4.7, G2/G8; [`docs/TAILCALLS.md`](TAILCALLS.md);
+- In-repo: [`docs/proposals/GC.md`](GC.md) §4.5/§4.7, G2/G8; [`docs/proposals/TAILCALLS.md`](TAILCALLS.md);
   [`docs/TYPE_IDENTITY.md`](../TYPE_IDENTITY.md) (canonical `TypeId` and `match`);
   [`docs/ABI.md`](../ABI.md) (call/context rules); sources
   `WasmBase/WasmValue.hpp` (`Callable`), `WasmBase/WasmModuleInstance.{hpp,cpp}`

@@ -2,7 +2,7 @@
 
 *One Study per Blocker*
 
-Status: part of the `LF-1` output (revision 2 — 2026-10-30). It groups the 102
+Status: part of the `LF-1` output. It groups the 102
 triage rows of [`TRIAGE.md`](TRIAGE.md) into 12 clusters, decides which collapse
 into one study, applies the charter's trigger conditions, names the five
 clusters worth a full study, and writes the explicit "don't study" list. It

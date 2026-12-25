@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — BM-1…BM-6
+Status: design note / implementation reference - BM-1…BM-6
 implemented: recoverable traps, dropped/empty semantics, the `data`/`elem`
-fixes, and the `data count` requirement).
+fixes, and the `data count` requirement.
 Audience: anyone touching `WasmModule`, `WasmModuleInstance`,
 `WasmOpcodeDispatcher`, `LibjitOpcodeDispatcher`, or the test harness.
 
@@ -184,8 +184,8 @@ them (see [`MULTI_MEMORY.md`](MULTI_MEMORY.md) MM-2), so `table_copy`'s
   https://webassembly.github.io/spec/core/appendix/changes.html
 - Spec — Instructions (memory/table instructions):
   https://webassembly.github.io/spec/core/syntax/instructions.html
-- In-repo: [`docs/GC.md`](GC.md) §5.5 (R3), [`docs/MULTI_MEMORY.md`](MULTI_MEMORY.md),
-  [`docs/MEMORY64.md`](MEMORY64.md); sources
+- In-repo: [`docs/proposals/GC.md`](GC.md) §5.5 (R3), [`docs/proposals/MULTI_MEMORY.md`](MULTI_MEMORY.md),
+  [`docs/proposals/MEMORY64.md`](MEMORY64.md); sources
   `WasmBase/WasmModule.{hpp,cpp}` (`ElementSegment`, `DataSegment`,
   `hasDataCount`), `WasmBase/WasmModuleInstance.cpp` (`applyActiveSegments`,
   `memoryInit`, `dataDrop`, `tableInit`, `elemDrop`, `bufferInitFrom*`),

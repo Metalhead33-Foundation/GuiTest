@@ -2,7 +2,7 @@
 
 *Lessons from four clean-room level plugins (Bsp, Jkl, Build, Daggerfall), the traps we hit, and what they imply for a future hybrid map format*
 
-Status: study (revision 1 — 2026-12-26). This note collects what building four clean-room level
+Status: study - This note collects what building four clean-room level
 plugins and their Sandbox scenes taught us about spatial partitioning, culling, streaming, and
 modern PBR integration. It opens no engine work: as [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §3
 and [`ASSET_STREAMING.md`](ASSET_STREAMING.md) establish, **maps remain a game concern, not an

@@ -2,12 +2,12 @@
 
 *Implementation Notes, Spec Conformance, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 13 — GC's conformance
+Status: design note / implementation reference - GC's conformance
 surface is complete, including GC reference validation and `GC-8` extern
 interop; the strict run rejects every curated negative module and only
 optional/perf rows remain open). The collector is complete: reference counting
 (`RC-1`/`RC-1b`), trap-safe refcount ops (`RC-3`), Bacon–Rajan cycle collection
-(`RC-2`), operand-stack ownership, inline arrays, typed `br_on_cast`/
+(`RC-2`, operand-stack ownership, inline arrays, typed `br_on_cast`/
 `br_on_cast_fail`, and the Data/Elem validation fixes are in place.
 Audience: anyone touching `WasmType`, `WasmTypeRegistry`, `WasmModuleInstance`,
 `LibJitTypeTranslator`, `LibjitOpcodeDispatcher`, or the test suite.
@@ -1333,9 +1333,9 @@ In-repo:
 - [`docs/ABI.md`](../ABI.md) — VMContext passing, Store ownership, and the
   "spiritual successor to QVM" design philosophy.
 - [`docs/TESTING.md`](../TESTING.md) — running/filtering the two test families.
-- [`docs/THREADS.md`](THREADS.md) — companion note on the threads/atomics
+- [`docs/proposals/THREADS.md`](THREADS.md) — companion note on the threads/atomics
   proposal (shared memory, atomics, wait/notify).
-- [`docs/SIMD.md`](SIMD.md) — companion note on fixed-width SIMD (2.0) and
+- [`docs/proposals/SIMD.md`](SIMD.md) — companion note on fixed-width SIMD (2.0) and
   Relaxed SIMD (3.0).
 - Phase 5 companion notes: [`BULK_MEMORY.md`](BULK_MEMORY.md),
   [`MULTI_VALUE.md`](MULTI_VALUE.md), [`EXTENDED_CONST.md`](EXTENDED_CONST.md),

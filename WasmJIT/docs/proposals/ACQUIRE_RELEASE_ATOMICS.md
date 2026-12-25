@@ -2,12 +2,12 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — **ARA-1…ARA-3
+Status: design note / implementation reference - **ARA-1…ARA-3
 implemented, including the two-agent observation**. `MemArg` bit 4 + `u8`
 ordering, the `0xFE 0x04` `pause` hint, order-accurate lowering to
 `__ATOMIC_SEQ_CST`/`__ATOMIC_ACQUIRE`/`__ATOMIC_RELEASE`/`__ATOMIC_ACQ_REL`, and
 the cross-agent message-passing test all pass. 100% of the proposal's binary
-surface is implemented.)
+surface is implemented.
 
 Audience: anyone touching `WasmType` (`MemArg`), `WasmOpcode` (`AtomicOpcode`),
 `WasmOpcodeDispatcher`, `wasm_atomic.*`, `LibjitOpcodeDispatcher`, or the

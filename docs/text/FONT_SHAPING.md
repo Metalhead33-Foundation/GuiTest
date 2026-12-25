@@ -2,7 +2,7 @@
 
 *How Lotte turns a version 5 WODF face and a logical string into positioned glyphs*
 
-Status: design note (revision 2 — 2026-12-25; revision 1 was 2026-12-23). It records the dependencies and the
+Status: design note - It records the dependencies and the
 division of labour behind `Lotte::Text::shapeText()`, the HarfBuzz/bidi/breaking path in
 `Lib/Lotte/Text/LteTextLayout.cpp`. The byte format that feeds it is owned by FontPacker's
 `FontPacker/BINARY_FORMAT.md`; the API contract lives in the headers under `Lib/Lotte/Text/`.

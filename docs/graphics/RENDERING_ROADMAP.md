@@ -2,67 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 60 — 2026-12-25). **Documentation only.** It plans the feature
-families, the order they can be built in, and how each one is proved; it ships no code and no
-stub. Every technique below is written against the API that exists today, names the seam it waits
-for (§3), and says which of the five shader targets constrains it.
-
-Revisions 4-11 recorded the built tiers and their proofs; from revision 12 every row below is
-one closed item. The log is the log, not the record: what a row landed is the *Done* bullet of
-its §5 family and the §10.2 line that carries the owning header and the tag that would fail if
-the contract moved. `Lib/Lotte/README.md` has the module-level detail.
-
-| Rev | Landed |
-|---|---|
-| 4-11 | the built tiers and their proofs: skinned draw, shadow maps and cascades, the frame graph, the tier-2 HDR chain, the §5 family seams (CPU reference and a test each), shadow stability, the LOD/KTX2 gates, the status audit, the instanced forward pass, the SSAO variants |
-| 12 | WBOIT emit stage (`WboitPass::setEmitPipelines`, `wboit_accumulate.frag`) |
-| 13 | external scene depth on the emit targets; layered/stochastic WBOIT (`WboitPass::layerCount`, up to three) |
-| 14 | instanced shadow casters (`ShadowPass::createInstanced`, `shadow_instanced.vert`) |
-| 15 | selection outline (`OutlinePass`, `outline.comp`) |
-| 16 | Hi-Z box-occlusion consumer (`HiZOcclusionConsumer`, `cullBoxes`) |
-| 17 | area-light LTC specular (`LtcTable`, `ltc_quad.hlsl`) |
-| 18 | per-binding sampler selection (16 forward sampler slots) |
-| 19 | full SMAA 1x (`smaa.edge`/`smaa.weights`/`smaa.resolve`) |
-| 20 | IBL GPU prefilter (`IblPrefilterPass`) and the multi-scattering atmosphere |
-| 21 | compute-writable 3D textures (`StorageTexture3D`); froxel fog (`fog.fill`/`fog.comp`) |
-| 22 | decal material binding (`DecalMaterialBinding`, `DecalMeshPass`) |
-| 23 | portals and mirrors: oblique clip plane, child views, per-view culling |
-| 24 | shadow arrays (`SpotShadowArray`, `PointShadowArray`, `CascadeShadowAtlas`) and quality tiers |
-| 25 | shadow caster culling per light tile/face; `ShadowFilterMode` PCF/PCSS/VSM and the `headless/shadow_*` captures |
-| 26 | probe update for several punctual lights and multi-bounce diffuse |
-| 27 | SPOM extras: silhouette and curved-horizon clipping |
-| 28 | lens-flare look: noise-mask streak, chromatic ghosts, Sandbox sprite |
-| 29 | MSAA `RenderTarget` seam (`samples`, resolve, `ResolveImage2D`) |
-| 30 | depth resolve and `sceneSamples`; god rays, grass mask, terrain height, cluster LOD, the sky-view LUT, the `SurfaceMaterial` bake |
-| 31 | §10.1 re-opened from the design studies, the scene core recorded in §10.2 |
-| 32 | render-pass load/store (`DontCare` stores, per-policy Vulkan pass variants) |
-| 33 | specular multiscatter energy compensation |
-| 34 | render-pass metadata: subpasses, dependencies, `OpNextSubpass` |
-| 35 | logarithmic cluster depth slices |
-| 36 | fog on logarithmic slices (`FogSettings`) |
-| 37 | physical light units and an EV camera |
-| 38 | WBOIT bandwidth: view-depth weight, 10-byte layout, one pass per layer |
-| 39 | hashed alpha without a temporal resolve; alpha-to-coverage |
-| 40 | stochastic transparency coverage probe |
-| 42 | moment-based OIT tier (`WboitTier::Moment`) |
-| 43 | specular occlusion and horizon fade |
-| 44 | refraction mode and thickness semantics |
-| 45 | multi-bounce AO and spherical-harmonic irradiance |
-| 46 | detail-normal blending and skinned decals |
-| 47 | exposure readback and the Uchimura filmic curve |
-| 48 | scene nodes with producers (paging, terrain material, particles, volume, manipulator, morph) |
-| 49 | emissive radiance versus the bright-pass threshold (unit contract, exposure-relative pass) |
-| 50 | 2D radiance-cascade tier (`GFX/LteRadianceCascades`, `radiance_cascade.comp`) |
-| 51 | this log compacted to one table row per revision; the detail lives in the record it points at |
-| 52 | 3D radiance-cascade tier (`RadianceCascadeDomain::Volume`, `VoxelRadianceField`, the vector overloads, `radiance_cascade3d.comp`, `Material::cubemapFaceUv`/`cubemapFaceDirection`) |
-| 53 | cascade producer, specular read-out, cost model, temporal blend and the `IrradianceField` adapter (`voxeliseRadianceVolume`, `specularRadiance`, `radianceCascadeCost`, `blendRadianceCascades`, `radiance_cascade_temporal.comp`) |
-| 54 | screen-space cascade producer and the forward pass read-out (`traceScreenRadianceInterval`, `buildScreenRadianceChain`, `RadianceCascadeProducerPass`, `radiance_cascade_producer.comp`, `radiance_cascade.hlsl`, `ForwardPass::setCascadeBuffer`, `radianceCascadeReadout`) |
-| 55 | research-study status audit (Filament and ten other studies refreshed against the tree); the Filament leftovers recorded in §10's not-rendering-work list |
-| 56 | the glTF, Assimp and procedural-material code moved to `Plugins/` (`Plugins/Gltf`, `Plugins/Assimp`, `Plugins/Procedural`); Lotte links no importer library and no recipe library - `docs/PLUGINS.md` |
-| 57 | the BSP plugin (`Plugins/Bsp`): a clean-room IBSP 46/47 reader and `BspCuller`, the tree traversal that culls a frame against the frustum and the PVS and writes its index list in `(texture, lightmap)` batch order; the Sandbox demonstration reader `BspLevel` retired |
-| 58 | a BSP level as a Sandbox scene: `SceneSurface` (the scene-view interface both views implement), `Sandbox/BspScene`, the pk3 mounts at `/rtcw`, `.bsp` files in the scene list, the vertex array uploaded once and the index buffer rewritten per frame from `BspDrawList`; the surface-relative index convention of the format fixed in `BspCuller` |
-| 59 | BSP culling and textures: `BspCuller` frustum-culls with surface-inclusive leaf/node boxes (a leaf's cell does not contain the walls it lists); `BspScene` sets the pass's material-surface UV transform (zero rows sampled one flat texel) and stops feeding the format's vertex colour into the albedo |
-| 60 | BSP visibility for a free camera: `BspCuller` keeps the last cluster while the eye is in solid, `setPvsNearRadius` keeps leaves close enough that a void cell's row cannot hide them (1 148 -> 58 hidden pixels over 36 poses), and sky/nodraw/hint/skip shaders leave the drawable table |
+Status: design note - plans the graphics feature families, build order, and proofs (documentation only; `Lib/Lotte/README.md` has module-level detail).
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -273,7 +213,6 @@ from §1.
   step bound, self-shadow strength and per-axis curvature, and `lambert.frag.hlsl` runs the
   same bounded march over the height map (slot 5), discards clipped fragments, attenuates direct
   visibility by the self-shadow factor, and writes the marched hit depth through `SV_Depth`.
-  **Revision 27** closes the SPOM extras item from §10.1.
 
   - **Silhouette clipping.** A ray whose landing UV leaves the surface's allowed region clips the
     fragment (through the alpha-test / alpha-to-coverage path, so MSAA or A2C decides how smooth
@@ -652,8 +591,7 @@ and any further filter/bias selection remain measured work, not assumptions.
   camera and a clip plane, still without ray tracing).
 
 **The refraction tiers.** The tier is a per-material choice (`RefractionMode`,
-`RefractionType` in `Material/LteMaterialModel.hpp`, roadmap's refraction-mode row closed in
-revision 44). `RefractionMode::ScreenSpace` (default) takes the transmitted radiance from the
+`RefractionType` in `Material/LteMaterialModel.hpp`). `RefractionMode::ScreenSpace` (default) takes the transmitted radiance from the
 bounded march above; `RefractionMode::Cubemap` samples the environment cube along the refracted
 direction at the roughness mip, inside `lambert.frag`, and zeroes the transmission record so the
 pass hands the pixel back - the cheap tier for an object viewer, which refracts no scene
@@ -770,8 +708,8 @@ pixel.
   `sampleProbeIrradiance` in `lambert.frag.hlsl` mirrors `Material::sampleTrilinearGrid` and
   replaces the diffuse ambient term when `FrameUniforms::probeBoundsMin.w`/`probeCounts.x` are
   set, with the constant `ambient` (or the sky cube) as the fallback. Sandbox `bProbes` +
-  `gpu-probes.json` exercise it. **Revision 26** extends the update to multi-light and
-  multi-bounce quality: `ProbeUpdateSettings::lights` reuses `Material::PunctualLight` and
+  `gpu-probes.json` exercise it. Multi-light and
+  multi-bounce quality are supported: `ProbeUpdateSettings::lights` reuses `Material::PunctualLight` and
   `Material::incidentLight`, `bounces`/`bounceAlbedo` run a bounded six-neighbour Jacobi diffuse
   ping-pong (`probe_update.comp.hlsl`, two buffers, direct plus `bounces` dispatches), and
   `ProbeBudget` caps probes and bounces so the GPU pass stays inside the forward pass's
@@ -1020,7 +958,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   between the exposure measurement and bloom (the flare layer moves neither the exposure nor
   escapes the bloom). It is deliberately not part of the bounded core: it consumes the
   `ScreenFlare` list `resolveScreenFlares` already returns, so it adds no new visibility machinery
-  and stays off by default (`HdrChainDescription::lensFlareEnabled`). **Revision 28** adds the
+  and stays off by default (`HdrChainDescription::lensFlareEnabled`). It also includes the
   angular noise-mask streak (`flareStreakNoise` / `procLatticeGradient2D` in polar coordinates),
   per-ghost radial chromatic aberration and a Sandbox light sprite (`bLensFlare`,
   `scripts/gpu-lensflare.json`); `[occlusion][flare][lensflare]` pins the window, zero cases,

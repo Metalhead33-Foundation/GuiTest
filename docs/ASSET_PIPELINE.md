@@ -2,7 +2,7 @@
 
 *Canonical formats, offline tooling, and the longer-term Wasm/QuickJS direction*
 
-Status: direction study (revision 26 — 2026-12-24). This note records how raw asset inputs are
+Status: direction study - This note records how raw asset inputs are
 intended to become the engine's canonical runtime files, why the glTF and Assimp loaders are
 transitional, and which longer-term tooling ideas are being kept in view. The locked canonical
 pairs are **`.wodf`** (font faces, written from font files) and **`.wodi`** (standalone vector
@@ -620,7 +620,7 @@ three ARKit heads in hand, the pair is no longer a field study:
 The two demos are in the Sandbox (`Doll Head Demo` and `MetaHuman Lip-Sync Demo`; captures
 in `Sandbox/headless/head_doll.json` and `head_lipsync.json`), with the converted assets in
 `/home/legacy/blenda/converted` and the voice started by `SceneDescription::voice` on the
-scene's first playing frame. All four analyser paths are in (revision 17); what is *not* done is
+scene's first playing frame. All four analyser paths are implemented; what is *not* done is
 speech-synthesis or forced-alignment timings, which would write the same `.lvis` record with
 exact visemes, and a `--chart` for a voice whose `F1` does not sit where a male one's does -
 the six-viseme thresholds are one male-voiced chart, and `lpc`'s `F1` is a resonance while the

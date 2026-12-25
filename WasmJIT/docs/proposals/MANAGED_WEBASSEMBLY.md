@@ -2,7 +2,7 @@
 
 *A Build-Time, Non-Canonical Re-encoding of Modules and Components*
 
-Status: engine-seam feasibility study, revision 3 (2026-12-02). It asks whether a
+Status: engine-seam feasibility study. It asks whether a
 module or component can be **re-encoded** at build time into a bespoke ELF/PE-shaped
 container — named after the .NET managed assembly — that WasmJit decodes into the same
 `WASM::Module` or `WASM::Component` more directly than a canonical `.wasm` allows, and

@@ -2,7 +2,7 @@
 
 *Sharing a Linear Memory Between Instances*
 
-Status: engine-seam study, revision 6 (2026-11-18). It answers whether a large
+Status: engine-seam study. It answers whether a large
 monolithic module and a set of small scripts can share one linear memory: aliasing
 is **yes**, coexistence is **yes with build-side work**, and accounting is **no,
 not today**. `Runtime::unload` and the `ModuleInstantiator::releaseInstance` hook

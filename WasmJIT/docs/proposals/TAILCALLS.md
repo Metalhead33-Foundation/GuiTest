@@ -2,11 +2,11 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 5 — **TC-1..TC-5
+Status: design note / implementation reference - **TC-1..TC-5
 implemented: Phase A/B, the C2 self-tail-call fast path, the generalized
 trampoline for mutual/indirect recursion with *any* parameter list, and the
 multi-result path. 100% of the proposal's binary surface is implemented; the
-space guarantee holds for every tail-call form the binary encoding can express.**)
+space guarantee holds for every tail-call form the binary encoding can express.**
 Audience: anyone touching `LibjitOpcodeDispatcher`, `WasmOpcodeDispatcher`,
 `WasmOpcode`, or the test harness.
 
@@ -193,8 +193,8 @@ The full default suite is green (2026-10-29: 11,454 assertions / 481 cases).
   https://webassembly.github.io/spec/core/appendix/changes.html
 - Spec — Execution (the stack-space requirement):
   https://webassembly.github.io/spec/core/exec/instructions.html
-- In-repo: [`docs/FUNCTION_REFERENCES.md`](FUNCTION_REFERENCES.md)
-  (`return_call_ref`), [`docs/MULTI_VALUE.md`](MULTI_VALUE.md) (result lists),
+- In-repo: [`docs/proposals/FUNCTION_REFERENCES.md`](FUNCTION_REFERENCES.md)
+  (`return_call_ref`), [`docs/proposals/MULTI_VALUE.md`](MULTI_VALUE.md) (result lists),
   [`docs/ABI.md`](../ABI.md); sources `WasmBase/WasmOpcode.hpp`
   (`ReturnCall`, `ReturnCallIndirect`, `ReturnCallRef`),
   `WasmBase/WasmOpcodeDispatcher.cpp`,

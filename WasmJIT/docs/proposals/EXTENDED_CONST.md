@@ -2,9 +2,9 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — EC-1…EC-5
+Status: design note / implementation reference - EC-1…EC-5
 implemented: the six integer arithmetic forms, imported/earlier-defined global
-resolution, `v128.const`, and typed initializer validation).
+resolution, `v128.const`, and typed initializer validation.
 Audience: anyone touching `WasmModuleInstance::evalConstantExpr`, `WasmType`,
 `WasmModule`, or the test harness.
 
@@ -124,8 +124,8 @@ Guardrail: adding an opcode to the evaluator must keep the stack discipline
   https://webassembly.github.io/spec/core/appendix/changes.html
 - Spec — Validation (constant expressions):
   https://webassembly.github.io/spec/core/valid/instructions.html
-- In-repo: [`docs/GC.md`](GC.md) §2.5, §4.3 (the GC `const` additions),
-  [`docs/MUTABLE_GLOBALS.md`](MUTABLE_GLOBALS.md), [`docs/SIMD.md`](SIMD.md) S3;
+- In-repo: [`docs/proposals/GC.md`](GC.md) §2.5, §4.3 (the GC `const` additions),
+  [`docs/proposals/MUTABLE_GLOBALS.md`](MUTABLE_GLOBALS.md), [`docs/proposals/SIMD.md`](SIMD.md) S3;
   sources `WasmBase/WasmType.hpp` (`Global`, `GlobalType`),
   `WasmBase/WasmModuleInstance.cpp` (`evalConstantExpr`,
   `initializeGlobals`, `applyActiveSegments`),

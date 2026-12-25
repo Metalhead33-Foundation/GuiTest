@@ -2,10 +2,10 @@
 
 *Implementation Notes, Spec Status, and Deliberate Deviations*
 
-Status: design note / implementation reference (revision 3 — the umbrella's one
+Status: design note / implementation reference - the umbrella's one
 concrete instruction, `memory.discard`, decodes, validates, zero-fills and uses
 a POSIX shared-memory decommit hint when available; the remaining sub-proposals
-(protection/mappable/virtual) are still design space).
+(protection/mappable/virtual) are still design space.
 Audience: anyone touching `WasmMemory`, `WasmType` (`MemoryType`), the memory
 instructions, `WasmOpcode` (`MiscOpcode`), or the host memory API.
 

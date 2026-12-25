@@ -2,7 +2,7 @@
 
 *Toolchains, Components and the Reproduction*
 
-Status: evidence log for the `LF-4` report set (revision 2 — 2026-11-16). Every
+Status: evidence log for the `LF-4` report set. Every
 verdict names a row here: the toolchain with its version and flags, the component
 with its SHA-256, the inspection command, and the transcript. The discipline is
 [`../LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §8.4 — *a finding

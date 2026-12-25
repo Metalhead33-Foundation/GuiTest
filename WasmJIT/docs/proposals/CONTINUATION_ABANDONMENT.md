@@ -2,11 +2,11 @@
 
 *What a parked fiber owns, what the engine releases, and the plan for the rest*
 
-Status: design note / implementation reference (revision 2 — 2026-11-11: **closed**).
+Status: design note / implementation reference - **closed**.
 The instance releases the continuations it created when it is destroyed, and the
 parked-switch wait wakes on cancellation, so a worker's destructor can join a parked
 host thread. The fifteen-case cell and the full 822-case ASan cell are clean on all
-three backends; revision 1 records the root cause and the four attempts it took.
+three backends; records the root cause and the four attempts it took.
 Audience: anyone touching `WasmBase/WasmContinuation.{hpp,cpp}`, the continuation
 lowerings in `Asmjit/AsmjitModuleCompiler.cpp`, `Sljit/SljitOpcodeDispatcher.cpp`
 and `LibJit/LibjitOpcodeDispatcher.cpp`, or the sanitizer gate in

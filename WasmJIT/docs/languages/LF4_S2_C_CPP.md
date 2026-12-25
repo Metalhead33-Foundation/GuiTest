@@ -1,6 +1,6 @@
 # `S2` — C and C++ through wasi-sdk {#lf4_s2}
 
-Status: `LF-4` cluster report (revision 3 — 2026-11-16). Arms of
+Status: `LF-4` cluster report. Arms of
 [`LF4_INDEX.md`](LF4_INDEX.md); toolchain pinned in
 [`LF4_EVIDENCE.md`](LF4_EVIDENCE.md) §2. Three arms:
 

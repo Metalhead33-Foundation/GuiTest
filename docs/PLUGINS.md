@@ -2,7 +2,7 @@
 
 *Optional modules that plug into Lotte's types through the shared headers - the layout, the build wiring and the first four*
 
-Status: note (revision 1 — 2026-12-25). A plugin is a shared library under `Plugins/` that
+Status: note - A plugin is a shared library under `Plugins/` that
 Lotte does **not** link: it links Lotte, converges on Lotte's own types and is linked by
 whoever wants it (a harness, a tool, a game). The first four are the glTF importer, the
 Assimp bridge, the procedural-material recipe library and the BSP level reader. The first three

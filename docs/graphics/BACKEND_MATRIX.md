@@ -2,12 +2,7 @@
 
 *What every Kaldi backend implements, what it refuses, and what proves it*
 
-Status: reference (revision 1 — 2026-12-09). One table per HAL area for the five shipped
-backends — OpenGL, OpenGL ES, Vulkan, Direct3D 11, Direct3D 12 — with the exact refusal
-each gap produces and the evidence behind each "yes". It exists because the answers were
-previously spread across five module READMEs, two of which described the same opcode
-differently, and because a reviewer of the Direct3D work needs to see at a glance which
-rows are *implementation* gaps (fixable here) and which are *API* gaps (never fixable).
+Status: reference - one table per HAL area for the five shipped backends (OpenGL, OpenGL ES, Vulkan, Direct3D 11, Direct3D 12), with the exact refusal each gap produces and the evidence behind each "yes".
 
 ## 1. How to read it
 
@@ -112,8 +107,8 @@ cover (see §6 for what those probes do run).
 
 The two Direct3D runs are measurements, not supported configurations: the execution probes live
 in `docs/graphics/DIRECT3D_NATIVE.md` and in `/tmp` probes, never in the shipped tree; the
-compile-and-link check of the executors is part of the ordinary Linux build since
-`DIRECT3D_NATIVE.md` revision 5. What they prove is that the executor code *executes*, which is
+compile-and-link check of the executors is part of the ordinary Linux build
+(`DIRECT3D_NATIVE.md` §8). What they prove is that the executor code *executes*, which is
 strictly more than a compile.
 
 ## 7. The open cells

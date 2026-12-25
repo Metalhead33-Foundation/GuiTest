@@ -2,7 +2,7 @@
 
 *Five Proposed Commissions*
 
-Status: charters and their reports (revision 2 — 2026-10-30). All five charters
+Status: charters and their reports. All five charters
 were approved in one batch by the repository owner's commission and were run;
 the reports are [`LF2_INDEX.md`](LF2_INDEX.md) and its cluster reports. Approval
 is a milestone decision, not a commit, and `LF-3` may still reject every verdict.

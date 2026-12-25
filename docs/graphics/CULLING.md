@@ -2,7 +2,7 @@
 
 *Bounds, frustum rejection, and the two ways to prove something is already hidden*
 
-Status: revision 2 — 2026-12-02. Frustum culling is implemented in
+Status: note - Frustum culling is implemented in
 `Lib/Elvavena/Util/Math/ElvBounds.hpp` and `Lib/Elvavena/Util/Math/ElvFrustum.hpp` and covered by
 `UnitTests '[elvavena][frustum]'`. The hierarchical depth buffer and the gate seam are
 implemented in `Lib/Lotte/GFX/LteOcclusion.hpp` and covered by `UnitTests '[lotte][occlusion]'`.

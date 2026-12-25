@@ -2,7 +2,7 @@
 
 *S3TC/BCn, ETC, ASTC, KTX2: one format table, containers, four backends*
 
-Status: note (revision 3 — 2026-12-15). It documents the block-compression surface as it now
+Status: note - It documents the block-compression surface as it now
 exists: which formats Euphemy names, how DDS/PKM/ASTC/KTX 2.0 are read into them, what each
 graphics API can actually do with the result, and where the Basis Universal half of KTX 2.0 /
 `KHR_texture_basisu` still stops. Audience: whoever loads a compressed texture, and whoever
