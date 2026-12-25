@@ -3,7 +3,7 @@
  * @brief The canonical-to-glTF direction: `.lmesh` + `.lss` to a glTF 2.0 document.
  *
  * The writer owns no schema of its own: every field it emits is a field
- * `Lotte::Asset::importGltfFile` reads back (`Lib/Lotte/Asset/LteGltfIO.cpp`), so a document
+ * `Lotte::Asset::importGltfFile` reads back (`Plugins/Gltf/LteGltfIO.cpp`), so a document
  * this file writes is one the runtime's importer accepts. Materials carry the Khronos
  * extensions the model supports (`KHR_materials_emissive_strength`, `..._unlit`, `..._ior`,
  * `..._specular`, `..._clearcoat`, `..._sheen`, `..._transmission`, `..._volume`,

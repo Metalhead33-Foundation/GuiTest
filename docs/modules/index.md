@@ -2,9 +2,9 @@
 
 *One page per module: what it implements, what is still a TODO*
 
-Status: index (revision 6 — 2026-12-24). Each module has exactly one document —
-`<Module>/README.md` (under `Lib/` for the libraries, `Tools/` for the offline tools, the
-root for the harnesses) — and that file is also its Doxygen page. It is the source of truth
+Status: index (revision 7 — 2026-12-25). Each module has exactly one document —
+`<Module>/README.md` (under `Lib/` for the libraries, `Plugins/` for the plugins, `Tools/` for
+the offline tools, the root for the harnesses) — and that file is also its Doxygen page. It is the source of truth
 for **what exists and what is missing**; the headers are the API reference and
 [`../index.md`](../index.md) is where the design reasoning lives. The status words are
 fixed ([`../DOCUMENTATION.md`](../DOCUMENTATION.md) §3): **Implemented**, **Partial**,
@@ -40,6 +40,18 @@ fixed ([`../DOCUMENTATION.md`](../DOCUMENTATION.md) §3): **Implemented**, **Par
 | \subpage mod_kaldiglcommon | Implemented (shared sources) | Shared implementation of the GL family: context layer, format tables, SPIR-V → GLSL, capability probe and the command executor. No library. |
 | \subpage mod_kaldid3dcommon | Implemented (shared sources) | Shared implementation of the D3D family: the DXGI format table and SPIR-V → HLSL. No library. |
 
+**The plugins**
+
+| Module | Status | What it owns |
+|---|---|---|
+| \subpage mod_gltf | Implemented | The glTF 2.0 import plugin (`Plugins/Gltf`): `GltfAsset` from glTF/GLB - materials, textures, geometry metadata, cameras, skins, animation channel metadata, scenes - and the accessor half that builds `Gfx::MeshData`, morph targets and skin palettes. Links fastgltf/simdjson/simdutf itself; Lotte links none of them. |
+| \subpage mod_assimp | Implemented | The Assimp bridge plugin (`Plugins/Assimp`): an `IOSystem` over Elvavena's device abstraction, the `AI_MATKEY_*` material bridge and the `aiMesh` to `Gfx::MeshData` builder. Links `-lassimp` itself; Lotte links none. |
+| \subpage mod_procedural | Implemented | The procedural-material plugin (`Plugins/Procedural`): the world-material recipe library, the CPU evaluation of the packed compute block (`proceduralParams`, `evaluateProceduralMaterial`, the terrain pair), the `MaterialDescription` bridge and the GPU pack pass. Lotte keeps the atlas helpers, SDF, surface canvas, GUI palette, icon pipeline and the packed block with its passes. |
+| \subpage mod_bsp | Implemented | The IBSP level plugin (`Plugins/Bsp`): a clean-room reader for revisions 46 and 47 (lumps, entities, lightmaps, the visibility matrix), and `BspCuller`: the BSP-tree traversal that culls a frame against the frustum and the PVS and writes the frame's index list in `(texture, lightmap)` batch order. No third-party dependency. |
+| \subpage mod_jkl | Implemented | The Sith-engine 3D sector-portal level plugin (`Plugins/Jkl`): clean-room readers for `.gob` 2.0 archives, `.cmp` palettes, `.mat` textures and `.jkl` ASCII levels, plus `JklCuller` — recursive 3D portal-frustum clipping emitting material-sorted batches. No third-party dependency. |
+| \subpage mod_build | Implemented | The Build Engine 2.5D sector-portal level plugin (`Plugins/Build`): clean-room readers for `.MAP` v7, `.ART` v1 (column-major transpose) and `PALETTE.DAT`, concave/holed sector triangulation with slopes, and `BuildCuller` — recursive portal-frustum clipping emitting `picnum`-sorted batches. No third-party dependency. |
+| \subpage mod_daggerfall | Implemented | The Elder Scrolls II: Daggerfall streaming 2D cell-grid plugin (`Plugins/Daggerfall`): clean-room readers for `WOODS.WLD`, `PAL.PAL` and `TEXTURE.XXX`, plus `DaggerfallGrid` — disk-backed on-demand cell streaming, eviction and per-cell frustum culling. No third-party dependency. |
+
 **The harnesses**
 
 | Module | Status | What it owns |
@@ -51,7 +63,7 @@ Doxygen 1.18 renders a subdirectory `README.md` as *directory documentation*, wh
 be the target of a `\subpage`. Each module README therefore opens with one
 `\page mod_<module> <Title>` line, which makes the same file a page with a stable id —
 exactly once, with no duplicated content ([`../DOCUMENTATION.md`](../DOCUMENTATION.md) §11).
-**Adding a module** takes three steps: create `<Module>/README.md` (in `Lib/`, `Tools/` or the
+**Adding a module** takes three steps: create `<Module>/README.md` (in `Lib/`, `Plugins/`, `Tools/` or the
 root) in the shape of §3, put
 the `\page` line at its top, and add one row to the tables above. The `[docs]` test fails
 until all three are done. The module list as the build sees it is

@@ -174,14 +174,15 @@ std::vector<fs::path> indexPages()
 	return pages;
 }
 
-/// @brief Folders whose immediate children can be modules: the root, `Lib/` and `Tools/`.
+/// @brief Folders whose immediate children can be modules: the root, `Lib/`, `Tools/` and `Plugins/`.
 ///
-/// The engine libraries live under `Lib/`, the offline tools under `Tools/`, and the
-/// harnesses (`Sandbox`, `UnitTests`) plus the nested `WasmJIT` project stay at the root
+/// The engine libraries live under `Lib/`, the plugins under `Plugins/`, the offline tools
+/// under `Tools/`, and the harnesses (`Sandbox`, `UnitTests`) plus the nested `WasmJIT`
+/// project stay at the root
 /// (`README.md`, "Repository layout"). A module is an immediate subdirectory of one of those
 /// that carries a `README.md`; its page id is `mod_` plus the folder's lower-case name, so
 /// the parent does not appear in the id.
-const std::vector<std::string> kModuleParents{"", "Lib", "Tools"};
+const std::vector<std::string> kModuleParents{"", "Lib", "Tools", "Plugins"};
 
 /// @brief Every module folder: an immediate subdirectory that has a README and is not tooling.
 /// @return The module folders, sorted by path.

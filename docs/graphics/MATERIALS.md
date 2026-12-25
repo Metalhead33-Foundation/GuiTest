@@ -11,7 +11,7 @@ animation/skin plan. The API
 reference is the headers
 ([`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp),
 [`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
-[`LteGltfIO.hpp`](../../Lib/Lotte/Asset/LteGltfIO.hpp)); the module page
+[`LteGltfIO.hpp`](../../Plugins/Gltf/LteGltfIO.hpp)); the module page
 ([`mod_lotte`](../modules/index.md)) lists what exists and what is a TODO.
 
 ## 1. One model, three dialects
@@ -628,7 +628,7 @@ special-case it; and `polygonOffset` is a material property because decals are m
 ## 5. glTF 2.0: what the importer does
 
 The mapping is the definition, and it lives next to the conversion
-([`LteGltfIO.cpp`](../../Lib/Lotte/Asset/LteGltfIO.cpp)) as well as here:
+([`LteGltfIO.cpp`](../../Plugins/Gltf/LteGltfIO.cpp)) as well as here:
 
 | glTF | Lotte |
 |---|---|
@@ -801,7 +801,7 @@ march, not a spectral path tracer.
 ### 5.2 Assimp `AI_MATKEY`: temporary bridge, complete property accounting
 
 Assimp's material table predates metallic-roughness: it describes legacy Phong/Blinn colours,
-shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Lib/Lotte/Asset/LteAssimpMaterial.hpp)
+shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Plugins/Assimp/LteAssimpMaterial.hpp)
 turns an `aiMaterial` into the same @ref Lotte::Material::MaterialDescription (plus a texture-path
 table), and every missing property is first-class in the model and expressible in `.lss`:
 
@@ -864,19 +864,15 @@ self-contained:
 | `simdutf` | 9.3.3 | floor 9.3.3; found through `pkg-config` |
 
 Three link-time dependencies for one asset loader in a graphics library is a decision that
-has been **deferred indefinitely**, so the importer is an opt-in switch rather than a fact of
-the build:
+was postponed while the importer proved itself: it started behind a `GLTF=1` switch on
+`Lotte.pro`, and **the switch is gone - the importer is the glTF plugin now**
+([`PLUGINS.md`](../PLUGINS.md), [`mod_gltf`](../../Plugins/Gltf/README.md)).
 
-```bash
-qmake Lib/Lotte/Lotte.pro GLTF=1          # then build as usual
-qmake UnitTests.pro GLTF=1      # the [gltf] cases follow the same switch
-```
-
-With the switch off, `Lotte.pro` does not mention fastgltf, simdjson or simdutf, and
-`libLotte.so` contains no glTF code at all - the header stays (it is documented API), the
-translation unit does not. With it on, both the library and the suite compile against the
-installed archive, and the importer's 94 assertions pass. The switch exists because the
-importer is *finished*: turning it on must be one word, not a port.
+`Plugins/Gltf` (library `LotteGltf`) links fastgltf, simdjson and simdutf itself, and
+`Lotte.pro` mentions none of them: `libLotte.so` contains no glTF code at all. The harnesses
+and the converter opt in by including `Plugins/Gltf/Gltf.pri`, which is the same one-line
+change the switch asked for, without the switch. The importer's assertions (`[gltf]`) run
+against the plugin.
 
 The public header never names a fastgltf type. That was the condition for writing against it
 at all: a future replacement - our own reader, a different library, or a build-time
@@ -1076,8 +1072,8 @@ and CPU weighted sum.
 ### 8.3 The mesh pipeline: three inputs, one type, one file
 
 ```
-glTF accessors ──► Asset/LteGltfMesh ──┐
-aiMesh         ──► Asset/LteAssimpMesh ─┼──► Gfx::MeshData ──► MeshBuilder ──► Kaldi buffers
+glTF accessors ──► Plugins/Gltf/LteGltfMesh ──┐
+aiMesh         ──► Plugins/Assimp/LteAssimpMesh ─┼──► Gfx::MeshData ──► MeshBuilder ──► Kaldi buffers
 .lmesh         ──► Gfx/LteMeshFormat ──┘            │
                                                     └──► writeMesh() ──► .lmesh
 ```
@@ -1132,17 +1128,17 @@ is uploaded once and drawn while it lives - the same contract `MeshBuilder` docu
 The 2D and 3D sides of the tree already share one material contract:
 
 ```text
-Lib/Lotte/Procedural/LteMaterialLibrary  (world recipes: wood, stone, metal, masonry, ground, water, clouds, galaxy)
-Lib/Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons)
+Plugins/Procedural/LteMaterialLibrary  (world recipes, the plugin; wood, stone, metal, masonry, ground, water, clouds, galaxy)
+Lib/Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons, in Lotte)
                  \                    /
                   -> SurfaceMaterial = (position, signedDistance) -> MaterialSample
                  /                    \
-SurfaceCanvas::shade -> GuiAtlas -> Theme   LteMaterialGpu / LteProceduralMaterial -> 3D forward material
+SurfaceCanvas::shade -> GuiAtlas -> Theme   LteMaterialGpu (block+pass) / LteProceduralMaterial -> 3D forward material
 ```
 
 `MaterialSample` carries linear albedo, grain height (`micro`), metalness, broad specular
 (`shine`) and a Blinn-Phong gloss. `Lib/Lotte/Procedural` evaluates it on the CPU for the GUI
-atlas, icons and generated textures; `Lib/Lotte/Material/LteProceduralMaterial.hpp` is the bridge
+atlas, icons and generated textures; `Plugins/Procedural/LteProceduralMaterial.hpp` is the bridge
 that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
 
 | Procedural channel | 3D material field | Rule |
@@ -1153,8 +1149,8 @@ that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
 | `micro` | height/normal input | retained in the packed sample for normal/parallax work; not a raw `MaterialDescription` factor |
 | `shine` | GUI shading / future specular scale | not a direct glTF factor |
 
-**Compute translation.** `Lib/Lotte/Procedural/LteMaterialGpu.hpp/.cpp` packs each recipe into
-`ProceduralMaterialParams` (144 bytes: recipe id, extent, seed, four colours, four parameter
+**Compute translation.** `Plugins/Procedural/LteProceduralMaterialEval.hpp/.cpp` packs each recipe into
+`ProceduralMaterialParams` (the block itself lives in `Lib/Lotte/Procedural/LteMaterialGpu.hpp`) (144 bytes: recipe id, extent, seed, four colours, four parameter
 vectors) and `Lib/Lotte/Shaders/procedural_material.comp.hlsl` evaluates the per-pixel recipes on
 the device. It includes `Lib/Lotte/Shaders/procedural_noise.hlsl`, the shared HLSL transcription of
 the `EuphNoise` primitives, via DXC's preprocessor include path. The CPU functions
@@ -1191,10 +1187,10 @@ blur still needs a Sandbox velocity-texture producer. Those are recorded in
 | `SkinPaletteTests.cpp` | `jointWorld * inverseBind` composition, resizing, the four-texels-per-matrix image, the SSBO creation and update operations, and the empty-palette no-op |
 | `MorphTargetTests.cpp` | delta-length validation, default/clamped weights, the weighted position/normal sums and an out-of-range vertex |
 | `ShadowMapTests.cpp` | the light orthographic projection, the bilinear-weighted PCF tap and bias path, and the depth-only pass's pipeline/uniform/draw order |
-| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries and channel clips, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
+| `GltfIOTests.cpp` (`Plugins/Gltf`) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries and channel clips, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
 
-The glTF cases compile only with `GLTF=1`, because their symbols live in an opt-in
-translation unit; the surface-script cases always run, because the dialect has no dependency.
+The glTF cases link the `Plugins/Gltf` plugin ([`PLUGINS.md`](../PLUGINS.md)); the
+surface-script cases run in Lotte itself, because the dialect has no dependency.
 
 ## References
 
@@ -1213,13 +1209,13 @@ translation unit; the surface-script cases always run, because the dialect has n
 - [`LteVertexFormat.hpp`](../../Lib/Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
   the layout builder.
 - [`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp) - the model these notes
-- [`LteProceduralMaterial.hpp`](../../Lib/Lotte/Material/LteProceduralMaterial.hpp) and
+- [`LteProceduralMaterial.hpp`](../../Plugins/Procedural/LteProceduralMaterial.hpp) and
   [`LteMaterialGpu.hpp`](../../Lib/Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
   `MaterialDescription` bridge and the compute-shader material generator (§9).
   describe.
 - [`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
-  [`LteGltfIO.hpp`](../../Lib/Lotte/Asset/LteGltfIO.hpp) and
-  [`LteAssimpMaterial.hpp`](../../Lib/Lotte/Asset/LteAssimpMaterial.hpp) - the three dialects' APIs.
+  [`LteGltfIO.hpp`](../../Plugins/Gltf/LteGltfIO.hpp) and
+  [`LteAssimpMaterial.hpp`](../../Plugins/Assimp/LteAssimpMaterial.hpp) - the three dialects' APIs.
 - [`PROCEDURAL.md`](../PROCEDURAL.md) §1 - the "structs and enums, not JSON" rule the
   importers obey.
 - [Khronos glTF PBR properties](https://www.khronos.org/gltf/pbr/) - the core and extension

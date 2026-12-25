@@ -9,8 +9,8 @@
  *
  * | Input | Producer |
  * |---|---|
- * | glTF 2.0 | `Asset/LteGltfMesh` (opt-in with the importer, `GLTF=1`) |
- * | Assimp (`aiMesh`) | `Asset/LteAssimpMesh` |
+ * | glTF 2.0 | `Plugins/Gltf/LteGltfMesh` (the glTF plugin) |
+ * | Assimp (`aiMesh`) | `Plugins/Assimp/LteAssimpMesh` |
  * | the `.lmesh` binary | `GFX/LteMeshFormat` |
  *
  * A fourth producer - a procedural mesh, a debug shape, a GUI grid - writes the same object

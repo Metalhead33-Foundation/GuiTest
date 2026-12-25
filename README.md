@@ -40,6 +40,7 @@ and what is still a TODO**.
 | `Lib/KaldiD3D11/`, `Lib/KaldiD3D12/` | The Direct3D backends: device ownership, capability probes and the command executor, validated on Linux through DXVK Native and vkd3d-proton |
 | `Lib/Lotte/` | The graphics/GUI layer above Kaldi: GPU asset streaming, font/vector formats, rich text, geometry batches, GUI base and the first renderer passes. Shaders are compiled offline by `ShaderGen` and embedded |
 | `Lib/Sepha/` | The window layer: the abstract `Window` contract, the per-system backends, the null window and the factory - the hand-rolled replacement for a third-party windowing library |
+| `Plugins/` | The plugins ([docs/PLUGINS.md](docs/PLUGINS.md)): optional shared libraries that link Lotte and converge on its own types - `Plugins/Gltf` (the glTF 2.0 importer), `Plugins/Assimp` (the Assimp bridge), `Plugins/Procedural` (the procedural-material recipe library) and `Plugins/Bsp` (the IBSP level reader). Lotte links none of them; the harnesses and the converter link the `.pri` they need |
 | `WasmJIT/` | The WebAssembly runtime/JIT: the backend-neutral `WasmBase` core, the LibJIT, SLJIT and AsmJit code generators, the managed-WebAssembly and binding tools, and its own test harness |
 | `UnitTests/` | The Catch2 suite — the automated gate, including the documentation-tree checks |
 | `Sandbox/` | The manual playground; hardcoded paths and experiments are allowed here and it gates nothing |
@@ -62,6 +63,10 @@ list, and the headers are the API reference.
 | [KaldiGLCommon](Lib/KaldiGLCommon/README.md), [KaldiD3DCommon](Lib/KaldiD3DCommon/README.md) | Shared sources (no library) | GL/GLES and D3D11/D3D12 common helpers: context layer (`Context`, `ContextConfig`, EGL/GLX), format tables, texture uploads, vertex layouts, SPIR-V cross-compilers, chained through a `.pri` | Nothing pending; grows with each backend |
 | [Lotte](Lib/Lotte/README.md) | Partial | Kaldi facade aliases, GPU asset streaming, the FontPacker font/vector formats (WODF v1-5 with OpenType shaping tables), the rich-text pipeline (HarfBuzz shaping, SheenBidi bidi, libunibreak breaking), geometry batches, the GUI hierarchy, and the first renderer passes (camera, render target, Lambert forward pass). **No shader compiler**: its modules are compiled offline by [`ShaderGen`](Tools/ShaderGen/README.md) and embedded in the library (see [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md)) | The forward pass's material texture bindings; a scene loop and the Sandbox frame that shows the 3D renderer; fixed-function state keyed on the material |
 | [Sepha](Lib/Sepha/README.md) | Partial | The window layer: the abstract `Sph::Window` contract (drawable, events, keyboard/mouse/text input, fullscreen, cursor) with its input vocabulary, the platform-independent `NullWindow`, `createWindow()` picking native-else-null, and **five backends**: X11 (Xlib) and XCB validated against a live server including a `libKaldiGL` frame read back through X, plus Win32, Cocoa and Android written and reviewed. Produces the `Kld::SystemWindowInfo` a Kaldi backend is created from, and takes nothing else from Kaldi | Build Win32/Cocoa/Android on their own platforms; Wayland; X11 composition (XIM); physical-key scancodes; scripted input for the application headless mode |
+| [Gltf](Plugins/Gltf/README.md) | Implemented (plugin) | The glTF 2.0 import plugin: `GltfAsset` from glTF/GLB and the accessor half that builds `Gfx::MeshData`, morph targets and skin palettes; links fastgltf/simdjson/simdutf itself | None known; the parser is private to one translation unit |
+| [Assimp](Plugins/Assimp/README.md) | Implemented (plugin) | The Assimp bridge plugin: an `IOSystem` over Elvavena's device abstraction, the `AI_MATKEY_*` material bridge and the `aiMesh` to `Gfx::MeshData` builder; links `-lassimp` itself | Tooling-first replacement by the converter |
+| [Procedural](Plugins/Procedural/README.md) | Implemented (plugin) | The procedural-material plugin: the world-material recipe library, the CPU evaluation of the packed block, the `MaterialDescription` bridge and the GPU pack pass | The shaders stay in Lotte's embedded table until ShaderGen can write a second one |
+| [Bsp](Plugins/Bsp/README.md) | Implemented (plugin) | The IBSP level plugin: a clean-room reader for revisions 46 and 47, and `BspCuller` - the tree traversal that culls a frame against the frustum and the PVS and writes its index list in batch order | Patches, flares, submodels and lightmap binding; the sandbox does not mount a level archive yet |
 | [AssetConverter](Tools/AssetConverter/README.md) | Implemented (meshes and materials) | The offline asset converter: glTF 2.0 (`.gltf`/`.glb`) and Assimp-readable files to `.lmesh`/`.lss`, and canonical files back to glTF or through Assimp's exporters. The material table is written through the `toMaterial` inverse; a lossy decision is reported, not hidden; skeletons, animations, morphs and skins wait for their canonical format | Textures as payloads, a manifest mode, and the skeleton/animation/morph records once they are frozen |
 | [AssetPacker](Tools/AssetPacker/README.md) | Implemented | The offline packer of `.epak` archives: a directory, `.zip` or `.tar` to one container (Zstd chunks, embedded `ElvVersionedArchive` manifest), deterministic, `--verify` | Zip64 inputs, patch archives, compressed tar |
 | [ShaderGen](Tools/ShaderGen/README.md) | Implemented (experiment) | The offline shader compiler: a console tool that drives `dxc` (HLSL) or `naga` (WGSL), validates and optimizes the modules with SPIRV-Tools, and generates the `const std::uint32_t` tables Lotte links. Build-time only; neither compiler is vendored | Nothing pending; a WGSL manifest entry needs `naga` on `PATH` |
@@ -80,12 +85,14 @@ inside `build/`.
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka ./Sandbox/Sandbox
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka ./Sandbox/Sandbox
 ```
 
 The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_PATH`
-prefix is required when running the test binaries from the shadow build tree.
+prefix is required when running the test binaries from the shadow build tree - including
+the plugin build directories (`Plugins/Gltf`, `Plugins/Assimp`, `Plugins/Procedural`, `Plugins/Bsp`),
+which the harnesses link ([docs/PLUGINS.md](docs/PLUGINS.md)).
 `UnitTests` also carries `KaldiVK`, because it links the Vulkan backend's translation
 layer (`VkUtil`) without creating a device.
 `UnitTests` exits non-zero on a failed check; `Sandbox` is a manual playground and is
@@ -119,9 +126,9 @@ compilers are host tools rather than dependencies is in
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests            # everything
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[net]"    # one tag
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[docs]"   # the note tree
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests            # everything
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[net]"    # one tag
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[docs]"   # the note tree
 ```
 
 The suite and its tags are described in [`UnitTests/README.md`](UnitTests/README.md).

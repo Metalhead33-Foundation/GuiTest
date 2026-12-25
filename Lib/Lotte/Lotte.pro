@@ -23,11 +23,6 @@ LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 # consumed as <utf8cpp/utf8.h> from the system include path, so no -l or
 # separate INCLUDEPATH is required.
 
-# The Assimp dependency is to be reconsidered in the future.
-# We MIGHT create tooling that converts assimp-importable assets into our own bespoke format.
-# Might. No guarantees. Still, to be considered, to keep the library lean.
-LIBS += -lassimp
-
 # --- text shaping and segmentation ------------------------------------------------------
 #
 # HarfBuzz (`media-libs/harfbuzz`) shapes text from the OpenType tables stored in
@@ -50,9 +45,6 @@ include($$PWD/../../extern/netsurf/netsurf.pri)
 
 
 SOURCES += \
-    Asset/LteAssimpIO.cpp \
-    Asset/LteAssimpMaterial.cpp \
-    Asset/LteAssimpMesh.cpp \
     Asset/LteAnimationMetadata.cpp \
     Asset/LteClipFormat.cpp \
     Asset/LteMorphFormat.cpp \
@@ -131,7 +123,6 @@ SOURCES += \
     GFX/LteGodRays.cpp \
     GFX/LteFlares.cpp \
     GFX/LteWorldData.cpp \
-    GFX/LteProceduralMaterialTextures.cpp \
     Procedural/LteMaterialGpu.cpp \
     Procedural/LteIconGpu.cpp \
     Procedural/LteIconGpuRenderer.cpp \
@@ -222,7 +213,6 @@ SOURCES += \
     Gui/Controls/LteTextInput.cpp \
     Gui/Controls/LteSpinBox.cpp \
     Material/LteAtmosphere.cpp \
-    Material/LteProceduralMaterial.cpp \
     Material/LteEnvironment.cpp \
     Material/LteProbeGrid.cpp \
     Material/LteLtc.cpp \
@@ -233,7 +223,6 @@ SOURCES += \
     Procedural/LteIconGlyphs.cpp \
     Procedural/LteIconRenderer.cpp \
     Procedural/LteIconSdf.cpp \
-    Procedural/LteMaterialLibrary.cpp \
     Procedural/LteAtlasAllocator.cpp \
     Procedural/LteRectPacking.cpp \
     Procedural/LteShelfPack.cpp \
@@ -255,9 +244,6 @@ SOURCES += \
     Text/LteWordBreak.cpp
 
 HEADERS += \
-    Asset/LteAssimpIO.hpp \
-    Asset/LteAssimpMaterial.hpp \
-    Asset/LteAssimpMesh.hpp \
     Asset/LteAnimationMetadata.hpp \
     Asset/LteClipFormat.hpp \
     Asset/LteMorphFormat.hpp \
@@ -344,7 +330,6 @@ HEADERS += \
     GFX/LteGodRays.hpp \
     GFX/LteFlares.hpp \
     GFX/LteWorldData.hpp \
-    GFX/LteProceduralMaterialTextures.hpp \
     Procedural/LteMaterialGpu.hpp \
     Procedural/LteIconGpu.hpp \
     Procedural/LteIconGpuRenderer.hpp \
@@ -453,7 +438,6 @@ HEADERS += \
     Material/LteLighting.hpp \
     Material/LteLtc.hpp \
     Material/LteAtmosphere.hpp \
-    Material/LteProceduralMaterial.hpp \
     Material/LteDetail.hpp \
     Material/LteEnvironment.hpp \
     Material/LteProbeGrid.hpp \
@@ -465,7 +449,6 @@ HEADERS += \
     Procedural/LteIconGlyphs.hpp \
     Procedural/LteIconRenderer.hpp \
     Procedural/LteIconSdf.hpp \
-    Procedural/LteMaterialLibrary.hpp \
     Procedural/LteAtlasAllocator.hpp \
     Procedural/LteRectPacking.hpp \
     Procedural/LteSdf.hpp \
@@ -558,31 +541,12 @@ SOURCES += $$SHADER_STAMP
 # on the include path of this project only (it is not part of the public API).
 INCLUDEPATH += $$OUT_PWD
 
-# --- glTF import: enabled by default, opt-out for dependency-free builds ----------------
+# --- importers live in plugins -----------------------------------------------------------
 #
-# `Asset/LteGltfIO.cpp` imports glTF 2.0 through [fastgltf](https://github.com/spnda/fastgltf).
-# It links `simdjson` and `simdutf`, both installed by the build host. The importer was opt-in
-# while that dependency was being evaluated; the first Sponza scene makes it part of the shipping
-# renderer, so it is now on by default. Set `GLTF=0` to build a Lotte without the importer (the
-# headers remain, the translation units and the three link-time dependencies do not).
-#
-#     qmake Lotte.pro GLTF=0        # dependency-free build
-#
-# `docs/graphics/MATERIALS.md` §6 owns the reasoning and the alternative (our own reader).
-isEmpty(GLTF): GLTF = 1
-!equals(GLTF, 0) {
-    SOURCES += Asset/LteGltfIO.cpp
-    SOURCES += Asset/LteGltfMesh.cpp
-    HEADERS += Asset/LteGltfIO.hpp
-    HEADERS += Asset/LteGltfMesh.hpp
-    # The CMake install of fastgltf puts the static library in `/usr/local/lib64`;
-    # `FASTGLTF_LIBDIR` overrides that on a host which installs it elsewhere.
-    !isEmpty(FASTGLTF_LIBDIR): LIBS += -L$$FASTGLTF_LIBDIR
-    else: LIBS += -L/usr/local/lib64
-    LIBS += -lfastgltf
-    # fastgltf's own CMake package requires simdjson >= 5.3 and simdutf >= 9.3, and both are
-    # consumed through pkg-config exactly like every other non-Qt dependency in this tree.
-    CONFIG += link_pkgconfig
-    PKGCONFIG += simdjson simdutf
-}
+# Lotte no longer links glTF or Assimp. The glTF 2.0 importer (`LteGltfIO`,
+# `LteGltfMesh`, with its fastgltf/simdjson/simdutf dependencies) is `Plugins/Gltf`,
+# and the Assimp bridges (`LteAssimpIO`, `LteAssimpMaterial`, `LteAssimpMesh`) are
+# `Plugins/Assimp`. Both converge on the types that stay here - `Gfx::MeshData`,
+# `Material::MaterialDescription`, the `Scene` types - which is the contract
+# `docs/ASSET_PIPELINE.md` §3 names. `docs/PLUGINS.md` owns the plugin layout.
 

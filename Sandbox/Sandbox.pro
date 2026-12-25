@@ -14,6 +14,19 @@ LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: one abstract class, one backend per windowing system, and a factory that
 # picks between them at build time. `.pri` adds the include path and `-lSepha`.
 include($$PWD/../Lib/Sepha/Sepha.pri)
+# The plugins (`docs/PLUGINS.md`). The sandbox loads glTF scenes at run time, which is the
+# glTF plugin; the Assimp bridges and the procedural-material recipe library are linked for
+# the views that preview procedural materials and for parity with the converter. Each `.pri`
+# puts `Plugins/` on the include path so `<Gltf/...>` resolves and adds `-lLotte<Plugin>`.
+include($$PWD/../Plugins/Gltf/Gltf.pri)
+include($$PWD/../Plugins/Assimp/Assimp.pri)
+include($$PWD/../Plugins/Procedural/Procedural.pri)
+# The BSP plugin: the sandbox lists the `.bsp` levels a mounted archive carries and draws one
+# through the per-frame index list its culler writes.
+include($$PWD/../Plugins/Bsp/Bsp.pri)
+include($$PWD/../Plugins/Jkl/Jkl.pri)
+include($$PWD/../Plugins/Build/Build.pri)
+include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -44,9 +57,12 @@ INCLUDEPATH += $$PWD/..
 
 SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
-    BspLevel.cpp \
     SceneView.cpp \
     GltfSceneView.cpp \
+    BspScene.cpp \
+    JklScene.cpp \
+    BuildScene.cpp \
+    DaggerfallScene.cpp \
     RenderSurfaceView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
@@ -83,9 +99,13 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/Util/JsRandom.cpp
 HEADERS += sandbox.hpp \
     AppSystem.hpp \
-    BspLevel.hpp \
     SceneView.hpp \
     GltfSceneView.hpp \
+    SceneSurface.hpp \
+    BspScene.hpp \
+    JklScene.hpp \
+    BuildScene.hpp \
+    DaggerfallScene.hpp \
     RenderSurfaceView.hpp \
     AudioLock.hpp \
     SoundPrepare.hpp \
@@ -229,4 +249,11 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Lib/Euphemy/libEuphemy.so \
     $$OUT_PWD/../Lib/Lotte/libLotte.so \
     $$OUT_PWD/../Lib/Haruka/libHaruka.so \
-    $$OUT_PWD/../Lib/Sepha/libSepha.so
+    $$OUT_PWD/../Lib/Sepha/libSepha.so \
+    $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
+    $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
+    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
+    $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
+    $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
+    $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
+    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so

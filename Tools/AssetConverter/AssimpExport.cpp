@@ -5,7 +5,7 @@
  * One `aiMesh` per `.lmesh`: positions, normals, the first texture-coordinate set and the
  * first colour set, with every submesh's indices as triangles. The material table becomes
  * one `aiMaterial` per surface, carrying the properties the reader in
- * `Lib/Lotte/Asset/LteAssimpMaterial.cpp` understands (name, diffuse/base colour, PBR
+ * `Plugins/Assimp/LteAssimpMaterial.cpp` understands (name, diffuse/base colour, PBR
  * metallic and roughness, emissive, opacity, two-sidedness) and one texture reference.
  * Anything the chosen format cannot store (the PBR extensions, the named texture slots) is
  * reported, not silently assumed to have survived.

@@ -133,6 +133,22 @@ int main(int argc, char *argv[])
 			{ "/home/legacy/blenda/SBS - Seamless Sky Backgrounds - 512x512/512x512", "/skybox/seamless" },
 			{ "/home/legacy/zene/GameMusic/Unreal Tournament/mod",   "/music" },
 			{ "/home/legacy/voices/SavedVoices",                    "/voices" },
+			// The BSP level archive (`Plugins/Bsp`, `Sandbox/BspScene`): the maps (`maps/*.bsp`)
+			// and the texture set they name. Everything below `/rtcw` that is not a level is
+			// ignored, and a host without the archive simply lists no levels.
+			{ "/home/metalhead33/.realrtcw/main/pak0.pk3",          "/rtcw"  },
+			{ "/home/metalhead33/.realrtcw/main/mp_pak0.pk3",       "/rtcw"  },
+			{ "/home/metalhead33/.realrtcw/main/mp_pakmaps0.pk3",   "/rtcw"  },
+			// The Sith-engine 3D sector-portal level archives (`Plugins/Jkl`, `Sandbox/JklScene`):
+			// only the Episode and Resource folders holding `.gob` archives are mounted.
+			{ "/home/metalhead33/steamapps/common/Star Wars Jedi Knight/Episode",  "/jk/episode"  },
+			{ "/home/metalhead33/steamapps/common/Star Wars Jedi Knight/Resource", "/jk/resource" },
+			// The Build Engine 2.5D sector-portal archive (`Plugins/Build`, `Sandbox/BuildScene`):
+			// PhysFS mounts `.GRP` natively, so only `DUKE3D.GRP` is mounted.
+			{ "/home/legacy/Games/DukeNukem3D/c/DUKE3D/DUKE3D.GRP",                "/duke"        },
+			// The Elder Scrolls II: Daggerfall streaming 2D cell-grid world (`Plugins/Daggerfall`,
+			// `Sandbox/DaggerfallScene`): mounts ARENA2 for on-demand `WOODS.WLD` streaming.
+			{ "/home/metalhead33/steamapps/common/The Elder Scrolls Daggerfall/DF/DAGGER/ARENA2", "/daggerfall" },
 		};
 		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
 

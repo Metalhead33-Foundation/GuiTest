@@ -12,8 +12,8 @@
  * `Asset::buildMorphTargetSet` produces.
  */
 #include "AssetConvert.hpp"
-#include <Lotte/Asset/LteGltfIO.hpp>
-#include <Lotte/Asset/LteGltfMesh.hpp>
+#include <Gltf/LteGltfIO.hpp>
+#include <Gltf/LteGltfMesh.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <assimp/scene.h>
 #include <cmath>

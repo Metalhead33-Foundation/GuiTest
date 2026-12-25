@@ -258,8 +258,9 @@ private:
 	/// @brief The panel that frames @ref nestedView; hiding it hides the whole demo.
 	std::shared_ptr<Lotte::Gui::GroupBox> nestedPanel;
 
-	/// @brief The 3D scene, once "New Game" opened one.
-	std::unique_ptr<Sandbox::GltfSceneView> sceneView;
+	/// @brief The 3D scene, once "New Game" opened one: a `GltfSceneView` for a glTF document or
+	///        a `Sandbox::BspScene` for a BSP level (`SceneSurface.hpp` is the shared contract).
+	std::unique_ptr<Sandbox::SceneSurface> sceneView;
 	/// @brief The modal cover shown while @ref sceneView loads.
 	std::shared_ptr<Lotte::Gui::LoadingScreen> loadingScreen;
 	/// @brief Movement keys held this frame (scancodes, so the binding follows the keys). */

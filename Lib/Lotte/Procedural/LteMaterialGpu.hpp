@@ -2,20 +2,24 @@
 #define LTEMATERIALGPU_HPP
 /**
  * @file LteMaterialGpu.hpp
- * @brief Compute-shader translation of the procedural material library, its packed parameter
- *        block and its CPU reference.
+ * @brief The packed procedural-material block the compute shaders read, and the passes that
+ *        upload it.
  *
- * The recipes remain the `SurfaceMaterial` functions in `LteMaterialLibrary.hpp`; this seam
- * packs one recipe into the fixed block `procedural_material.comp.hlsl` reads and records the
- * per-pixel compute dispatch. `evaluateProceduralMaterial` reconstructs the CPU material from
- * the same block, so a recipe has one CPU implementation and one HLSL transcription rather
- * than two CPU implementations.
+ * The block is fixed: 144 bytes, the recipe id plus four colours, three parameter vectors and
+ * the signed distance `procedural_material.comp.hlsl` reads. It carries no recipe: the recipe
+ * *ids* (`ProceduralRecipe`) and the two compute passes (`ProceduralMaterialPass`,
+ * `TerrainMaterialPass`, which `TerrainMaterialPass`-driven terrain nodes record) are shared
+ * engine machinery, and this header is where they live.
+ *
+ * The recipes themselves - the style packers (`proceduralParams`), the reconstruction of the
+ * CPU `SurfaceMaterial` (`makeProceduralMaterial`) and every CPU reference
+ * (`evaluateProceduralMaterial`, `generateProceduralSamples`, `evaluateTerrainPixel`, ...) -
+ * live in the procedural-material plugin (`Plugins/Procedural/LteProceduralMaterialEval.hpp`).
+ * That split is what keeps Lotte free of the recipe library.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
-#include <Lotte/Procedural/LteMaterialLibrary.hpp>
-#include <Lotte/Procedural/LteSurfaceCanvas.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
@@ -64,63 +68,6 @@ struct ProceduralSample {
 static_assert(sizeof(ProceduralSample) == 32,
 		"ProceduralSample must stay two float4s");
 
-/** @brief Packs each library family into the shared compute block. */
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParams(const WoodStyle& style);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParams(const MarbleStyle& style);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParams(const GraniteStyle& style);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParams(const MetalStyle& style);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParams(const BrickStyle& style);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParamsForSand(std::uint32_t seed,
-		float rippleScale = 1.0f);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParamsForSnow(std::uint32_t seed);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParamsForDirt(std::uint32_t seed);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParamsForWater(std::uint32_t seed,
-		float rippleScale = 1.0f);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParamsForCloud(std::uint32_t seed,
-		float density = 0.5f);
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams proceduralParamsForGalaxy(std::uint32_t seed,
-		float bandAngle = 0.6f);
-
-/** @brief Sets the output grid extents on an already packed block. */
-[[nodiscard]] MH_LOTTE_API ProceduralMaterialParams withExtent(ProceduralMaterialParams params,
-		std::uint32_t width, std::uint32_t height) noexcept;
-
-/** @brief Reconstructs the CPU `SurfaceMaterial` represented by a packed block. */
-[[nodiscard]] MH_LOTTE_API SurfaceMaterial makeProceduralMaterial(
-		const ProceduralMaterialParams& params);
-
-/**
- * @brief Evaluates the CPU reference for one packed block at a pixel position.
- *
- * The shader reads `params.params3.x` as the signed distance for edge-gated recipes; the CPU
- * helper takes it explicitly so a test can probe several distances without repacking.
- */
-[[nodiscard]] MH_LOTTE_API MaterialSample evaluateProceduralMaterial(
-		const ProceduralMaterialParams& params, glm::fvec2 position,
-		float signedDistance = 0.0f);
-
-/** @brief Packs a CPU sample into the two-`float4` compute contract. */
-[[nodiscard]] MH_LOTTE_API ProceduralSample packProceduralSample(
-		const MaterialSample& sample) noexcept;
-/** @brief Unpacks a two-`float4` compute sample back into the CPU record. */
-[[nodiscard]] MH_LOTTE_API MaterialSample unpackProceduralSample(
-		const ProceduralSample& sample) noexcept;
-
-/** @brief Generates the CPU reference image for the block's width and height. */
-[[nodiscard]] MH_LOTTE_API std::vector<ProceduralSample> generateProceduralSamples(
-		const ProceduralMaterialParams& params);
-
-/**
- * @brief Bakes an arbitrary CPU `SurfaceMaterial` callback into the compute sample contract.
- *
- * This is the pre-bake path for custom callbacks that do not have a packed recipe block:
- * evaluate the callback at each pixel centre `(x + 0.5, y + 0.5)` and upload the resulting
- * `ProceduralSample` rows to a storage buffer for `ProceduralMaterialTextures::recordPack`.
- */
-[[nodiscard]] MH_LOTTE_API std::vector<ProceduralSample> bakeSurfaceMaterial(
-		const SurfaceMaterial& material, std::uint32_t width, std::uint32_t height,
-		float signedDistance = 0.0f);
-
 /** @brief One terrain layer: a packed material and its upper elevation edge. */
 struct TerrainGpuLayer {
 	ProceduralMaterialParams material;
@@ -134,15 +81,6 @@ struct TerrainGpuParams {
 	float blendWidth = 0.1f;
 	float signedDistance = 0.0f;
 };
-
-/** @brief CPU reference for one terrain pixel; matches the compute blend rule. */
-[[nodiscard]] MH_LOTTE_API ProceduralSample evaluateTerrainPixel(const TerrainGpuParams& params,
-		float height, glm::fvec2 position);
-
-/** @brief Generates a terrain sample image from a caller-owned elevation field. */
-[[nodiscard]] MH_LOTTE_API std::vector<ProceduralSample> generateTerrainSamples(
-		const TerrainGpuParams& params, std::span<const float> elevation,
-		std::uint32_t width, std::uint32_t height);
 
 /** @brief Records the GPU terrain layer composition into a sample buffer. */
 class MH_LOTTE_API TerrainMaterialPass {

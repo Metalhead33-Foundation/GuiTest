@@ -10,7 +10,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <Lotte/Procedural/LteMaterialLibrary.hpp>
+#include <Procedural/LteMaterialLibrary.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

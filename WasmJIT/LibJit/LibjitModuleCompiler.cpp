@@ -240,8 +240,19 @@ void ModuleCompiler::compileFunction(jit_function_t fn, uint32_t funcTypeIdx, co
 	OpcodeDispatcher dispatcher(context, fn, typeTranslator, instance, internals, module, funcType,
 							  importedFuncCount, functionIndex, frameForms_, body.branchHints,
 							  locals, valueStack, controlStack, profile());
+	// Conservative scan: a leaf function with no call, exception, or
+	// continuation opcode can never observe or raise a pending exception, so
+	// its prologue skips the `wasm_exn_slot()` lookup.
+	bool mayUseExceptions = false;
+	for (uint8_t b : body.code) {
+		if (b == 0x06 || b == 0x08 || b == 0x09 || b == 0x0A || b == 0x1F
+				|| (b >= 0x10 && b <= 0x15) || (b >= 0xE0 && b <= 0xE6)) {
+			mayUseExceptions = true;
+			break;
+		}
+	}
 	// Prologue: guest stack guard + a pending check, then the body.
-	dispatcher.emitFunctionEntry();
+	dispatcher.emitFunctionEntry(mayUseExceptions);
 	dispatcher.emitReferenceParameterRetains();
 	dispatcher.readCode(stream);
 	dispatcher.emitImplicitFunctionReturn();

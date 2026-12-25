@@ -180,7 +180,12 @@ public:
 			return;
 		}
 		const std::uint32_t width = dst.size() < src.size() ? dst.size() : src.size();
-		auto slot = backend_.new_stack(width, width, "moveSlot");
+		const std::size_t bucket = width == 1 ? 0u : (width == 2 ? 1u : (width == 4 ? 2u : 3u));
+		if (!hasMoveSlot_[bucket]) {
+			moveSlots_[bucket] = backend_.new_stack(width, width, "moveSlot");
+			hasMoveSlot_[bucket] = true;
+		}
+		const asmjit::ujit::Mem& slot = moveSlots_[bucket];
 		switch (width) {
 		case 1:
 			universal_.store_u8(slot, src);
@@ -199,6 +204,30 @@ public:
 			universal_.load_u64(dst, slot);
 			return;
 		}
+	}
+
+	/*!
+	 * \brief Unsigned integer division (`dst = lhs / rhs`).
+	 * \param dst Destination register.
+	 * \param lhs Dividend register.
+	 * \param rhs Divisor register (caller must guarantee non-zero).
+	 */
+	void udiv(const asmjit::ujit::Gp& dst, const asmjit::ujit::Gp& lhs,
+			const asmjit::ujit::Gp& rhs)
+	{
+		universal_.udiv(dst, lhs, rhs);
+	}
+
+	/*!
+	 * \brief Unsigned integer remainder (`dst = lhs % rhs`).
+	 * \param dst Destination register.
+	 * \param lhs Dividend register.
+	 * \param rhs Divisor register (caller must guarantee non-zero).
+	 */
+	void umod(const asmjit::ujit::Gp& dst, const asmjit::ujit::Gp& lhs,
+			const asmjit::ujit::Gp& rhs)
+	{
+		universal_.umod(dst, lhs, rhs);
 	}
 
 	/*!
@@ -1095,8 +1124,7 @@ public:
 			return;
 		}
 		asmjit::ujit::Gp value = backend_.new_gp32("guestStoreValue");
-		// A narrowing move is legal and needs no view; the store truncates.
-		universal_.mov(value, src);
+		mov(value, src);
 		reverse16(value);
 		universal_.store_u16(dst, value);
 	}
@@ -1113,8 +1141,7 @@ public:
 			return;
 		}
 		asmjit::ujit::Gp value = backend_.new_gp32("guestStoreValue");
-		// A narrowing move is legal and needs no view; the store truncates.
-		universal_.mov(value, src);
+		mov(value, src);
 		reverse32(value);
 		universal_.store_u32(dst, value);
 	}
@@ -1441,6 +1468,10 @@ private:
 
 	asmjit::ujit::BackendCompiler& backend_; //!< Owns the function; also the escape hatch.
 	asmjit::ujit::UniCompiler& universal_; //!< Emits the target-independent instructions.
+	//! Lazily allocated per-width stack slots (1/2/4/8 bytes) reused by cross-width `mov(Gp, Gp)`.
+	asmjit::ujit::Mem moveSlots_[4];
+	//! True once the corresponding `moveSlots_` entry has been allocated for this function.
+	bool hasMoveSlot_[4] = { false, false, false, false };
 	//! True when this module's multi-byte guest accesses convert (`BE-3`).
 	bool swapsGuestAccesses_ = false;
 };

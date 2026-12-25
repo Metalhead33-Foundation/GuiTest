@@ -9,7 +9,7 @@
 #include <assimp/material.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <Lotte/Asset/LteAssimpMaterial.hpp>
+#include <Assimp/LteAssimpMaterial.hpp>
 #include <string>
 #include <vector>
 

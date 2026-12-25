@@ -14,6 +14,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteVolume.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>

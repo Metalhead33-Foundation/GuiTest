@@ -1,4 +1,8 @@
 #include "GameSystem.hpp"
+#include "BspScene.hpp"
+#include "BuildScene.hpp"
+#include "DaggerfallScene.hpp"
+#include "JklScene.hpp"
 #include <cstdio>
 #include <Euphemy/Io/EuphFile.hpp>
 #include "AtSpiBridge.hpp"
@@ -29,6 +33,7 @@
 #include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <algorithm>
@@ -2026,12 +2031,33 @@ bool GameSystem::startScene(const std::string& sceneName)
 		else
 			proceduralParams = Lotte::Procedural::proceduralParams(
 				Lotte::Procedural::woodStyle(Lotte::Procedural::WoodSpecies::Oak, 7u));
-		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
-			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
-			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
-			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
-			ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare,
-			autoExposure);
+		if (scene.bsp) {
+			// A BSP level (`Plugins/Bsp`): the plugin parses and culls it, `Sandbox::BspScene`
+			// draws it. None of the glTF-side settings apply - there is no glTF document to read,
+			// and the level loads synchronously, so the loading cover is gone on the next frame.
+			sceneView = Sandbox::BspScene::create(*kaldi, iosys, scene.bspPath, scene.bspRoot,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		} else if (scene.jkl) {
+			// A Sith-engine 3D sector-portal level (`Plugins/Jkl`, `Sandbox/JklScene`).
+			sceneView = Sandbox::JklScene::create(*kaldi, iosys, scene.jklArchive, scene.jklEntry,
+				scene.jklResourceArchives,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		} else if (scene.build) {
+			// A Build Engine 2.5D sector-portal level (`Plugins/Build`, `Sandbox/BuildScene`).
+			sceneView = Sandbox::BuildScene::create(*kaldi, iosys, scene.buildPath, scene.buildRoot,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		} else if (scene.daggerfall) {
+			// Daggerfall `WOODS.WLD` streaming 2D cell-grid world (`Plugins/Daggerfall`).
+			sceneView = Sandbox::DaggerfallScene::create(*kaldi, iosys, scene.daggerfallRoot,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		} else {
+			sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
+				antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
+				proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
+				ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare,
+				autoExposure);
+		}
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();
@@ -2052,7 +2078,11 @@ bool GameSystem::startScene(const std::string& sceneName)
 	showLoadingScreen();
 	if (nestedPanel)
 		nestedPanel->setHidden(true);
-	Sandbox::log("Scene: loading '%s' through the asset runtime", sceneTitle_.c_str());
+	Sandbox::log("Scene: loading '%s'%s", sceneTitle_.c_str(),
+		scene.bsp ? " (BSP level)"
+		: (scene.jkl ? " (JKL sector/portal level)"
+		: (scene.build ? " (Build 2.5D sector/portal level)"
+		: (scene.daggerfall ? " (Daggerfall 2D cell-grid world)" : " through the asset runtime"))));
 	return true;
 }
 

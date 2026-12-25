@@ -7,10 +7,10 @@
  * exporter respectively, and neither header should drag the other's dependency in.
  */
 #include "AssetConvert.hpp"
-#include <Lotte/Asset/LteAssimpMaterial.hpp>
-#include <Lotte/Asset/LteAssimpMesh.hpp>
-#include <Lotte/Asset/LteGltfIO.hpp>
-#include <Lotte/Asset/LteGltfMesh.hpp>
+#include <Assimp/LteAssimpMaterial.hpp>
+#include <Assimp/LteAssimpMesh.hpp>
+#include <Gltf/LteGltfIO.hpp>
+#include <Gltf/LteGltfMesh.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>

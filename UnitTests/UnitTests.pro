@@ -38,6 +38,17 @@ NAGA_CLI = naga
 LIBS += -L$$OUT_PWD/../Lib/Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Lib/Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
+# The plugins (`docs/PLUGINS.md`): the glTF and Assimp importers and the procedural-material
+# recipe library the corresponding test cases exercise. Each `.pri` puts `Plugins/` on the
+# include path and links the plugin library.
+include($$PWD/../Plugins/Gltf/Gltf.pri)
+include($$PWD/../Plugins/Assimp/Assimp.pri)
+include($$PWD/../Plugins/Procedural/Procedural.pri)
+# The BSP plugin (`[bsp]`): the level format reader and the tree culler.
+include($$PWD/../Plugins/Bsp/Bsp.pri)
+include($$PWD/../Plugins/Jkl/Jkl.pri)
+include($$PWD/../Plugins/Build/Build.pri)
+include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
 # `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
@@ -87,9 +98,6 @@ SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
 SOURCES += ../Sandbox/RenderSurfaceView.cpp
-# The demonstration level reader is a parser like the theme and localization loaders: it is
-# compiled in so "[bsp]" can check it, and it is the only part of the viewer with no GPU in it.
-SOURCES += ../Sandbox/BspLevel.cpp
 # The icon catalogue behind `Sandbox --icons`: rendering claude's and grok's sheets is a
 # smoke test of the icon port, and compiling the real catalogue here means
 # "[procedural][icon][catalogue]" exercises the demo's own data instead of a copy of it.
@@ -485,7 +493,10 @@ SOURCES += \
     tests/kaldi/BufferDeviceTests.cpp \
     tests/graphics/CompressedTextureTests.cpp \
     tests/graphics/Ktx2Tests.cpp \
-    tests/game/BspLevelTests.cpp \
+    tests/asset/BspTests.cpp \
+    tests/asset/JklTests.cpp \
+    tests/asset/BuildTests.cpp \
+    tests/asset/DaggerfallTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
@@ -634,14 +645,11 @@ SOURCES += \
     tests/graphics/mesh/VertexFormatTests.cpp \
     tests/graphics/WriteableTexture2DTests.cpp
 
-# The glTF importer is opt-in in Lotte (`qmake GLTF=1` there, see `Lotte/Lotte.pro`). Its
-# cases follow the same switch - pass `GLTF=1` here too - because without it `libLotte` has no
-# importer symbols and these cases would not link. With the switch, the read-only fixture in
-# `tests/asset/GltfIOTests.cpp` exercises the material conversion, the accessor metadata, the scene
-# graph and the version gate.
-!equals(GLTF, 0) {
-    SOURCES += tests/asset/GltfIOTests.cpp
-}
+# The glTF cases link the glTF plugin (`Plugins/Gltf`, included above) - there is no switch any
+# more: the importer left Lotte, so these cases are always compiled and always linked. The
+# read-only fixture in `tests/asset/GltfIOTests.cpp` exercises the material conversion, the
+# accessor metadata, the scene graph and the version gate.
+SOURCES += tests/asset/GltfIOTests.cpp
 
 
 HEADERS += \
@@ -681,6 +689,13 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Lib/Euphemy/libEuphemy.so \
     $$OUT_PWD/../Lib/Lotte/libLotte.so \
     $$OUT_PWD/../Lib/Haruka/libHaruka.so \
-    $$OUT_PWD/../Lib/Sepha/libSepha.so
+    $$OUT_PWD/../Lib/Sepha/libSepha.so \
+    $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
+    $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
+    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
+    $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
+    $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
+    $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
+    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so
 
     shaders/provenance/rust/src/lib.rs

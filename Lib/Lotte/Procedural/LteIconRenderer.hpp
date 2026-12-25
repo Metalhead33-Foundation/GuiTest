@@ -490,7 +490,8 @@ MH_LOTTE_API IconLayerStyle iconLayerStyle(IconLayerRole role, const IconPalette
  *
  * These name recipes that already exist: `stoneMaterial`, `goldMaterial`, `gemMaterial` and
  * `parchmentMaterial` in [LteGuiMaterials.hpp](LteGuiMaterials.hpp), and `LteMaterialLibrary`
- * for the world-facing ones. An icon uses them through @ref iconSurfaceMaterial, which is why
+ * (the procedural-material plugin, `Plugins/Procedural/LteMaterialLibrary.hpp`) for the
+ * world-facing ones. An icon uses them through @ref iconSurfaceMaterial, which is why
  * a stone badge and a stone panel are the same noise, the same cracks and the same grain.
  */
 enum class IconMaterial : std::uint8_t {

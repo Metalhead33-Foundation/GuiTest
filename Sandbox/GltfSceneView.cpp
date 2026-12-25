@@ -3,7 +3,9 @@
 #include "SceneView.hpp"
 #include "Log.hpp"
 
-#include <Lotte/Asset/LteGltfMesh.hpp>
+#include <Gltf/LteGltfMesh.hpp>
+#include <Jkl/LteJklArchive.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <Lotte/Asset/LteVisemeFormat.hpp>
 #include <Lotte/Asset/LteVisemeMap.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
@@ -246,6 +248,10 @@ glm::vec4 sampleAnimationTrack(const std::vector<float>& times,
 	}
 	return glm::mix(values[previous], values[current], alpha);
 }
+
+/// @brief Virtual root the Sandbox mounts the BSP map archive at (`Sandbox/main.cpp`); the
+///        levels below it (`maps/*.bsp`) join the scene list after every glTF scene.
+constexpr const char* kBspRoot = "/rtcw";
 
 /** @brief Names of the virtual directory @p path, sorted; empty when it does not exist. */
 std::vector<std::string> listDirectory(Elv::Io::System& io, const std::string& path)
@@ -536,6 +542,92 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		SceneDescription scene;
 		scene.name = name;
 		scene.sources.push_back(SceneSource{ name, directory, document, std::move(buffers) });
+		scenes.push_back(std::move(scene));
+	}
+
+	// The BSP levels the mounted map archive carries, at the end of the list: the format is a
+	// demonstration (`Plugins/Bsp/README.md`), never the engine's own map format, so it comes
+	// after every glTF scene. `Sandbox/BspScene` draws one.
+	const std::string levelRoot = std::string(kBspRoot) + "/maps";
+	for (const std::string& file : listDirectory(io, levelRoot)) {
+		if (extensionOf(file) != "bsp")
+			continue;
+		SceneDescription scene;
+		scene.name = file.substr(0, file.size() - 4);
+		scene.bsp = true;
+		scene.bspPath = levelRoot + "/" + file;
+		scene.bspRoot = std::string(kBspRoot) + "/";
+		scenes.push_back(std::move(scene));
+	}
+
+	// Sith-engine `.jkl` 3D sector-portal levels (`Plugins/Jkl`, `Sandbox/JklScene`): inspect
+	// only the episode `.gob` directories without loading the archive payloads into RAM.
+	const std::vector<std::string> jkResourceArchives {
+		"/jk/episode/JK1.GOB",
+		"/jk/episode/JK1MP.GOB",
+		"/jk/resource/Res2.gob",
+		"/jk/resource/Res1hi.gob",
+	};
+	for (const char* episodeGob : { "/jk/episode/JK1.GOB", "/jk/episode/JK1MP.GOB" }) {
+		try {
+			Elv::Io::uDevice dev = io.openUnique(episodeGob, Elv::Io::Mode::READ);
+			if (!dev || !dev->isValid())
+				continue;
+			dev->seek(0, Elv::Io::SeekOrigin::END);
+			const long end = dev->tell();
+			dev->seek(0, Elv::Io::SeekOrigin::SET);
+			if (end <= 0)
+				continue;
+			Lotte::Jkl::GobArchive gob;
+			if (!gob.parseDirectory(*dev, static_cast<std::uint64_t>(end)))
+				continue;
+			std::vector<std::string> jklEntries;
+			for (const Lotte::Jkl::GobEntry& entry : gob.entries()) {
+				if (extensionOf(entry.path) == "jkl")
+					jklEntries.push_back(entry.path);
+			}
+			std::sort(jklEntries.begin(), jklEntries.end());
+			for (const std::string& entryPath : jklEntries) {
+				std::string stem = entryPath;
+				if (const std::size_t slash = stem.find_last_of('/'); slash != std::string::npos)
+					stem.erase(0, slash + 1u);
+				if (stem.size() > 4u)
+					stem.erase(stem.size() - 4u);
+				SceneDescription scene;
+				scene.name = "jk_" + stem;
+				scene.jkl = true;
+				scene.jklArchive = episodeGob;
+				scene.jklEntry = entryPath;
+				scene.jklResourceArchives = jkResourceArchives;
+				scenes.push_back(std::move(scene));
+			}
+		} catch (const std::exception&) {
+		}
+	}
+
+	// Build Engine `.MAP` v7 2.5D sector-portal levels (`Plugins/Build`, `Sandbox/BuildScene`)
+	// mounted from `DUKE3D.GRP` at `/duke`.
+	for (const std::string& file : listDirectory(io, "/duke")) {
+		if (extensionOf(file) != "map")
+			continue;
+		std::string stem = file.substr(0, file.size() - 4u);
+		for (char& ch : stem)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		SceneDescription scene;
+		scene.name = "duke_" + stem;
+		scene.build = true;
+		scene.buildPath = "/duke/" + file;
+		scene.buildRoot = "/duke/";
+		scenes.push_back(std::move(scene));
+	}
+
+	// The Elder Scrolls II: Daggerfall streaming 2D cell-grid world (`Plugins/Daggerfall`,
+	// `Sandbox/DaggerfallScene`) when `ARENA2/WOODS.WLD` is mounted at `/daggerfall`.
+	if (io.exists("/daggerfall/WOODS.WLD")) {
+		SceneDescription scene;
+		scene.name = "daggerfall_iliac_bay";
+		scene.daggerfall = true;
+		scene.daggerfallRoot = "/daggerfall/";
 		scenes.push_back(std::move(scene));
 	}
 	return scenes;

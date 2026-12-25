@@ -40,7 +40,7 @@ tree. It contains no engine behaviour.
 | Location | Role | Owns |
 |---|---|---|
 | `README.md` | The main page: overview, repository layout, status table, build and test recipes | The one-paragraph answer to "what is this project" |
-| `Lib/<Module>/README.md`, `Tools/<Module>/README.md` | A module page: purpose, build/consumption facts, implemented surface, TODOs and known gaps | **What exists and what is missing** in that module |
+| `Lib/<Module>/README.md`, `Tools/<Module>/README.md`, `Plugins/<Module>/README.md` | A module page: purpose, build/consumption facts, implemented surface, TODOs and known gaps | **What exists and what is missing** in that module |
 | Header files | The API and design reference, in Doxygen comments | The contract of every declaration |
 | `docs/*.md` | Cross-cutting notes: policy, guides, studies, history | The reasoning a header comment cannot carry |
 | `docs/<folder>/index.md` | A node in the note tree | The list of its children (§11) |
@@ -48,11 +48,12 @@ tree. It contains no engine behaviour.
 | `Doxyfile` | The single configuration that renders the headers and the Markdown notes | Nothing else may render them |
 | `Lib/<Module>/<file>.md` | A note that must live next to the code it describes (for example `Lib/Lotte/Text/MML.md`) | The same role as `docs/*.md`; it is listed by a `docs/` index |
 
-The engine libraries live under `Lib/` and the offline tools under `Tools/`; the harnesses
-(`Sandbox`, `UnitTests`) and the nested `WasmJIT` project keep their module pages at the
-root. A module folder is an immediate subdirectory of the root, `Lib/` or `Tools/` that has
-a `README.md`, and its page id is `mod_` plus the folder name, whichever of the three it
-lives in (`README.md`, "Repository layout").
+The engine libraries live under `Lib/`, the plugins under `Plugins/` ([`PLUGINS.md`](PLUGINS.md))
+and the offline tools under `Tools/`; the harnesses (`Sandbox`, `UnitTests`) and the nested
+`WasmJIT` project keep their module pages at the root. A module folder is an immediate
+subdirectory of the root, `Lib/`, `Tools/` or `Plugins/` that has a `README.md`, and its page id
+is `mod_` plus the folder name, whichever of the four it lives in (`README.md`, "Repository
+layout").
 
 `extern/` is a submodule and is never documented by this project: reformatting it would
 make the next submodule update a merge. `build/` is generated output. `AGENTS.md` is

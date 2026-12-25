@@ -34,8 +34,9 @@
  *    a mesh is a vertex/index pair plus a layout, not one opaque buffer.
  */
 #include <Lotte/GFX/LteAutoExposure.hpp>
+#include "SceneSurface.hpp"
 #include <Lotte/LotteLib.hpp>
-#include <Lotte/Asset/LteGltfIO.hpp>
+#include <Gltf/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
@@ -58,7 +59,7 @@
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/GFX/LteDepthHierarchy.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
-#include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
+#include <Procedural/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
@@ -100,7 +101,7 @@ namespace Sandbox {
 struct SceneCamera;
 
 /** @brief A glTF scene rendered into an offscreen colour/depth target. */
-class GltfSceneView : public Lotte::Gfx::RenderSurface {
+class GltfSceneView : public SceneSurface {
 public:
 	/** @brief One glTF document and the sidecar buffers it needs, aligned by glTF buffer index. */
 	struct SceneSource {
@@ -149,6 +150,44 @@ public:
 		 */
 		bool loopAnimations = true;
 		/**
+		 * @brief True for a BSP level (`Sandbox/BspScene`): the plugin parses and culls it and
+		 *        no glTF source is loaded.
+		 *
+		 * The levels come after every glTF scene: the format is a demonstration, not the
+		 * engine's map format (`Plugins/Bsp/README.md`).
+		 */
+		bool bsp = false;
+		/** @brief Virtual path of the `.bsp` file when @ref bsp is set. */
+		std::string bspPath;
+		/** @brief Virtual directory the level's shader names resolve against, with its trailing
+		 *         slash (for example `/rtcw/`). */
+		std::string bspRoot;
+		/**
+		 * @brief True for a Sith-engine `.jkl` 3D sector-portal level (`Sandbox/JklScene`).
+		 */
+		bool jkl = false;
+		/** @brief Virtual path of the `.gob` archive holding @ref jklEntry when @ref jkl is set. */
+		std::string jklArchive;
+		/** @brief Relative `.jkl` entry path inside @ref jklArchive. */
+		std::string jklEntry;
+		/** @brief Virtual paths of `.gob` archives searched for `.cmp` and `.mat` resources. */
+		std::vector<std::string> jklResourceArchives;
+		/**
+		 * @brief True for a Build Engine `.MAP` v7 2.5D sector-portal level (`Sandbox/BuildScene`).
+		 */
+		bool build = false;
+		/** @brief Virtual path of the `.MAP` file when @ref build is set. */
+		std::string buildPath;
+		/** @brief Virtual root directory of the mounted `.GRP` archive (e.g. `/duke/`). */
+		std::string buildRoot;
+		/**
+		 * @brief True for the Daggerfall `WOODS.WLD` streaming 2D cell-grid world
+		 *        (`Sandbox/DaggerfallScene`).
+		 */
+		bool daggerfall = false;
+		/** @brief Virtual root directory of `ARENA2` (e.g. `/daggerfall/`). */
+		std::string daggerfallRoot;
+		/**
 		 * @brief Viseme tracks the runtime expands into morph-weight animation itself.
 		 *
 		 * No `expand-visemes` stage and no `.lanim` here: the track and the face's maps are
@@ -168,24 +207,8 @@ public:
 	[[nodiscard]] static std::vector<SceneDescription> discoverScenes(Elv::Io::System& io,
 		const std::string& root = "/gltf_samples/Models");
 
-	/** @brief One loading-screen snapshot. */
-	struct Progress {
-		float fraction = 0.0f;
-		std::string stage;
-		std::string detail;
-		std::size_t assetsResident = 0;
-		std::size_t assetsTotal = 0;
-		std::size_t buildUnitsDone = 0;
-		std::size_t buildUnitsTotal = 0;
-		std::size_t texturesResident = 0;
-		std::size_t texturesTotal = 0;
-		std::uint64_t cpuBytes = 0;
-		std::uint64_t gpuBytes = 0;
-		std::uint64_t cpuBudget = 0;
-		std::uint64_t gpuBudget = 0;
-		bool ready = false;
-		bool failed = false;
-	};
+	/** @brief One loading-screen snapshot (`SceneProgress`, shared with every scene view). */
+	using Progress = SceneProgress;
 
 	GltfSceneView();
 	~GltfSceneView();
@@ -257,10 +280,10 @@ public:
 		std::uint32_t probeBounces = 2u, bool lensFlare = false, bool autoExposure = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
-	[[nodiscard]] const std::string& error() const noexcept { return error_; }
-	[[nodiscard]] const Progress& progress() const noexcept { return progress_; }
-	[[nodiscard]] bool isReady() const noexcept { return progress_.ready; }
-	[[nodiscard]] bool failed() const noexcept { return progress_.failed; }
+	[[nodiscard]] const std::string& error() const noexcept override { return error_; }
+	[[nodiscard]] const Progress& progress() const noexcept override { return progress_; }
+	[[nodiscard]] bool isReady() const noexcept override { return progress_.ready; }
+	[[nodiscard]] bool failed() const noexcept override { return progress_.failed; }
 
 	/**
 	 * @brief The last auto-exposure readback: adapted luminance, derived exposure and the EV100
@@ -271,10 +294,10 @@ public:
 	 * `decodeExposureReadback`: a HUD or an eye-adaptation readout shows EV100 and the exposure
 	 * multiplier from here.
 	 */
-	[[nodiscard]] Lotte::Gfx::ExposureState exposureState() const noexcept { return exposureState_; }
+	[[nodiscard]] Lotte::Gfx::ExposureState exposureState() const noexcept override { return exposureState_; }
 
 	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
-	void update(float deltaSeconds);
+	void update(float deltaSeconds) override;
 
 	[[nodiscard]] glm::uvec2 size() const noexcept override
 	{
@@ -288,22 +311,12 @@ public:
 	}
 	[[nodiscard]] std::uint64_t revision() const noexcept override { return revision_; }
 
-	[[nodiscard]] SceneCamera& camera() noexcept { return *camera_; }
-	[[nodiscard]] const SceneCamera& camera() const noexcept { return *camera_; }
-	[[nodiscard]] std::uint32_t triangles() const noexcept { return triangles_; }
-	[[nodiscard]] std::size_t drawCount() const noexcept { return draws_.size(); }
-	/** @brief The result of one screen-space pick through the scene camera. */
-	struct PickResult {
-		bool hit = false;
-		std::string node;
-		std::string material;
-		std::uint32_t primitive = 0;
-		glm::vec3 point { 0.0f };
-		float distance = 0.0f;
-		/// @brief Scene draw/item indices of the hit; valid when @ref hit is true.
-		std::size_t draw = 0;
-		std::size_t item = 0;
-	};
+	[[nodiscard]] SceneCamera& camera() noexcept override { return *camera_; }
+	[[nodiscard]] const SceneCamera& camera() const noexcept override { return *camera_; }
+	[[nodiscard]] std::uint32_t triangles() const noexcept override { return triangles_; }
+	[[nodiscard]] std::size_t drawCount() const noexcept override { return draws_.size(); }
+	/** @brief The result of one screen-space pick (`ScenePickResult`, shared with every scene view). */
+	using PickResult = ScenePickResult;
 	/**
 	 * @brief Casts the camera ray through a pixel and returns the nearest primitive bound hit.
 	 * @param pixel Pixel position, origin at the target's top-left corner.
@@ -317,18 +330,18 @@ public:
 	 * @param viewport Target size in pixels.
 	 * @return The pick result; a miss clears the selection.
 	 */
-	[[nodiscard]] PickResult select(glm::fvec2 pixel, glm::fvec2 viewport);
+	[[nodiscard]] PickResult select(glm::fvec2 pixel, glm::fvec2 viewport) override;
 	/** @brief Clears the selection outline. */
-	void clearSelection() noexcept;
+	void clearSelection() noexcept override;
 	/** @brief True when an item is selected for the outline. */
-	[[nodiscard]] bool hasSelection() const noexcept
+	[[nodiscard]] bool hasSelection() const noexcept override
 	{
 		return selectedDraw_ != kNoSelection && selectedItem_ != kNoSelection;
 	}
 	/** @brief Name of the loaded scene, for the loading cover and status line. */
 	[[nodiscard]] const std::string& sceneName() const noexcept { return sceneName_; }
 	/** @brief Suggested walk speed in world units per second for this scene's scale. */
-	[[nodiscard]] float moveSpeed() const noexcept { return moveSpeed_; }
+	[[nodiscard]] float moveSpeed() const noexcept override { return moveSpeed_; }
 
 
 private:

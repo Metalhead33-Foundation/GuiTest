@@ -20,7 +20,7 @@
  * | skinning matrix composition | `Gfx::SkinPalette` (`GFX/LteSkinPalette.hpp`) | a second `jointWorld * inverseBind` |
  * | node identity and hierarchy | `SceneNode`, `SceneUpdateContext` (`Scene/LteSceneNode.hpp`) | a second transform or clock |
  * | world transform refresh | `SceneNode::refreshWorldTransform` | a private ancestor walk |
- * | joint order and bind matrices | `Asset::GltfSkin`, `Asset::readInverseBindMatrices` (`Asset/LteGltfMesh.hpp`) | a second skin record |
+ * | joint order and bind matrices | `Asset::GltfSkin`, `Asset::readInverseBindMatrices` (`Plugins/Gltf/LteGltfMesh.hpp`) | a second skin record |
  *
  * @section lte_scene_skin_semantics The glTF semantics it follows
  *

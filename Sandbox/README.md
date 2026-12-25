@@ -19,7 +19,7 @@ starting points for manual experiments (graphics work especially).
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/KaldiVK:Lib/KaldiGL:Lib/KaldiGLES ./Sandbox/Sandbox
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka:Lib/KaldiVK:Lib/KaldiGL:Lib/KaldiGLES ./Sandbox/Sandbox
 ```
 
 The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_PATH` prefix is
@@ -525,19 +525,62 @@ before `GuiScene::render()` and restores the default framebuffer/depth state aft
 view's own `render()` only submits the sampled image. `headless/nested.json` presses `F3` twice and
 captures both states.
 
-### The BSP reader is still here
+### A BSP level is a scene
 
-`BspLevel.cpp` - a reader for one legacy BSP flavour - is kept in the tree, unused, together with
-its `UnitTests "[bsp]"` cases. Nothing in the application path touches it: the scene above needs no
-archive at all. It is retained only because it may be wanted again; when it is not, deleting the
-three files and the test has no other consequence.
+The demonstration reader that used to live here (`BspLevel.cpp`, one legacy BSP flavour, unused)
+is gone: the format is read by the BSP plugin now ([`Plugins/Bsp`](../Plugins/Bsp/README.md),
+`[bsp]`), which reads both revisions and walks the tree.
+
+`BspScene` ([`BspScene.hpp`](BspScene.hpp)) is the scene view for it, behind the same
+`SceneSurface` interface `GltfSceneView` implements (`SceneSurface.hpp`): `main.cpp` mounts the
+level archives (`pak0.pk3`, `mp_pak0.pk3`, `mp_pakmaps0.pk3` at `/rtcw`), `discoverScenes` appends
+`/rtcw/maps/*.bsp` to the scene list, and `GameSystem::startScene` picks `BspScene` for them.
+
+What it does per level: the vertex array is uploaded once, in the surface pass's channel order
+(`Position`, `Normal`, `Tangent`, `Colour0`, `TexCoord0`, `TexCoord1` - the level's Z-up
+position, normal and UVs turned into the engine's Y-up space, tangent constant), and the index
+buffer is sized once and rewritten each frame from `BspDrawList`. Each frame `BspCuller::cull`
+walks the tree against the frustum and the level's visibility matrix; the scene then renders
+three camera-following directional shadow cascades (`CascadeShadowAtlas` + `ShadowPass` over a
+static full-level shadow index buffer), draws the shared cubemap skybox (`SkyboxPass` +
+GPU-prefiltered `IblPrefilterPass`), records one `ForwardPass` PBR draw per `(texture, lightmap)`
+batch into `HdrChain::sceneTarget()` with the decoded `.tga`/`.jpg`/`.png` base colour, and
+resolves the linear HDR buffer through SSAO, bloom, ACES tonemapping, FXAA and dithering into
+the display target. There is no per-node draw and no static whole-level mesh.
+
+The camera starts at the level's player entity: the entity's origin is at the player's feet, so
+the view is lifted by `kEyeHeight` (26 level units), and the level's `angle` (degrees
+counter-clockwise from +X, Z-up) becomes the engine yaw `90 - angle`.
+
+The camera is free - it flies through walls - so the culler is given both a PVS probe radius
+(`kPvsProbeRadius`, 64 units) and a near visibility radius (`kPvsNearRadius`, 192 units): nearby
+non-solid leaves union their visibility rows so thin void cells inside walls or along trench rims
+do not poison the distant PVS, and leaves within the near radius are always drawn. `BspScene` also
+parses `<textureRoot>scripts/*.shader` into a `BspShaderTable` so sky/nodraw shader scripts are
+skipped and terrain/shader surfaces resolve to their diffuse images, and uploads `BspCuller::extraVertices()`
+(tessellated Bezier patches and origin-shifted brush submodels) right after `BspMap::vertices`.
+
+Two things the level's data does not hand the pass for free. The surface pass reads its per-slot
+UV transforms from a material-surface block that is all zeros unless a material fills it, and
+zero rows collapse the base-colour UV to `(0, 0)` - every surface drawn as one flat texel - so
+the scene sets one from a default `MaterialDescription` (identity, coordinate set 0). And the
+format's vertex colour is a *light* value (the lightmap sampled at the vertex), while the pass
+multiplies vertex colour into the albedo: written as-is it made the map's wood read as flat
+near-black, so the channel goes in white, the parsed colour stays in `BspMap::vertices` for a
+real lightmap path, and the ambient term stands in for the missing lightmap at about unit
+brightness.
+
+Still open in the scene view, and listed in `Plugins/Bsp/README.md` as plugin gaps: picking
+(`select` is a stub, so a click does not hit the level), lightmaps (the pass has no lightmap
+binding yet, so the ambient term carries what the sun does not reach), patches, flares and
+submodels (never drawn), and the exposure state (`exposureState` is empty).
 
 ## Scripted runs (`--headless`)
 
 ```sh
 cd build/Desktop-Debug/Sandbox
 rm -f overwrite/config.ini                 # start from the default 640x480 window
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka:../Lib/KaldiGL:../Lib/Kaldi \
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka:../Lib/KaldiGL:../Lib/Kaldi \
     ../Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
 ```
 
@@ -629,7 +672,7 @@ written.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --audio-devices
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --audio-devices
 ```
 
 `Hrk::PortAudioDevice` does not trust `Pa_GetDefaultOutputDevice()`. A default answer can be a
@@ -668,7 +711,7 @@ opening a window, a GPU or the graph.
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --theme
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --theme
 ```
 
 This path needs no window, no GPU and no audio device, which is what makes it usable from a
@@ -734,9 +777,9 @@ name tables instead of a string map. The rules are recorded in
 
 ```sh
 cd build/Desktop-Debug/Sandbox
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons /tmp/icon_out
-LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Lib/Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --icons
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --icons /tmp/icon_out
+LD_LIBRARY_PATH=../Lib/Elvavena:../Lib/Euphemy:../Lib/Lotte:../Plugins/Gltf:../Plugins/Assimp:../Plugins/Procedural:../Plugins/Bsp:../Lib/Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
 ```
 
 The icon port's smoke test, and the same kind of terminal-only path as `--theme`: it reads

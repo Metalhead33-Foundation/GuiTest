@@ -2,7 +2,7 @@
 
 *The long-form notes, the module pages, and the rules they are written under*
 
-Status: index (revision 9 — 2026-12-24). The root of the documentation tree. The headers
+Status: index (revision 10 — 2026-12-25). The root of the documentation tree. The headers
 are the API reference, `<Module>/README.md` is the status report for that module (**what
 exists, what is a TODO**), and the notes listed here are the *design reasoning* — the
 things that do not fit above a declaration. The policy they are all written under is
@@ -34,6 +34,8 @@ The notes that live directly in `docs/`:
 | \subpage doc_asset_streaming | Where the engine's responsibility for assets ends, and the `.epak` archive container that carries the canonical payloads |
 | \subpage doc_binary_formats | The rules a new engine-owned binary payload follows: device, stream, magic, version, compression, tests |
 | \subpage doc_documentation | The comment policy, the note tree, and the checks that keep both honest |
+| \subpage doc_level_formats | Post-mortem of the four clean-room level plugins (Bsp, Jkl, Build, Daggerfall), pitfalls hit, genre fit, and hybrid cell-grid + sector-portal design |
+| \subpage doc_plugins | The plugin layout: what a plugin is, the build wiring, and the first three (glTF, Assimp, procedural materials) |
 | \subpage doc_procedural | Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are |
 | \subpage doc_reuse | The rule against a second copy of what the tree already has |
 | \subpage doc_scripting | The TypeScript sources behind the sandbox, the native ES modules they import, and the QuickJS loader in between |
