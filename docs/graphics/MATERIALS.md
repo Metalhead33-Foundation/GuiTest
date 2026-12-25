@@ -121,6 +121,7 @@ Surface directives:
 | `refractionMode <screenspace\|cubemap>` | where the transmitted radiance comes from: the bounded screen-space march (default) or the environment cube alone — the cheap tier (`#refractionMode`) |
 | `refractionType <solid\|thin>` | what `volume`'s thickness means: a solid volume's path length (default) or a thin shell's micro thickness (`#refractionType`) |
 | `detail "<path>" <scale> [<strength> [<quality>]]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength`/`detailQuality` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive; `quality` is `off`, `cheap` or `full`, default `full`). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
+| `detailNormal "<path>" [<strength> [<udn\|reoriented>]]` | the tiling detail **normal** map: fills `TextureSlot::DetailNormal`, `detailNormalStrength` and `detailNormalBlend` (`blendDetailNormal`; it shares the detail layer's sampled unit 30, so a detail layer is a multiplier or a normal map) |
 | `macro "<path>" <scale> [<strength>]` | the low-frequency macro variation layer: fills `TextureSlot::Macro` and `macroScale`/`macroStrength` (same defaults and clamps as `detail`); the writer emits it as a path line, with a slot block only for metadata |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
@@ -715,7 +716,9 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
    thickness, iridescence intensity/thickness, anisotropy, specular intensity/colour,
    multiscatter colour, `detail` - the tiling linear multiplier over the base colour, white is
    identity - plus the seven legacy slots `ambient`, `shininess`, `opacity`,
-   `displacement`, `lightmap`, `reflection`, `unknown`), with `TextureSlotCount = 27`
+   `displacement`, `lightmap`, `reflection`, `unknown`, and `detailNormal` - the tiling
+   tangent-space detail normal map, blended into the base normal by `blendDetailNormal`),
+   with `TextureSlotCount = 29`
    (the first `MaterialUniformSlotCount = 20` are the forward-pass uniform slots), name tables and
    `textureSlotChannelContract()`, kept in sync with the forward-pass binding slots. Per-slot
    `KHR_texture_transform` affine maps and `texCoord` set selection are carried in
@@ -723,6 +726,10 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
    slots cost and which channels may share a texture is @ref doc_texture_slots) and its
    strength/scale travel in `MaterialSurfaceUniforms::detail` (`x`/`y`), blended by
    `lambert.frag.hlsl` with the same formula as `Lotte::Material::blendDetail`.
+   `detailNormal` shares that same unit 30 when the material's `detail.w` (normal strength)
+   is above zero - the fragment table is full, so the detail layer reads as a colour
+   multiplier *or* as a normal map (`detailNormal` sets the strength and the blend,
+   `normalBlend` in `DetailSettings`).
 2. **Texture authoring directives.** A `textureSlot <slot> { ... }` block binds a path,
    sampler, UV transform, coordinate set and factor to a named slot (`texture`, `sampler`,
    `texCoord`, `uvTransform`, `factor`); `resolveTexturePaths()` resolves slot paths and the

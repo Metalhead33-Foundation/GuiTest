@@ -172,6 +172,12 @@ struct MaterialTextureHandles {
 	Kld::HandleId multiscatterColour = 0;
 	/** @brief Detail multiplier bound at slot 30; `0` binds the white fallback (identity). */
 	Kld::HandleId detail = 0;
+	/** @brief Detail normal map (`TextureSlot::DetailNormal`), bound at slot 30 *instead of*
+	 *         @ref detail when the material's detail normal layer is active (`detail.w > 0` in the
+	 *         surface block); `0` binds the flat-normal fallback. The detail layer has one sampled
+	 *         unit because the 32-unit fragment table is full (`docs/graphics/TEXTURE_SLOTS.md`
+	 *         §1) - a material's detail layer is a colour multiplier or a normal map. */
+	Kld::HandleId detailNormal = 0;
 	/** @brief Macro-variation multiplier bound at slot 31; `0` binds the white fallback. */
 	Kld::HandleId macro = 0;
 	/** @brief Portal/mirror target colour bound at slot 32; `0` binds the white fallback. */
@@ -231,7 +237,9 @@ struct MaterialSurfaceUniforms {
 	glm::fvec4 surface { 1.5f, 0.0f, 0.0f, 0.0f };        ///< ior, dispersion, unused, unused
 	glm::fvec4 scatter { 1.0f, 1.0f, 1.0f, 0.0f };        ///< multiscatter colour rgb, strength
 	glm::uvec4 features { 0u, 0u, 0u, 0u };                ///< MaterialFeature mask
-	/** @brief Detail layer: `x` strength, `y` tiling scale, `z` quality (0 off, 1 cheap, 2 full), `w` reserved. */
+	/** @brief Detail layer: `x` strength, `y` tiling scale, `z` quality (0 off, 1 cheap, 2 full),
+	 *         `w` detail normal strength (`DetailSettings::normalStrength`; `> 0` selects the
+	 *         detail normal reading of the layer's one sampled unit). */
 	glm::fvec4 detail { 0.5f, 8.0f, 2.0f, 0.0f };
 	/** @brief Macro layer: `x` strength, `y` tiling scale, `z/w` reserved. */
 	glm::fvec4 macro { 0.0f, 1.0f, 0.0f, 0.0f };

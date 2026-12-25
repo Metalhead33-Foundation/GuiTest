@@ -131,6 +131,10 @@ ssao.comp           hlsl      compute    main   ssao.comp.hlsl
 skybox.comp         hlsl      compute    main   skybox.comp.hlsl
 decal_mesh.vert     hlsl      vertex     main   decal_mesh.vert.hlsl
 decal_mesh.frag     hlsl      fragment   main   decal_mesh.frag.hlsl
+decal_mesh_skinned.vert hlsl  vertex    main   decal_mesh_skinned.vert.hlsl
+decal_mesh_skinned_tex.vert hlsl vertex main  decal_mesh_skinned_tex.vert.hlsl
+decal_mesh_skinned_dq.vert hlsl vertex main   decal_mesh_skinned_dq.vert.hlsl
+decal_mesh_skinned_dq_tex.vert hlsl vertex main decal_mesh_skinned_dq_tex.vert.hlsl
 bezier.vert         hlsl      vertex     main   bezier.vert.hlsl
 bezier.hull         hlsl      tess-control main bezier.hull.hlsl
 bezier.domain       hlsl      tess-evaluation main bezier.domain.hlsl

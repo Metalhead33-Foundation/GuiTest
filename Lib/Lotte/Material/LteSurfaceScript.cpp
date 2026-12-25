@@ -822,6 +822,27 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.detailQuality = quality;
 		return;
 	}
+	if (matches(tokens[0], options, "detailNormal")) {
+		// `detailNormal "<texture>" [<strength> [<udn|reoriented>]]`: the tiling detail normal map
+		// and how far it tilts the shading normal. It shares the detail layer's UV row, tiling
+		// scale and sampled unit (the 32-unit table is full, TEXTURE_SLOTS.md §1), so the texture
+		// goes into its own slot and a `textureSlot detailNormal` block can carry its sampler.
+		if (!need(1))
+			return;
+		float strength = script.detailNormalStrength > 0.0f ? script.detailNormalStrength : 1.0f;
+		if (arguments.size() >= 2 && !number(1, strength))
+			return;
+		DetailNormalBlend blend = script.detailNormalBlend;
+		if (arguments.size() >= 3 && !parseDetailNormalBlend(arguments[2].text, blend)) {
+			fail("unknown detail normal blend '" + arguments[2].text + "'");
+			return;
+		}
+		script.textures[static_cast<std::size_t>(TextureSlot::DetailNormal)].texture =
+			script.addTexturePath(arguments[0].text);
+		script.detailNormalStrength = std::clamp(strength, 0.0f, 1.0f);
+		script.detailNormalBlend = blend;
+		return;
+	}
 	if (matches(tokens[0], options, "macro")) {
 		if (!need(2))
 			return;
@@ -1689,6 +1710,8 @@ material.scatterAnisotropy = script.scatterAnisotropy;
 	material.detail.strength = script.detailStrength;
 	material.detail.scale = script.detailScale;
 	material.detail.quality = script.detailQuality;
+	material.detail.normalStrength = script.detailNormalStrength;
+	material.detail.normalBlend = script.detailNormalBlend;
 	material.macro.strength = script.macroStrength;
 	material.macro.scale = script.macroScale;
 	material.ambientColour = script.ambientColour;
@@ -2210,6 +2233,15 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 			output << ' ' << detailQualityName(script.detailQuality);
 		output << '\n';
 	}
+	const std::size_t detailNormalSlot = static_cast<std::size_t>(TextureSlot::DetailNormal);
+	if (script.textures[detailNormalSlot].isBound()) {
+		output << "\tdetailNormal \""
+			   << pathOf(script, script.textures[detailNormalSlot].texture) << "\" "
+			   << formatFloat(script.detailNormalStrength);
+		if (script.detailNormalBlend != DetailNormalBlend::Reoriented)
+			output << ' ' << detailNormalBlendName(script.detailNormalBlend);
+		output << '\n';
+	}
 	const std::size_t macroSlot = static_cast<std::size_t>(TextureSlot::Macro);
 	if (script.textures[macroSlot].isBound()) {
 		output << "\tmacro \"" << pathOf(script, script.textures[macroSlot].texture) << "\" "
@@ -2217,10 +2249,11 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	for (std::size_t index = 0; index < script.textures.size(); ++index) {
 		const auto slot = static_cast<TextureSlot>(index);
-		if ((slot == TextureSlot::Detail || slot == TextureSlot::Macro)
+		if ((slot == TextureSlot::Detail || slot == TextureSlot::Macro
+				|| slot == TextureSlot::DetailNormal)
 			&& script.textures[index].isBound()
 			&& !slotBindingHasMetadata(script.textures[index]))
-			continue; // the `detail`/`macro` line above already carries the path and factors
+			continue; // the `detail`/`macro`/`detailNormal` lines already carry the path and factors
 		if (slotBindingHasContent(script.textures[index]))
 			writeTextureSlot(output, script, slot, script.textures[index], false);
 	}

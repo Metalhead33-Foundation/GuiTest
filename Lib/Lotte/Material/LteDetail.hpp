@@ -18,6 +18,7 @@
  * forward pass binds it at sampled-texture slot 30 (`detailSampler`, `uvFor(19) * scale`).
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Material/LteShading.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <string_view>
@@ -56,12 +57,25 @@ struct DetailSettings {
 	float scale = 8.0f;
 	/** @brief Quality policy; @ref DetailQuality::Off disables sampling even when strength is nonzero. */
 	DetailQuality quality = DetailQuality::Full;
+	/** @brief How far the detail normal map tilts the shading normal, `[0, 1]`; `0` is no detail
+	 *         normal (the texture is @ref TextureSlot::DetailNormal). */
+	float normalStrength = 0.0f;
+	/** @brief How the detail normal combines with the base normal (§5.1, @ref blendDetailNormal). */
+	DetailNormalBlend normalBlend = DetailNormalBlend::Reoriented;
 };
 
 /// @brief True when the layer is sampled: quality is not Off and strength is above zero.
 [[nodiscard]] inline bool detailEnabled(const DetailSettings& settings) noexcept
 {
 	return settings.quality != DetailQuality::Off && settings.strength > 0.0f;
+}
+
+/// @brief True when the detail normal map is read: quality is not Off and
+///        @ref DetailSettings::normalStrength is
+///        above zero (the forward shader's gate).
+[[nodiscard]] inline bool detailNormalEnabled(const DetailSettings& settings) noexcept
+{
+	return settings.quality != DetailQuality::Off && settings.normalStrength > 0.0f;
 }
 
 /// @brief Strength after the quality switch (zero when Off).

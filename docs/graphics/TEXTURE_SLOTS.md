@@ -38,7 +38,7 @@ number of samplers**: 32 of 32, no units left.
 | Transmission / volume | 22, 23 | t22, t23 | `transmission`, `thickness` |
 | Iridescence | 24, 25 | t24, t25 | `iridescence`, `iridescenceThickness` |
 | Anisotropy / specular / scatter | 26, 27, 28, 29 | t26..t29 | `anisotropy`, `specular`, `specularColour`, `multiscatterColour` |
-| Detail / macro | 30, 31 | t30, t31 | `detail`, `macro` |
+| Detail / macro | 30, 31 | t30, t31 | `detail`, `macro` (slot 30 also carries `detailNormal` when the detail normal layer is active) |
 
 The table is 8 view/frame slots and **21 material slots**. `Material::TextureSlot` has 28
 entries: the first 20 (`MaterialUniformSlotCount = 20`) carry per-slot UV rows, `Macro` is
@@ -51,6 +51,12 @@ samplers. Binding numbers 12..16 are *holes* in the index range — they buy not
 ceiling is the sampler **count**, not the highest index. The headroom is zero slots; a future
 surface feature (area-light maps, reflection probes) has to fold into an existing atlas or array
 or replace a binding.
+
+The first feature to spend that rule is the detail-normal map (`TextureSlot::DetailNormal`,
+roadmap §5.1): it shares the detail layer's unit 30 - the forward pass binds the detail
+normal there when `materialSurface.detail.w` > 0 and the colour multiplier otherwise -
+because packing it into a free channel would need the two maps in one texture, and the
+detail multiplier's own texture has no two spare channels.
 
 ## 2. What one slot costs, and what one permutation costs
 

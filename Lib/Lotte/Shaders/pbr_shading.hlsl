@@ -137,6 +137,30 @@ float3 refractionDirection(float3 incident, float3 outwardNormal, float ior) {
     return dot(refracted, refracted) < 1e-8 ? reflect(incident, outwardNormal) : refracted;
 }
 
+// `Material::blendDetailNormal` (`Lotte/Material/LteShading.hpp`): a tiling detail normal blended
+// into the base normal, both unit tangent-space samples with +z out. `reoriented` selects RNM
+// (Barre-Brisebois & Hill, "Blending in Detail", 2012) over the cheap UDN blend; `strength`
+// flattens the detail towards (0, 0, 1) first, so 0 returns `base`.
+float3 blendDetailNormal(float3 base, float3 detail, bool reoriented, float strength) {
+    const float3 b = dot(base, base) > 1e-12 ? normalize(base) : float3(0.0, 0.0, 1.0);
+    const float amount = saturate(strength);
+    if (!(amount > 0.0)) {
+        return b;
+    }
+    const float3 d = dot(detail, detail) > 1e-12 ? normalize(detail) : float3(0.0, 0.0, 1.0);
+    const float3 flatNormal = float3(0.0, 0.0, 1.0);
+    const float3 mixed = lerp(flatNormal, d, amount);
+    const float3 u = dot(mixed, mixed) > 1e-12 ? normalize(mixed) : flatNormal;
+    if (!reoriented) {
+        const float3 r = float3(b.x + u.x, b.y + u.y, b.z * u.z);
+        return dot(r, r) > 1e-12 ? normalize(r) : b;
+    }
+    const float3 t = float3(b.x, b.y, b.z + 1.0);
+    const float3 mirrored = float3(-u.x, -u.y, u.z);
+    const float3 r = t * dot(t, mirrored) - mirrored * t.z;
+    return dot(r, r) > 1e-12 ? normalize(r) : b;
+}
+
 // `Material::multiBounceAO` (`Lotte/Material/LteLighting.hpp`): Jimenez et al. 2016's coloured
 // multi-bounce ambient-occlusion cubic, normalised so `occlusion == 1` returns exactly 1.
 float3 multiBounceAO(float occlusion, float3 albedo) {

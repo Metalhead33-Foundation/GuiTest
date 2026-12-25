@@ -55,6 +55,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 
 namespace Lotte {
 namespace Material {
@@ -519,6 +520,95 @@ inline constexpr float kMinSpecularEnergy = 0.05f;
 	const glm::fvec2 gradient((right - left) / (2.0f * step),
 				  (up - down) / (2.0f * step));
 	return bumpNormal(gradient, strength);
+}
+
+/**
+ * @brief How a detail normal map is combined with the base normal (roadmap §5.1).
+ *
+ * Both blends take two unit tangent-space normals (`+z` out of the surface) and return a unit
+ * normal, so the result feeds `SurfaceInputs::normalSample` and `shadingNormal` maps it into the
+ * TBN exactly as a single normal map would. See @ref blendDetailNormal.
+ */
+enum class DetailNormalBlend : std::uint8_t {
+	/// `normalize(vec3(base.xy + detail.xy, base.z * detail.z))` - the common cheap blend
+	/// ("UDN", the Unity/Unreal detail-normal default). It tilts the base normal by the detail
+	/// without reorienting it, so a steep base flattens the detail.
+	Udn,
+	/// Reoriented normal mapping (Barré-Brisebois & Hill, "Blending in Detail", 2012):
+	/// `t = base + (0, 0, 1)`, `u = detail * (-1, -1, 1)`, `r = normalize(t * dot(t, u) - u * t.z)`.
+	/// The detail is applied *in the base normal's frame*, so it survives a steeply tilted base.
+	Reoriented
+};
+
+/// @brief Name of one @ref DetailNormalBlend (`"udn"` / `"reoriented"`).
+[[nodiscard]] inline constexpr std::string_view detailNormalBlendName(
+		DetailNormalBlend blend) noexcept
+{
+	switch (blend) {
+	case DetailNormalBlend::Udn: return "udn";
+	case DetailNormalBlend::Reoriented: return "reoriented";
+	}
+	return "reoriented";
+}
+
+/// @brief Parses one @ref DetailNormalBlend name (`"udn"`, `"reoriented"` or `"rnm"`).
+[[nodiscard]] inline bool parseDetailNormalBlend(std::string_view name,
+		DetailNormalBlend& blend) noexcept
+{
+	if (name == "udn") { blend = DetailNormalBlend::Udn; return true; }
+	if (name == "reoriented" || name == "rnm") {
+		blend = DetailNormalBlend::Reoriented;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * @brief Blends a detail normal into a base normal, both tangent-space with `+z` out.
+ * @param base The base normal map's sample (a unit tangent-space normal; `(0, 0, 1)` when the
+ *        material has no base normal map).
+ * @param detail The detail normal map's sample (a unit tangent-space normal).
+ * @param blend @ref DetailNormalBlend::Udn or @ref DetailNormalBlend::Reoriented.
+ * @param strength How far the detail may tilt, `[0, 1]`; the detail sample is flattened towards
+ *        `(0, 0, 1)` by it, so `0` returns @p base unchanged and `1` is the full sample.
+ * @return A unit tangent-space normal.
+ *
+ * Both blends are exact identities for a flat detail (`(0, 0, 1)` returns @p base) and both reduce
+ * to the detail sample for a flat base - the properties `[shading][normal]` pins, beside the one
+ * they differ on: a detail applied on a steeply tilted base keeps its own slope with RNM and is
+ * flattened by UDN.
+ */
+[[nodiscard]] inline glm::fvec3 blendDetailNormal(const glm::fvec3& base, const glm::fvec3& detail,
+		DetailNormalBlend blend = DetailNormalBlend::Reoriented, float strength = 1.0f) noexcept
+{
+	const float baseLength = glm::length(base);
+	const glm::fvec3 b = baseLength > 1e-6f ? base / baseLength : glm::fvec3(0.0f, 0.0f, 1.0f);
+	const float amount = Elv::Util::clamp01(strength);
+	if (!(amount > 0.0f)) {
+		return b;
+	}
+	const float detailLength = glm::length(detail);
+	const glm::fvec3 d = detailLength > 1e-6f ? detail / detailLength
+											  : glm::fvec3(0.0f, 0.0f, 1.0f);
+	// Strength flattens the detail sample towards the neutral normal before the blend, so a
+	// partial strength moves the result continuously from `base` to the full blend.
+	const glm::fvec3 flat(0.0f, 0.0f, 1.0f);
+	const glm::fvec3 mixed = flat * (1.0f - amount) + d * amount;
+	const float mixedLength = glm::length(mixed);
+	const glm::fvec3 u0 = mixedLength > 1e-6f ? mixed / mixedLength : flat;
+	if (blend == DetailNormalBlend::Udn) {
+		const glm::fvec3 result = glm::fvec3(b.x + u0.x, b.y + u0.y, b.z * u0.z);
+		const float length = glm::length(result);
+		return length > 1e-6f ? result / length : b;
+	}
+	// Reoriented normal mapping: rotate the detail into the base's frame (the `(-1, -1, 1)`
+	// mirror makes `u` the detail's copy reflected about the base's tangent plane).
+	const glm::fvec3 t(b.x, b.y, b.z + 1.0f);
+	const glm::fvec3 u(-u0.x, -u0.y, u0.z);
+	const float tDotU = glm::dot(t, u);
+	const glm::fvec3 result = t * tDotU - u * t.z;
+	const float length = glm::length(result);
+	return length > 1e-6f ? result / length : b;
 }
 
 /**

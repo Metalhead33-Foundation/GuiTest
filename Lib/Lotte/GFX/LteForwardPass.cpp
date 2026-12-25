@@ -290,17 +290,20 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.anisotropy = glm::fvec4(material.anisotropyStrength, material.anisotropyRotation,
 								   0.0f, 0.0f);
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
-	// `surface.z` packs the refraction tier (§5.6, `lambert.frag`'s `refractionFlags`): bit 0 a
-	// `RefractionType::Thin` shell, bit 1 the `RefractionMode::Cubemap` environment tier.
-	const std::uint32_t refractionFlags =
+	// `surface.z` packs shader flags (`lambert.frag`'s `refractionFlags`): bit 0 a
+	// `RefractionType::Thin` shell, bit 1 the `RefractionMode::Cubemap` environment tier (§5.6),
+	// bit 2 a `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN).
+	const std::uint32_t shaderFlags =
 		(material.refractionType == Material::RefractionType::Thin ? 1u : 0u)
-		| (material.refractionMode == Material::RefractionMode::Cubemap ? 2u : 0u);
-	values.surface = glm::fvec4(material.ior, material.dispersion, float(refractionFlags),
+		| (material.refractionMode == Material::RefractionMode::Cubemap ? 2u : 0u)
+		| (material.detail.normalBlend == Material::DetailNormalBlend::Reoriented ? 4u : 0u);
+	values.surface = glm::fvec4(material.ior, material.dispersion, float(shaderFlags),
 		material.heightScale);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
 	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
 	values.detail = glm::fvec4(material.detail.strength, material.detail.scale,
-		static_cast<float>(material.detail.quality), 0.0f);
+		static_cast<float>(material.detail.quality),
+		std::clamp(material.detail.normalStrength, 0.0f, 1.0f));
 	values.macro = glm::fvec4(material.macro.strength, material.macro.scale, 0.0f, 0.0f);
 	const bool portalSurface = Material::hasSurfaceFlag(material.surfaceFlags,
 													  Material::SurfaceFlag::Mirror)
@@ -355,7 +358,8 @@ std::uint32_t forwardSamplerSlotFor(Material::TextureSlot slot) noexcept
 	case Material::TextureSlot::MultiscatterColour: return 11u;
 	case Material::TextureSlot::Specular:
 	case Material::TextureSlot::SpecularColour: return 12u;
-	case Material::TextureSlot::Detail: return 13u;
+	case Material::TextureSlot::Detail:
+	case Material::TextureSlot::DetailNormal: return 13u;
 	case Material::TextureSlot::Macro: return 14u;
 	case Material::TextureSlot::HeightMap: return 15u;
 	default: return 0u;
@@ -1017,10 +1021,17 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 33u, blackTexture(textures.heightMap),
 			Kld::TextureBindingType::Texture2D } } });
-	// Detail layer (slot 30): white when the material has none, which is the blend's identity.
+	// Detail layer (slot 30): the layer has ONE sampled unit - the 32-unit fragment table is full
+	// (docs/graphics/TEXTURE_SLOTS.md §1) - so the unit holds the detail NORMAL map when the
+	// normal layer is active (`detail.w` > 0: the shader reads it as a unit normal through
+	// `blendDetailNormal`) and the colour multiplier otherwise (white = the blend's identity).
+	const bool detailNormalActive = hasMaterialSurface_ && materialSurfaceData_ != nullptr
+		&& materialSurfaceData_->detail.w > 0.0f;
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 30u, whiteTexture(textures.detail),
-							 Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 30u,
+			detailNormalActive ? flatNormalTexture(textures.detailNormal)
+								: whiteTexture(textures.detail),
+			Kld::TextureBindingType::Texture2D } } });
 	// Macro-variation layer (slot 31): white when unbound.
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 31u, whiteTexture(textures.macro),

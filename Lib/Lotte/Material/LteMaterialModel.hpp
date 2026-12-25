@@ -172,11 +172,13 @@ enum class TextureSlot : std::uint8_t {
 	Lightmap,           ///< Legacy lightmap texture stack.
 	Reflection,         ///< Legacy reflection texture stack.
 	Unknown,            ///< An unspecified legacy texture stack (`aiTextureType_UNKNOWN`).
-	Macro               ///< Low-frequency macro-variation multiplier; RGB, white identity.
+	Macro,              ///< Low-frequency macro-variation multiplier; RGB, white identity.
+	DetailNormal        ///< Tiling tangent-space detail normal map (RGB); blended into the base
+	                    ///< normal by `blendDetailNormal` (§5.1).
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 28;
+inline constexpr std::size_t TextureSlotCount = 29;
 
 /**
  * @brief Number of leading @ref TextureSlot entries the forward shader's uniform block carries.
@@ -313,7 +315,9 @@ enum class MaterialFeature : std::uint32_t {
 	/// screen-space transmission pass has nothing to do for this material (§5.6).
 	RefractionCubemap = 1u << 11,
 	/// `RefractionType::Thin`: the surface is a shell and `thicknessFactor` is a micro thickness.
-	RefractionThin = 1u << 12
+	RefractionThin = 1u << 12,
+	/// A detail normal map is bound over the base normal (`TextureSlot::DetailNormal`).
+	DetailNormal = 1u << 13
 };
 
 /// @brief Bitmask of @ref MaterialFeature values.
@@ -333,7 +337,8 @@ inline constexpr MaterialFeatures kAllMaterialFeatures =
 	static_cast<MaterialFeatures>(MaterialFeature::Scatter) |
 	static_cast<MaterialFeatures>(MaterialFeature::Detail) |
 	static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap) |
-	static_cast<MaterialFeatures>(MaterialFeature::RefractionThin);
+	static_cast<MaterialFeatures>(MaterialFeature::RefractionThin) |
+	static_cast<MaterialFeatures>(MaterialFeature::DetailNormal);
 
 /// @brief The spelling @ref materialFeatureName returns and @ref parseMaterialFeature accepts.
 MH_LOTTE_API std::string_view materialFeatureName(MaterialFeature feature);
@@ -944,6 +949,9 @@ struct MaterialDescription {
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap);
 		if (refractionType == RefractionType::Thin)
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::RefractionThin);
+		if (detail.quality != DetailQuality::Off && detail.normalStrength > 0.0f
+			&& textures[static_cast<std::size_t>(TextureSlot::DetailNormal)].isBound())
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::DetailNormal);
 		return mask;
 	}
 

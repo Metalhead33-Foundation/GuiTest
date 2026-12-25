@@ -49,6 +49,23 @@ struct DecalProjection {
 [[nodiscard]] MH_LOTTE_API glm::vec3 decalLocal(const DecalProjection& projection,
 		const glm::vec3& world) noexcept;
 
+/**
+ * @brief One vertex's skinning, as the joint palette reads it: four joint indices and weights.
+ *
+ * The same four-influence record the mesh pipeline's `JOINTS_0`/`WEIGHTS_0` channels carry; an
+ * unskinned vertex is all zeros (`skinned()` false).
+ */
+struct DecalSkin {
+	glm::uvec4 joints { 0u, 0u, 0u, 0u };
+	glm::vec4 weights { 0.0f, 0.0f, 0.0f, 0.0f };
+
+	/// @brief True when at least one influence has weight.
+	[[nodiscard]] bool skinned() const noexcept
+	{
+		return weights.x + weights.y + weights.z + weights.w > 0.0f;
+	}
+};
+
 /** @brief One world-space triangle of a surface a decal may be projected onto. */
 struct DecalSurfaceTriangle {
 	/** @brief The three corner positions. */
@@ -59,6 +76,9 @@ struct DecalSurfaceTriangle {
 	bool noMarks = false;
 	/** @brief Material name the fragment is batched under. */
 	std::string material;
+	/** @brief Per-corner skinning copied from a skinned mesh's `JOINTS_0`/`WEIGHTS_0`; all zeros
+	 *         for a static surface, which is what leaves the clipped triangles unskinned. */
+	std::array<DecalSkin, 3> skin {};
 };
 
 /** @brief One clipped, world-space decal triangle with its decal-local UVs. */
@@ -69,7 +89,27 @@ struct DecalTriangle {
 	glm::vec2 uvA { 0.0f };
 	glm::vec2 uvB { 0.0f };
 	glm::vec2 uvC { 0.0f };
+	/** @brief Per-corner skinning carried through the clip (a, b, c order); all zeros when the
+	 *         source surface was unskinned. */
+	std::array<DecalSkin, 3> skin {};
 };
+
+/**
+ * @brief The skinning of a point inside a surface triangle: the barycentric blend of its corners.
+ * @param surface The source triangle, with its corners' @ref DecalSkin records.
+ * @param barycentric Weights of the three corners; normalised here (a negative weight is clamped
+ *        to zero).
+ * @return The four strongest combined influences with renormalised weights, or an all-zero
+ *         (unskinned) record when the triangle has no skinning.
+ *
+ * A clipped decal vertex is a convex combination of the source triangle's corners, so its
+ * skinning is the same combination of theirs: each corner contributes `weight * barycentric` to
+ * its four joints, the sums are gathered per joint and the four largest kept - the four-influence
+ * limit the palette and the vertex shader work in. A source triangle with 8..12 distinct joints
+ * across its corners therefore loses its weakest influences, never its strongest.
+ */
+[[nodiscard]] MH_LOTTE_API DecalSkin decalSkinAt(const DecalSurfaceTriangle& surface,
+		const glm::vec3& barycentric) noexcept;
 
 /** @brief The clipped triangles one surface contributes to a decal, with its material. */
 struct DecalFragment {

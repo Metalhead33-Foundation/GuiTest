@@ -149,10 +149,10 @@ struct MaterialSurfaceConstants {
     float4 iridescence;   // x thin-film ior, y min thickness, z max thickness
     float4 anisotropy;    // x strength, y rotation
     float4 specular;      // x factor, yzw colour
-    float4 surface;       // x ior, y dispersion, z refraction tier flags (1 thin, 2 cubemap), w height scale (parallax)
+    float4 surface;       // x ior, y dispersion, z shader flags (1 thin, 2 cubemap, 4 detail normal RNM), w height scale (parallax)
     float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
-    float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w reserved
+    float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w detail normal strength
     float4 macro;         // x strength, y tiling scale, z/w reserved
     float4 portal;        // x enabled, y/z reciprocal target size, w reserved
     float4 parallax;      // x silhouette clip, y curved horizon, z self-shadow, w steps
@@ -517,9 +517,14 @@ FragmentOutput main(VsOutput input) {
     // `Lotte::Material::blendDetail`, and the UVs are the slot-19 transform times the scale
     // (`detailUv`). The sample is a linear multiplier, never sRGB-decoded; strength 0 skips it
     // and the white fallback changes nothing, so a material without a detail map is untouched.
+    // The detail layer has ONE sampled unit (slot 30, the fragment table is full): when the
+    // detail NORMAL layer is active (`detail.w` > 0) that unit holds the normal map instead and
+    // the multiplier is inert, which is what the `detailNormalStrength` gate below states.
     const float detailQuality = materialSurface.detail.z;
     const float detailStrength = detailQuality >= 0.5 ? saturate(materialSurface.detail.x) : 0.0;
-    if (detailStrength > 0.0) {
+    const float detailNormalStrength =
+        detailQuality >= 0.5 ? saturate(materialSurface.detail.w) : 0.0;
+    if (detailStrength > 0.0 && !(detailNormalStrength > 0.0)) {
         const float2 detailCoordinates = uvFor(19u, input.uv, input.uv1)
             * materialSurface.detail.y;
         const float3 detailSample = max(detailTexture.Sample(detailSampler,
@@ -628,8 +633,23 @@ FragmentOutput main(VsOutput input) {
     // frame was built before the parallax march so SPOM view/light and normal mapping share it.
     const float3 sampledNormalRaw = normalTexture.Sample(normalSampler,
         uvFor(2u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
-    const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
+    float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
         ? float3(0.0, 0.0, 1.0) : sampledNormalRaw;
+    // The detail normal layer (§5.1): the detail unit (30) holds the tiling normal map when
+    // `detail.w` > 0, blended into the base sample by `blendDetailNormal` (`Material::
+    // blendDetailNormal`) - RNM when `surface.z` bit 2 is set, the cheap UDN blend otherwise.
+    if (detailNormalStrength > 0.0) {
+        const float2 detailNormalCoordinates = uvFor(19u, input.uv, input.uv1)
+            * materialSurface.detail.y;
+        const float3 rawDetailNormal = detailTexture.Sample(detailSampler,
+            detailNormalCoordinates).xyz * 2.0 - 1.0;
+        const float3 detailNormal = dot(rawDetailNormal, rawDetailNormal) > 1e-8
+            ? rawDetailNormal : float3(0.0, 0.0, 1.0);
+        const bool detailNormalReoriented =
+            (uint(materialSurface.surface.z + 0.5) & 4u) != 0u;
+        sampledNormal = blendDetailNormal(sampledNormal, detailNormal, detailNormalReoriented,
+            detailNormalStrength);
+    }
     const float2 tilt = sampledNormal.xy * normalScale;
     const float3 shadingN = normalize(tangent * tilt.x + bitangent * tilt.y + n * sampledNormal.z);
 
@@ -1014,9 +1034,9 @@ FragmentOutput main(VsOutput input) {
     // packs the two flags - bit 0 a thin shell, bit 1 the environment-only (cubemap) tier. The
     // cubemap tier needs a bound environment; without one the material keeps the screen-space
     // march the transmission pass records below.
-    const uint refractionFlags = uint(saturate(materialSurface.surface.z) * 2.0 + 0.5);
-    const bool thinShell = (refractionFlags & 1u) != 0u;
-    const bool cubemapRefraction = (refractionFlags & 2u) != 0u && environmentParameters.x > 0.5;
+    const uint shaderFlags = uint(materialSurface.surface.z + 0.5);
+    const bool thinShell = (shaderFlags & 1u) != 0u;
+    const bool cubemapRefraction = (shaderFlags & 2u) != 0u && environmentParameters.x > 0.5;
     if (cubemapRefraction && transmissionFactor > 0.0) {
         // Environment-only refraction: the transmitted radiance is the static sky along the
         // refracted direction - no scene geometry and no screen-space march, so the transmission

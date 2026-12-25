@@ -704,6 +704,50 @@ TEST_CASE("A normal-map texel decodes to a tangent-space sample", "[shading][nor
 	CHECK(tilted.y == Catch::Approx(0.0f).margin(1e-6f));
 }
 
+TEST_CASE("A detail normal blends into the base normal with RNM or UDN", "[shading][normal]")
+{
+	using Lotte::Material::DetailNormalBlend;
+	using Lotte::Material::blendDetailNormal;
+	const glm::fvec3 flat(0.0f, 0.0f, 1.0f);
+	const glm::fvec3 steep = glm::normalize(glm::fvec3(0.8f, 0.0f, 0.6f));  // base tilted ~53 degrees
+	const glm::fvec3 detail = glm::normalize(glm::fvec3(0.0f, 0.6f, 0.8f)); // detail tilts in y
+
+	// Both blends are the identity for a flat detail, reduce to the detail for a flat base, and
+	// return a unit normal facing out.
+	for (const DetailNormalBlend blend :
+			{ DetailNormalBlend::Udn, DetailNormalBlend::Reoriented }) {
+		CHECK(glm::length(blendDetailNormal(steep, flat, blend, 1.0f) - steep)
+			== Catch::Approx(0.0f).margin(1e-5f));
+		CHECK(glm::length(blendDetailNormal(flat, detail, blend, 1.0f) - detail)
+			== Catch::Approx(0.0f).margin(1e-5f));
+		// Zero strength leaves the base normal alone.
+		CHECK(glm::length(blendDetailNormal(steep, detail, blend, 0.0f) - steep)
+			== Catch::Approx(0.0f).margin(1e-5f));
+		const glm::fvec3 half = blendDetailNormal(steep, detail, blend, 0.5f);
+		CHECK(glm::length(half) == Catch::Approx(1.0f).margin(1e-4f));
+		CHECK(half.z > 0.0f);
+	}
+
+	// Where the two differ: on a steeply tilted base the UDN blend flattens the detail (its slope
+	// is divided by the base's z), while RNM applies it in the base's own frame and keeps it.
+	const glm::fvec3 udn = blendDetailNormal(steep, detail, DetailNormalBlend::Udn, 1.0f);
+	const glm::fvec3 rnm = blendDetailNormal(steep, detail, DetailNormalBlend::Reoriented, 1.0f);
+	CHECK(rnm.y == Catch::Approx(detail.y).margin(1e-4f));
+	CHECK(udn.y < rnm.y);
+	CHECK(std::abs(udn.y - rnm.y) > 0.03f);
+
+	// The names round-trip and an unknown blend is refused.
+	DetailNormalBlend parsed = DetailNormalBlend::Udn;
+	REQUIRE(Lotte::Material::parseDetailNormalBlend(
+		Lotte::Material::detailNormalBlendName(DetailNormalBlend::Reoriented), parsed));
+	CHECK(parsed == DetailNormalBlend::Reoriented);
+	CHECK(Lotte::Material::parseDetailNormalBlend("rnm", parsed));
+	CHECK(parsed == DetailNormalBlend::Reoriented);
+	CHECK(Lotte::Material::parseDetailNormalBlend("udn", parsed));
+	CHECK(parsed == DetailNormalBlend::Udn);
+	CHECK_FALSE(Lotte::Material::parseDetailNormalBlend("whiteout", parsed));
+}
+
 
 TEST_CASE("A shadow scales the direct term and leaves the ambient alone", "[shading][shadow]")
 {

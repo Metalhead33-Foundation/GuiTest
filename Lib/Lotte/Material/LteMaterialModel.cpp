@@ -106,7 +106,7 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
-constexpr std::array<NameEntry<MaterialFeature>, 13> kMaterialFeatures { {
+constexpr std::array<NameEntry<MaterialFeature>, 14> kMaterialFeatures { {
 	{ "clearcoat", MaterialFeature::Clearcoat },
 	{ "sheen", MaterialFeature::Sheen },
 	{ "transmission", MaterialFeature::Transmission },
@@ -119,7 +119,8 @@ constexpr std::array<NameEntry<MaterialFeature>, 13> kMaterialFeatures { {
 	{ "scatter", MaterialFeature::Scatter },
 	{ "detail", MaterialFeature::Detail },
 	{ "refractionCubemap", MaterialFeature::RefractionCubemap },
-	{ "refractionThin", MaterialFeature::RefractionThin }
+	{ "refractionThin", MaterialFeature::RefractionThin },
+	{ "detailNormal", MaterialFeature::DetailNormal }
 } };
 
 constexpr std::array<NameEntry<RefractionMode>, 2> kRefractionModes { {
@@ -132,7 +133,7 @@ constexpr std::array<NameEntry<RefractionType>, 2> kRefractionTypes { {
 	{ "thin", RefractionType::Thin }
 } };
 
-constexpr std::array<NameEntry<TextureSlot>, 28> kTextureSlots { {
+constexpr std::array<NameEntry<TextureSlot>, 29> kTextureSlots { {
 	{ "baseColour", TextureSlot::BaseColour },
 	{ "metallicRoughness", TextureSlot::MetallicRoughness },
 	{ "normal", TextureSlot::Normal },
@@ -160,10 +161,11 @@ constexpr std::array<NameEntry<TextureSlot>, 28> kTextureSlots { {
 	{ "lightmap", TextureSlot::Lightmap },
 	{ "reflection", TextureSlot::Reflection },
 	{ "unknown", TextureSlot::Unknown },
-	{ "macro", TextureSlot::Macro }
+	{ "macro", TextureSlot::Macro },
+	{ "detailNormal", TextureSlot::DetailNormal }
 } };
 
-constexpr std::array<std::string_view, 28> kTextureSlotContracts { {
+constexpr std::array<std::string_view, 29> kTextureSlotContracts { {
 	"RGBA sRGB base colour (R,G,B colour, A opacity)",
 	"G roughness, B metallic (R/A unused)",
 	"RGB tangent-space normal",
@@ -192,7 +194,8 @@ constexpr std::array<std::string_view, 28> kTextureSlotContracts { {
 	"RGB reflection colour (legacy)",
 	"Unspecified texture stack (legacy)"
 ,
-	"RGB macro variation multiplier (white identity)"
+	"RGB macro variation multiplier (white identity)",
+	"RGB tangent-space detail normal, blended into the base normal (0.5, 0.5, 1 is flat)"
 } };
 
 constexpr std::array<NameEntry<ShadingModel>, 11> kShadingModels { {

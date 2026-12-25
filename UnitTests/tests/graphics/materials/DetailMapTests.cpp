@@ -43,7 +43,8 @@ std::string writeAll(const std::vector<SurfaceScript>& scripts)
 
 TEST_CASE("The detail layer's slot, feature and CPU formula are consistent", "[detail][material]")
 {
-	CHECK(Lotte::Material::TextureSlotCount == 28);
+	// 28 slots plus `TextureSlot::DetailNormal` (§5.1), which shares the detail unit.
+	CHECK(Lotte::Material::TextureSlotCount == 29);
 	CHECK(Lotte::Material::MaterialUniformSlotCount == 20);
 	CHECK(static_cast<std::uint8_t>(TextureSlot::Detail) == 19u);
 	CHECK(textureSlotName(TextureSlot::Detail) == "detail");
