@@ -333,6 +333,23 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	CHECK(vertex.find("gl_Position") != std::string::npos);
 }
 
+TEST_CASE("The forward shader carries the object-space hashed-alpha constants",
+		  "[transparency][taa][shader]")
+{
+	const std::string glsl =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert.frag").descriptor());
+	REQUIRE(glsl.find("void main") != std::string::npos);
+	INFO(glsl);
+	// The two-scale lattice hash of the object-space stipple: `Material::kHashedAlphaCoarseRatio`
+	// and `kHashedAlphaCoarseSeed` (`LteTransparency.hpp`), the `procObjectSpaceNoise` twin.
+	CHECK(containsConstant(glsl, Lotte::Material::kHashedAlphaCoarseRatio));
+	// The emit block carries the object-space mode and its cell size in the alpha-test block.
+	CHECK(glsl.find("alphaTestParameters") != std::string::npos);
+	// The object-space position is a fragment input in the Lambert layout, at location 6 - the
+	// location survives the cross-compile even though the SPIR-V does not carry the name.
+	CHECK(glsl.find("layout(location = 6)") != std::string::npos);
+}
+
 TEST_CASE("The forward shader evaluates LTC area lights from the storage table",
 	  "[lighting][area][ltc][shader]")
 {

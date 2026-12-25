@@ -179,6 +179,8 @@ struct VsOutput {
     float2 uv : TEXCOORD3;
     float4 tangent : TEXCOORD4;
     float2 uv1 : TEXCOORD5;
+    // Object-space position: the hashed-alpha object-space stipple hashes it (no history needed).
+    float3 objectPosition : TEXCOORD6;
 };
 
 // Applies the per-slot TEXCOORD set and KHR_texture_transform affine map. Row0 carries
@@ -508,13 +510,24 @@ FragmentOutput main(VsOutput input) {
     const float opacity = saturate(surface.baseColour.a * baseSample.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.
-    // The optional hashed path turns the hard cutoff into stochastic coverage above it.
+    // The optional hashed path turns the hard cutoff into stochastic coverage above it, and the
+    // cut-out coverage itself is written to the colour target's alpha: that is the coverage the
+    // hardware's alpha-to-coverage reads when the material's blend state enables it
+    // (`BlendState::alphaToCoverage`), and nothing else reads an opaque frame's alpha.
+    float outputAlpha = opacity;
     if (surface.flags.y != 0) {
+        const float cutoff = saturate(surface.surfaceParameters.w);
+        const float coverage = saturate((opacity - cutoff) / max(1.0 - cutoff, 1e-5));
+        outputAlpha = coverage;
         if (alphaTestParameters.x > 0.5) {
-            const float cutoff = saturate(surface.surfaceParameters.w);
-            const float coverage = saturate((opacity - cutoff) / max(1.0 - cutoff, 1e-5));
-            if (coverage <= 0.0 || procInterleavedGradientNoise(input.position.xy,
-                    uint(alphaTestParameters.y + 0.5)) >= coverage) {
+            // `z > 0.5` picks the object-space, two-scale lattice hash - the stipple that needs
+            // no temporal history, with `w` as its cell size; otherwise the screen-space,
+            // per-frame interleaved-gradient noise the TAA resolve converges.
+            const float noise = alphaTestParameters.z > 0.5
+                ? procObjectSpaceNoise(input.objectPosition, alphaTestParameters.w)
+                : procInterleavedGradientNoise(input.position.xy,
+                    uint(alphaTestParameters.y + 0.5));
+            if (coverage <= 0.0 || noise >= coverage) {
                 discard;
             }
         } else if (opacity < surface.surfaceParameters.w) {
@@ -537,7 +550,7 @@ FragmentOutput main(VsOutput input) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
         return makeOutput(albedo + emissive, float3(0.0, 0.0, 0.0), normalize(input.normal),
-                          surface.flags.w, opacity, float4(0.0, 1.5, 0.0, 0.0),
+                          surface.flags.w, outputAlpha, float4(0.0, 1.5, 0.0, 0.0),
                           float4(1.0, 1.0, 1.0, 0.0), fragmentDepth);
     }
 
@@ -985,11 +998,11 @@ FragmentOutput main(VsOutput input) {
     const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb),
         attenuationDistanceValue);
     FragmentOutput result = makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
-                      surface.flags.w, opacity, transmissionInfo, volumeInfo, fragmentDepth);
+                      surface.flags.w, outputAlpha, transmissionInfo, volumeInfo, fragmentDepth);
     if (materialSurface.portal.x > 0.5) {
         const float2 screenUv = input.position.xy * materialSurface.portal.yz;
         // Portal is an internal screen-space target: clamp/linear environment sampler.
-        result.colour = float4(portalTexture.Sample(environmentSampler, screenUv).rgb, opacity);
+        result.colour = float4(portalTexture.Sample(environmentSampler, screenUv).rgb, outputAlpha);
     }
     return result;
 }

@@ -1010,6 +1010,22 @@ TEST_CASE("Render state cache coalesces unchanged material fixed-function state"
 	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
 	CHECK(cache.hasState());
 	CHECK(writeOps(commands).size() == before + 6u);
+
+	// Alpha-to-coverage is part of the state: it reaches the recorded blend op and the cache
+	// re-records when it flips. That is the flag a masked material turns on for an MSAA target
+	// (`[transparency][msaa]`).
+	state.blend.alphaToCoverage = true;
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	const std::vector<Kld::GfxOp> covered = writeOps(commands);
+	CHECK(covered.size() == before + 9u);
+	REQUIRE(covered.back().opcode == Kld::Opcode::SetBlendState);
+	CHECK(covered.back().opt.opSetBlendState.alphaToCoverage);
+	state.blend.alphaToCoverage = false;
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	const std::vector<Kld::GfxOp> uncovered = writeOps(commands);
+	CHECK(uncovered.size() == before + 12u);
+	REQUIRE(uncovered.back().opcode == Kld::Opcode::SetBlendState);
+	CHECK_FALSE(uncovered.back().opt.opSetBlendState.alphaToCoverage);
 }
 
 TEST_CASE("Material height scale reaches the forward surface block and height slot",

@@ -415,7 +415,15 @@ struct FrameUniforms {
 	};
 	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
 	glm::fvec4 pointShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
-	/// @brief `x` hashed-alpha coverage enabled, `y` frame seed; `z/w` reserved.
+	/**
+	 * @brief Hashed-alpha coverage: `x` enables it, `y` is the frame seed, `z` picks the
+	 *        object-space hash (`1`) over the screen-space one (`0`), `w` is the object-space
+	 *        lattice cell size.
+	 *
+	 * `z = 1` feeds `Material::hashedAlphaObjectSpace`: a two-scale lattice hash of the
+	 * fragment's object-space position, stable with no temporal history (no TAA). `z = 0`
+	 * keeps the screen-space, per-frame interleaved-gradient noise the TAA resolve converges.
+	 */
 	glm::fvec4 alphaTestParameters { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief Floating-origin translation added back to local-space vertex positions.
 	glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };

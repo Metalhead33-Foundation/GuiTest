@@ -519,6 +519,111 @@ TEST_CASE("A probe field's diffuse term is albedo times irradiance", "[gi]")
 }
 
 
+TEST_CASE("Hashed alpha in object space is stable with no history", "[transparency][taa]")
+{
+	// Always on at 1 and always off at 0, whatever the position, cell size or seed.
+	const glm::fvec3 probe(0.13f, -2.7f, 5.1f);
+	CHECK(hashedAlphaObjectSpace(1.0f, probe, 0.05f, 3u));
+	CHECK_FALSE(hashedAlphaObjectSpace(0.0f, probe, 0.05f, 3u));
+
+	// The coverage contract is the screen-space one: a block of object-space positions keeps the
+	// alpha, because the two-scale noise is uniform.
+	const float alpha = 0.25f;
+	const float cellSize = 0.05f;
+	std::size_t kept = 0;
+	std::size_t total = 0;
+	for (int z = 0; z < 8; ++z) {
+		for (int y = 0; y < 32; ++y) {
+			for (int x = 0; x < 32; ++x) {
+				const glm::fvec3 position(float(x) * cellSize, float(y) * cellSize,
+float(z) * cellSize);
+				const float noise = objectSpaceNoise(position, cellSize);
+				CHECK(noise >= 0.0f);
+				CHECK(noise < 1.0f);
+				if (hashedAlphaObjectSpace(alpha, position, cellSize)) {
+					++kept;
+				}
+				++total;
+			}
+		}
+	}
+	CHECK(float(kept) / float(total) == Catch::Approx(alpha).margin(0.03f));
+
+	// Stable with no history: the same object point answers the same every time and nothing in
+	// the hash reads a frame index or a screen position.
+	const bool keptFirst = hashedAlphaObjectSpace(0.5f, probe, cellSize, 5u);
+	for (int repeat = 0; repeat < 4; ++repeat) {
+		CHECK(hashedAlphaObjectSpace(0.5f, probe, cellSize, 5u) == keptFirst);
+	}
+	// The screen-space hash, by contrast, is a function of the frame - the property that makes it
+	// need TAA and makes this one not.
+	bool screenChanged = false;
+	for (int y = 0; y < 16 && !screenChanged; ++y) {
+		for (int x = 0; x < 16 && !screenChanged; ++x) {
+			const glm::fvec2 pixel { float(x), float(y) };
+			if (hashedAlpha(0.5f, pixel, 0u) != hashedAlpha(0.5f, pixel, 1u)) {
+				screenChanged = true;
+			}
+		}
+	}
+	CHECK(screenChanged);
+
+	// Two instances of one mesh get two stipples: the seed is in the hash.
+	std::size_t differences = 0;
+	for (int y = 0; y < 16; ++y) {
+		for (int x = 0; x < 16; ++x) {
+			const glm::fvec3 position(float(x) * cellSize, float(y) * cellSize, 0.0f);
+			if (hashedAlphaObjectSpace(0.5f, position, cellSize, 0u)
+				!= hashedAlphaObjectSpace(0.5f, position, cellSize, 9u)) {
+				++differences;
+			}
+		}
+	}
+	CHECK(differences > 0);
+
+	// Two scales: the noise is the fine cell's random plus the coarse cell's, modulo one. Inside
+	// one fine cell it is constant; the coarse cell is one 4x4x4 block of fine cells.
+	const glm::ivec3 fineCell(7, 3, -2);
+	const glm::fvec3 finePosition((glm::fvec3(fineCell) + 0.5f) * cellSize);
+	const float fine = Euph::Util::Noise::cellRandom3D(fineCell.x, fineCell.y, fineCell.z, 0u);
+	const glm::ivec3 coarseCell = glm::ivec3(
+glm::floor((glm::fvec3(fineCell) + 0.5f) / kHashedAlphaCoarseRatio));
+	const float coarse = Euph::Util::Noise::cellRandom3D(coarseCell.x, coarseCell.y,
+coarseCell.z, kHashedAlphaCoarseSeed);
+	const float sum = fine + coarse;
+	CHECK(objectSpaceNoise(finePosition, cellSize)
+== Catch::Approx(sum - std::floor(sum)).margin(1e-6f));
+	const glm::fvec3 sameCell(finePosition.x + cellSize * 0.25f, finePosition.y,
+finePosition.z + cellSize * 0.25f);
+	CHECK(objectSpaceNoise(sameCell, cellSize)
+== Catch::Approx(objectSpaceNoise(finePosition, cellSize)));
+	// The fine octave varies inside one coarse cell - the pattern is not one lattice.
+	const glm::fvec3 coarseOrigin((glm::fvec3(coarseCell) * kHashedAlphaCoarseRatio) * cellSize);
+	const float coarseAt = objectSpaceNoise(coarseOrigin, cellSize);
+	bool variesInCoarse = false;
+	for (int step = 1; step < 4; ++step) {
+		const glm::fvec3 position = coarseOrigin + glm::fvec3(float(step) * cellSize, 0.0f, 0.0f);
+		if (objectSpaceNoise(position, cellSize) != Catch::Approx(coarseAt)) {
+			variesInCoarse = true;
+		}
+	}
+	CHECK(variesInCoarse);
+}
+
+TEST_CASE("Alpha-to-coverage is the masked material's MSAA answer", "[transparency][msaa]")
+{
+	// The renderer's opt-in for a masked material: the state carries it, and nothing turns it on
+// for opaque or blended materials.
+CHECK_FALSE(resolveRenderState(AlphaMode::Mask, false, 0.5f).blend.alphaToCoverage);
+CHECK(resolveRenderState(AlphaMode::Mask, false, 0.5f, true).blend.alphaToCoverage);
+CHECK_FALSE(resolveRenderState(AlphaMode::Opaque, false, 0.5f, true).blend.alphaToCoverage);
+CHECK_FALSE(resolveRenderState(AlphaMode::Blend, false, 0.5f, true).blend.alphaToCoverage);
+// The cut-out itself is unaffected: the reference is still the cutoff.
+const RenderState masked = resolveRenderState(AlphaMode::Mask, false, 0.35f, true);
+CHECK(masked.alphaTest.enabled);
+CHECK(masked.alphaTest.reference == Catch::Approx(0.35f));
+}
+
 TEST_CASE("The transparency queue sorts back to front and keeps ties stable", "[transparency]")
 {
 	TransparencyQueue queue;

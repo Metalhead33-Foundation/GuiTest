@@ -382,6 +382,17 @@ struct BlendState {
 	Kld::BlendOp colourOp = Kld::BlendOp::Add;
 	/// @brief Arithmetic applied to the alpha channels.
 	Kld::BlendOp alphaOp = Kld::BlendOp::Add;
+	/**
+	 * @brief Derive per-sample coverage from the fragment's alpha (`OpSetBlendState::alphaToCoverage`).
+	 *
+	 * The MSAA alternative to hashed alpha (§5.6): on a multisampled target the hardware turns the
+	 * fragment's alpha into a coverage mask, so a cut-out gets floor-of-the-pixel edge
+	 * antialiasing with no stipple and no history at all. The forward shader writes the cut-out
+	 * coverage into the colour target's alpha (`lambert.frag.hlsl`), which is what this reads. It
+	 * does nothing on a single-sample target, so it is only meaningful next to a multisampled
+	 * scene target (`HdrChainDescription::sceneSamples`).
+	 */
+	bool alphaToCoverage = false;
 
 	/// @brief Value-compares every field.
 	bool operator==(const BlendState&) const = default;
@@ -968,15 +979,19 @@ struct LegacyPipelineState {
  * @param mode Transparency mode.
  * @param doubleSided Whether both faces are visible (@ref Kld::CullMode::NoCulling).
  * @param alphaCutoff Cut-off for @ref AlphaMode::Mask.
+ * @param alphaToCoverage Turn on @ref BlendState::alphaToCoverage for a masked material, so a
+ *        multisampled target resolves the cut-out from the coverage instead of a hard discard.
+ *        Ignored for opaque and blended materials.
  * @return A complete state: cull, depth, blend and queue.
  *
  * The rules are glTF's, stated once here so both importers agree: opaque and masked
  * materials test and write depth, blended ones test but do not write, masked ones run the
  * alpha comparison, blended ones blend `srcAlpha`/`oneMinusSrcAlpha`, and `doubleSided`
- * turns culling off.
+ * turns culling off. `alphaToCoverage` is the one rule glTF has no field for: it is the
+ * renderer's choice for a masked material on a multisampled target.
  */
 MH_LOTTE_API RenderState resolveRenderState(AlphaMode mode, bool doubleSided,
-											float alphaCutoff = 0.5f);
+											float alphaCutoff = 0.5f, bool alphaToCoverage = false);
 
 /**
  * @brief Expands one blend preset into a complete @ref BlendState.

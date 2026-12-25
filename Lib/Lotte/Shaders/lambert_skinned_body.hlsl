@@ -33,15 +33,18 @@ struct VsOutput {
     [[vk::location(0)]] float3 normal : NORMAL;
     [[vk::location(1)]] float4 colour : COLOR0;
     [[vk::location(2)]] float3 worldPosition : TEXCOORD2;
+    // Object-space (post-skin, pre-model) position for the hashed-alpha object-space stipple.
+    [[vk::location(6)]] float3 objectPosition : TEXCOORD6;
 };
 
 VsOutput main(VsInput input) {
     VsOutput output;
     const float4x4 skin = skinMatrix(input.joints, input.weights);
     const float4x4 combined = mul(objectModel, skin);
-    const float4 world = mul(combined, float4(input.position, 1.0))
-                       + float4(worldOrigin.xyz, 0.0);
+    const float4 local = mul(skin, float4(input.position, 1.0));
+    const float4 world = mul(objectModel, local) + float4(worldOrigin.xyz, 0.0);
     output.position = mul(viewProjection, world);
+    output.objectPosition = local.xyz;
     output.normal = normalize(mul((float3x3)combined, input.normal));
     output.colour = input.colour * objectTint;
     output.worldPosition = world.xyz;

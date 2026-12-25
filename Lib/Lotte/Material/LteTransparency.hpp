@@ -11,7 +11,7 @@
  * | Answer | Seam | Why it is a seam |
  * |---|---|---|
  * | sorted blending | `TransparencyQueue` | the *order* is CPU work; a GPU pass still needs the sorted list handed to it |
- * | hashed alpha | `hashedAlpha` | coverage without ordering, and the pattern is a property of the screen position and the frame, not of the GPU |
+ * | hashed alpha | `hashedAlpha`, `hashedAlphaObjectSpace` | coverage without ordering: the screen-space hash converges under TAA, the object-space two-scale hash is stable with no history at all |
  * | weighted blended OIT | `WeightedBlendedBuffer` | compositing that is order-independent *by construction*, so it has an exact CPU reference |
  *
  * @section lte_transparency_reuse What this is built from
@@ -21,6 +21,7 @@
  * | the draw order a sorted pass needs | `std::stable_sort` over one entry array | a hand-rolled insertion sort |
  * | which answer a material takes | `AlphaMode` / `RenderState` (`LteMaterialModel.hpp`) | a second alpha policy |
  * | the noise for hashed alpha | an interleaved-gradient hash, the same family `Elv::Util::OrderedDither` uses | a texture lookup |
+ * | the object-space lattice hash | `Euph::Util::Noise::cellRandom3D` (`Euphemy/Util/EuphNoise.hpp`) | a private hash in the style of `sin(dot(...))` |
  * | the stochastic layer index | `interleavedGradientNoise` in this header | a second hash or a blue-noise table |
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  *
@@ -29,6 +30,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
+#include <Euphemy/Util/EuphNoise.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
@@ -86,6 +88,74 @@ namespace Material {
 		return false;
 	}
 	return interleavedGradientNoise(screenPosition, frame) < coverage;
+}
+
+/// @brief Ratio between the coarse and the fine lattice cell of @ref objectSpaceNoise.
+inline constexpr float kHashedAlphaCoarseRatio = 4.0f;
+/// @brief Seed the coarse octave of @ref objectSpaceNoise mixes its cells with.
+inline constexpr std::uint32_t kHashedAlphaCoarseSeed = 0x9e3779b9u;
+
+/**
+ * @brief The object-space, two-scale noise @ref hashedAlphaObjectSpace compares against.
+ * @param objectPosition Fragment position in object space: the mesh's own space, after morph
+ *        targets or skinning but before the node's model matrix - the space a moving object
+ *        carries with it.
+ * @param cellSize Object-space edge of one fine lattice cell, in the mesh's units.
+ * @param seed Stable per-object seed; two instances of one mesh use different seeds so they do
+ *        not share a stipple.
+ * @return A value in `[0, 1)`.
+ *
+ * Two lattice octaves of `Euph::Util::Noise::cellRandom3D`: a fine one at `cellSize` and a coarse
+ * one `kHashedAlphaCoarseRatio` times larger, summed modulo one. The sum of two uniforms is
+ * uniform again, so the coverage contract stays exact, while the pattern carries both a fine
+ * grain and a large-scale blotch - one scale alone reads as a regular screen-door at a distance
+ * and as blocks up close. Nothing here reads the screen position or a frame index: the pattern
+ * belongs to the object, so a static object's stipple is stable with **no temporal history**
+ * (no TAA), and an animated one carries it along. The shader twin is `procObjectSpaceNoise` in
+ * `Lotte/Shaders/procedural_noise.hlsl`.
+ */
+[[nodiscard]] inline float objectSpaceNoise(const glm::vec3& objectPosition, float cellSize = 0.05f,
+											std::uint32_t seed = 0u) noexcept
+{
+	const float inverse = 1.0f / std::max(cellSize, 1e-6f);
+	const glm::fvec3 scaled = objectPosition * inverse;
+	const glm::fvec3 fine = glm::floor(scaled);
+	const glm::fvec3 coarse = glm::floor(scaled / kHashedAlphaCoarseRatio);
+	const float sum =
+		Euph::Util::Noise::cellRandom3D(static_cast<std::int32_t>(fine.x),
+			static_cast<std::int32_t>(fine.y), static_cast<std::int32_t>(fine.z), seed)
+		+ Euph::Util::Noise::cellRandom3D(static_cast<std::int32_t>(coarse.x),
+			static_cast<std::int32_t>(coarse.y), static_cast<std::int32_t>(coarse.z),
+			seed ^ kHashedAlphaCoarseSeed);
+	return sum - std::floor(sum);
+}
+
+/**
+ * @brief The object-space hashed-alpha coverage test: stable with no temporal history.
+ * @param alpha The fragment's opacity, `[0, 1]`.
+ * @param objectPosition Fragment position in object space.
+ * @param cellSize Object-space edge of one fine lattice cell.
+ * @param seed Stable per-object seed.
+ * @return True when the fragment is kept.
+ *
+ * The same coverage contract as @ref hashedAlpha - a fragment of opacity `a` survives when the
+ * noise is below `a`, so the expected coverage is exactly `a` - but the noise is a property of
+ * the object instead of the pixel and the frame. That is what makes it usable without TAA: the
+ * stipple does not shimmer when the frame advances or the camera moves, and it travels with a
+ * moving object. `[transparency]` pins the coverage and the stability; `[transparency][taa]`
+ * pins the "no history" property against the screen-space hash.
+ */
+[[nodiscard]] inline bool hashedAlphaObjectSpace(float alpha, const glm::vec3& objectPosition,
+		float cellSize = 0.05f, std::uint32_t seed = 0u) noexcept
+{
+	const float coverage = Elv::Util::clamp01(alpha);
+	if (coverage >= 1.0f) {
+		return true;
+	}
+	if (coverage <= 0.0f) {
+		return false;
+	}
+	return objectSpaceNoise(objectPosition, cellSize, seed) < coverage;
 }
 
 /**

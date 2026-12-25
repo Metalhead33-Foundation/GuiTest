@@ -3189,8 +3189,12 @@ void GltfSceneView::render()
 	// the backend-mirrored `frame_.viewProjection` - a mirrored matrix flips them on Vulkan.
 	const glm::mat4 canonicalViewProjection = camera.canonicalViewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
+	// Hashed alpha: with TAA on, the screen-space per-frame hash is the one the resolve
+	// converges; without it the object-space two-scale hash is used, which needs no history - the
+	// pattern belongs to the mesh, so it neither shimmers nor moves with the camera.
+	constexpr float kHashedAlphaCellSize = 0.02f;
 	frame_.alphaTestParameters = hashedAlpha_
-		? glm::fvec4(1.0f, float(animFrame_ % 64u), 0.0f, 0.0f)
+		? glm::fvec4(1.0f, float(animFrame_ % 64u), taa_ ? 0.0f : 1.0f, kHashedAlphaCellSize)
 		: glm::fvec4(0.0f);
 	grade_.grainFrame = animFrame_++;
 	if (skyCube_.id() != 0) {

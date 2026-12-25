@@ -372,7 +372,8 @@ const SamplerDescription& samplerFor(const MaterialDescription& material, Textur
 	return samplerFor(material, textureAt(material, slot));
 }
 
-RenderState resolveRenderState(AlphaMode mode, bool doubleSided, float alphaCutoff)
+RenderState resolveRenderState(AlphaMode mode, bool doubleSided, float alphaCutoff,
+		bool alphaToCoverage)
 {
 	RenderState state;
 	state.cull = doubleSided ? Kld::CullMode::NoCulling : Kld::CullMode::Back;
@@ -387,6 +388,9 @@ RenderState resolveRenderState(AlphaMode mode, bool doubleSided, float alphaCuto
 		state.alphaTest.enabled = true;
 		state.alphaTest.compare = Kld::CompareOp::GreaterOrEqual;
 		state.alphaTest.reference = alphaCutoff;
+		// Alpha-to-coverage is the masked material's other answer to the cut-out: the coverage goes
+		// to the hardware instead of a discard (`BlendState::alphaToCoverage`).
+		state.blend.alphaToCoverage = alphaToCoverage;
 		state.queue = RenderQueue::AlphaTest;
 		break;
 	case AlphaMode::Blend:

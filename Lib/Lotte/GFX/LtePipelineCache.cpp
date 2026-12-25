@@ -198,7 +198,7 @@ void applyMaterialState(CommandBuffer& commands, const Material::RenderState& st
 	blend.dstAlpha = state.blend.dstAlpha;
 	blend.alphaOp = state.blend.alphaOp;
 	blend.colorWriteMask = state.colourWriteMask;
-	blend.alphaToCoverage = false;
+	blend.alphaToCoverage = state.blend.alphaToCoverage;
 	blend.logicalOpEnabled = false;
 	blend.logicalOp = Kld::LogicalBlendOp::And;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blend } });
