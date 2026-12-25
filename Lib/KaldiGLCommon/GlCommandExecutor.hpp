@@ -249,6 +249,14 @@ struct GlPipelineObject {
 	 * `bindSampler` can attach the sampler to every matching unit.
 	 */
 	std::vector<std::pair<std::uint32_t, std::uint32_t>> samplerUnits;
+	/**
+	 * @brief True when a fragment module of the pipeline uses the sample variables.
+	 *
+	 * `spirvUsesSampleVariables` reflects it out of the SPIR-V; `bindPipeline` turns
+	 * `GL_SAMPLE_SHADING` on while such a program is bound (desktop GL state), so a coverage probe
+	 * that writes `SV_Coverage` (`gl_SampleMask`) runs once per sample.
+	 */
+	bool usesSampleVariables = false;
 };
 
 /** @brief A `GLsync` plus the timeline value it represents. */
@@ -541,6 +549,8 @@ private:
 	Kld::HandleId boundPipeline_ = 0;
 	Kld::HandleId boundComputePipeline_ = 0;
 	bool computePipelineActive_ = false;
+	/// @brief Whether `GL_SAMPLE_SHADING` is currently on (desktop GL state, off to start).
+	bool sampleShadingEnabled_ = false;
 	Kld::HandleId boundFramebuffer_ = Kld::DefaultFramebuffer;
 	/** @brief The open pass's subpass list; empty for the implicit single subpass. */
 	Kld::RenderPassPlan passPlan_;

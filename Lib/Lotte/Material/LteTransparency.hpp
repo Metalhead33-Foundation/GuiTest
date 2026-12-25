@@ -158,6 +158,79 @@ inline constexpr std::uint32_t kHashedAlphaCoarseSeed = 0x9e3779b9u;
 	return objectSpaceNoise(objectPosition, cellSize, seed) < coverage;
 }
 
+/// @brief Most samples @ref stochasticCoverageMask spans - one `uint` mask, as GL, Vulkan and D3D
+///        all cap a target at 32 samples.
+inline constexpr std::uint32_t kStochasticMaxSamples = 32u;
+
+/**
+ * @brief The stochastic transparency coverage mask of one fragment over @p sampleCount samples.
+ * @param alpha The fragment's opacity, `[0, 1]`.
+ * @param sampleCount Multisample count of the target; clamped to `[1, kStochasticMaxSamples]`.
+ * @param screenPosition Pixel coordinate.
+ * @param frame Frame index; the partial sample rotates over time so a temporal resolve converges.
+ * @return A bit mask: bit `i` is set when sample `i` of the pixel is covered.
+ *
+ * The stochastic transparency layer (§5.6): instead of blending or discarding the whole pixel, a
+ * fragment claims a *subset* of the target's samples, so the multisampled resolve averages the
+ * surface in proportion to its alpha. The count is `floor(alpha * samples + noise)`: its
+ * expectation is exactly `alpha * samples`, it is never off by more than one sample, and the
+ * leftover partial sample is what the per-frame noise rotates. Which samples are claimed is the
+ * sample order rotated by a per-pixel constant, so the subset is not always the low bits - the
+ * hardware's sample positions are not spread evenly over the sub-pixel square, so a low-bits-only
+ * mask would bias the resolved centroid.
+ *
+ * The per-sample twin a shader runs once per sample is @ref stochasticCoverage; the HLSL twins
+ * are `procStochasticCoverageBit` (`procedural_noise.hlsl`) and `coverage_probe.frag.hlsl`, which
+ * writes the mask through `SV_Coverage`.
+ */
+[[nodiscard]] inline std::uint32_t stochasticCoverageMask(float alpha, std::uint32_t sampleCount,
+		const glm::fvec2& screenPosition, std::uint32_t frame) noexcept
+{
+	const std::uint32_t samples = std::clamp(sampleCount, 1u, kStochasticMaxSamples);
+	const float coverage = Elv::Util::clamp01(alpha);
+	if (coverage >= 1.0f) {
+		return samples >= kStochasticMaxSamples ? 0xFFFFFFFFu : ((1u << samples) - 1u);
+	}
+	if (coverage <= 0.0f) {
+		return 0u;
+	}
+	const float noise = interleavedGradientNoise(screenPosition, frame);
+	const std::uint32_t count =
+		std::min(samples, static_cast<std::uint32_t>(coverage * float(samples) + noise));
+	const std::uint32_t rotation = static_cast<std::uint32_t>(
+		interleavedGradientNoise(screenPosition, 0u) * float(samples)) % samples;
+	std::uint32_t mask = 0u;
+	for (std::uint32_t index = 0u; index < count; ++index) {
+		mask |= 1u << ((index + rotation) % samples);
+	}
+	return mask;
+}
+
+/**
+ * @brief One sample's stochastic coverage decision.
+ * @param alpha The fragment's opacity, `[0, 1]`.
+ * @param sampleIndex Sample to test, `0..sampleCount-1`; out-of-range samples are never covered.
+ * @param sampleCount Multisample count of the target.
+ * @param screenPosition Pixel coordinate.
+ * @param frame Frame index.
+ * @return True when sample @p sampleIndex is covered - bit @p sampleIndex of
+ *         @ref stochasticCoverageMask for the same inputs.
+ *
+ * The per-sample form is what `coverage_probe.frag.hlsl` runs, once per sample under
+ * `SV_SampleIndex`: the hardware tests whether the bit is set for that sample instead of
+ * discarding the whole fragment.
+ */
+[[nodiscard]] inline bool stochasticCoverage(float alpha, std::uint32_t sampleIndex,
+		std::uint32_t sampleCount, const glm::fvec2& screenPosition,
+		std::uint32_t frame) noexcept
+{
+	const std::uint32_t samples = std::clamp(sampleCount, 1u, kStochasticMaxSamples);
+	if (sampleIndex >= samples) {
+		return false;
+	}
+	return (stochasticCoverageMask(alpha, samples, screenPosition, frame) & (1u << sampleIndex)) != 0u;
+}
+
 /**
  * @brief The sorted-blend seam: a back-to-front list of transparent draws.
  *

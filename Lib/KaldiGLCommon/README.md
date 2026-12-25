@@ -242,6 +242,7 @@ map as follows:
 | `OpCreateTexture2D::tiled` | `glTexStorage2D` + `ARB_sparse_texture`/`EXT_sparse_texture` |
 | `OpCreateTexture2D::feedbackMap` | no GL equivalent: `UnsupportedBaseline` |
 | blend `alphaToCoverage` / `logicalOpEnabled` | `GL_SAMPLE_ALPHA_TO_COVERAGE`, `GL_COLOR_LOGIC_OP` (desktop only) |
+| fragment sample variables (`SampleId`, `SamplePosition`, `SampleMask`) | `gl_SampleID`/`gl_SampleMask[]` from SPIRV-Cross; `spirvUsesSampleVariables` reflects them out of the module and `bindPipeline` turns `GL_SAMPLE_SHADING` + `glMinSampleShading(1.0)` on while such a program is bound (desktop only: ES 3.2 derives per-sample execution from the builtins) |
 | rasterizer `conservativeRaster` | `GL_CONSERVATIVE_RASTERIZATION_NV` (overestimate only) |
 | rasterizer `forcedSampleCount` / `shadingRate` / `rasterizerOrderedViews` | no GL equivalent: `UnsupportedBaseline` |
 

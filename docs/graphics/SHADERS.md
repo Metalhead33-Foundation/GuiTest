@@ -95,7 +95,10 @@ The consequences that matter when authoring a shader:
   of `Material::shadePbr` that `shell.frag` and `grass.frag` share. The non-compute stages are
   the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned, shadow (static, skinned and
   instanced), decal, occluder, bezier and particle pairs, `outline.frag` (the constant
-  selection-mask fragment paired with `lambert.vert`/`lambert_instanced.vert`), `gui.*`, `text.*`),
+  selection-mask fragment paired with `lambert.vert`/`lambert_instanced.vert`),
+  `coverage_probe.frag` (the stochastic-transparency probe: a forward surface fragment on
+  `lambert.vert` that runs per sample under `SV_SampleIndex` and writes the coverage mask
+  through `SV_Coverage`), `gui.*`, `text.*`),
   the shell pair (`shell.vert`/`shell.frag`, draw
   attributes at locations 0..2 plus a per-instance attribute at location 3), the grass pair
   (`grass.vert`/`grass.frag`, blade mesh channels at locations 0..2, instanced over the

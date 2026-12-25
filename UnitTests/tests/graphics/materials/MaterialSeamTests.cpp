@@ -624,6 +624,83 @@ CHECK(masked.alphaTest.enabled);
 CHECK(masked.alphaTest.reference == Catch::Approx(0.35f));
 }
 
+TEST_CASE("Stochastic coverage claims the alpha's share of the samples", "[transparency][msaa]")
+{
+	// 0 is the empty mask and 1 the full one, whatever the pixel or the frame.
+	CHECK(stochasticCoverageMask(1.0f, 4u, glm::fvec2(3.0f, 7.0f), 0u) == 0xFu);
+	CHECK(stochasticCoverageMask(0.0f, 4u, glm::fvec2(3.0f, 7.0f), 0u) == 0u);
+	CHECK(stochasticCoverageMask(1.0f, 32u, glm::fvec2(1.0f, 2.0f), 5u) == 0xFFFFFFFFu);
+	// A zero sample count is clamped to one sample, not a shift by 32.
+	CHECK(stochasticCoverageMask(1.0f, 0u, glm::fvec2(0.0f), 0u) <= 0x1u);
+
+	// The count is `floor(alpha * samples + noise)`: never off the expectation by more than one
+	// sample, and its average over pixels and frames is exactly alpha - the property that makes
+	// the multisampled resolve average the surface in proportion to its alpha.
+	const std::uint32_t samples = 4u;
+	const float alpha = 0.4f;
+	const float expected = alpha * float(samples);
+	std::size_t claimed = 0;
+	std::size_t total = 0;
+	for (std::uint32_t frame = 0; frame < 16u; ++frame) {
+		for (int y = 0; y < 16; ++y) {
+			for (int x = 0; x < 16; ++x) {
+				const glm::fvec2 pixel { float(x), float(y) };
+				const std::uint32_t mask = stochasticCoverageMask(alpha, samples, pixel, frame);
+				std::uint32_t bits = 0u;
+				for (std::uint32_t index = 0u; index < samples; ++index) {
+					bits += (mask >> index) & 1u;
+					// The per-sample twin the shader runs agrees with the mask bit for bit.
+					CHECK(stochasticCoverage(alpha, index, samples, pixel, frame)
+== (((mask >> index) & 1u) != 0u));
+				}
+				CHECK(float(bits) >= expected - 1.0f);
+				CHECK(float(bits) <= expected + 1.0f);
+				claimed += bits;
+				total += samples;
+			}
+		}
+	}
+	CHECK(float(claimed) / float(total) == Catch::Approx(alpha).margin(0.02f));
+
+	// Samples past the target's count are never claimed.
+CHECK_FALSE(stochasticCoverage(alpha, samples, samples, glm::fvec2(0.0f), 0u));
+CHECK_FALSE(stochasticCoverage(1.0f, 7u, 4u, glm::fvec2(0.0f), 0u));
+
+// The subset is rotated by a per-pixel constant, so the same count takes more than one shape
+// across pixels (a low-bits-only mask would bias the resolved centroid towards the sample
+// positions of the first samples).
+std::array<std::uint32_t, 16> seen {};
+std::size_t distinct = 0;
+for (int y = 0; y < 8; ++y) {
+for (int x = 0; x < 8; ++x) {
+const std::uint32_t mask =
+stochasticCoverageMask(0.5f, 4u, glm::fvec2(float(x), float(y)), 0u);
+bool known = false;
+for (std::size_t index = 0; index < distinct; ++index) {
+if (seen[index] == mask) {
+known = true;
+}
+}
+if (!known && distinct < seen.size()) {
+seen[distinct++] = mask;
+}
+}
+}
+CHECK(distinct > 2u);
+// The frame rotates the leftover partial sample: two frames can disagree at one pixel.
+bool frameChanged = false;
+for (int y = 0; y < 8 && !frameChanged; ++y) {
+for (int x = 0; x < 8 && !frameChanged; ++x) {
+const glm::fvec2 pixel { float(x), float(y) };
+if (stochasticCoverageMask(0.4f, 4u, pixel, 0u)
+!= stochasticCoverageMask(0.4f, 4u, pixel, 1u)) {
+frameChanged = true;
+}
+}
+}
+CHECK(frameChanged);
+}
+
 TEST_CASE("The transparency queue sorts back to front and keeps ties stable", "[transparency]")
 {
 	TransparencyQueue queue;

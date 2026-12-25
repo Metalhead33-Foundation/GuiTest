@@ -162,6 +162,17 @@ Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* b
 		object->samplerUnits.erase(
 			std::unique(object->samplerUnits.begin(), object->samplerUnits.end()),
 			object->samplerUnits.end());
+		// The same reflection answers whether a module uses the sample variables: desktop GL needs
+		// `GL_SAMPLE_SHADING` on for `gl_SampleID`/`gl_SampleMask` to mean anything, and
+		// `bindPipeline` toggles it from this flag.
+		object->usesSampleVariables = false;
+		for (std::uint32_t index = 0; index < count; ++index) {
+			const Kld::ShaderBinaryDescriptor& binary = binaries[index];
+			if (binary.stage == Kld::ShaderStage::Fragment
+				&& spirvUsesSampleVariables(binary)) {
+				object->usesSampleVariables = true;
+			}
+		}
 	}
 	// The driver's own compiled program is the only artefact that also removes the
 	// driver's work, so when the host attached a store it is tried first. Every
@@ -526,6 +537,22 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	if (object->patchControlPoints != 0) {
 		glPatchParameteri(GL_PATCH_VERTICES, static_cast<GLint>(object->patchControlPoints));
 	}
+#if !KALDIGL_IS_GLES
+	// Desktop GL runs a fragment shader once per sample only while `GL_SAMPLE_SHADING` is on at a
+	// minimum rate of 1.0; a program that reads `gl_SampleID` or writes `gl_SampleMask` (the
+	// stochastic coverage probe, `coverage_probe.frag`) would otherwise write undefined values.
+	// GLES 3.2 has no such state - the builtins imply per-sample execution - so this is desktop
+	// only, and it is turned on only while such a pipeline is bound.
+	if (object->usesSampleVariables != sampleShadingEnabled_) {
+		if (object->usesSampleVariables) {
+			glEnable(GL_SAMPLE_SHADING);
+			glMinSampleShading(1.0f);
+		} else {
+			glDisable(GL_SAMPLE_SHADING);
+		}
+		sampleShadingEnabled_ = object->usesSampleVariables;
+	}
+#endif
 	return Kld::HalOk;
 }
 

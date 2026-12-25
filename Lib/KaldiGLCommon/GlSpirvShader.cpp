@@ -155,6 +155,27 @@ std::string spirvToGlsl(std::span<const uint32_t> spirv, const GlslOptions& opti
 	return spirvToGlsl(spirv, options, GlslCacheCallbacks{ nullptr, nullptr, nullptr });
 }
 
+bool spirvUsesSampleVariables(std::span<const uint32_t> spirv)
+{
+	validateSpirv(spirv);
+	spirv_cross::CompilerGLSL glsl(spirv.data(), spirv.size());
+	glsl.update_active_builtins();
+	const auto active = [&glsl](spirv_cross::BuiltIn builtin) {
+		return glsl.has_active_builtin(builtin, spv::StorageClassInput)
+			|| glsl.has_active_builtin(builtin, spv::StorageClassOutput);
+	};
+	return active(spv::BuiltInSampleId) || active(spv::BuiltInSamplePosition)
+		|| active(spv::BuiltInSampleMask);
+}
+
+bool spirvUsesSampleVariables(const Kld::ShaderBinaryDescriptor& binary)
+{
+	if (binary.spirv == nullptr || binary.wordCount == 0) {
+		return false;
+	}
+	return spirvUsesSampleVariables(std::span<const uint32_t>(binary.spirv, binary.wordCount));
+}
+
 std::string spirvToGlsl(std::span<const uint32_t> spirv, const GlslOptions& options, const GlslCacheCallbacks& cache)
 {
 	validateSpirv(spirv);

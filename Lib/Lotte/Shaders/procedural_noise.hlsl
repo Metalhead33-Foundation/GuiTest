@@ -152,6 +152,35 @@ float procObjectSpaceNoise(float3 objectPosition, float cellSize) {
     return sum - floor(sum);
 }
 
+// `Material::kStochasticMaxSamples` (`Lotte/Material/LteTransparency.hpp`).
+static const uint kStochasticMaxSamples = 32u;
+
+// One sample's stochastic transparency coverage decision, the HLSL twin of
+// `Material::stochasticCoverage`: the probe (`coverage_probe.frag.hlsl`) runs once per sample and
+// asks this whether its sample is covered. `floor(alpha * samples + noise)` samples are claimed -
+// the expectation is exactly `alpha * samples` and never off by one - rotated by a per-pixel
+// constant so the subset is not always the low bits.
+bool procStochasticCoverageBit(float alpha, uint sampleIndex, uint sampleCount,
+                               float2 screenPosition, uint frame) {
+    const uint samples = clamp(sampleCount, 1u, kStochasticMaxSamples);
+    if (sampleIndex >= samples) {
+        return false;
+    }
+    const float coverage = saturate(alpha);
+    if (coverage >= 1.0) {
+        return true;
+    }
+    if (!(coverage > 0.0)) {
+        return false;
+    }
+    const float noise = procInterleavedGradientNoise(screenPosition, frame);
+    const uint count = min(samples, uint(coverage * float(samples) + noise));
+    const uint rotation = uint(procInterleavedGradientNoise(screenPosition, 0u) * float(samples))
+        % samples;
+    const uint offset = (sampleIndex + samples - rotation) % samples;
+    return offset < count;
+}
+
 float procSineWave(float phase) {
     return 0.5 - 0.5 * cos(phase * 2.0 * PROC_PI);
 }
