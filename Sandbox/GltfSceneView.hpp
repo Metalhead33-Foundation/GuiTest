@@ -33,6 +33,7 @@
  * 5. Completed textures go through `GpuAssetStreamer`; geometry goes through `uploadMesh` because
  *    a mesh is a vertex/index pair plus a layout, not one opaque buffer.
  */
+#include <Lotte/GFX/LteAutoExposure.hpp>
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
@@ -232,6 +233,10 @@ public:
 	 * @param probeBounces Diffuse probe-grid bounces (`uProbeBounces`, clamped to
 	 *        `ProbeUpdateMaxBounces`).
 	 * @param lensFlare Add the additive image-space lens-flare look and its light sprite
+	 * @param autoExposure Enable histogram auto exposure in the HDR chain (`bAutoExposure`): the
+	 *        chain measures the pre-bloom colour, adapts the exposure and the grading pass
+	 *        multiplies it in; the 1x1 state is read back every frame into
+	 *        @ref exposureState for the HUD readout.
 	 *        (`bLensFlare`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
@@ -249,13 +254,24 @@ public:
 		std::uint8_t wboitLayers = 1,
 		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
 		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
-		std::uint32_t probeBounces = 2u, bool lensFlare = false);
+		std::uint32_t probeBounces = 2u, bool lensFlare = false, bool autoExposure = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
 	[[nodiscard]] const Progress& progress() const noexcept { return progress_; }
 	[[nodiscard]] bool isReady() const noexcept { return progress_.ready; }
 	[[nodiscard]] bool failed() const noexcept { return progress_.failed; }
+
+	/**
+	 * @brief The last auto-exposure readback: adapted luminance, derived exposure and the EV100
+	 *        it meters (`ExposureState`; `valid` false until the first readback lands, and
+	 *        always false with @c bAutoExposure off).
+	 *
+	 * The readback is one `OpReadImage2D` of the 1x1 state image per frame, decoded by
+	 * `decodeExposureReadback`: a HUD or an eye-adaptation readout shows EV100 and the exposure
+	 * multiplier from here.
+	 */
+	[[nodiscard]] Lotte::Gfx::ExposureState exposureState() const noexcept { return exposureState_; }
 
 	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
 	void update(float deltaSeconds);
@@ -366,6 +382,13 @@ private:
 	bool instanced_ = false;
 	/// @brief The SSAO estimator every `HdrChain` (re)creation hands to `SsaoSettings::variant`.
 	Lotte::Gfx::SsaoVariant ssaoVariant_ = Lotte::Gfx::SsaoVariant::DepthDifference;
+	/// @brief `bAutoExposure`: `HdrChainDescription::autoExposure.enabled`.
+	bool autoExposure_ = false;
+	/// @brief Latest `decodeExposureReadback` of the 1x1 exposure state.
+	Lotte::Gfx::ExposureState exposureState_ {};
+	/// @brief `OpReadImage2D` callback: decodes the pixel into @ref exposureState_.
+	static void onExposureReadback(const void* data, std::uint32_t size, std::uint16_t width,
+			std::uint16_t height, std::uint32_t rowPitch, void* userData);
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
 	Lotte::Gfx::ShadowPass shadowPass_;

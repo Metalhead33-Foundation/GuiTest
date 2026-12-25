@@ -541,6 +541,18 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 	return scenes;
 }
 
+void GltfSceneView::onExposureReadback(const void* data, std::uint32_t size,
+		std::uint16_t width, std::uint16_t height, std::uint32_t rowPitch, void* userData)
+{
+	(void)width;
+	(void)height;
+	(void)rowPitch;
+	if (userData == nullptr)
+		return;
+	*static_cast<Lotte::Gfx::ExposureState*>(userData) =
+		Lotte::Gfx::decodeExposureReadback(data, size);
+}
+
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
 	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 	std::uint32_t textureLimit, const SceneDescription& scene,
@@ -550,9 +562,10 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
 	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
 	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
-	std::uint32_t probeBounces, bool lensFlare)
+	std::uint32_t probeBounces, bool lensFlare, bool autoExposure)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
+	view->autoExposure_ = autoExposure;
 	view->shadowQuality_ = shadowQuality;
 	view->shadowFilter_ = shadowFilter;
 	view->probeBounces_ = std::min(probeBounces, Lotte::Gfx::ProbeUpdateMaxBounces);
@@ -654,6 +667,9 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.taa.enabled = view->taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
+	// `bAutoExposure`: the histogram and adapt passes run over the pre-bloom colour and the
+	// grading pass multiplies the derived exposure in; the 1x1 state is read back below.
+	hdrDescription.autoExposure.enabled = view->autoExposure_;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = view->aoBias_;
@@ -3073,6 +3089,9 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.taa.enabled = taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
+	// `bAutoExposure`: the histogram and adapt passes run over the pre-bloom colour and the
+	// grading pass multiplies the derived exposure in; the 1x1 state is read back below.
+	hdrDescription.autoExposure.enabled = autoExposure_;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = aoBias_;
@@ -3087,6 +3106,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
 		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
 		hdrDescription.motionBlur = hdr_->description().motionBlur;
+		hdrDescription.autoExposure = hdr_->description().autoExposure;
 		hdrDescription.lensFlareEnabled = hdr_->description().lensFlareEnabled;
 		hdrDescription.lensFlare = hdr_->description().lensFlare;
 	} else {
@@ -4025,6 +4045,12 @@ void GltfSceneView::render()
 	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
 		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
 		screenFlares);
+	if (autoExposure_) {
+		// The HUD readout: one 1x1 read of the state image the adapt dispatch just wrote
+		// (`HdrChain::recordExposureReadback`), decoded into `exposureState_` by the callback.
+		hdr_->recordExposureReadback(commands, &GltfSceneView::onExposureReadback,
+			&exposureState_);
+	}
 	previousCanonicalViewProjection_ = unjitteredCanonicalViewProjection;
 	};
 

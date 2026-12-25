@@ -57,6 +57,51 @@ glm::fvec3 hable(const glm::fvec3& colour) noexcept
 	return curve(colour) / curve(glm::fvec3(white));
 }
 
+/// @brief Uchimura's Gran Turismo curve (GDC 2017, "HDR theory and practice"): a power toe `T`,
+///        a linear section `L` and an exponential shoulder `S`, blended by the smooth weights
+///        `w0` / `w1` / `w2` the parameters define - the same three-segment form AcerolaFX's
+///        `Tonemapping.shader` (MIT) lists, the only curve of that catalogue our set lacked.
+///
+/// The parameters are the curve's published defaults: `P` (asymptotic white) 1, `a` (linear
+/// contrast) 1, `m` (where the linear section starts, middle grey) 0.22, `l` (its length) 0.4,
+/// `c` (toe tightness) 1.33, `b` (pedestal) 0. With them the curve fixes 0 and 0.22 (`f(0.22) ==
+/// 0.22`) and approaches 1 from below - `f(1) = 0.828` - which is what makes it a filmic toe and
+/// shoulder rather than a clamp. The shader's `tonemapUchimura` transcribes it term for term.
+glm::fvec3 uchimura(const glm::fvec3& colour) noexcept
+{
+	const float P = 1.0f;
+	const float a = 1.0f;
+	const float m = 0.22f;
+	const float l = 0.4f;
+	const float c = 1.33f;
+	const float b = 0.0f;
+	const float l0 = ((P - m) * l) / a;
+	const float S0 = m + l0;
+	const float S1 = m + a * l0;
+	const float C2 = (a * P) / (P - S1);
+	const float CP = -C2 / P;
+	const auto smoothstepUnit = [](float edge0, float edge1, const glm::fvec3& x) {
+		const float width = edge1 - edge0;
+		const auto at = [width, edge0](float value) {
+			const float t = std::clamp((value - edge0) / width, 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		};
+		return glm::fvec3(at(x.x), at(x.y), at(x.z));
+	};
+	const auto stepAt = [](float edge, const glm::fvec3& x) {
+		return glm::fvec3(x.x >= edge ? 1.0f : 0.0f, x.y >= edge ? 1.0f : 0.0f,
+			x.z >= edge ? 1.0f : 0.0f);
+	};
+	const glm::fvec3 w0 = glm::fvec3(1.0f) - smoothstepUnit(0.0f, m, colour);
+	const glm::fvec3 w2 = stepAt(S0, colour);
+	const glm::fvec3 w1 = glm::fvec3(1.0f) - w0 - w2;
+	const glm::fvec3 toe = m * glm::pow(glm::max(colour / m, glm::fvec3(0.0f)), glm::fvec3(c))
+		+ glm::fvec3(b);
+	const glm::fvec3 linear = m + a * (colour - m);
+	const glm::fvec3 shoulder = P - (P - S1) * glm::exp(CP * (colour - S0));
+	return toe * w0 + linear * w1 + shoulder * w2;
+}
+
 /// @brief Heap layout block: the pipeline op keeps pointers into it until submission.
 struct LayoutBlock {
 	std::array<Kld::SampledTextureBindingLayout, 3> sampled { {
@@ -105,6 +150,9 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 			break;
 		case ToneMap::Lottes:
 			colour = colour * (glm::fvec3(1.0f) + colour * 0.5f) / (glm::fvec3(1.0f) + colour);
+			break;
+		case ToneMap::Uchimura:
+			colour = uchimura(colour);
 			break;
 	}
 	colour = saturate(colour);

@@ -69,6 +69,32 @@ float3 tonemapLottes(float3 colour) {
     return colour * (float3(1.0, 1.0, 1.0) + colour * 0.5) / (float3(1.0, 1.0, 1.0) + colour);
 }
 
+// Uchimura's Gran Turismo curve, the twin of `uchimura` in `LteColorGrading.cpp`: a power toe T,
+// a linear section L and an exponential shoulder S blended by the smooth weights w0/w1/w2.
+// Published defaults: P 1, a 1, m 0.22 (middle grey), l 0.4, c 1.33, b 0.
+float3 tonemapUchimura(float3 colour) {
+    const float P = 1.0;
+    const float a = 1.0;
+    const float m = 0.22;
+    const float l = 0.4;
+    const float c = 1.33;
+    const float b = 0.0;
+    const float l0 = ((P - m) * l) / a;
+    const float S0 = m + l0;
+    const float S1 = m + a * l0;
+    const float C2 = (a * P) / (P - S1);
+    const float CP = -C2 / P;
+    const float3 ones = float3(1.0, 1.0, 1.0);
+    const float3 w0 = ones - smoothstep(float3(0.0, 0.0, 0.0), float3(m, m, m), colour);
+    const float3 w2 = step(float3(S0, S0, S0), colour);
+    const float3 w1 = ones - w0 - w2;
+    const float3 toe = m * pow(max(colour / m, float3(0.0, 0.0, 0.0)), float3(c, c, c))
+        + float3(b, b, b);
+    const float3 linearPart = m + a * (colour - m);
+    const float3 shoulder = P - (P - S1) * exp(CP * (colour - S0));
+    return toe * w0 + linearPart * w1 + shoulder * w2;
+}
+
 float3 linearToSrgb(float3 linearValue) {
     const float3 value = saturate(linearValue);
     return float3(value.x <= 0.0031308 ? value.x * 12.92 : 1.055 * pow(value.x, 1.0 / 2.4) - 0.055,
@@ -143,6 +169,8 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         colour = tonemapHable(colour);
     } else if (toneMap == 4) {
         colour = tonemapLottes(colour);
+    } else if (toneMap == 5) {
+        colour = tonemapUchimura(colour);
     }
 
     colour = saturate(colour);

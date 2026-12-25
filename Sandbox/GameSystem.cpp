@@ -1,4 +1,5 @@
 #include "GameSystem.hpp"
+#include <cstdio>
 #include <Euphemy/Io/EuphFile.hpp>
 #include "AtSpiBridge.hpp"
 #include "IconGpuView.hpp"
@@ -1977,6 +1978,9 @@ bool GameSystem::startScene(const std::string& sceneName)
 		const bool motionBlur = config.getBool("Graphics", "bMotionBlur", false);
 		const bool probes = config.getBool("Graphics", "bProbes", false);
 		const bool fog = config.getBool("Graphics", "bFog", false);
+		// `bAutoExposure`: histogram auto exposure in the HDR chain; the 1x1 state is read
+		// back each frame and shown in the HUD readout (`hud_exposure`).
+		const bool autoExposure = config.getBool("Graphics", "bAutoExposure", false);
 		// `EXT_mesh_gpu_instancing` is honoured by default; `bInstanced=0` draws a node once at
 		// its own transform, which is the A/B for a capture.
 		const bool instanced = config.getBool("Graphics", "bInstanced", true);
@@ -2026,7 +2030,8 @@ bool GameSystem::startScene(const std::string& sceneName)
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
 			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
-			ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare);
+			ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare,
+			autoExposure);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();
@@ -2147,9 +2152,26 @@ void GameSystem::rebuildFpsLayout()
 		return;
 	const std::string number = std::to_string(
 		static_cast<int>(std::lround(std::max(fpsDisplay_, 0.0f))));
-	const std::string text = localization.contains("hud_fps")
+	std::string text = localization.contains("hud_fps")
 		? localization.format("hud_fps", { { "fps", number } })
 		: number + " FPS";
+	// The auto-exposure readout (bAutoExposure): the 1x1 state the chain read back through
+	// `HdrChain::recordExposureReadback`, decoded by `decodeExposureReadback` - EV100 and the
+	// exposure multiplier a camera would report.
+	if (sceneView) {
+		const Lotte::Gfx::ExposureState state = sceneView->exposureState();
+		if (state.valid) {
+			char evBuffer[32] = {};
+			char exposureBuffer[32] = {};
+			std::snprintf(evBuffer, sizeof(evBuffer), "%.2f", state.ev100);
+			std::snprintf(exposureBuffer, sizeof(exposureBuffer), "%.3f", state.exposure);
+			text += '\n';
+			text += localization.contains("hud_exposure")
+				? localization.format("hud_exposure", { { "ev", evBuffer },
+					{ "exposure", exposureBuffer } })
+				: std::string("EV100 ") + evBuffer + "  exposure " + exposureBuffer;
+		}
+	}
 	Lotte::Text::TextRun run;
 	run.text = Lotte::Text::decodeUtf8(text);
 	run.attributes.familyName = "Vinque";

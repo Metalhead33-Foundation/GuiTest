@@ -996,6 +996,12 @@ opened directly by the font loader.
   the frame index, and the layered resolve sorts the layers by mean depth; a temporal resolve
   (`sAntiAliasing=taa`) is what averages the stochastic layers. Capture with
   `Sandbox/headless/post_effects.json`.
+- `bAutoExposure` (default `false`) enables histogram auto exposure in the HDR chain
+  (`HdrChainDescription::autoExposure`): the histogram and adapt passes measure the pre-bloom
+  colour, the grading pass multiplies the derived exposure in, and the Sandbox reads the 1x1
+  state back every frame (`HdrChain::recordExposureReadback` -> `decodeExposureReadback` ->
+  `GltfSceneView::exposureState()`), showing EV100 and the exposure multiplier in the HUD
+  (`hud_exposure`, next to the FPS counter).
 - `bFog` (default `false`) enables the froxel fog pass (`HdrChainDescription::fog`,
   `FroxelFogPass`, `fog.fill` + `fog.comp`): a cluster-grid 3D storage texture is filled with
   per-cell transmittance and phase-free in-scatter, then sampled along a bounded view ray with
