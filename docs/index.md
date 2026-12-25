@@ -34,6 +34,7 @@ The notes that live directly in `docs/`:
 | \subpage doc_asset_streaming | Where the engine's responsibility for assets ends, and the `.epak` archive container that carries the canonical payloads |
 | \subpage doc_binary_formats | The rules a new engine-owned binary payload follows: device, stream, magic, version, compression, tests |
 | \subpage doc_documentation | The comment policy, the note tree, and the checks that keep both honest |
+| \subpage doc_level_formats | Post-mortem of the four clean-room level plugins (Bsp, Jkl, Build, Daggerfall), pitfalls hit, genre fit, and hybrid cell-grid + sector-portal design |
 | \subpage doc_plugins | The plugin layout: what a plugin is, the build wiring, and the first three (glTF, Assimp, procedural materials) |
 | \subpage doc_procedural | Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are |
 | \subpage doc_reuse | The rule against a second copy of what the tree already has |
