@@ -195,6 +195,10 @@ struct SurfaceScript {
 	float anisotropyRotation = 0.0f;
 	/// @brief Dispersion strength.
 	float dispersion = 0.0f;
+	/// @brief Where transmitted radiance comes from (`refractionMode` directive, §5.6).
+	RefractionMode refractionMode = RefractionMode::ScreenSpace;
+	/// @brief What `thicknessFactor` means (`refractionType` directive, §5.6).
+	RefractionType refractionType = RefractionType::Solid;
 	/// @brief Dielectric F0 multiplier.
 	float specularFactor = 1.0f;
 	/// @brief Dielectric F0 colour.

@@ -388,6 +388,16 @@ TEST_CASE("Every enum name table round-trips", "[material][model]")
 		REQUIRE(parseTextureOp(textureOpName(op), parsedOp));
 		CHECK(parsedOp == op);
 	}
+	for (const RefractionMode mode : { RefractionMode::ScreenSpace, RefractionMode::Cubemap }) {
+		RefractionMode parsedMode = RefractionMode::ScreenSpace;
+		REQUIRE(parseRefractionMode(refractionModeName(mode), parsedMode));
+		CHECK(parsedMode == mode);
+	}
+	for (const RefractionType type : { RefractionType::Solid, RefractionType::Thin }) {
+		RefractionType parsedType = RefractionType::Solid;
+		REQUIRE(parseRefractionType(refractionTypeName(type), parsedType));
+		CHECK(parsedType == type);
+	}
 	for (const TextureMapping mapping : { TextureMapping::Uv, TextureMapping::Sphere,
 									   TextureMapping::Cylinder, TextureMapping::Box,
 									   TextureMapping::Plane, TextureMapping::Other }) {
@@ -426,6 +436,8 @@ textures/pbr
     iridescence 0.5 1.4 100 300
     anisotropy 0.6 0.25
     dispersion 0.1
+    refractionMode cubemap
+    refractionType thin
     specular 0.8 0.9 0.8 0.7
     parallax 0.05 steps 24 selfShadow 0.5 curvature 0.25 -0.5 silhouette curved
     textureSlot clearcoat
@@ -464,6 +476,8 @@ textures/pbr
 	CHECK(script.clearcoatNormalScale == Catch::Approx(0.7f));
 	CHECK(script.ior == Catch::Approx(1.33f));
 	CHECK(script.dispersion == Catch::Approx(0.1f));
+	CHECK(script.refractionMode == RefractionMode::Cubemap);
+	CHECK(script.refractionType == RefractionType::Thin);
 	CHECK(script.heightScale == Catch::Approx(0.05f));
 	CHECK(script.parallaxSteps == 24u);
 	CHECK(script.parallaxSelfShadow == Catch::Approx(0.5f));
@@ -503,6 +517,8 @@ textures/pbr
 	CHECK(again.front().parallaxCurvature == script.parallaxCurvature);
 	CHECK(again.front().parallaxSilhouetteClip);
 	CHECK(again.front().parallaxCurvedHorizon);
+	CHECK(again.front().refractionMode == RefractionMode::Cubemap);
+	CHECK(again.front().refractionType == RefractionType::Thin);
 	CHECK(again.front().textures[clearcoatSlot].texture == script.textures[clearcoatSlot].texture);
 	CHECK(again.front().textures[clearcoatSlot].factor == Catch::Approx(clearcoat.factor));
 	CHECK(again.front().textures[clearcoatSlot].transform.enabled);
@@ -512,6 +528,8 @@ textures/pbr
 	CHECK(material.metallicFactor == Catch::Approx(0.9f));
 	CHECK(material.roughnessFactor == Catch::Approx(0.2f));
 	CHECK(material.clearcoatNormalScale == Catch::Approx(0.7f));
+	CHECK(material.refractionMode == RefractionMode::Cubemap);
+	CHECK(material.refractionType == RefractionType::Thin);
 	CHECK(textureAt(material, TextureSlot::Clearcoat).factor == Catch::Approx(0.5f));
 	CHECK(textureAt(material, TextureSlot::Clearcoat).sampler.has_value());
 

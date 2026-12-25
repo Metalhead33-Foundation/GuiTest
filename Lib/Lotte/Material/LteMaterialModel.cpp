@@ -106,7 +106,7 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
-constexpr std::array<NameEntry<MaterialFeature>, 11> kMaterialFeatures { {
+constexpr std::array<NameEntry<MaterialFeature>, 13> kMaterialFeatures { {
 	{ "clearcoat", MaterialFeature::Clearcoat },
 	{ "sheen", MaterialFeature::Sheen },
 	{ "transmission", MaterialFeature::Transmission },
@@ -117,7 +117,19 @@ constexpr std::array<NameEntry<MaterialFeature>, 11> kMaterialFeatures { {
 	{ "specular", MaterialFeature::Specular },
 	{ "ior", MaterialFeature::Ior },
 	{ "scatter", MaterialFeature::Scatter },
-	{ "detail", MaterialFeature::Detail }
+	{ "detail", MaterialFeature::Detail },
+	{ "refractionCubemap", MaterialFeature::RefractionCubemap },
+	{ "refractionThin", MaterialFeature::RefractionThin }
+} };
+
+constexpr std::array<NameEntry<RefractionMode>, 2> kRefractionModes { {
+	{ "screenspace", RefractionMode::ScreenSpace },
+	{ "cubemap", RefractionMode::Cubemap }
+} };
+
+constexpr std::array<NameEntry<RefractionType>, 2> kRefractionTypes { {
+	{ "solid", RefractionType::Solid },
+	{ "thin", RefractionType::Thin }
 } };
 
 constexpr std::array<NameEntry<TextureSlot>, 28> kTextureSlots { {
@@ -509,6 +521,26 @@ std::string_view shadingModelName(ShadingModel model)
 bool parseShadingModel(std::string_view name, ShadingModel& model)
 {
 	return valueFrom(kShadingModels, name, model);
+}
+
+std::string_view refractionModeName(RefractionMode mode)
+{
+	return nameFrom(kRefractionModes, mode, kUnknown);
+}
+
+bool parseRefractionMode(std::string_view name, RefractionMode& mode)
+{
+	return valueFrom(kRefractionModes, name, mode);
+}
+
+std::string_view refractionTypeName(RefractionType type)
+{
+	return nameFrom(kRefractionTypes, type, kUnknown);
+}
+
+bool parseRefractionType(std::string_view name, RefractionType& type)
+{
+	return valueFrom(kRefractionTypes, name, type);
 }
 
 std::string_view textureOpName(TextureOp op)

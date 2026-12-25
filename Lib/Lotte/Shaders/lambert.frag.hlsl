@@ -148,7 +148,7 @@ struct MaterialSurfaceConstants {
     float4 iridescence;   // x thin-film ior, y min thickness, z max thickness
     float4 anisotropy;    // x strength, y rotation
     float4 specular;      // x factor, yzw colour
-    float4 surface;       // x ior, y dispersion, w height scale (parallax)
+    float4 surface;       // x ior, y dispersion, z refraction tier flags (1 thin, 2 cubemap), w height scale (parallax)
     float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
     float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w reserved
@@ -984,6 +984,34 @@ FragmentOutput main(VsOutput input) {
                 lightColour.rgb;
         }
     }
+    // The refraction tier (§5.6, `RefractionMode`/`RefractionType`): `materialSurface.surface.z`
+    // packs the two flags - bit 0 a thin shell, bit 1 the environment-only (cubemap) tier. The
+    // cubemap tier needs a bound environment; without one the material keeps the screen-space
+    // march the transmission pass records below.
+    const uint refractionFlags = uint(saturate(materialSurface.surface.z) * 2.0 + 0.5);
+    const bool thinShell = (refractionFlags & 1u) != 0u;
+    const bool cubemapRefraction = (refractionFlags & 2u) != 0u && environmentParameters.x > 0.5;
+    if (cubemapRefraction && transmissionFactor > 0.0) {
+        // Environment-only refraction: the transmitted radiance is the static sky along the
+        // refracted direction - no scene geometry and no screen-space march, so the transmission
+        // pass has nothing to add for this pixel (`recordTransmission` below is zero).
+        const float mip = roughness * environmentParameters.w;
+        float3 transmitted = environmentSample(refractionDirection(-v, shadingN, safeIor), mip);
+        const float dispersionValue = max(materialSurface.surface.y, 0.0);
+        if (dispersionValue > 1e-6 && !thinShell) {
+            // `dispersionIor` (`Material/LteMaterialSurface.hpp`): the IORs split `20 / Abbe`. A
+            // thin shell does not disperse - its two interfaces are parallel.
+            const float abbe = 20.0 / dispersionValue;
+            const float spread = (safeIor - 1.0) / max(abbe, 1.0);
+            transmitted = float3(
+                environmentSample(refractionDirection(-v, shadingN,
+                    safeIor - 0.5 * spread), mip).r,
+                transmitted.g,
+                environmentSample(refractionDirection(-v, shadingN,
+                    safeIor + 0.5 * spread), mip).b);
+        }
+        radiance += transmissionFactor * transmitted;
+    }
     // Beer-Lambert volume absorption.
     const float attenuationDistance = materialSurface.transmission.z;
     if (volumeThickness > 0.0 && attenuationDistance > 0.0 && attenuationDistance < 1e30) {
@@ -1008,12 +1036,21 @@ FragmentOutput main(VsOutput input) {
     // The SSAO pass subtracts the ambient attachment from the colour, applies AO only to this
     // part, and adds it back. Scale the ambient attachment by the fog transmittance so the sum
     // still equals the fogged scene colour.
-    const float4 transmissionInfo = float4(transmissionFactor, max(safeIor, 1.0),
-        volumeThickness, max(materialSurface.surface.y, 0.0));
+    // The transmission pass record (§5.6): `transmissionData` is x the screen-space transmission
+    // request (zero for the cubemap tier, whose radiance the block above already added), y IOR,
+    // z the offset length (`refractionOffsetLength`: zero for a thin shell), a dispersion; and
+    // `volumeData.a` is the attenuation distance, negative for a thin shell so the pass can tell
+    // `Thin` from `Solid` while it still absorbs over the micro thickness.
     const float attenuationDistanceValue =
         materialSurface.transmission.z < 1e30 ? materialSurface.transmission.z : 0.0;
-    const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb),
-        attenuationDistanceValue);
+    const bool absorbsVolume = volumeThickness > 0.0 && attenuationDistanceValue > 0.0;
+    const float recordTransmission = cubemapRefraction ? 0.0 : transmissionFactor;
+    const float recordThickness = thinShell && !absorbsVolume ? 0.0 : volumeThickness;
+    const float recordDistance = thinShell && absorbsVolume
+        ? -attenuationDistanceValue : attenuationDistanceValue;
+    const float4 transmissionInfo = float4(recordTransmission, max(safeIor, 1.0),
+        recordThickness, max(materialSurface.surface.y, 0.0));
+    const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb), recordDistance);
     FragmentOutput result = makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
                       surface.flags.w, outputAlpha, transmissionInfo, volumeInfo, fragmentDepth,
                       roughness, ambientSpecularShare);

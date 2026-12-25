@@ -81,6 +81,45 @@ enum class AlphaMode : std::uint8_t {
 	Blend   ///< Alpha is blended; the default state disables depth writes.
 };
 
+/**
+ * @brief Where the transmitted radiance of a refractive material comes from (roadmap §5.6).
+ *
+ * The two tiers of the Filament Materials Guide's `refractionMode` (`cubemap` / `screenspace`).
+ * Its third value, `none`, is not a tier here: a material without a transmission factor is an
+ * opaque surface, not a material with refraction switched off.
+ */
+enum class RefractionMode : std::uint8_t {
+	/// The bounded screen-space march over the opaque scene colour and depth
+	/// (`Material::marchScreenSpaceRefraction`, `Gfx::TransmissionPass`): scene geometry behind the
+	/// surface is refracted. The default, and the only tier that needs the transmission pass.
+	ScreenSpace,
+	/// The static environment cube sampled along the refracted direction: no scene geometry is
+	/// refracted, so the transmitted radiance is a handful of environment taps and a `Cubemap`
+	/// material needs no transmission pass at all. The cheap tier for an object viewer, and the
+	/// fallback where the background is the sky.
+	Cubemap
+};
+
+/**
+ * @brief What `thicknessFactor` means for a transmissive surface (roadmap §5.6).
+ *
+ * glTF's `KHR_materials_volume` makes `thicknessFactor == 0` a **thin-walled** surface and a
+ * non-zero thickness a volume boundary; the Filament Materials Guide splits the authored material
+ * the same way with its `refractionType` (`solid` / `thin`). Both rules are one here:
+ *
+ * - `Solid`: the surface bounds a volume of `thickness` metres along the normal. The refracted
+ *   ray travels that far - the screen-space march steps `thickness` - and Beer-Lambert absorbs
+ *   over the same length. `thickness == 0` is a volume with no depth: no offset, no absorption
+ *   (the glTF thin-walled default).
+ * - `Thin`: the surface is a shell (a window pane, a soap bubble). It has no volume to travel
+ *   through, so the refracted radiance is the background at the entry pixel and `thickness` is a
+ *   **micro thickness** the absorption alone uses.
+ */
+enum class RefractionType : std::uint8_t {
+	Solid, ///< A volume boundary: `thickness` is the path length (offset and absorption).
+	Thin   ///< A shell: no offset; `thickness` is the micro thickness the absorption uses.
+};
+
 /** @brief Shading model a material was authored for (the legacy/glTF bridge vocabulary). */
 enum class ShadingModel : std::uint8_t {
 	Flat,          ///< Faceted diffuse-only shading.
@@ -212,6 +251,18 @@ MH_LOTTE_API std::string_view shadingModelName(ShadingModel model);
 /** @brief Parses one @ref ShadingModel name. */
 MH_LOTTE_API bool parseShadingModel(std::string_view name, ShadingModel& model);
 
+/** @brief Name of one @ref RefractionMode (`screenspace` / `cubemap`); the inverse of the parser. */
+MH_LOTTE_API std::string_view refractionModeName(RefractionMode mode);
+
+/** @brief Parses one @ref RefractionMode name. */
+MH_LOTTE_API bool parseRefractionMode(std::string_view name, RefractionMode& mode);
+
+/** @brief Name of one @ref RefractionType (`solid` / `thin`); the inverse of the parser. */
+MH_LOTTE_API std::string_view refractionTypeName(RefractionType type);
+
+/** @brief Parses one @ref RefractionType name. */
+MH_LOTTE_API bool parseRefractionType(std::string_view name, RefractionType& type);
+
 /** @brief Name of one @ref TextureOp; the inverse of @ref parseTextureOp. */
 MH_LOTTE_API std::string_view textureOpName(TextureOp op);
 
@@ -257,7 +308,12 @@ enum class MaterialFeature : std::uint32_t {
 	Specular = 1u << 7,     ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
 	Ior = 1u << 8,          ///< `KHR_materials_ior`: the dielectric F0 derives from an authored IOR.
 	Scatter = 1u << 9,      ///< `KHR_materials_scatter`: thin-surface multiscatter transmission tint.
-	Detail = 1u << 10       ///< A detail texture is bound over the base colour (`TextureSlot::Detail`).
+	Detail = 1u << 10,      ///< A detail texture is bound over the base colour (`TextureSlot::Detail`).
+	/// `RefractionMode::Cubemap`: the transmitted radiance comes from the environment cube, so the
+	/// screen-space transmission pass has nothing to do for this material (§5.6).
+	RefractionCubemap = 1u << 11,
+	/// `RefractionType::Thin`: the surface is a shell and `thicknessFactor` is a micro thickness.
+	RefractionThin = 1u << 12
 };
 
 /// @brief Bitmask of @ref MaterialFeature values.
@@ -275,7 +331,9 @@ inline constexpr MaterialFeatures kAllMaterialFeatures =
 	static_cast<MaterialFeatures>(MaterialFeature::Specular) |
 	static_cast<MaterialFeatures>(MaterialFeature::Ior) |
 	static_cast<MaterialFeatures>(MaterialFeature::Scatter) |
-	static_cast<MaterialFeatures>(MaterialFeature::Detail);
+	static_cast<MaterialFeatures>(MaterialFeature::Detail) |
+	static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap) |
+	static_cast<MaterialFeatures>(MaterialFeature::RefractionThin);
 
 /// @brief The spelling @ref materialFeatureName returns and @ref parseMaterialFeature accepts.
 MH_LOTTE_API std::string_view materialFeatureName(MaterialFeature feature);
@@ -812,8 +870,17 @@ struct MaterialDescription {
 	glm::vec3 multiscatterColourFactor { 1.0f, 1.0f, 1.0f };
 	/// @brief Scattered transmission anisotropy carried by `KHR_materials_scatter`.
 	float scatterAnisotropy = 0.0f;
-	/// @brief Volume thickness in metres; `0` disables volume absorption.
+	/// @brief Volume thickness in metres: what it measures depends on @ref refractionType (§5.6).
+	///
+	/// `Solid`: the path length through the volume - the refraction offset and the absorption
+	/// length. `0` is a thin-walled surface (glTF's `KHR_materials_volume` default): no offset, no
+	/// absorption. `Thin`: a micro thickness the absorption alone uses.
 	float thicknessFactor = 0.0f;
+	/// @brief Where transmitted radiance comes from: the screen-space march or the environment cube.
+	RefractionMode refractionMode = RefractionMode::ScreenSpace;
+	/// @brief What @ref thicknessFactor means: a solid volume's path length, or a thin shell's micro
+	///        thickness.
+	RefractionType refractionType = RefractionType::Solid;
 	/// @brief Distance at which the volume's transmittance reaches @ref attenuationColour.
 	float attenuationDistance = std::numeric_limits<float>::infinity();
 	/// @brief Per-channel transmittance at @ref attenuationDistance; white is no tint.
@@ -873,6 +940,10 @@ struct MaterialDescription {
 		if (detail.strength > 0.0f
 			&& textures[static_cast<std::size_t>(TextureSlot::Detail)].isBound())
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Detail);
+		if (refractionMode == RefractionMode::Cubemap)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap);
+		if (refractionType == RefractionType::Thin)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::RefractionThin);
 		return mask;
 	}
 

@@ -14,8 +14,8 @@
  * |---|---|---|
  * | clearcoat | a second GGX lobe with its own normal frame and roughness, layered over the base | attenuated by `clearcoat * clearcoatFresnel` |
  * | sheen | the Charlie distribution and `V_Sheen`, with the ambient rim as an IBL approximation | no prefiltered sheen environment |
- * | transmission | reflected albedo is scaled by `(1 - transmission)`; the bounded screen-space refraction pass adds the transmitted light | refraction itself lives in the screen-space pass |
- * | volume | Beer-Lambert per channel: `attenuationColour ^ (thickness / attenuationDistance)` | the caller supplies thickness/path length |
+ * | transmission | reflected albedo is scaled by `(1 - transmission)`; the bounded screen-space refraction pass adds the transmitted light (`RefractionMode::Cubemap` takes it from the environment cube instead, `RefractionType::Thin` from the entry pixel) | refraction itself lives in the transmission pass or the forward shader |
+ * | volume | Beer-Lambert per channel: `attenuationColour ^ (thickness / attenuationDistance)`; `thickness` is a solid volume's path length and a thin shell's micro thickness (`refractionOffsetLength`/`refractionAbsorptionLength`) | the caller supplies thickness/path length |
  * | iridescence | a thin-film tint mixed into the dielectric F0 | a two-wave approximation, no Fresnel amplitude or multiple internal reflections |
  * | specular | the dielectric F0 from IOR, scaled by the specular factor and tinted by its colour | complete for the direct/IBL lobes |
  * | anisotropy | anisotropic GGX on a rotated tangent frame | a reference lobe layered beside the isotropic one |
@@ -88,8 +88,13 @@ struct MaterialSurfaceSample {
 	float scatterStrength = 0.0f;
 	/// @brief Scattered transmission tint after its texture (linear RGB).
 	glm::vec3 multiscatterColour { 1.0f, 1.0f, 1.0f };
-	/// @brief Volume thickness in metres.
+	/// @brief Volume thickness in metres: the path length (@ref RefractionType::Solid) or the micro
+	///        thickness (@ref RefractionType::Thin).
 	float thickness = 0.0f;
+	/// @brief Where transmitted radiance comes from: the screen-space march or the environment cube.
+	RefractionMode refractionMode = RefractionMode::ScreenSpace;
+	/// @brief What @ref thickness means: a volume's path length or a shell's micro thickness.
+	RefractionType refractionType = RefractionType::Solid;
 	/// @brief Per-channel transmittance at @ref attenuationDistance.
 	glm::vec3 attenuationColour { 1.0f, 1.0f, 1.0f };
 	/// @brief Distance at which @ref attenuationColour is reached.
@@ -127,6 +132,8 @@ struct MaterialSurfaceSample {
 		sample.scatterStrength = material.scatterStrength;
 		sample.multiscatterColour = material.multiscatterColourFactor;
 		sample.thickness = material.thicknessFactor;
+		sample.refractionMode = material.refractionMode;
+		sample.refractionType = material.refractionType;
 		sample.attenuationColour = material.attenuationColour;
 		sample.attenuationDistance = material.attenuationDistance;
 		sample.iridescence = material.iridescenceFactor;
@@ -230,6 +237,41 @@ struct MaterialSurfaceSample {
 	}
 	const glm::vec3 colour = glm::clamp(sample.attenuationColour, glm::vec3(0.0f), glm::vec3(1.0f));
 	return glm::pow(colour, glm::vec3(distance / sample.attenuationDistance));
+}
+
+/**
+ * @brief How far the refracted ray is offset across the screen: what `thickness` means for the
+ *        refraction direction (§5.6).
+ * @param sample The material surface sample (its @ref RefractionType and thickness).
+ * @return `thickness` for a @ref RefractionType::Solid volume, `0` for a @ref RefractionType::Thin
+ *         shell - a shell has no volume to travel through, so the transmitted radiance is the
+ *         background at the entry pixel - and `0` for a solid volume of zero thickness (glTF's
+ *         thin-walled default).
+ *
+ * The GPU twins are the record `lambert.frag` writes for the transmission pass: `transmissionData.b`
+ * is this length (`0` for a shell) and `volumeData.a` is negative when the material is a shell, so
+ * the pass can tell the two apart while still absorbing over the micro thickness.
+ */
+[[nodiscard]] inline float refractionOffsetLength(const MaterialSurfaceSample& sample) noexcept
+{
+	if (sample.refractionType == RefractionType::Thin) {
+		return 0.0f;
+	}
+	return std::max(sample.thickness, 0.0f);
+}
+
+/**
+ * @brief The Beer-Lambert path length the volume absorption runs over (§5.6).
+ * @param sample The material surface sample.
+ * @return `thickness` for both @ref RefractionType values: a solid volume's path, and the micro
+ *         thickness of a thin shell.
+ *
+ * `volumeTransmittance(sample, refractionAbsorptionLength(sample))` is the transmittance of the
+ * material, and it is the one place where a shell's `thickness` still has an effect.
+ */
+[[nodiscard]] inline float refractionAbsorptionLength(const MaterialSurfaceSample& sample) noexcept
+{
+	return std::max(sample.thickness, 0.0f);
 }
 
 /**

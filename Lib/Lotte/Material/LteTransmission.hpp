@@ -9,6 +9,21 @@
  * contract the shader transcribes. Hardware ray tracing is forbidden (RENDERING_ROADMAP.md §8):
  * the march has a fixed step bound, samples only the resolved screen-space buffers and falls back
  * to the unrefracted colour on a miss.
+ *
+ * ## The refraction tiers (roadmap §5.6)
+ *
+ * `RefractionMode` and `RefractionType` (`LteMaterialModel.hpp`) pick the tier and say what
+ * `thickness` means; `refractionOffsetLength` and `refractionAbsorptionLength`
+ * (`LteMaterialSurface.hpp`) are the rules:
+ *
+ * - **screen-space, solid** (the default): this march over `refractionOffsetLength(sample)` metres,
+ *   Beer-Lambert over the same length;
+ * - **screen-space, thin**: a shell - no offset (the offset length is `0`, so the march returns the
+ *   entry pixel's colour) and `thickness` is a micro thickness the absorption alone runs over;
+ * - **cubemap** (`RefractionMode::Cubemap`): the forward shader samples the environment cube along
+ *   the refracted direction at the roughness mip (`lambert.frag`) and zeroes the pass's transmission
+ *   record - no march, no scene geometry, no transmission pass work for the pixel. Without a bound
+ *   environment the material falls back to the screen-space tier.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
@@ -229,7 +244,9 @@ namespace TransmissionDetail {
  * @param entryUv Screen coordinate of the transmitting fragment.
  * @param entryDepth Depth at the transmitting fragment.
  * @param screenDirection Refraction displacement per unit thickness, in UV space.
- * @param thickness Material thickness in world units (scaled internally by `thicknessScale`).
+ * @param thickness The offset length in world units: `refractionOffsetLength(sample)` - a solid
+ *        volume's `thickness`, `0` for a thin shell or a thin-walled surface - scaled internally
+ *        by `thicknessScale`. `0` returns the entry colour (no offset).
  * @param settings Step bound and hit tolerance.
  * @return The sampled colour; on a miss the unrefracted entry colour is returned.
  *

@@ -281,3 +281,92 @@ TEST_CASE("The transmission pass records its inputs, the Hi-Z slot and one fulls
 		halfAll.begin() + static_cast<std::ptrdiff_t>(halfBefore), halfAll.end());
 	CHECK(slotSeven(halfOps) == fallback);
 }
+
+TEST_CASE("The refraction tiers say what thickness means and where the colour comes from",
+		  "[transmission][materials]")
+{
+	// Defaults: the screen-space march of a solid volume - what the tree did before §5.6 named the
+	// tiers. A material that says nothing about refraction stays on it and carries no tier bit.
+	MaterialDescription material;
+	CHECK(material.refractionMode == RefractionMode::ScreenSpace);
+	CHECK(material.refractionType == RefractionType::Solid);
+	CHECK(material.features() == 0u);
+
+	material.transmissionFactor = 0.8f;
+	material.thicknessFactor = 0.25f;
+	const MaterialSurfaceSample solid = MaterialSurfaceSample::from(material);
+	CHECK(solid.refractionMode == RefractionMode::ScreenSpace);
+	CHECK(solid.refractionType == RefractionType::Solid);
+	// A solid volume: `thickness` is both the offset length and the Beer-Lambert path.
+	CHECK(refractionOffsetLength(solid) == Catch::Approx(0.25f));
+	CHECK(refractionAbsorptionLength(solid) == Catch::Approx(0.25f));
+
+	// A thin shell: no offset (the transmitted radiance is the background at the entry pixel) and
+	// `thickness` is a micro thickness the absorption alone runs over.
+	material.refractionType = RefractionType::Thin;
+	CHECK((material.features() & static_cast<MaterialFeatures>(MaterialFeature::RefractionThin))
+		== static_cast<MaterialFeatures>(MaterialFeature::RefractionThin));
+	const MaterialSurfaceSample thin = MaterialSurfaceSample::from(material);
+	CHECK(thin.refractionType == RefractionType::Thin);
+	CHECK(refractionOffsetLength(thin) == Catch::Approx(0.0f));
+	CHECK(refractionAbsorptionLength(thin) == Catch::Approx(0.25f));
+
+	// The absorption is the same for both types: at `attenuationDistance` the transmittance is the
+	// attenuation colour.
+	material.attenuationColour = glm::vec3(0.5f);
+	material.attenuationDistance = 0.25f;
+	const MaterialSurfaceSample absorbed = MaterialSurfaceSample::from(material);
+	CHECK(volumeTransmittance(absorbed, refractionAbsorptionLength(absorbed)).x
+		== Catch::Approx(0.5f).margin(1e-4f));
+
+	// A solid volume of zero thickness is glTF's thin-walled surface: no offset and no absorption,
+	// whatever is authored as the attenuation.
+	MaterialDescription thinWalled;
+	thinWalled.transmissionFactor = 0.8f;
+	thinWalled.attenuationColour = glm::vec3(0.5f);
+	thinWalled.attenuationDistance = 0.25f;
+	const MaterialSurfaceSample walled = MaterialSurfaceSample::from(thinWalled);
+	CHECK(refractionOffsetLength(walled) == Catch::Approx(0.0f));
+	CHECK(volumeTransmittance(walled) == glm::vec3(1.0f));
+
+	// The screen-space march with a thin shell's offset length is the entry pixel - no refraction
+	// across the screen - while the solid volume of the same material finds the background behind
+	// it.
+	constexpr std::uint32_t width = 4;
+	constexpr std::uint32_t height = 2;
+	std::vector<float> depths(std::size_t(width) * height, 0.2f);
+	std::vector<glm::vec3> colours(std::size_t(width) * height, glm::vec3(1.0f, 0.0f, 0.0f));
+	for (std::uint32_t x = 1; x < width; ++x) {
+		depths[std::size_t(1) * width + x] = 0.7f;
+		colours[std::size_t(1) * width + x] = glm::vec3(0.0f, 1.0f, 0.0f);
+	}
+	const RefractionFrame frame { depths, colours, width, height };
+	const glm::vec2 entryUv(0.125f, 0.75f);
+	const RefractionResult shell = marchScreenSpaceRefraction(
+		frame, entryUv, 0.2f, glm::vec2(0.5f, 0.0f), refractionOffsetLength(thin));
+	CHECK_FALSE(shell.hit);
+	CHECK(shell.colour == frame.colourAt(entryUv));
+	const RefractionResult volume = marchScreenSpaceRefraction(
+		frame, entryUv, 0.2f, glm::vec2(0.5f, 0.0f), refractionOffsetLength(solid));
+	REQUIRE(volume.hit);
+	CHECK(volume.colour == glm::vec3(0.0f, 1.0f, 0.0f));
+
+	// The cubemap tier is the cheap one: the forward shader samples the environment along the
+	// refracted direction, so the material names its own feature bit and needs no pass at all.
+	material.refractionMode = RefractionMode::Cubemap;
+	material.refractionType = RefractionType::Solid;
+	CHECK((material.features() & static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap))
+		== static_cast<MaterialFeatures>(MaterialFeature::RefractionCubemap));
+	CHECK(MaterialSurfaceSample::from(material).refractionMode == RefractionMode::Cubemap);
+
+	// The names round-trip and an unknown one is refused.
+	RefractionMode mode = RefractionMode::ScreenSpace;
+	RefractionType type = RefractionType::Solid;
+	REQUIRE(parseRefractionMode(refractionModeName(RefractionMode::Cubemap), mode));
+	CHECK(mode == RefractionMode::Cubemap);
+	REQUIRE(parseRefractionType(refractionTypeName(RefractionType::Thin), type));
+	CHECK(type == RefractionType::Thin);
+	CHECK_FALSE(parseRefractionMode("none", mode));
+	CHECK_FALSE(parseRefractionType("volume", type));
+}
+

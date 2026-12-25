@@ -729,6 +729,30 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 			return;
 		return;
 	}
+	// The refraction tier (§5.6): where the transmitted radiance comes from and what `volume`'s
+	// thickness means. The names are `refractionModeName`/`refractionTypeName`'s.
+	if (matches(tokens[0], options, "refractionMode")) {
+		if (!need(1))
+			return;
+		RefractionMode mode;
+		if (!parseRefractionMode(arguments[0].text, mode)) {
+			fail("unknown refraction mode '" + arguments[0].text + "'");
+			return;
+		}
+		script.refractionMode = mode;
+		return;
+	}
+	if (matches(tokens[0], options, "refractionType")) {
+		if (!need(1))
+			return;
+		RefractionType type;
+		if (!parseRefractionType(arguments[0].text, type)) {
+			fail("unknown refraction type '" + arguments[0].text + "'");
+			return;
+		}
+		script.refractionType = type;
+		return;
+	}
 	if (matches(tokens[0], options, "specular")) {
 		if (!need(1) || !number(0, script.specularFactor))
 			return;
@@ -1649,6 +1673,8 @@ material.iridescenceThicknessMaximum = script.iridescenceThicknessMaximum;
 material.anisotropyStrength = script.anisotropyStrength;
 material.anisotropyRotation = script.anisotropyRotation;
 material.dispersion = script.dispersion;
+material.refractionMode = script.refractionMode;
+material.refractionType = script.refractionType;
 material.specularFactor = script.specularFactor;
 material.specularColourFactor = script.specularColourFactor;
 material.scatterStrength = script.scatterStrength;
@@ -2138,6 +2164,10 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (fields.dispersion > 0.0f)
 		output << "\tdispersion " << formatFloat(fields.dispersion) << '\n';
+	if (fields.refractionMode != RefractionMode::ScreenSpace)
+		output << "\trefractionMode " << refractionModeName(fields.refractionMode) << '\n';
+	if (fields.refractionType != RefractionType::Solid)
+		output << "\trefractionType " << refractionTypeName(fields.refractionType) << '\n';
 	if (fields.specularFactor != 1.0f || fields.specularColourFactor != glm::vec3(1.0f)) {
 		output << "\tspecular " << formatFloat(fields.specularFactor) << ' '
 			   << formatFloat(fields.specularColourFactor.r) << ' '

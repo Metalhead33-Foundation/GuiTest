@@ -288,7 +288,13 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.anisotropy = glm::fvec4(material.anisotropyStrength, material.anisotropyRotation,
 								   0.0f, 0.0f);
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
-	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, material.heightScale);
+	// `surface.z` packs the refraction tier (§5.6, `lambert.frag`'s `refractionFlags`): bit 0 a
+	// `RefractionType::Thin` shell, bit 1 the `RefractionMode::Cubemap` environment tier.
+	const std::uint32_t refractionFlags =
+		(material.refractionType == Material::RefractionType::Thin ? 1u : 0u)
+		| (material.refractionMode == Material::RefractionMode::Cubemap ? 2u : 0u);
+	values.surface = glm::fvec4(material.ior, material.dispersion, float(refractionFlags),
+		material.heightScale);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
 	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
 	values.detail = glm::fvec4(material.detail.strength, material.detail.scale,

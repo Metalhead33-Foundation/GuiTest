@@ -118,6 +118,8 @@ Surface directives:
 | `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
 | `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
 | `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
+| `refractionMode <screenspace\|cubemap>` | where the transmitted radiance comes from: the bounded screen-space march (default) or the environment cube alone — the cheap tier (`#refractionMode`) |
+| `refractionType <solid\|thin>` | what `volume`'s thickness means: a solid volume's path length (default) or a thin shell's micro thickness (`#refractionType`) |
 | `detail "<path>" <scale> [<strength> [<quality>]]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength`/`detailQuality` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive; `quality` is `off`, `cheap` or `full`, default `full`). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
 | `macro "<path>" <scale> [<strength>]` | the low-frequency macro variation layer: fills `TextureSlot::Macro` and `macroScale`/`macroStrength` (same defaults and clamps as `detail`); the writer emits it as a path line, with a slot block only for metadata |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
@@ -489,7 +491,9 @@ textures/pbr/rusted_metal
   others are `sheen <r> <g> <b> <roughness>`, `transmission <f>`, `ior <f>`,
   `anisotropy <strength> <rotation>`, `dispersion <f>`, `specular <f> <r> <g> <b>`,
   `iridescence <f> <ior> <min> <max>`, `volume <thickness> <distance> <r> <g> <b>` and
-  `scatter <f> <r> <g> <b> <anisotropy>` (§5.1 has the full property matrix). Their
+  `scatter <f> <r> <g> <b> <anisotropy>` (§5.1 has the full property matrix). The refraction
+  tier rides on two of its own: `refractionMode <screenspace|cubemap>` and
+  `refractionType <solid|thin>`. Their
   textures are ordinary slots too: `textureSlot clearcoat`, `clearcoatNormal`,
   `clearcoatRoughness`, `iridescenceThickness` and so on. `textureLayer <slot> <stack>`
   adds a second stack layer on one slot, which is how a legacy multi-texture material
@@ -743,6 +747,17 @@ spellings, while Lotte, `.lss` and the renderer use the same core fields, featur
 `MaterialSurfaceSample`/`shadeMaterial` references. The bounded screen-space translation is
 `Material/LteTransmission.hpp` (CPU reference) and `GFX/LteTransmission.hpp/.cpp` +
 `Shaders/transmission.comp.hlsl` (pass).
+
+**The refraction tiers.** `KHR_materials_transmission`/`volume` do not say *where* the
+transmitted light is looked up or *what* `thickness` measures when the volume is a shell, so two
+core fields carry it (roadmap §5.6): `refractionMode` (`screenspace` default, or `cubemap` — the
+environment cube along the refracted direction, the cheap tier that needs no transmission pass)
+and `refractionType` (`solid` default: `thickness` is the path length the march steps and
+Beer-Lambert absorbs over; or `thin` — a shell: no offset, the transmitted radiance is the
+background at the entry pixel, and `thickness` is a **micro thickness** the absorption alone
+uses). A zero thickness is glTF's thin-walled surface in either type: no offset, no absorption.
+`RefractionMode`, `RefractionType`, `Material::refractionOffsetLength` and
+`Material::refractionAbsorptionLength` are the names; the `.lss` spellings are in §3.
 
 **Ray policy for the extension set.** Hardware ray tracing (DXR, Vulkan
 `VK_KHR_ray_tracing`) and full path tracing are **forbidden** and remain refused in

@@ -129,4 +129,12 @@ float horizonFade(float3 reflection, float3 geometricNormal) {
     return horizon * horizon;
 }
 
+// `Material::refractionDirection` (`Lotte/Material/LteTransmission.hpp`): Snell's law, falling back
+// to the mirror direction on total internal reflection (`glm::refract` returns zero there). The
+// forward shader's cubemap refraction tier and the transmission pass's march share this one.
+float3 refractionDirection(float3 incident, float3 outwardNormal, float ior) {
+    const float3 refracted = refract(incident, outwardNormal, 1.0 / max(ior, 1.0));
+    return dot(refracted, refracted) < 1e-8 ? reflect(incident, outwardNormal) : refracted;
+}
+
 #endif // LOTTE_PBR_SHADING_HLSL
