@@ -26,7 +26,14 @@
  *    whose *surfaces* are all outside the view.
  * 3. At a leaf: skip it when the visibility matrix says the camera's cluster cannot see the
  *    leaf's cluster. A leaf with no cluster (`cluster == -1`) is never skipped - it has no row
- *    to refuse it, and drawing one leaf too many is the safe direction.
+ *    to refuse it, and drawing one leaf too many is the safe direction. Two rules keep the row
+ *    from lying about a camera that is not standing in a room:
+ *    - when the eye's leaf has no cluster (the camera clipped into solid) the culler keeps the
+ *      last cluster it had instead of turning the matrix off - off shows everything behind the
+ *      wall and snaps back the frame after;
+ *    - `setPvsNearRadius` keeps every leaf whose grown box is closer than the radius, which is
+ *      the case of the void cells the format creates inside walls: their cluster's row is not
+ *      the room's, and geometry right in front of the eye must not vanish because of it.
  * 4. Collect the leaf's drawable surfaces, once each (a surface may be named by more than one
  *    leaf), sort them by their batch rank and append their triangles.
  *
@@ -159,6 +166,26 @@ public:
 	 */
 	void cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye, BspDrawList& out) const;
 
+	/**
+	 * @brief Radius around the eye inside which the visibility matrix cannot hide a leaf.
+	 * @param radius World units; `0` (the default) applies the matrix as the level compiled it.
+	 *
+	 * The reference renderer only ever views a level from a player's leaf, inside a room. A free
+	 * camera also passes through the thin void cells the format leaves inside walls, whose
+	 * cluster's row is not the room's - from there the matrix hides the floor a few dozen units
+	 * ahead. A leaf whose grown box is closer than this radius is kept whatever the row says;
+	 * the matrix still culls everything farther away.
+	 */
+	void setPvsNearRadius(float radius) noexcept
+	{
+		pvsNearRadius_ = radius > 0.0f ? radius : 0.0f;
+	}
+	/** @brief The radius set by @ref setPvsNearRadius; `0` when the matrix is applied as is. */
+	[[nodiscard]] float pvsNearRadius() const noexcept
+	{
+		return pvsNearRadius_;
+	}
+
 private:
 	/// @brief One drawable surface: a batch key and a range in @ref triangleIndices_.
 	struct Drawable {
@@ -184,6 +211,10 @@ private:
 	mutable std::vector<std::uint32_t> visible_;
 	mutable std::vector<std::int32_t> stack_;
 	mutable std::uint32_t frame_ = 0;
+	/// @brief The last cluster the eye was in; kept while the eye is inside solid (see `cull`).
+	mutable std::uint32_t lastEyeCluster_ = ~std::uint32_t(0);
+	/// @brief Radius inside which the visibility matrix cannot hide a leaf; `0` applies it as is.
+	float pvsNearRadius_ = 0.0f;
 };
 
 } // namespace Bsp

@@ -548,6 +548,11 @@ The camera starts at the level's player entity: the entity's origin is at the pl
 the view is lifted by `kEyeHeight` (26 level units), and the level's `angle` (degrees
 counter-clockwise from +X, Z-up) becomes the engine yaw `90 - angle`.
 
+The camera is free - it flies through walls - so the culler is given a visibility radius
+(`kPvsNearRadius`, 192 units): a leaf that close to the eye is drawn whatever the visibility
+matrix says, because the camera also passes through the thin void cells the format leaves inside
+walls, whose cluster's row is not the room's (`Plugins/Bsp/README.md` has the numbers).
+
 Two things the level's data does not hand the pass for free. The surface pass reads its per-slot
 UV transforms from a material-surface block that is all zeros unless a material fills it, and
 zero rows collapse the base-colour UV to `(0, 0)` - every surface drawn as one flat texel - so

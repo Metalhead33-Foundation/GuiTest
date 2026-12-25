@@ -155,6 +155,12 @@ struct Chamber {
 	/// surface the leaf lists can be a wall spanning many cells. With this on, the triangles sit
 	/// at `z = +-400` and the leaf boxes end at `z = +-1`.
 	bool wideSurfaces = false;
+	/// @brief The surface flags the chamber's second texture carries (`SURF_LADDER` by default).
+	std::uint32_t backFlags = 0x8u;
+	/// @brief Whether the back leaf has no cluster (`cluster == -1`, solid), as a wall cell does.
+	bool solidBack = false;
+	/// @brief The visibility row of cluster 0 (`0x01` sees itself; `0x00` sees nothing).
+	std::uint8_t firstVisRow = 0x01u;
 };
 
 /// @brief Builds a two-leaf chamber: one triangle in front of the splitting plane, one behind.
@@ -176,9 +182,10 @@ Archive makeChamber(const Chamber& options = {})
 	{
 		std::vector<std::byte> data(2 * kTextureBytes, std::byte { 0 });
 		std::memcpy(data.data(), "textures/test/front", 19);
-		putU32(data, 64, 0x4u);
+		// Neutral flags: `0x4` is SURF_SKY, which the culler refuses to draw.
+		putU32(data, 64, 0x40u);
 		std::memcpy(data.data() + kTextureBytes, "textures/test/back", 18);
-		putU32(data, kTextureBytes + 64, 0x8u);
+		putU32(data, kTextureBytes + 64, options.backFlags);
 		archive.lump(Textures, data);
 	}
 	{
@@ -281,7 +288,7 @@ Archive makeChamber(const Chamber& options = {})
 			leafs[0].maxs[2] = 64;
 			leafs[0].firstSurface = 0;
 			leafs[0].surfaceCount = 1;
-			leafs[1].cluster = 1;
+			leafs[1].cluster = options.solidBack ? -1 : 1;
 			leafs[1].mins[0] = -64;
 			leafs[1].mins[1] = -64;
 			leafs[1].mins[2] = -64;
@@ -330,7 +337,7 @@ Archive makeChamber(const Chamber& options = {})
 		std::vector<std::byte> data(8 + 2, std::byte { 0 });
 		putU32(data, 0, 2);
 		putU32(data, 4, 1);
-		data[8] = std::byte { 0x01 }; // cluster 0 sees cluster 0 only
+		data[8] = std::byte { options.firstVisRow }; // cluster 0 sees cluster 0 only
 		data[9] = std::byte { 0x02 }; // cluster 1 sees cluster 1 only
 		archive.lump(Visibility, data);
 	}
@@ -391,7 +398,7 @@ TEST_CASE("Both IBSP revisions parse into the same level", "[bsp]")
 		CHECK(map.models[0].surfaceCount == 2u);
 		REQUIRE(map.textures.size() == 2);
 		CHECK(map.textures[0].name == "textures/test/front");
-		CHECK(map.textures[0].surfaceFlags == 0x4u);
+		CHECK(map.textures[0].surfaceFlags == 0x40u);
 		CHECK(map.textures[1].name == "textures/test/back");
 		CHECK(map.textures[1].surfaceFlags == 0x8u);
 		REQUIRE(map.surfaces.size() == 2);
@@ -623,6 +630,76 @@ TEST_CASE("A surface reaching past its leaf's box is drawn, not culled with the 
 	culler.cull(between, glm::vec3(0.0f, 0.0f, 150.0f), list);
 	CHECK(list.visibleLeafs == 1u);
 	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u });
+}
+
+TEST_CASE("A surface whose shader is nodraw or sky is not in the drawable table", "[bsp]")
+{
+	// `SURF_NODRAW` (0x80) is what the tool brushes carry; drawing one shows a level's invisible
+	// geometry as opaque walls. The reference loader refuses such a shader, and so does the culler.
+	const Archive archive = makeChamber(Chamber { 46, false, false, false, 0x88u });
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	const BspCuller culler(map);
+	REQUIRE(culler.isValid());
+	CHECK(culler.drawableSurfaceCount() == 1u);
+	BspDrawList list;
+	culler.cull(Elv::Util::Frustum {}, glm::vec3(0.0f, 0.0f, 10.0f), list);
+	CHECK(list.visibleSurfaces == 1u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u });
+}
+
+TEST_CASE("A camera inside a solid leaf keeps the last cluster's visibility", "[bsp]")
+{
+	// Flying through a wall puts the eye in a leaf with no cluster. Turning the matrix off for
+	// that frame would draw everything behind the wall and snap back on the next frame; the
+	// culler keeps the cluster it had. Cluster 0's row is empty here so the difference shows:
+	// the leaf with no cluster (`leaf 1`) is drawn either way, the front leaf is drawn only if
+	// the matrix is off.
+	const Archive archive = makeChamber(Chamber { 46, true, true, false, 0x8u, true, 0x00u });
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	CHECK(map.leafs[1].cluster == -1);
+	const BspCuller culler(map);
+	REQUIRE(culler.isValid());
+	// An unset frustum culls nothing, so only the visibility matrix can hide a leaf.
+	const Elv::Util::Frustum frustum;
+	BspDrawList list;
+	// First frame: the eye is in the front leaf (cluster 0), whose row sees nothing.
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 16.0f), list);
+	CHECK(list.indices == std::vector<std::uint32_t> { 3u, 4u, 5u });
+	// Second frame: the eye is behind the plane, in the leaf with no cluster. The row of the
+	// last cluster still applies, so the front leaf stays hidden.
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, -16.0f), list);
+	CHECK(list.indices == std::vector<std::uint32_t> { 3u, 4u, 5u });
+}
+
+TEST_CASE("The near radius keeps a leaf the matrix would hide, and only that leaf", "[bsp]")
+{
+	// A camera inside a void cell sees its own cluster's row, which is not the room's. Anything
+	// closer to the eye than the radius is kept whatever the row says; the rest is still culled.
+	const Archive archive = makeChamber();
+	const BspMap map = BspMap::parse(archive.bytes);
+	REQUIRE(map.isValid());
+	BspCuller culler(map);
+	REQUIRE(culler.isValid());
+	CHECK(culler.pvsNearRadius() == 0.0f);
+	const Elv::Util::Frustum frustum;
+	BspDrawList list;
+	// The default: the matrix hides the back leaf (`cluster 0` sees `cluster 0` only).
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 16.0f), list);
+	CHECK(list.visibleLeafs == 1u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u });
+	// A radius that reaches both leaves: both are kept, so the matrix filters nothing here.
+	culler.setPvsNearRadius(1000.0f);
+	CHECK(culler.pvsNearRadius() == 1000.0f);
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 16.0f), list);
+	CHECK(list.visibleLeafs == 2u);
+	CHECK(list.visibleSurfaces == 2u);
+	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u, 3u, 4u, 5u });
+	// Back to the matrix as compiled.
+	culler.setPvsNearRadius(0.0f);
+	culler.cull(frustum, glm::vec3(0.0f, 0.0f, 16.0f), list);
+	CHECK(list.visibleLeafs == 1u);
 }
 
 TEST_CASE("leafAt finds the leaf a point is in", "[bsp]")

@@ -27,6 +27,13 @@ namespace {
 /// view to about standing eye height so the floor is a surface and not an edge-on line.
 constexpr float kEyeHeight = 26.0f;
 
+/// @brief Radius around the camera inside which the visibility matrix cannot hide a leaf.
+///
+/// The Sandbox's camera is free: it flies through walls, so it also enters the thin void cells
+/// the format leaves inside them, whose cluster's row is not the room's - from there the matrix
+/// hid the floor a few dozen units ahead. A leaf this close is kept whatever the row says.
+constexpr float kPvsNearRadius = 192.0f;
+
 /// @brief The vertex layout of a level: what the format carries and the pass reads.
 ///
 /// The channel list is the surface pass's, in the same order: attribute locations are a
@@ -104,6 +111,7 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 		view->error_ = "BSP: " + view->culler_.error();
 		return view;
 	}
+	view->culler_.setPvsNearRadius(kPvsNearRadius);
 
 	Lotte::Gfx::RenderTargetDescription description;
 	description.width = width;

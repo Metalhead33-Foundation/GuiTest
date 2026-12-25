@@ -14,6 +14,28 @@ namespace {
 constexpr std::uint32_t kNoDrawable = 0xFFFFFFFFu;
 /// @brief A leaf-surface index with no cluster is never PVS-culled.
 constexpr std::uint32_t kNoCluster = 0xFFFFFFFFu;
+/// @brief The IBSP 46/47 surface flags that mean "this is not a surface to draw": sky, nodraw,
+/// hint and skip. The reference loader refuses a shader carrying any of them (`R_LoadSurfaces`),
+/// and drawing them here would show the level's tool brushes and its sky as opaque geometry.
+constexpr std::uint32_t kSkipSurfaceFlags = 0x4u | 0x80u | 0x100u | 0x200u;
+
+/// @brief Whether a surface carries a flag that keeps it out of the drawable table.
+bool isSkippedSurface(const BspMap& map, const BspSurface& surface) noexcept
+{
+	if (surface.texture >= map.textures.size())
+		return false;
+	return (map.textures[surface.texture].surfaceFlags & kSkipSurfaceFlags) != 0u;
+}
+
+/// @brief Squared distance from a point to a box; zero for a point inside it.
+float squaredDistanceToBox(const glm::vec3& point, const Elv::Util::Aabb& box) noexcept
+{
+	if (box.isEmpty())
+		return 0.0f;
+	const glm::vec3 clamped = glm::clamp(point, box.minimum, box.maximum);
+	const glm::vec3 delta = point - clamped;
+	return glm::dot(delta, delta);
+}
 
 } // namespace
 
@@ -25,6 +47,7 @@ bool BspCuller::build(const BspMap& map)
 	leafDrawables_.clear();
 	leafBounds_.clear();
 	nodeBounds_.clear();
+	lastEyeCluster_ = kNoCluster;
 	error_.clear();
 	if (!map.isValid()) {
 		error_ = "the map did not parse";
@@ -36,6 +59,8 @@ bool BspCuller::build(const BspMap& map)
 	for (std::uint32_t index = 0; index < map.surfaces.size(); ++index) {
 		const BspSurface& surface = map.surfaces[index];
 		if (surface.kind != BspSurfaceKind::Planar && surface.kind != BspSurfaceKind::TriangleSoup)
+			continue;
+		if (isSkippedSurface(map, surface))
 			continue;
 		const std::uint32_t first = static_cast<std::uint32_t>(triangleIndices_.size());
 		if (surface.indexCount >= 3u) {
@@ -109,6 +134,10 @@ bool BspCuller::build(const BspMap& map)
 	// each node's box with its children's - see the traversal note in the header.
 	std::vector<Elv::Util::Aabb> surfaceBounds(map.surfaces.size());
 	for (std::uint32_t index = 0; index < map.surfaces.size(); ++index) {
+		// Only what can be drawn grows a box: a skipped or undrawable surface (a sky brush, a tool
+		// brush, a flare) would otherwise widen the leaf's box and cost the culler its pruning.
+		if (surfaceToDrawable[index] == kNoDrawable)
+			continue;
 		const BspSurface& surface = map.surfaces[index];
 		Elv::Util::Aabb& box = surfaceBounds[index];
 		for (std::uint32_t at = 0; at < surface.vertexCount; ++at) {
@@ -225,14 +254,21 @@ void BspCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye, Bs
 	visible_.clear();
 
 	// Which cluster the eye is in, and so which visibility row applies (none when the map has no
-	// matrix or the eye falls outside the tree).
+	// matrix or the eye has not been in a leaf with a cluster yet). A camera that clips into
+	// solid - a leaf with no cluster - keeps the last cluster it had: turning the matrix off for
+	// a frame would show everything behind the wall and snap back on the next one.
 	std::uint32_t eyeCluster = kNoCluster;
 	if (const std::int32_t eyeLeaf = leafAt(eye); eyeLeaf >= 0) {
 		const std::int32_t cluster = map_->leafs[static_cast<std::size_t>(eyeLeaf)].cluster;
 		if (cluster >= 0)
 			eyeCluster = static_cast<std::uint32_t>(cluster);
 	}
+	if (eyeCluster == kNoCluster)
+		eyeCluster = lastEyeCluster_;
+	else
+		lastEyeCluster_ = eyeCluster;
 	const bool pvs = map_->visibility.hasData() && eyeCluster != kNoCluster;
+	const float nearLimit = pvsNearRadius_ * pvsNearRadius_;
 
 	if (map_->nodes.empty()) {
 		// No tree to walk: everything is visible, and the batch order is still the level's.
@@ -257,7 +293,8 @@ void BspCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye, Bs
 				if (frustum.isValid() && frustum.classify(bounds) == Elv::Util::Visibility::Outside)
 					continue;
 				if (pvs && leaf.cluster >= 0 &&
-					!map_->visibility.visible(eyeCluster, static_cast<std::uint32_t>(leaf.cluster)))
+					!map_->visibility.visible(eyeCluster, static_cast<std::uint32_t>(leaf.cluster)) &&
+					(pvsNearRadius_ <= 0.0f || squaredDistanceToBox(eye, bounds) > nearLimit))
 					continue;
 				++out.visibleLeafs;
 				collectLeaf(leafIndex);

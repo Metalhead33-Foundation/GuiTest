@@ -77,6 +77,26 @@ surface inside the frustum. `build` therefore grows every leaf's box with the bo
 surfaces it lists, and every node's box with its children's, so a frustum verdict can only drop a
 leaf whose *surfaces* are all out of view.
 
+**The visibility matrix comes from the eye's leaf, with two guards.** The row belongs to the
+cluster the eye is in, and the reference renderer only ever views a level from a player's leaf
+inside a room. A free camera breaks both halves of that:
+
+- A leaf with **no cluster** (solid - the camera clipped into a wall) keeps the last cluster the
+  eye had, instead of turning the matrix off: off shows everything behind the wall and snaps
+  back the frame after.
+- `setPvsNearRadius` (default `0`, the matrix as compiled) keeps every leaf whose grown box is
+  closer than the radius. The format leaves thin **void cells** inside walls whose cluster's row
+  is not the room's; from one of those the matrix hid the floor a few dozen units ahead. Over 36
+  sampled poses on `mp_trenchtoast`, a 192-unit radius took the pixels where a nearer surface
+  was hidden from 1 148 of 7 089 to 58.
+
+**Shaders flagged sky, nodraw, hint or skip are not drawable.** `SURF_SKY`, `SURF_NODRAW`,
+`SURF_HINT` and `SURF_SKIP` mark tool brushes and the sky shell; the reference loader refuses
+such a shader and the culler leaves them out of the drawable table (and out of the grown boxes).
+`mp_trenchtoast` carries none of them - its tool brushes are dropped by the compiler, and its
+sky, light panels and terrain shaders are *shader names* whose images live in `.shader` scripts
+this plugin does not read, so those draw with the caller's fallback texture.
+
 ## TODOs and known gaps
 
 - [ ] **Patches and flares are counted, not drawn.** `BspSurfaceKind::Patch` is a Bezier control
