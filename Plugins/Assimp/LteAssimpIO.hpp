@@ -10,6 +10,7 @@
  * to `Elv::Io::Device` and `Elv::Io::System`.
  */
 
+#include <Assimp/AssimpLib.hpp>
 #include <assimp/IOStream.hpp>
 #include <assimp/IOSystem.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
@@ -28,7 +29,7 @@ namespace Asset {
  * Implements the @c Assimp::IOStream interface by delegating read, write, seek,
  * and query operations to an owned polymorphic @c Elv::Io::uDevice handle.
  */
-class AssimpIOStream final : public Assimp::IOStream {
+class MH_ASSIMP_API AssimpIOStream final : public Assimp::IOStream {
 public:
 	/**
 	 * @brief Constructs a stream wrapper taking ownership of an open I/O device.
@@ -106,7 +107,7 @@ private:
  * Bridges Assimp's file discovery, stream creation, and directory management calls
  * to an @c Elv::Io::System backend using polymorphic memory resources for device allocation.
  */
-class AssimpIOSystem final : public Assimp::IOSystem {
+class MH_ASSIMP_API AssimpIOSystem final : public Assimp::IOSystem {
 public:
 	/**
 	 * @brief Constructs an Assimp filesystem handler backed by an @c Elv::Io::System.

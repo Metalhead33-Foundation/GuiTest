@@ -6,8 +6,8 @@
  *        render state, and the resolved state a pipeline actually needs.
  *
  * Lotte has exactly **one** material model. glTF materials
- * ([`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp)), Assimp materials
- * ([`LteAssimpMaterial.hpp`](../Asset/LteAssimpMaterial.hpp)) and Lotte surface scripts
+ * ([`LteGltfIO.hpp`](../../../Plugins/Gltf/LteGltfIO.hpp)), Assimp materials
+ * ([`LteAssimpMaterial.hpp`](../../../Plugins/Assimp/LteAssimpMaterial.hpp)) and Lotte surface scripts
  * ([`LteSurfaceScript.hpp`](LteSurfaceScript.hpp)) are three *border* dialects that all
  * produce a @ref Lotte::Material::MaterialDescription; nothing downstream ever sees a
  * glTF JSON object, an Assimp property or a script line again. That is the rule
@@ -849,7 +849,7 @@ inline constexpr float MinEmitterNits = EmissiveReferenceNits;
 /**
  * @brief The unified material: appearance, bindings and resolved state.
  *
- * Produced by [`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp) for glTF and by
+ * Produced by [`LteGltfIO.hpp`](../../../Plugins/Gltf/LteGltfIO.hpp) for glTF and by
  * [`LteSurfaceScript.hpp`](LteSurfaceScript.hpp) for `.lss` text. See the file
  * documentation for what each field group is for.
  */

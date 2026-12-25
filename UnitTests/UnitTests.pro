@@ -38,6 +38,12 @@ NAGA_CLI = naga
 LIBS += -L$$OUT_PWD/../Lib/Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Lib/Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
+# The plugins (`docs/PLUGINS.md`): the glTF and Assimp importers and the procedural-material
+# recipe library the corresponding test cases exercise. Each `.pri` puts `Plugins/` on the
+# include path and links the plugin library.
+include($$PWD/../Plugins/Gltf/Gltf.pri)
+include($$PWD/../Plugins/Assimp/Assimp.pri)
+include($$PWD/../Plugins/Procedural/Procedural.pri)
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
 # `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
@@ -634,14 +640,11 @@ SOURCES += \
     tests/graphics/mesh/VertexFormatTests.cpp \
     tests/graphics/WriteableTexture2DTests.cpp
 
-# The glTF importer is opt-in in Lotte (`qmake GLTF=1` there, see `Lotte/Lotte.pro`). Its
-# cases follow the same switch - pass `GLTF=1` here too - because without it `libLotte` has no
-# importer symbols and these cases would not link. With the switch, the read-only fixture in
-# `tests/asset/GltfIOTests.cpp` exercises the material conversion, the accessor metadata, the scene
-# graph and the version gate.
-!equals(GLTF, 0) {
-    SOURCES += tests/asset/GltfIOTests.cpp
-}
+# The glTF cases link the glTF plugin (`Plugins/Gltf`, included above) - there is no switch any
+# more: the importer left Lotte, so these cases are always compiled and always linked. The
+# read-only fixture in `tests/asset/GltfIOTests.cpp` exercises the material conversion, the
+# accessor metadata, the scene graph and the version gate.
+SOURCES += tests/asset/GltfIOTests.cpp
 
 
 HEADERS += \
@@ -681,6 +684,9 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Lib/Euphemy/libEuphemy.so \
     $$OUT_PWD/../Lib/Lotte/libLotte.so \
     $$OUT_PWD/../Lib/Haruka/libHaruka.so \
-    $$OUT_PWD/../Lib/Sepha/libSepha.so
+    $$OUT_PWD/../Lib/Sepha/libSepha.so \
+    $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
+    $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
+    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so
 
     shaders/provenance/rust/src/lib.rs

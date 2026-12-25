@@ -12,6 +12,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
+#include <Procedural/ProceduralLib.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -29,7 +30,7 @@ namespace Material {
 }
 
 /** @brief Applies one procedural sample's PBR-relevant channels to a material description. */
-MH_LOTTE_API void applyProceduralSample(const Procedural::ProceduralSample& sample,
+MH_PROCEDURAL_API void applyProceduralSample(const Procedural::ProceduralSample& sample,
 		MaterialDescription& material) noexcept;
 
 /**
@@ -39,21 +40,21 @@ MH_LOTTE_API void applyProceduralSample(const Procedural::ProceduralSample& samp
  * @param referencePosition Pixel whose albedo/metal/roughness seed the factors.
  * @param referenceDistance Signed distance passed to edge-gated recipes.
  */
-[[nodiscard]] MH_LOTTE_API MaterialDescription materialDescriptionFromProcedural(
+[[nodiscard]] MH_PROCEDURAL_API MaterialDescription materialDescriptionFromProcedural(
 		const Procedural::ProceduralMaterialParams& params, std::string name = {},
 		glm::fvec2 referencePosition = glm::fvec2(0.5f),
 		float referenceDistance = 0.0f);
 
 /// @brief Detail settings for a procedural recipe (strength and tiling scale, clamped).
-[[nodiscard]] MH_LOTTE_API DetailSettings proceduralDetailSettings(
+[[nodiscard]] MH_PROCEDURAL_API DetailSettings proceduralDetailSettings(
 		const Procedural::ProceduralMaterialParams& params, float strength = 0.5f,
 		float scale = 8.0f) noexcept;
 /// @brief Evaluates the procedural detail multiplier at @p uv (use with @ref blendDetail).
-[[nodiscard]] MH_LOTTE_API glm::fvec3 proceduralDetailSample(
+[[nodiscard]] MH_PROCEDURAL_API glm::fvec3 proceduralDetailSample(
 		const Procedural::ProceduralMaterialParams& params, glm::fvec2 uv,
 		const DetailSettings& settings) noexcept;
 /// @brief Applies procedural detail settings to @p material's detail layer.
-MH_LOTTE_API void applyProceduralDetail(MaterialDescription& material,
+MH_PROCEDURAL_API void applyProceduralDetail(MaterialDescription& material,
 		const Procedural::ProceduralMaterialParams& params, float strength = 0.5f,
 		float scale = 8.0f) noexcept;
 

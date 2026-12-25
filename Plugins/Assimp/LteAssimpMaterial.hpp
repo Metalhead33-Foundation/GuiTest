@@ -25,6 +25,7 @@
  *       `MaterialDescription` and are not folded into unrelated PBR fields.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Assimp/AssimpLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <string>
 #include <vector>
@@ -59,7 +60,7 @@ struct AssimpMaterialData {
  * present, so a modern Assimp material keeps its metallic/roughness, clearcoat, sheen,
  * transmission, volume, emissive-intensity and anisotropy values.
  */
-MH_LOTTE_API AssimpMaterialData importAssimpMaterial(const aiMaterial& source);
+MH_ASSIMP_API AssimpMaterialData importAssimpMaterial(const aiMaterial& source);
 
 } // namespace Asset
 } // namespace Lotte

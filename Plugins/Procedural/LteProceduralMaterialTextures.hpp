@@ -11,6 +11,7 @@
  * `ForwardPass::record`.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Procedural/ProceduralLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
@@ -25,7 +26,7 @@ namespace Lotte {
 namespace Gfx {
 
 /** @brief Owns the five forward-material images and records the pack compute dispatch. */
-class MH_LOTTE_API ProceduralMaterialTextures {
+class MH_PROCEDURAL_API ProceduralMaterialTextures {
 public:
 	ProceduralMaterialTextures();
 	~ProceduralMaterialTextures();
@@ -65,7 +66,7 @@ private:
 };
 
 /** @brief Keyed cache of packed procedural material texture sets. */
-class MH_LOTTE_API ProceduralMaterialCache {
+class MH_PROCEDURAL_API ProceduralMaterialCache {
 public:
 	ProceduralMaterialCache() = default;
 	ProceduralMaterialCache(const ProceduralMaterialCache&) = delete;

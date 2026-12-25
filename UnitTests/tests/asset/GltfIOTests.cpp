@@ -10,8 +10,8 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <Lotte/Asset/LteGltfIO.hpp>
-#include <Lotte/Asset/LteGltfMesh.hpp>
+#include <Gltf/LteGltfIO.hpp>
+#include <Gltf/LteGltfMesh.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <cstring>

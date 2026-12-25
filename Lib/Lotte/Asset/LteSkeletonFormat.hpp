@@ -33,7 +33,7 @@
  * | magic/version/status/string framing | `Asset/LteRecordFormat.hpp` | a second record frame |
  * | `(name, position, forward, up)` anchor frame | `Asset::MeshTag` (`LteAnimationMetadata.hpp`) | a second tag shape |
  * | rest pose components | `glm::vec3` / `glm::quat`, the types `Asset::GltfNode` carries | a second transform record |
- * | joint names as the interface | `GltfSkin::joints`, `GltfNode::name` (`LteGltfIO.hpp`) | a name-to-index map inside the record |
+ * | joint names as the interface | `GltfSkin::joints`, `GltfNode::name` (`Plugins/Gltf/LteGltfIO.hpp`) | a name-to-index map inside the record |
  */
 #include <Lotte/Asset/LteRecordFormat.hpp>
 #include <glm/glm.hpp>

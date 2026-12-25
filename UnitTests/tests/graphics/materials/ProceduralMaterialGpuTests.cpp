@@ -6,10 +6,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
-#include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
-#include <Lotte/Material/LteProceduralMaterial.hpp>
+#include <Procedural/LteProceduralMaterialTextures.hpp>
+#include <Procedural/LteProceduralMaterial.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
-#include <Lotte/Procedural/LteMaterialLibrary.hpp>
+#include <Procedural/LteMaterialLibrary.hpp>
 #include <algorithm>
 #include <vector>
 

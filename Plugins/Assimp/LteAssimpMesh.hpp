@@ -16,7 +16,7 @@
  * inverted here: the builder walks every bone once, collects `(joint, weight)` per vertex,
  * keeps the strongest @ref Lotte::Asset::AssimpMeshOptions::maxInfluences and renormalises.
  * Four is the default because that is what the engine will skin with (hard skinning only,
- * see [`docs/graphics/MATERIALS.md`](../../../docs/graphics/MATERIALS.md) §7); Assimp itself
+ * see [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §7); Assimp itself
  * imposes no cap, which is precisely why the cap belongs to the consumer.
  *
  * @note Assimp is a run-time dependency of Lotte today and is expected to move to tooling
@@ -24,6 +24,7 @@
  *       the only mesh code that includes an Assimp header, so that move deletes one file.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Assimp/AssimpLib.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Kaldi/KldVertexFormat.hpp>
 #include <cstdint>
@@ -65,7 +66,7 @@ struct AssimpMeshOptions {
  * Faces with more than three indices are fan-triangulated, which is what
  * `aiProcess_Triangulate` would have done and what a mesh without that flag still needs.
  */
-MH_LOTTE_API Gfx::MeshData buildMesh(const aiMesh& mesh, std::uint32_t material,
+MH_ASSIMP_API Gfx::MeshData buildMesh(const aiMesh& mesh, std::uint32_t material,
 									 const AssimpMeshOptions& options = {});
 
 /**
@@ -74,7 +75,7 @@ MH_LOTTE_API Gfx::MeshData buildMesh(const aiMesh& mesh, std::uint32_t material,
  * @param options Per-channel formats and the influence cap.
  * @return The mesh.
  */
-MH_LOTTE_API Gfx::MeshData buildMesh(const aiMesh& mesh,
+MH_ASSIMP_API Gfx::MeshData buildMesh(const aiMesh& mesh,
 									 const AssimpMeshOptions& options = {});
 
 } // namespace Asset

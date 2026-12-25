@@ -228,7 +228,8 @@ with a `smoothStep`-shaped or linear factor, both of which already exist and are
 ### 5.2 The material library
 
 `Lib/Lotte/Procedural/LteGuiMaterials.hpp` paints the furniture of a fantasy interface (slate,
-gold, gems, parchment). `Lib/Lotte/Procedural/LteMaterialLibrary.hpp` paints the world around it,
+gold, gems, parchment). `Plugins/Procedural/LteMaterialLibrary.hpp` (the procedural-material
+plugin, [`PLUGINS.md`](PLUGINS.md)) paints the world around it,
 and both use the same contract - a material is `(position, signedDistance) -> MaterialSample`,
 a pure per-pixel function of position.
 
@@ -523,8 +524,9 @@ CPU implementations are the reference images the shaders are checked against, an
 tests are the fixture. What does *not* move to the GPU is the packing and the theme
 resolution: those are layout decisions that run once per theme.
 
-**Landed for the natural-material library.** `Lib/Lotte/Procedural/LteMaterialGpu.hpp` packs
-each recipe into the 144-byte `ProceduralMaterialParams` block and
+**Landed for the natural-material library.** `Plugins/Procedural/LteProceduralMaterialEval.hpp`
+packs each recipe into the 144-byte `ProceduralMaterialParams` block (the block and the passes
+that upload it are `Lib/Lotte/Procedural/LteMaterialGpu.hpp`) and
 `Lib/Lotte/Shaders/procedural_material.comp.hlsl` evaluates the same eleven recipes per pixel,
 writing two `float4`s per sample (`albedo.rgb + micro`, `metal + shine + gloss + pad`). The
 HLSL file shares `Lib/Lotte/Shaders/procedural_noise.hlsl` through the compiler's `#include`
@@ -534,14 +536,14 @@ the same packed block, so every packed path is checked against the existing `Sur
 reference by `[procedural][materials][gpu]`. `ProceduralMaterialPass` records the bounded
 compute dispatch into a storage buffer.
 
-The 2D-to-3D bridge is `Lib/Lotte/Material/LteProceduralMaterial.hpp`: `glossToRoughness`,
+The 2D-to-3D bridge is `Plugins/Procedural/LteProceduralMaterial.hpp`: `glossToRoughness`,
 `applyProceduralSample` and `materialDescriptionFromProcedural` map a procedural sample onto
 `Lotte::Material::MaterialDescription` (albedo -> base colour, metal -> metalness, gloss ->
 perceptual roughness), so generated world textures and glTF materials share the 3D pipeline.
 The GUI/theme side keeps using `SurfaceMaterial` through `SurfaceCanvas`/`GuiAtlas`; it is the
 same contract, not a second material model (`docs/graphics/MATERIALS.md` §9).
 
-**Texture upload, terrain and icon compute.** `Lib/Lotte/GFX/LteProceduralMaterialTextures.hpp`
+**Texture upload, terrain and icon compute.** `Plugins/Procedural/LteProceduralMaterialTextures.hpp`
 reads the compute sample buffer with `procedural_material_pack.comp.hlsl` and writes five
 `RGBA16F` storage images (sRGB base colour, glTF metallic-roughness, micro-height normal, white
 occlusion, black emissive); `handles()` feeds `ForwardPass::record`, and
@@ -613,12 +615,12 @@ it is not per-pixel work.
   degenerate-input rules.
 - [`Lib/Lotte/Procedural/LteSurfaceCanvas.hpp`](../Lib/Lotte/Procedural/LteSurfaceCanvas.hpp) -
   the painter and the lighting pass.
-- [`Lib/Lotte/Procedural/LteMaterialLibrary.hpp`](../Lib/Lotte/Procedural/LteMaterialLibrary.hpp) -
+- [`Plugins/Procedural/LteMaterialLibrary.hpp`](../Plugins/Procedural/LteMaterialLibrary.hpp) -
   the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
 - [`Lib/Lotte/Procedural/LteMaterialGpu.hpp`](../Lib/Lotte/Procedural/LteMaterialGpu.hpp) - the packed
   compute params, CPU reconstruction and `ProceduralMaterialPass`; `Shaders/procedural_noise.hlsl`
   is the shared HLSL transcription included by `procedural_material.comp.hlsl`.
-- [`Lib/Lotte/Material/LteProceduralMaterial.hpp`](../Lib/Lotte/Material/LteProceduralMaterial.hpp) - the
+- [`Plugins/Procedural/LteProceduralMaterial.hpp`](../Plugins/Procedural/LteProceduralMaterial.hpp) - the
   sample-to-`MaterialDescription` bridge between the 2D and 3D material vocabularies.
 - [`Lib/Lotte/Procedural/LteIconSdf.hpp`](../Lib/Lotte/Procedural/LteIconSdf.hpp) - the icon
   payload, its padding block, the two rasterisers and the `WODI` export.

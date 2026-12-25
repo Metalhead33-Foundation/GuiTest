@@ -1,4 +1,4 @@
-#include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
+#include <Procedural/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <array>
 #include <cstring>

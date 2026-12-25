@@ -13,7 +13,8 @@
 #include <Lotte/GFX/LtePortalConsumer.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
-#include <Lotte/Material/LteProceduralMaterial.hpp>
+#include <Procedural/LteProceduralMaterial.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Sepha/Platform/SphNullWindow.hpp>
 #include <Sepha/Platform/SphPlatformAdapters.hpp>

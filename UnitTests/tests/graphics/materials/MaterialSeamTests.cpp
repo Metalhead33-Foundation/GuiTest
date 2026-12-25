@@ -10,7 +10,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <Lotte/Asset/LteGltfIO.hpp>
+#include <Gltf/LteGltfIO.hpp>
 #include <Lotte/Material/LteLighting.hpp>
 #include <Lotte/Material/LteLtc.hpp>
 #include <Lotte/Material/LteMaterialSurface.hpp>

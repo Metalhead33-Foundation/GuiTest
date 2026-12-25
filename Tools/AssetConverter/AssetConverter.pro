@@ -12,8 +12,12 @@ CONFIG -= qt
 # licence policy in `docs/ASSET_PIPELINE.md` §3.2. Assimp's importer and exporter are used
 # directly, so the library is linked here as well; the static fastgltf inside libLotte is
 # already contained in that library and needs no entry.
-include($$PWD/../../Lib/Lotte/Lotte.pri)
+# The importer plugins (`docs/PLUGINS.md`): the glTF importer and the Assimp bridges, which
+# it converts to and from the canonical formats. Each `.pri` pulls Lotte in too.
+include($$PWD/../../Plugins/Gltf/Gltf.pri)
+include($$PWD/../../Plugins/Assimp/Assimp.pri)
 
+# `AssimpExport.cpp` writes an Assimp export format through the Assimp API directly.
 LIBS += -lassimp
 
 SOURCES += \

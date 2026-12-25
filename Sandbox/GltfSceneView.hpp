@@ -35,7 +35,7 @@
  */
 #include <Lotte/GFX/LteAutoExposure.hpp>
 #include <Lotte/LotteLib.hpp>
-#include <Lotte/Asset/LteGltfIO.hpp>
+#include <Gltf/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
@@ -58,7 +58,7 @@
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/GFX/LteDepthHierarchy.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
-#include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
+#include <Procedural/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>

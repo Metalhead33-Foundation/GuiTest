@@ -49,7 +49,7 @@
    env /usr/bin/g++ -std=gnu++2a -ILib /tmp/probe.cpp \
      -Lbuild/Desktop-Debug/Lib/{Haruka,Euphemy,Elvavena} \
      -lHaruka -lEuphemy -lElvavena -lopenmpt -o /tmp/probe
-   LD_LIBRARY_PATH=build/Desktop-Debug/Lib/Elvavena:build/Desktop-Debug/Lib/Euphemy:build/Desktop-Debug/Lib/Lotte:build/Desktop-Debug/Lib/Haruka /tmp/probe
+   LD_LIBRARY_PATH=build/Desktop-Debug/Lib/Elvavena:build/Desktop-Debug/Lib/Euphemy:build/Desktop-Debug/Lib/Lotte:build/Desktop-Debug/Plugins/Gltf:build/Desktop-Debug/Plugins/Assimp:build/Desktop-Debug/Plugins/Procedural:build/Desktop-Debug/Lib/Haruka /tmp/probe
    ```
 
    `-ILib` is the module headers' include root: the libraries live under `Lib/`, so
@@ -61,7 +61,7 @@
 
    ```bash
    cd build/Desktop-Debug && \
-   LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests
+   LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests
    ```
 
 **Documentation is checked, not remembered.** A header, a note or a module README is part of
@@ -124,3 +124,5 @@ document that owns it; read the owning document before changing behaviour, not t
 | Which host compiler can produce what | [`docs/graphics/SHADER_PROVENANCE.md`](docs/graphics/SHADER_PROVENANCE.md) |
 | Comment style, note ids, the doc tree and its checks | [`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) |
 | What a module implements, and what is still a TODO | [`docs/modules/index.md`](docs/modules/index.md) |
+| Adding or changing a plugin (`Plugins/`, what a plugin is, its build wiring) | [`docs/PLUGINS.md`](docs/PLUGINS.md) |
+| What the engine owns versus what a converter does (glTF, Assimp, canonical formats) | [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) §3 |

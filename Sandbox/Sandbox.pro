@@ -14,6 +14,13 @@ LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: one abstract class, one backend per windowing system, and a factory that
 # picks between them at build time. `.pri` adds the include path and `-lSepha`.
 include($$PWD/../Lib/Sepha/Sepha.pri)
+# The plugins (`docs/PLUGINS.md`). The sandbox loads glTF scenes at run time, which is the
+# glTF plugin; the Assimp bridges and the procedural-material recipe library are linked for
+# the views that preview procedural materials and for parity with the converter. Each `.pri`
+# puts `Plugins/` on the include path so `<Gltf/...>` resolves and adds `-lLotte<Plugin>`.
+include($$PWD/../Plugins/Gltf/Gltf.pri)
+include($$PWD/../Plugins/Assimp/Assimp.pri)
+include($$PWD/../Plugins/Procedural/Procedural.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -229,4 +236,7 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Lib/Euphemy/libEuphemy.so \
     $$OUT_PWD/../Lib/Lotte/libLotte.so \
     $$OUT_PWD/../Lib/Haruka/libHaruka.so \
-    $$OUT_PWD/../Lib/Sepha/libSepha.so
+    $$OUT_PWD/../Lib/Sepha/libSepha.so \
+    $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
+    $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
+    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so

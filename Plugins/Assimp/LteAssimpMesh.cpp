@@ -1,4 +1,4 @@
-#include <Lotte/Asset/LteAssimpMesh.hpp>
+#include <Assimp/LteAssimpMesh.hpp>
 #include <assimp/mesh.h>
 #include <algorithm>
 #include <array>

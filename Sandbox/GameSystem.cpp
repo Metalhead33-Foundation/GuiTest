@@ -29,6 +29,7 @@
 #include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <algorithm>

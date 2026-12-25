@@ -1,4 +1,5 @@
-#include <Lotte/Material/LteProceduralMaterial.hpp>
+#include <Procedural/LteProceduralMaterial.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <algorithm>
 #include <cmath>
 

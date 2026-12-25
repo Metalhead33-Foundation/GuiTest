@@ -144,7 +144,7 @@ mips, arrays and cubemaps. The rest of the universal-texture path is still absen
 
 - `Euph::Media::Image::Format` / `Kld::TextureFormat` has no ETC1S or UASTC intermediate format,
   and no Basis transcode-target representation;
-- `Lib/Lotte/Asset/LteGltfIO.cpp` maps the fastgltf MIME enum `image/ktx2` to the string
+- `Plugins/Gltf/LteGltfIO.cpp` maps the fastgltf MIME enum `image/ktx2` to the string
   `"image/ktx2"`; it now gates `KHR_texture_basisu` explicitly (a required extension, or a
   texture whose only source is Basis, returns `GltfImportStatus::UnsupportedExtension`), while
   a document that lists the extension as used and retains a core `texture.source` fallback still
@@ -268,7 +268,7 @@ Before KTX2 can be claimed as supported, the minimum work is:
 - [`MATERIALS.md`](MATERIALS.md) - the samplers that read these textures.
 - `Lib/Euphemy/Media/Image/EuphImageType.hpp` - the format enum, the block table and the family tests.
 - `Lib/Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp` - the three implemented container readers.
-- `Lib/Lotte/Asset/LteGltfIO.cpp` - the glTF MIME table and the current absence of `KHR_texture_basisu` handling.
+- `Plugins/Gltf/LteGltfIO.cpp` - the glTF MIME table and the current absence of `KHR_texture_basisu` handling.
 - `Lib/KaldiGLCommon/GlVendorFormats.hpp` - the ASTC constants glad does not carry.
 - `UnitTests/tests/graphics/CompressedTextureTests.cpp` and `UnitTests/tests/kaldi/FormatTranslationTests.cpp` - the tables
   and the rejection paths, executable.

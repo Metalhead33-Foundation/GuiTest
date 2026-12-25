@@ -10,7 +10,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "AssetConvert.hpp"
-#include <Lotte/Asset/LteGltfIO.hpp>
+#include <Gltf/LteGltfIO.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <assimp/scene.h>

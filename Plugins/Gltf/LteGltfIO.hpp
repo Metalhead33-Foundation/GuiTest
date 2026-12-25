@@ -6,7 +6,7 @@
  *        scenes - converted into Lotte's own structs.
  *
  * glTF is the *oracle* for Lotte's asset vocabulary: its material model is what
- * [`LteMaterialModel.hpp`](../Material/LteMaterialModel.hpp) describes, its geometry shapes
+ * [`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp) describes, its geometry shapes
  * what a mesh import has to answer, and its scene graph is the parent-child transform tree
  * the renderer walks. Lotte therefore does not invent a parallel set of structures - it
  * imports into the ones it already has and keeps the glTF-specific parts (accessor
@@ -15,15 +15,15 @@
  *
  * @section lte_gltf_dependency fastgltf is a temporary, private dependency
  *
- * The parser is [fastgltf](https://github.com/spnda/fastgltf), linked into Lotte as a
- * static library. Two rules bound it:
+ * The parser is [fastgltf](https://github.com/spnda/fastgltf), linked into this plugin as a
+ * static library; Lotte links neither fastgltf nor simdjson nor simdutf. Two rules bound it:
  *
  * - **No fastgltf type appears in this header.** `fastgltf` is included by the `.cpp` and
  *   nowhere else, so a future replacement (our own parser, a different library) changes one
  *   translation unit and no caller.
  * - **Nothing downstream sees JSON.** The result is a @ref Lotte::Asset::GltfAsset - structs,
  *   enums and indices. That is the rule
- *   [`docs/PROCEDURAL.md`](../../../docs/PROCEDURAL.md) §1 states.
+ *   [`docs/PROCEDURAL.md`](../../docs/PROCEDURAL.md) §1 states.
  *
  * @section lte_gltf_versions Versions
  *
@@ -32,7 +32,7 @@
  * `technique`/`values` uniform dictionaries and `KHR_materials_common`, which is a different
  * material model rather than a dialect of 2.0, and fastgltf - like every current loader -
  * refuses it. The up-conversion table (which 1.0 field means what in the model) lives in
- * [`docs/graphics/MATERIALS.md`](../../../docs/graphics/MATERIALS.md) §6, together with the
+ * [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §6, together with the
  * reason no JSON reader lives in this library.
  *
  * @section lte_gltf_animations Animations: channel metadata, keyframes by accessor
@@ -43,7 +43,7 @@
  * this layer could not read the bytes at conversion time even if it wanted to. A consumer samples
  * the accessors through `GltfAsset::accessors` and `GltfAsset::buffers`. Skinning is still
  * deferred; the plan for hard-skin data is in
- * [`docs/graphics/MATERIALS.md`](../../../docs/graphics/MATERIALS.md) §7.
+ * [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §7.
  *
  * @section lte_gltf_instancing Instancing
  *
@@ -57,6 +57,7 @@
  * mesh builder's and the pass' business, not the importer's.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Gltf/GltfLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteLighting.hpp>
 #include <glm/glm.hpp>
@@ -551,7 +552,7 @@ struct GltfImportResult {
  * @param nameHint Asset name to use when the document has no useful one.
  * @return The import result, status included.
  */
-MH_LOTTE_API GltfImportResult importGltf(std::span<const std::byte> bytes,
+MH_GLTF_API GltfImportResult importGltf(std::span<const std::byte> bytes,
 										 std::string_view nameHint = {});
 
 /**
@@ -565,7 +566,7 @@ MH_LOTTE_API GltfImportResult importGltf(std::span<const std::byte> bytes,
  * from bytes alone, because the document names its buffer by a relative path. The bytes
  * overload stays for embedded documents (GLB, data URIs), which is what tests and tools use.
  */
-MH_LOTTE_API GltfImportResult importGltfFile(const std::filesystem::path& path,
+MH_GLTF_API GltfImportResult importGltfFile(const std::filesystem::path& path,
 											 std::string_view nameHint = {});
 
 /**
@@ -574,7 +575,7 @@ MH_LOTTE_API GltfImportResult importGltfFile(const std::filesystem::path& path,
  * @param nameHint Asset name to use when the document has no useful one.
  * @return The import result, status included.
  */
-MH_LOTTE_API GltfImportResult importGltfText(std::string_view json,
+MH_GLTF_API GltfImportResult importGltfText(std::string_view json,
 											 std::string_view nameHint = {});
 
 /**
@@ -582,14 +583,14 @@ MH_LOTTE_API GltfImportResult importGltfText(std::string_view json,
  * @param bytes Contents of a `.gltf` or `.glb` file.
  * @return The declared version; `{0, 0}` when it cannot be read.
  */
-MH_LOTTE_API GltfVersion detectGltfVersion(std::span<const std::byte> bytes);
+MH_GLTF_API GltfVersion detectGltfVersion(std::span<const std::byte> bytes);
 
 /**
  * @brief Reads the version a JSON document declares.
  * @param json The document.
  * @return The declared version; `{0, 0}` when it cannot be read.
  */
-MH_LOTTE_API GltfVersion detectGltfVersion(std::string_view json);
+MH_GLTF_API GltfVersion detectGltfVersion(std::string_view json);
 
 } // namespace Asset
 } // namespace Lotte

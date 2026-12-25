@@ -35,7 +35,7 @@
  * |---|---|---|
  * | magic/version/status/string framing | `Asset/LteRecordFormat.hpp` | a second record frame |
  * | the joint index space | `Asset::GltfSkin::joints`, `Gfx::SkinPalette` sizing | a second skin model |
- * | inverse bind matrices | `Asset::readInverseBindMatrices` (`Asset/LteGltfMesh.hpp`) | a second bind-pose reader |
+ * | inverse bind matrices | `Asset::readInverseBindMatrices` (`Plugins/Gltf/LteGltfMesh.hpp`) | a second bind-pose reader |
  * | the "absent means identity" rule | `Scene::SceneSkinNode::setInverseBindMatrices` | a second convention |
  */
 #include <Lotte/Asset/LteRecordFormat.hpp>

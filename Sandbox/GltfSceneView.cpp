@@ -3,7 +3,8 @@
 #include "SceneView.hpp"
 #include "Log.hpp"
 
-#include <Lotte/Asset/LteGltfMesh.hpp>
+#include <Gltf/LteGltfMesh.hpp>
+#include <Procedural/LteProceduralMaterialEval.hpp>
 #include <Lotte/Asset/LteVisemeFormat.hpp>
 #include <Lotte/Asset/LteVisemeMap.hpp>
 #include <Lotte/GFX/LteCamera.hpp>

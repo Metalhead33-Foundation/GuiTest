@@ -130,11 +130,11 @@ what a file would have to carry, and which of those pieces do not exist yet to d
 
 | Seam | Header | What it holds | What is still missing |
 |---|---|---|---|
-| Skin and skeleton import | `Asset/LteGltfIO.hpp` (`GltfSkin`: name, joint node indices in palette order, skeleton root, inverse-bind accessor), `GltfNode` hierarchy, `GltfNode::skin` | Joint order, root, bind matrices; joint names exist as `GltfNode::name` | The name-to-index binding now lives in the records (`.lskel` joint names in parent order, `.lskin` naming master joints per index); anchors are mesh-local (`MeshTag`), not joint-bound |
-| Per-vertex skinning | `GFX/LteVertexFormat.hpp` (`Joints0..`, `Weights0..`), `Asset/LteGltfMesh.hpp` (`U8x4` joints, `UN8x4` weights, four influences, normalised at import), `Shaders/lambert_skinned.vert.hlsl`, `Shaders/shadow_skinned.vert.hlsl` | Hard skinning, four influences, one `u8` joint index per influence | A skin with more than 256 joints needs a wider channel and a pipeline variant; soft skinning is refused on purpose |
+| Skin and skeleton import | `Plugins/Gltf/LteGltfIO.hpp` (`GltfSkin`: name, joint node indices in palette order, skeleton root, inverse-bind accessor), `GltfNode` hierarchy, `GltfNode::skin` | Joint order, root, bind matrices; joint names exist as `GltfNode::name` | The name-to-index binding now lives in the records (`.lskel` joint names in parent order, `.lskin` naming master joints per index); anchors are mesh-local (`MeshTag`), not joint-bound |
+| Per-vertex skinning | `GFX/LteVertexFormat.hpp` (`Joints0..`, `Weights0..`), `Plugins/Gltf/LteGltfMesh.hpp` (`U8x4` joints, `UN8x4` weights, four influences, normalised at import), `Shaders/lambert_skinned.vert.hlsl`, `Shaders/shadow_skinned.vert.hlsl` | Hard skinning, four influences, one `u8` joint index per influence | A skin with more than 256 joints needs a wider channel and a pipeline variant; soft skinning is refused on purpose |
 | Joint palette | `GFX/LteSkinPalette.hpp` (`SkinPalette`, `UploadedSkinPalette`, `UploadedSkinPaletteTexture`, `DualQuaternion`) | `jointWorld * inverseBind` per joint as a matrix or a dual quaternion; an SSBO; an `RGBA32F` fallback image (four texels a matrix, two a dual quaternion) | Both payload forms and both bindings exist and have their vertex modules (`lambert_skinned[_dq][_tex].vert`, `shadow_skinned[_dq][_tex].vert`); the dual-quaternion path is the opt-in form, the SSBO the default binding for both |
-| Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Asset/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to the target's own `[minWeight, maxWeight]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step (one `.lmorph` per primitive); glTF target names (`extras.targetNames`) are read by `Asset/LteGltfIO` |
-| Clip import | `Asset/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | The clip record `.lanim` bakes `CubicSpline` to linear keys at the converter and carries `Step`/`Linear` only - which is why `SceneAnimation` has no `CubicSpline`; `Weights` channels name a morph set (`Asset/LteClipFormat.hpp`) and are resolved per primitive |
+| Morph | `GFX/LteMorphTarget.hpp` (`MorphTarget`, `MorphTargetSet`), `GFX/LteMorphUpload.hpp` (`UploadedMorphTargets`, `MorphUniforms` at `b5`, slot 6), `Plugins/Gltf/LteGltfMesh.hpp` (`buildMorphTargetSet`), `GltfMorphTarget`/`GltfMesh::weights` | Position/normal/tangent deltas per vertex, weights, the GPU buffer, weight-only update | `setWeight` clamps to the target's own `[minWeight, maxWeight]`; each set owns its weights, so a multi-primitive face needs the host to keep several sets in step (one `.lmorph` per primitive); glTF target names (`extras.targetNames`) are read by `Plugins/Gltf/LteGltfIO` |
+| Clip import | `Plugins/Gltf/LteGltfIO.hpp` (`GltfAnimationClip`, `GltfAnimationChannel`: target node, path, interpolation, input/output accessors) | A channel table; the keyframe bytes stay in `GltfAsset::buffers` | The clip record `.lanim` bakes `CubicSpline` to linear keys at the converter and carries `Step`/`Linear` only - which is why `SceneAnimation` has no `CubicSpline`; `Weights` channels name a morph set (`Asset/LteClipFormat.hpp`) and are resolved per primitive |
 | Playback | `Scene/LteSceneAnimation.hpp` (`SceneAnimation`, `SceneAnimationTrack`, `SceneAnimationManager`) | Track sampling (Step/Linear) for `Translation`, `Rotation`, `Scale`, `Visibility` and `MorphWeights`; duration/speed/loop; notifies | **Joint playback is bridged, not drawn on the GPU**: `Scene/LteSceneSkin.hpp` (`SceneSkinNode`) composes `jointWorld * inverseBind` per joint whenever an animated joint moved, and the Sandbox bakes skinned vertices through that palette, so glTF rigs animate there (`RiggedFigure`, `Fox`, `RecursiveSkeletons`). What is missing is the skinned GPU draw for the full material path: the skinned vertex modules carry no UV/tangent. The palette itself is complete - matrix or dual-quaternion payload, SSBO or `RGBA32F` texture |
 | Notifies | `Asset/LteAnimationMetadata.hpp` (`AnimationNotify`, `AnimationClipMetadata`, `advanceAnimationNotifies`) | Named events at normalised time, half-open intervals, loop wrap | The clip's loop policy is playback state (`SceneAnimation::loop`), not metadata |
 | Anchors | `Asset/LteAnimationMetadata.hpp` (`MeshTag`: name, position, forward, up; `findMeshTag`, `meshTagTransform`) | Named attachment frames on a mesh | Not on a joint; no name lookup that spans a skeleton and a mesh |
@@ -387,7 +387,7 @@ not extract.
    `[0, 1]` clamp relaxed**: both halves landed (`MorphTarget::minWeight`/`maxWeight`,
    `MorphTargetSet::setWeight` clamps to the target's own range).
 5. Capture the names: joint names beside the indices (master and skin), and glTF
-   `extras.targetNames` for morph targets — landed: `Asset/LteGltfIO.hpp` reads the names out
+   `extras.targetNames` for morph targets — landed: `Plugins/Gltf/LteGltfIO.hpp` reads the names out
    of the mesh extras, and a source without them gets deterministic `target_<n>` names.
 6. Anchors — the reviews answer **a named frame on a joint, with an animated node being a
    joint** (possibly in no skin); `MeshTag`'s `(name, position, forward, up)` is the shared
@@ -635,8 +635,10 @@ nothing new to build.
 
 ## 3. Tooling first, runtime plugins second
 
-The tree currently links glTF and Assimp importers for runtime loading. Those dependencies
-are temporary in the intended architecture:
+The glTF and Assimp importers are plugins now - [`Plugins/Gltf`](../Plugins/Gltf/README.md)
+and [`Plugins/Assimp`](../Plugins/Assimp/README.md), see [`PLUGINS.md`](PLUGINS.md). Lotte
+links neither library; the harnesses that load third-party files at run time link the
+plugin. That is what the rest of this section asks for:
 
 1. **Tooling conversion is the preferred path.** Like the offline shader pipeline described in
    [`graphics/SHADERS.md`](graphics/SHADERS.md) and
@@ -652,9 +654,9 @@ are temporary in the intended architecture:
    runtime plugin should converge on the same types; the difference is when conversion runs,
    not what the result means.
 
-This is why `Lib/Lotte/README.md` records the Assimp decision as revisitable rather than settled:
-the path is tooling-first, while the runtime link stays until the tool path and the plugin seam
-are ready.
+The plugin seam is in place: `libLotte` links no glTF and no Assimp, the converter and the
+sandbox link the plugin, and the tooling-first path below is what would let a shipped game drop
+even that link. `Lib/Lotte/README.md` records the same decision from the library's side.
 
 
 ### 3.1 The conversion tool: a roadmap
@@ -962,7 +964,7 @@ one.
   data out of an engine payload.
 - `Lib/Lotte/Material/LteProbeGrid.hpp` — `IrradianceProbeGrid`, the renderer payload that
   [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §7 and §2.3.6 name as the first codec candidate.
-- `Lib/Lotte/Asset/LteAssimpMesh.hpp` — the Assimp per-mesh `aiBone` bridge, the name-keyed
+- `Plugins/Assimp/LteAssimpMesh.hpp` — the Assimp per-mesh `aiBone` bridge, the name-keyed
   mesh-side binding precedent of §2.3.2.
 - Khronos, *glTF 2.0 Specification* §3.7.3 (Skins) and its `skin`/`node` schemas (joints,
   inverse bind matrices, `node.skin`) — <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>,

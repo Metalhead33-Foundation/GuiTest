@@ -44,6 +44,7 @@
  *       is compiled at run time and nothing here needs one.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Procedural/ProceduralLib.hpp>
 #include <Lotte/Procedural/LteSurfaceCanvas.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -88,7 +89,7 @@ struct WoodStyle {
  * @param seed Noise seed written into the style.
  * @return A style that paints that species.
  */
-MH_LOTTE_API WoodStyle woodStyle(WoodSpecies species, std::uint32_t seed);
+MH_PROCEDURAL_API WoodStyle woodStyle(WoodSpecies species, std::uint32_t seed);
 
 /**
  * @brief Paints a planed wooden surface.
@@ -100,7 +101,7 @@ MH_LOTTE_API WoodStyle woodStyle(WoodSpecies species, std::uint32_t seed);
  * a band rather than half a sine. Fibres are a single stretched octave; a stack of octaves
  * would be a grating stack, which is the defect `docs/PROCEDURAL.md` records.
  */
-MH_LOTTE_API SurfaceMaterial woodMaterial(const WoodStyle& style);
+MH_PROCEDURAL_API SurfaceMaterial woodMaterial(const WoodStyle& style);
 
 /** @brief Marble colour families. */
 enum class MarbleKind : std::uint8_t {
@@ -134,7 +135,7 @@ struct MarbleStyle {
  * @param seed Noise seed written into the style.
  * @return A style that paints that marble.
  */
-MH_LOTTE_API MarbleStyle marbleStyle(MarbleKind kind, std::uint32_t seed);
+MH_PROCEDURAL_API MarbleStyle marbleStyle(MarbleKind kind, std::uint32_t seed);
 
 /**
  * @brief Paints veined marble.
@@ -146,7 +147,7 @@ MH_LOTTE_API MarbleStyle marbleStyle(MarbleKind kind, std::uint32_t seed);
  * width. Two fbm fields warp the phase in different directions, which is what keeps the veins
  * from looking like a single frequency grating.
  */
-MH_LOTTE_API SurfaceMaterial marbleMaterial(const MarbleStyle& style);
+MH_PROCEDURAL_API SurfaceMaterial marbleMaterial(const MarbleStyle& style);
 
 /** @brief Granite colour families. */
 enum class GraniteKind : std::uint8_t {
@@ -180,7 +181,7 @@ struct GraniteStyle {
  * @param seed Noise seed written into the style.
  * @return A style that paints that granite.
  */
-MH_LOTTE_API GraniteStyle graniteStyle(GraniteKind kind, std::uint32_t seed);
+MH_PROCEDURAL_API GraniteStyle graniteStyle(GraniteKind kind, std::uint32_t seed);
 
 /**
  * @brief Paints speckled granite.
@@ -190,7 +191,7 @@ MH_LOTTE_API GraniteStyle graniteStyle(GraniteKind kind, std::uint32_t seed);
  * Granite is a *cell* texture, not a smooth field: the specks are per-cell hashes thresholded
  * at a density, which is why they stay crisp at any scale instead of blurring into mottle.
  */
-MH_LOTTE_API SurfaceMaterial graniteMaterial(const GraniteStyle& style);
+MH_PROCEDURAL_API SurfaceMaterial graniteMaterial(const GraniteStyle& style);
 
 /** @brief One brushed-metal recipe, including the wear it collects. */
 struct MetalStyle {
@@ -219,7 +220,7 @@ struct MetalStyle {
  * @param seed Noise seed written into the style.
  * @return A neutral brushed steel.
  */
-MH_LOTTE_API MetalStyle brushedSteelStyle(std::uint32_t seed);
+MH_PROCEDURAL_API MetalStyle brushedSteelStyle(std::uint32_t seed);
 
 /**
  * @brief Paints brushed metal with optional edge corrosion.
@@ -232,7 +233,7 @@ MH_LOTTE_API MetalStyle brushedSteelStyle(std::uint32_t seed);
  * brush instead of being a second noise field. Corrosion is gated by the layer's signed
  * distance, so it only appears near an edge, and it lowers metalness and gloss where it does.
  */
-MH_LOTTE_API SurfaceMaterial brushedMetalMaterial(const MetalStyle& style);
+MH_PROCEDURAL_API SurfaceMaterial brushedMetalMaterial(const MetalStyle& style);
 
 /** @brief One masonry recipe: the brick palette and the layout on the wall. */
 struct BrickStyle {
@@ -263,7 +264,7 @@ struct BrickStyle {
  * @param seed Noise seed written into the style.
  * @return A running-bond wall.
  */
-MH_LOTTE_API BrickStyle brickStyle(std::uint32_t seed);
+MH_PROCEDURAL_API BrickStyle brickStyle(std::uint32_t seed);
 
 /**
  * @brief Paints a running-bond brick wall.
@@ -276,7 +277,7 @@ MH_LOTTE_API BrickStyle brickStyle(std::uint32_t seed);
  * would wobble with the noise; a cell grid holds the line and the noise only roughens the
  * face.
  */
-MH_LOTTE_API SurfaceMaterial brickMaterial(const BrickStyle& style);
+MH_PROCEDURAL_API SurfaceMaterial brickMaterial(const BrickStyle& style);
 
 /**
  * @brief Paints wind-rippled sand.
@@ -284,21 +285,21 @@ MH_LOTTE_API SurfaceMaterial brickMaterial(const BrickStyle& style);
  * @param rippleScale Multiplier on the ripple frequency; zero flattens them.
  * @return The material function.
  */
-MH_LOTTE_API SurfaceMaterial sandMaterial(std::uint32_t seed, float rippleScale = 1.0f);
+MH_PROCEDURAL_API SurfaceMaterial sandMaterial(std::uint32_t seed, float rippleScale = 1.0f);
 
 /**
  * @brief Paints fresh snow with sparkle and soft drifts.
  * @param seed Noise seed.
  * @return The material function.
  */
-MH_LOTTE_API SurfaceMaterial snowMaterial(std::uint32_t seed);
+MH_PROCEDURAL_API SurfaceMaterial snowMaterial(std::uint32_t seed);
 
 /**
  * @brief Paints dry, cracked dirt with pebbles.
  * @param seed Noise seed.
  * @return The material function.
  */
-MH_LOTTE_API SurfaceMaterial dirtMaterial(std::uint32_t seed);
+MH_PROCEDURAL_API SurfaceMaterial dirtMaterial(std::uint32_t seed);
 
 /**
  * @brief Paints rippling shallow water with foam on the crests.
@@ -311,7 +312,7 @@ MH_LOTTE_API SurfaceMaterial dirtMaterial(std::uint32_t seed);
  * refract, reflect or animate over time - those are shading and simulation, and both are
  * recorded as deferred in `docs/PROCEDURAL.md`.
  */
-MH_LOTTE_API SurfaceMaterial waterMaterial(std::uint32_t seed, float rippleScale = 1.0f);
+MH_PROCEDURAL_API SurfaceMaterial waterMaterial(std::uint32_t seed, float rippleScale = 1.0f);
 
 /**
  * @brief Paints a cloud bank: grey in the thick parts, white where it thins.
@@ -319,7 +320,7 @@ MH_LOTTE_API SurfaceMaterial waterMaterial(std::uint32_t seed, float rippleScale
  * @param density Coverage in `[0, 1]`; larger closes the bank up.
  * @return The material function.
  */
-MH_LOTTE_API SurfaceMaterial cloudMaterial(std::uint32_t seed, float density = 0.5f);
+MH_PROCEDURAL_API SurfaceMaterial cloudMaterial(std::uint32_t seed, float density = 0.5f);
 
 /** @brief A height field a terrain blend samples, in the same units as the layer edges. */
 using TerrainHeight = std::function<float(glm::fvec2)>;
@@ -350,7 +351,7 @@ SurfaceMaterial material;
  *       too, which matters as soon as a band is water: a shoreline should not stay fully
  *       metallic half a pixel inland.
  */
-MH_LOTTE_API SurfaceMaterial terrainMaterial(const TerrainHeight& elevation,
+MH_PROCEDURAL_API SurfaceMaterial terrainMaterial(const TerrainHeight& elevation,
 											 std::span<const TerrainLayer> layers,
 											 float blendWidth = 0.1f);
 
@@ -364,7 +365,7 @@ MH_LOTTE_API SurfaceMaterial terrainMaterial(const TerrainHeight& elevation,
  * blobs; the band is a warped `sineWave`, and the nebula is two-colour fbm gated by the band
  * so the arms are denser than the void between them.
  */
-MH_LOTTE_API SurfaceMaterial galaxyMaterial(std::uint32_t seed, float bandAngle = 0.6f);
+MH_PROCEDURAL_API SurfaceMaterial galaxyMaterial(std::uint32_t seed, float bandAngle = 0.6f);
 
 } // namespace Procedural
 } // namespace Lotte

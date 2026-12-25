@@ -1,4 +1,4 @@
-#include <Lotte/Asset/LteAssimpMaterial.hpp>
+#include <Assimp/LteAssimpMaterial.hpp>
 #include <assimp/material.h>
 #include <algorithm>
 #include <array>

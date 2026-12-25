@@ -12,7 +12,7 @@
  *
  * The split is deliberate: materials and scene structure are useful without geometry (a tool
  * can inspect a file, a server can validate it), and geometry is what needs the megabytes.
- * It is also why this header lives behind the same `GLTF=1` switch as the importer.
+ * It is also why this header lives in the same plugin as the importer.
  *
  * @section lte_gltf_mesh_formats Formats are a policy, not a fact
  *
@@ -22,7 +22,8 @@
  * code path, and the same document produces either.
  */
 #include <Lotte/LotteLib.hpp>
-#include <Lotte/Asset/LteGltfIO.hpp>
+#include <Gltf/GltfLib.hpp>
+#include <Gltf/LteGltfIO.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMorphTarget.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
@@ -68,7 +69,7 @@ struct GltfMeshOptions {
  * @param error Optional sink for a one-sentence reason on failure.
  * @return The mesh, or `std::nullopt`.
  */
-MH_LOTTE_API std::optional<Gfx::MeshData> buildPrimitive(
+MH_GLTF_API std::optional<Gfx::MeshData> buildPrimitive(
 	const GltfAsset& asset, std::uint32_t meshIndex, std::uint32_t primitiveIndex,
 	const GltfMeshOptions& options = {}, std::string* error = nullptr);
 
@@ -86,7 +87,7 @@ MH_LOTTE_API std::optional<Gfx::MeshData> buildPrimitive(
  * in the same vertex order @ref buildPrimitive uses (the base POSITION accessor's count). The
  * mesh's `weights` become the initial target weights; a missing weight is zero.
  */
-MH_LOTTE_API bool buildMorphTargetSet(const GltfAsset& asset, std::uint32_t meshIndex,
+MH_GLTF_API bool buildMorphTargetSet(const GltfAsset& asset, std::uint32_t meshIndex,
 		std::uint32_t primitiveIndex, Gfx::MorphTargetSet& output,
 		std::string* error = nullptr);
 
@@ -98,7 +99,7 @@ MH_LOTTE_API bool buildMorphTargetSet(const GltfAsset& asset, std::uint32_t mesh
  * @param error Optional sink for a one-sentence reason.
  * @return One mesh per primitive, in document order; empty on failure.
  */
-MH_LOTTE_API std::vector<Gfx::MeshData> buildMesh(const GltfAsset& asset,
+MH_GLTF_API std::vector<Gfx::MeshData> buildMesh(const GltfAsset& asset,
 												 std::uint32_t meshIndex,
 												 const GltfMeshOptions& options = {},
 												 std::string* error = nullptr);
@@ -113,7 +114,7 @@ MH_LOTTE_API std::vector<Gfx::MeshData> buildMesh(const GltfAsset& asset,
  * Each mesh is named `<mesh name>#<primitive index>`, because a glTF mesh can hold several
  * primitives with different attribute sets and therefore different layouts.
  */
-MH_LOTTE_API std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset,
+MH_GLTF_API std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset,
 													const GltfMeshOptions& options = {},
 													std::string* error = nullptr);
 
@@ -129,7 +130,7 @@ MH_LOTTE_API std::vector<Gfx::MeshData> buildMeshes(const GltfAsset& asset,
  * float array whose element count and width come from the accessor itself. A normalized integer
  * component decodes to its float value, exactly as a vertex attribute does.
  */
-MH_LOTTE_API bool readFloatAccessor(const GltfAsset& asset, std::uint32_t accessorIndex,
+MH_GLTF_API bool readFloatAccessor(const GltfAsset& asset, std::uint32_t accessorIndex,
 								      std::vector<float>& output, std::string* error = nullptr);
 
 /**
@@ -140,13 +141,13 @@ MH_LOTTE_API bool readFloatAccessor(const GltfAsset& asset, std::uint32_t access
  * @param error Optional sink for a one-sentence reason on failure.
  * @return True when every matrix was read.
  *
- * This is the data half of [`LteSkinPalette.hpp`](../GFX/LteSkinPalette.hpp)'s palette: the
+ * This is the data half of [`LteSkinPalette.hpp`](../../Lib/Lotte/GFX/LteSkinPalette.hpp)'s palette: the
  * bind matrices are what a scene-side skin record carries (`Scene::SceneSkinNode`), what a
  * future `.lskin` draft would store, and what @ref buildSkinPalette composes with a joint's
  * world transform. A document that omits `inverseBindMatrices` is legal - the bind pose is the
  * node's own - and produces identities.
  */
-MH_LOTTE_API bool readInverseBindMatrices(const GltfAsset& asset, std::uint32_t skinIndex,
+MH_GLTF_API bool readInverseBindMatrices(const GltfAsset& asset, std::uint32_t skinIndex,
 									   std::vector<glm::mat4>& output, std::string* error = nullptr);
 
 /**
@@ -163,10 +164,10 @@ MH_LOTTE_API bool readInverseBindMatrices(const GltfAsset& asset, std::uint32_t 
  * matrices themselves come from @ref readInverseBindMatrices, which is also what a scene-side
  * skin record reads them through. The
  * matrices are `mat4`, the first of the two palette representations
- * ([`LteSkinPalette.hpp`](../GFX/LteSkinPalette.hpp)); a dual-quaternion palette would be a
+ * ([`LteSkinPalette.hpp`](../../Lib/Lotte/GFX/LteSkinPalette.hpp)); a dual-quaternion palette would be a
  * conversion of this same array.
  */
-MH_LOTTE_API bool buildSkinPalette(const GltfAsset& asset, std::uint32_t skinIndex,
+MH_GLTF_API bool buildSkinPalette(const GltfAsset& asset, std::uint32_t skinIndex,
 								   std::span<const glm::mat4> jointWorldTransforms,
 								   Gfx::SkinPalette& palette, std::string* error = nullptr);
 
