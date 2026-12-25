@@ -417,6 +417,44 @@ void BspScene::render()
 		static_cast<std::uint32_t>(drawList_.indices.size() * sizeof(std::uint32_t)),
 		drawList_.indices.data());
 
+	// A render pass is a state change, not a stack: the GUI leaves depth testing off and blending
+	// on after the menu/HUD, so the 3D level pass must set opaque depth-tested state explicitly
+	// every frame; otherwise batches overwrite each other in texture-index submission order.
+	Lotte::CommandBuffer& commands = factory_->commands();
+	Kld::OpSetDepthStencilState depthState {};
+	depthState.depthTestEnabled = true;
+	depthState.depthWriteEnabled = true;
+	depthState.depthCompare = Kld::CompareOp::LessOrEqual;
+	depthState.stencilTestEnabled = false;
+	depthState.front.failOp = Kld::StencilOp::Keep;
+	depthState.front.passOp = Kld::StencilOp::Keep;
+	depthState.front.depthFailOp = Kld::StencilOp::Keep;
+	depthState.front.compareOp = Kld::CompareOp::AlwaysPass;
+	depthState.front.compareMask = 0xFFu;
+	depthState.front.writeMask = 0xFFu;
+	depthState.back = depthState.front;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+		{ .opSetDepthStencilState = depthState } });
+
+	Kld::OpSetBlendState blendState {};
+	blendState.enabled = false;
+	blendState.srcColor = Kld::BlendFactor::One;
+	blendState.dstColor = Kld::BlendFactor::Zero;
+	blendState.colorOp = Kld::BlendOp::Add;
+	blendState.srcAlpha = Kld::BlendFactor::One;
+	blendState.dstAlpha = Kld::BlendFactor::Zero;
+	blendState.alphaOp = Kld::BlendOp::Add;
+	blendState.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
+	blendState.alphaToCoverage = false;
+	blendState.logicalOpEnabled = false;
+	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
+
+	Kld::OpSetRasterizerState rasterState {};
+	rasterState.cullMode = Kld::CullMode::NoCulling;
+	rasterState.frontFace = factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise);
+	rasterState.polygonMode = Kld::PolygonMode::Fill;
+	commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = rasterState } });
+
 	std::size_t recorded = 0u;
 	bool cleared = false;
 	for (const Lotte::Bsp::BspBatch& batch : drawList_.batches) {
