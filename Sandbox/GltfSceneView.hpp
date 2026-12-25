@@ -163,6 +163,16 @@ public:
 		 *         slash (for example `/rtcw/`). */
 		std::string bspRoot;
 		/**
+		 * @brief True for a Sith-engine `.jkl` 3D sector-portal level (`Sandbox/JklScene`).
+		 */
+		bool jkl = false;
+		/** @brief Virtual path of the `.gob` archive holding @ref jklEntry when @ref jkl is set. */
+		std::string jklArchive;
+		/** @brief Relative `.jkl` entry path inside @ref jklArchive. */
+		std::string jklEntry;
+		/** @brief Virtual paths of `.gob` archives searched for `.cmp` and `.mat` resources. */
+		std::vector<std::string> jklResourceArchives;
+		/**
 		 * @brief Viseme tracks the runtime expands into morph-weight animation itself.
 		 *
 		 * No `expand-visemes` stage and no `.lanim` here: the track and the face's maps are

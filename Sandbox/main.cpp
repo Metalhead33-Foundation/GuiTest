@@ -139,6 +139,10 @@ int main(int argc, char *argv[])
 			{ "/home/metalhead33/.realrtcw/main/pak0.pk3",          "/rtcw"  },
 			{ "/home/metalhead33/.realrtcw/main/mp_pak0.pk3",       "/rtcw"  },
 			{ "/home/metalhead33/.realrtcw/main/mp_pakmaps0.pk3",   "/rtcw"  },
+			// The Sith-engine 3D sector-portal level archives (`Plugins/Jkl`, `Sandbox/JklScene`):
+			// only the Episode and Resource folders holding `.gob` archives are mounted.
+			{ "/home/metalhead33/steamapps/common/Star Wars Jedi Knight/Episode",  "/jk/episode"  },
+			{ "/home/metalhead33/steamapps/common/Star Wars Jedi Knight/Resource", "/jk/resource" },
 		};
 		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
 

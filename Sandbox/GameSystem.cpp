@@ -1,5 +1,6 @@
 #include "GameSystem.hpp"
 #include "BspScene.hpp"
+#include "JklScene.hpp"
 #include <cstdio>
 #include <Euphemy/Io/EuphFile.hpp>
 #include "AtSpiBridge.hpp"
@@ -2034,6 +2035,11 @@ bool GameSystem::startScene(const std::string& sceneName)
 			// and the level loads synchronously, so the loading cover is gone on the next frame.
 			sceneView = Sandbox::BspScene::create(*kaldi, iosys, scene.bspPath, scene.bspRoot,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		} else if (scene.jkl) {
+			// A Sith-engine 3D sector-portal level (`Plugins/Jkl`, `Sandbox/JklScene`).
+			sceneView = Sandbox::JklScene::create(*kaldi, iosys, scene.jklArchive, scene.jklEntry,
+				scene.jklResourceArchives,
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
 		} else {
 			sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
@@ -2063,7 +2069,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 	if (nestedPanel)
 		nestedPanel->setHidden(true);
 	Sandbox::log("Scene: loading '%s'%s", sceneTitle_.c_str(),
-		scene.bsp ? " (BSP level)" : " through the asset runtime");
+		scene.bsp ? " (BSP level)" : (scene.jkl ? " (JKL sector/portal level)" : " through the asset runtime"));
 	return true;
 }
 

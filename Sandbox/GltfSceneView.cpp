@@ -4,6 +4,7 @@
 #include "Log.hpp"
 
 #include <Gltf/LteGltfMesh.hpp>
+#include <Jkl/LteJklArchive.hpp>
 #include <Procedural/LteProceduralMaterialEval.hpp>
 #include <Lotte/Asset/LteVisemeFormat.hpp>
 #include <Lotte/Asset/LteVisemeMap.hpp>
@@ -557,6 +558,51 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		scene.bspPath = levelRoot + "/" + file;
 		scene.bspRoot = std::string(kBspRoot) + "/";
 		scenes.push_back(std::move(scene));
+	}
+
+	// Sith-engine `.jkl` 3D sector-portal levels (`Plugins/Jkl`, `Sandbox/JklScene`): inspect
+	// only the episode `.gob` directories without loading the archive payloads into RAM.
+	const std::vector<std::string> jkResourceArchives {
+		"/jk/episode/JK1.GOB",
+		"/jk/episode/JK1MP.GOB",
+		"/jk/resource/Res2.gob",
+		"/jk/resource/Res1hi.gob",
+	};
+	for (const char* episodeGob : { "/jk/episode/JK1.GOB", "/jk/episode/JK1MP.GOB" }) {
+		try {
+			Elv::Io::uDevice dev = io.openUnique(episodeGob, Elv::Io::Mode::READ);
+			if (!dev || !dev->isValid())
+				continue;
+			dev->seek(0, Elv::Io::SeekOrigin::END);
+			const long end = dev->tell();
+			dev->seek(0, Elv::Io::SeekOrigin::SET);
+			if (end <= 0)
+				continue;
+			Lotte::Jkl::GobArchive gob;
+			if (!gob.parseDirectory(*dev, static_cast<std::uint64_t>(end)))
+				continue;
+			std::vector<std::string> jklEntries;
+			for (const Lotte::Jkl::GobEntry& entry : gob.entries()) {
+				if (extensionOf(entry.path) == "jkl")
+					jklEntries.push_back(entry.path);
+			}
+			std::sort(jklEntries.begin(), jklEntries.end());
+			for (const std::string& entryPath : jklEntries) {
+				std::string stem = entryPath;
+				if (const std::size_t slash = stem.find_last_of('/'); slash != std::string::npos)
+					stem.erase(0, slash + 1u);
+				if (stem.size() > 4u)
+					stem.erase(stem.size() - 4u);
+				SceneDescription scene;
+				scene.name = "jk_" + stem;
+				scene.jkl = true;
+				scene.jklArchive = episodeGob;
+				scene.jklEntry = entryPath;
+				scene.jklResourceArchives = jkResourceArchives;
+				scenes.push_back(std::move(scene));
+			}
+		} catch (const std::exception&) {
+		}
 	}
 	return scenes;
 }

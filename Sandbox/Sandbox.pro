@@ -24,6 +24,7 @@ include($$PWD/../Plugins/Procedural/Procedural.pri)
 # The BSP plugin: the sandbox lists the `.bsp` levels a mounted archive carries and draws one
 # through the per-frame index list its culler writes.
 include($$PWD/../Plugins/Bsp/Bsp.pri)
+include($$PWD/../Plugins/Jkl/Jkl.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -57,6 +58,7 @@ SOURCES += main.cpp sandbox.cpp \
     SceneView.cpp \
     GltfSceneView.cpp \
     BspScene.cpp \
+    JklScene.cpp \
     RenderSurfaceView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
@@ -97,6 +99,7 @@ HEADERS += sandbox.hpp \
     GltfSceneView.hpp \
     SceneSurface.hpp \
     BspScene.hpp \
+    JklScene.hpp \
     RenderSurfaceView.hpp \
     AudioLock.hpp \
     SoundPrepare.hpp \
@@ -244,4 +247,5 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
     $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
     $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
-    $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so
+    $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
+    $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so
