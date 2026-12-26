@@ -1207,6 +1207,10 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 {
 	VkTextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// Array and 3D storage textures live in textures_, not images_.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	Kld::HalStatus status = ensureRecording();
@@ -1215,9 +1219,11 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 	}
 	VkImageMemoryBarrier barrier {};
 	barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	barrier.srcAccessMask = toVkAccessFlags(op.sourceAccess);
+	barrier.srcAccessMask = object->layout == VK_IMAGE_LAYOUT_UNDEFINED
+		? VkAccessFlags(0)
+		: toVkAccessFlags(op.sourceAccess);
 	barrier.dstAccessMask = toVkAccessFlags(op.destinationAccess);
-	barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+	barrier.oldLayout = object->layout;
 	barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
 	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1232,6 +1238,7 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 	vkCmdPipelineBarrier(commandBuffer_, toVkPipelineStageFlags(op.sourceStages),
 			     toVkPipelineStageFlags(op.destinationStages), 0, 0, nullptr, 0, nullptr,
 			     1, &barrier);
+	object->layout = VK_IMAGE_LAYOUT_GENERAL;
 	return Kld::HalOk;
 }
 

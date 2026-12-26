@@ -1100,6 +1100,9 @@ Kld::HalStatus CommandExecutor::createTexture2D(const Kld::OpCreateTexture2D& op
 	if (status.ok() && op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
 	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
+	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);
 		return status;
@@ -1272,6 +1275,9 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	if (status.ok() && op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
 	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
+	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);
 		return status;
@@ -1311,6 +1317,9 @@ Kld::HalStatus CommandExecutor::createTextureCube(const Kld::OpCreateTextureCube
 	}
 	if (op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
+	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
 	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);
@@ -1361,6 +1370,9 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 	}
 	if (status.ok() && op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
+	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
 	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);
