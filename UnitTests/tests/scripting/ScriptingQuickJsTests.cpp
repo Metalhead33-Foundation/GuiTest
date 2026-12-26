@@ -333,19 +333,19 @@ TEST_CASE("QuickJS JsUtil marshals containers, wraps classes and tears down clea
 			JS::RootedValue delegateVal(&cx);
 			REQUIRE(core.compileAndExecuteScript("({ greet(n) { return 'hi-' + n; } })", &delegateVal, "del.js"));
 			REQUIRE(delegateVal.isObject());
-			JS::Delegate delegate(&cx, delegateVal.toObjectOrNull());
+			JS::Delegate delegate(&cx, delegateVal.raw());
 			REQUIRE(delegate.alive());
 			REQUIRE(delegate.hasMethod("greet"));
 			REQUIRE_FALSE(delegate.hasMethod("missing"));
 
-			JS::RootedValueVector args(&cx);
-			REQUIRE(args.resize(1));
-			JS::setReturnValue(&cx, args[0], 7);
-			JS::RootedValue callResult(&cx);
+			JSValueConst args[1] = { JS_NewInt32(&cx, 7) };
+			JSValue callResult = JS_UNDEFINED;
 			bool found = false;
-			REQUIRE(delegate.call("greet", args.asArray(), &callResult, &found));
+			REQUIRE(delegate.call("greet", 1, args, &callResult, &found));
+			JS_FreeValue(&cx, args[0]);
 			REQUIRE(found);
 			REQUIRE(delegate.stringOf(callResult) == "hi-7");
+			JS_FreeValue(&cx, callResult);
 		});
 
 		io.addFile("/scripts/main.js",

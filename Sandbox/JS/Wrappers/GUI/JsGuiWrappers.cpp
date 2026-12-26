@@ -1,104 +1,78 @@
 #include "JsGuiWrappers.hpp"
-#include <ScriptHost.hpp>
+#include "GuiWidgetBridge.hpp"
 #include <GuiScene.hpp>
 #include <JS/Wrappers/System/JsSystem.hpp>
 #include <Lotte/Text/LteMarkupColour.hpp>
-#include <Scripting/QuickJS/Compat/JsCompat.hpp>
+#include <ScriptHost.hpp>
+#include <Scripting/QuickJS/JsBindingRuntime.hpp>
 #include <algorithm>
-#include <cstring>
+#include <array>
+#include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace JS {
 
 namespace {
 
-/// @brief The host the registered functions talk to; see `JsSystem.cpp`.
+using ButtonHolder = Mh::Scripting::Qjs::NativeHolder<
+	Sandbox::ScriptButton, Mh::Scripting::Qjs::NativeOwnership::Shared>;
+
 Sandbox::ScriptHost* gHost = nullptr;
+JSClassID gButtonClassId = 0;
 
-/// @brief The `GUI.Button` wrapper class.
-ClassCreator ButtonClass;
-
-/// @brief Reads a numeric property, falling back when it is missing or not a number.
-double numberProperty(JSContext* cx, JS::HandleObject object, const char* name, double fallback)
+Sandbox::ScriptButton* buttonFromThis(JSContext* cx, JSValueConst thisVal)
 {
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isNumber()) {
-		return fallback;
-	}
-	return value.toNumber();
+	return Mh::Scripting::Qjs::requireHolder<ButtonHolder>(cx, gButtonClassId, thisVal)->raw();
 }
 
-/// @brief Reads a boolean property, falling back when it is missing.
-bool boolProperty(JSContext* cx, JS::HandleObject object, const char* name, bool fallback)
-{
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || value.isUndefined()) {
-		return fallback;
-	}
-	return value.toBoolean();
-}
-
-/// @brief The canvas rectangle a widget was authored with.
-Sandbox::CanvasRect canvasRectOf(const std::shared_ptr<Sandbox::ScriptButton>& button)
+Sandbox::CanvasRect canvasRectOf(Sandbox::ScriptButton* button)
 {
 	return gHost->gui->canvasRect(*button);
 }
 
-/// @brief Re-places a widget from a canvas rectangle the script just changed.
-void placeAt(JS::CallArgs& args, const std::shared_ptr<Sandbox::ScriptButton>& button,
-			 const Sandbox::CanvasRect& rect)
+glm::fvec4 colourProperty(JSContext* cx, JSValueConst obj, const char* name, const glm::fvec4& fallback)
 {
-	gHost->gui->setCanvasRect(*button, rect);
-	args.rval().set(args.get(0));
-}
-
-/// @brief The button behind `this`, never null.
-std::shared_ptr<Sandbox::ScriptButton> buttonFromThis(JS::CallArgs& args)
-{
-	auto holder = getNativePointer<std::shared_ptr<Sandbox::ScriptButton>>(
-		args.thisv().toObjectOrNull());
-	if (!holder || !*holder) {
-		throw std::runtime_error("GUI.Button: the widget is not valid");
-	}
-	return *holder;
-}
-
-/// @brief Reads a colour property written as an MML colour string.
-glm::fvec4 colourProperty(JSContext* cx, JS::HandleObject object, const char* name,
-   const glm::fvec4& fallback)
-{
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isString()) {
+	const std::optional<std::string> text = Sandbox::JsGui::optOptionalString(cx, obj, name);
+	if (!text.has_value()) {
 		return fallback;
 	}
-	const std::string text = JsToNativeString(cx, value.toString());
 	Lotte::Text::Colour colour = fallback;
-	if (!Lotte::Text::parseMarkupColour(text, colour)) {
+	if (!Lotte::Text::parseMarkupColour(*text, colour)) {
 		return fallback;
 	}
 	return colour;
 }
 
-/// @brief Reads the first @p count numbers of a JavaScript array.
-bool readNumberArray(JSContext* cx, JS::HandleObject array, uint32_t count, double (&out)[4])
+bool readNumberArray(JSContext* cx, JSValueConst array, std::uint32_t count, double (&out)[4])
 {
-	bool isArray = false;
-	JS::IsArrayObject(cx, array, &isArray);
-	if (!isArray) return false;
-	uint32_t length = 0;
-	JS::GetArrayLength(cx, array, &length);
-	if (length < count) return false;
-	for (uint32_t index = 0; index < count; ++index) {
-		JS::RootedValue element(cx);
-		JS_GetElement(cx, array, index, &element);
-		if (!element.isNumber()) return false;
-		out[index] = element.toNumber();
+	if (!JS_IsObject(array) || Mh::Scripting::Qjs::qjsIsArray(cx, array) <= 0) {
+		return false;
+	}
+	JSValue lenVal = JS_GetPropertyStr(cx, array, "length");
+	std::uint32_t length = 0;
+	if (JS_IsException(lenVal) || JS_ToUint32(cx, &length, lenVal) < 0) {
+		JS_FreeValue(cx, lenVal);
+		(void)JS_GetException(cx);
+		return false;
+	}
+	JS_FreeValue(cx, lenVal);
+	if (length < count) {
+		return false;
+	}
+	for (std::uint32_t i = 0; i < count; ++i) {
+		JSValue elem = JS_GetPropertyUint32(cx, array, i);
+		if (JS_IsException(elem) || !JS_IsNumber(elem) || JS_ToFloat64(cx, &out[i], elem) < 0) {
+			JS_FreeValue(cx, elem);
+			(void)JS_GetException(cx);
+			return false;
+		}
+		JS_FreeValue(cx, elem);
 	}
 	return true;
 }
 
-/// @brief Builds an atlas rectangle from `[u0, v0, u1, v1]`.
 Lotte::Gui::TextureCoordDuo makeQuad(const double (&numbers)[4])
 {
 	Lotte::Gui::TextureCoordDuo duo;
@@ -107,90 +81,95 @@ Lotte::Gui::TextureCoordDuo makeQuad(const double (&numbers)[4])
 	return duo;
 }
 
-/// @brief Reads `uv`: four numbers for every state, or eight `[u0, v0, u1, v1]` entries.
 std::array<Lotte::Gui::TextureCoordDuo, Lotte::Gui::WidgetStateCount>
-readAtlasTable(JSContext* cx, JS::HandleValue value)
+readAtlasTable(JSContext* cx, JSValueConst value)
 {
 	std::array<Lotte::Gui::TextureCoordDuo, Lotte::Gui::WidgetStateCount> table {};
 	for (Lotte::Gui::TextureCoordDuo& entry : table) {
 		entry.first = glm::fvec2(0.0f, 0.0f);
 		entry.second = glm::fvec2(1.0f, 1.0f);
 	}
-	if (!value.isObject()) return table;
-	JS::RootedObject array(cx, &value.toObject());
-	bool isArray = false;
-	JS::IsArrayObject(cx, array, &isArray);
-	if (!isArray) return table;
-	uint32_t length = 0;
-	JS::GetArrayLength(cx, array, &length);
+	if (!JS_IsObject(value) || Mh::Scripting::Qjs::qjsIsArray(cx, value) <= 0) {
+		return table;
+	}
+	JSValue lenVal = JS_GetPropertyStr(cx, value, "length");
+	std::uint32_t length = 0;
+	if (JS_IsException(lenVal) || JS_ToUint32(cx, &length, lenVal) < 0) {
+		JS_FreeValue(cx, lenVal);
+		(void)JS_GetException(cx);
+		return table;
+	}
+	JS_FreeValue(cx, lenVal);
 	double numbers[4] = { 0.0, 0.0, 1.0, 1.0 };
 	if (length == 4) {
-		if (readNumberArray(cx, array, 4, numbers)) {
+		if (readNumberArray(cx, value, 4, numbers)) {
 			std::fill(table.begin(), table.end(), makeQuad(numbers));
 		}
 		return table;
 	}
-	for (uint32_t index = 0; index < length && index < table.size(); ++index) {
-		JS::RootedValue element(cx);
-		JS_GetElement(cx, array, index, &element);
-		if (!element.isObject()) continue;
-		JS::RootedObject quadObject(cx, &element.toObject());
-		if (readNumberArray(cx, quadObject, 4, numbers)) {
-			table[index] = makeQuad(numbers);
+	for (std::uint32_t i = 0; i < length && i < table.size(); ++i) {
+		JSValue elem = JS_GetPropertyUint32(cx, value, i);
+		if (JS_IsException(elem)) {
+			(void)JS_GetException(cx);
+			continue;
 		}
+		if (JS_IsObject(elem) && readNumberArray(cx, elem, 4, numbers)) {
+			table[i] = makeQuad(numbers);
+		}
+		JS_FreeValue(cx, elem);
 	}
 	return table;
 }
 
-} // namespace
-
-namespace {
-
-/// @brief `new GUI.Button(options)`.
-bool js_gui_button_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_constructor(JSContext* cx, JSValueConst newTarget, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.Button: graphics is not available");
 		}
-		if (argc < 1 || !args.get(0).isObject()) {
+		if (argc < 1 || !JS_IsObject(argv[0])) {
 			throw std::runtime_error("GUI.Button: expected an options object");
 		}
-		JS::RootedObject options(cx, &args.get(0).toObject());
+		const JSValueConst options = argv[0];
 
 		Sandbox::ButtonStyle style;
-		JS::RootedValue coloursValue(cx);
-		if (JS_GetProperty(cx, options, "colours", &coloursValue) && coloursValue.isObject()) {
-			JS::RootedObject colours(cx, &coloursValue.toObject());
-			style.colours[0] = colourProperty(cx, colours, "idle", style.colours[0]);
-			style.colours[1] = colourProperty(cx, colours, "hover", style.colours[1]);
-			style.colours[2] = colourProperty(cx, colours, "active", style.colours[2]);
-			style.colours[3] = colourProperty(cx, colours, "disabled", style.colours[3]);
+		JSValue coloursVal = JS_GetPropertyStr(cx, options, "colours");
+		if (!JS_IsException(coloursVal) && JS_IsObject(coloursVal)) {
+			style.colours[0] = colourProperty(cx, coloursVal, "idle", style.colours[0]);
+			style.colours[1] = colourProperty(cx, coloursVal, "hover", style.colours[1]);
+			style.colours[2] = colourProperty(cx, coloursVal, "active", style.colours[2]);
+			style.colours[3] = colourProperty(cx, coloursVal, "disabled", style.colours[3]);
+		} else if (JS_IsException(coloursVal)) {
+			(void)JS_GetException(cx);
 		}
+		JS_FreeValue(cx, coloursVal);
 
 		Lotte::Gui::GuiTextureBinding binding {};
-		JS::RootedValue textureValue(cx);
-		if (JS_GetProperty(cx, options, "texture", &textureValue) && textureValue.isObject()) {
-			if (auto texture = textureFromJsValue(cx, textureValue.raw())) {
+		JSValue textureVal = JS_GetPropertyStr(cx, options, "texture");
+		if (!JS_IsException(textureVal) && JS_IsObject(textureVal)) {
+			if (auto texture = textureFromJsValue(cx, textureVal)) {
 				binding = texture->binding();
 			}
+		} else if (JS_IsException(textureVal)) {
+			(void)JS_GetException(cx);
 		}
-		JS::RootedValue uvValue(cx);
-		if (JS_GetProperty(cx, options, "uv", &uvValue)) {
-			style.coordinates = readAtlasTable(cx, uvValue);
+		JS_FreeValue(cx, textureVal);
+
+		JSValue uvVal = JS_GetPropertyStr(cx, options, "uv");
+		if (!JS_IsException(uvVal)) {
+			style.coordinates = readAtlasTable(cx, uvVal);
+		} else {
+			(void)JS_GetException(cx);
 		}
+		JS_FreeValue(cx, uvVal);
 
 		auto button = std::make_shared<Sandbox::ScriptButton>(binding, style);
-		// A loaded theme decides which element this widget is and how big it wants to be
-		// by default; the script can still name another element (a panel, a check box, ...).
 		Lotte::Gui::ThemeElement element = Lotte::Gui::ThemeElement::Button;
-		JS::RootedValue elementValue(cx);
-		if (JS_GetProperty(cx, options, "element", &elementValue) && elementValue.isString()) {
-			const std::string name = JsToNativeString(cx, elementValue.toString());
-			if (!Lotte::Gui::parseThemeElement(name, element)) {
-				throw std::runtime_error("GUI.Button: unknown theme element '" + name + "'");
+		if (const auto elementName = Sandbox::JsGui::optOptionalString(cx, options, "element");
+			elementName.has_value()) {
+			if (!Lotte::Gui::parseThemeElement(*elementName, element)) {
+				throw std::runtime_error("GUI.Button: unknown theme element '" + *elementName + "'");
 			}
 		}
 		glm::fvec2 defaultSize(128.0f, 48.0f);
@@ -200,295 +179,254 @@ bool js_gui_button_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 			if (metrics.minimumSize.y > 0.0f) defaultSize.y = metrics.minimumSize.y;
 			button->setThemeElement(host->theme, element);
 		}
-		// x/y/width/height are *canvas* units: the scene turns them into pixels through the
-		// viewport, which is what makes the same script fit every window size.
-		Sandbox::CanvasRect rect;
-		rect.origin.x = static_cast<float>(numberProperty(cx, options, "x", 0.0));
-		rect.origin.y = static_cast<float>(numberProperty(cx, options, "y", 0.0));
-		rect.size.x = static_cast<float>(numberProperty(cx, options, "width", defaultSize.x));
-		rect.size.y = static_cast<float>(numberProperty(cx, options, "height", defaultSize.y));
+		const Sandbox::CanvasRect rect = Sandbox::JsGui::optCanvasRect(cx, options, defaultSize);
 		host->gui->setCanvasRect(*button, rect);
 		button->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(
-			boolProperty(cx, options, "enabled", true));
-		button->setHidden(boolProperty(cx, options, "hidden", false));
-		JS::RootedValue tooltipValue(cx);
-		if (JS_GetProperty(cx, options, "tooltip", &tooltipValue) && tooltipValue.isString()) {
-			button->setToolTip(JsToNativeString(cx, tooltipValue.toString()));
+			Sandbox::JsGui::optBool(cx, options, "enabled", true));
+		button->setHidden(Sandbox::JsGui::optBool(cx, options, "hidden", false));
+		if (const auto tooltip = Sandbox::JsGui::optOptionalString(cx, options, "tooltip");
+			tooltip.has_value()) {
+			button->setToolTip(*tooltip);
 		}
-		JS::RootedValue tooltipTitleValue(cx);
-		if (JS_GetProperty(cx, options, "tooltipTitle", &tooltipTitleValue)
-			&& tooltipTitleValue.isString()) {
-			button->setToolTipTitle(JsToNativeString(cx, tooltipTitleValue.toString()));
+		if (const auto tooltipTitle = Sandbox::JsGui::optOptionalString(cx, options, "tooltipTitle");
+			tooltipTitle.has_value()) {
+			button->setToolTipTitle(*tooltipTitle);
 		}
-		JS::RootedValue showAlwaysValue(cx);
-		if (JS_GetProperty(cx, options, "showTooltipAlways", &showAlwaysValue)
-			&& showAlwaysValue.isBoolean()) {
-			button->setShowToolTipAlways(showAlwaysValue.toBoolean());
+		JSValue showAlwaysVal = JS_GetPropertyStr(cx, options, "showTooltipAlways");
+		if (!JS_IsException(showAlwaysVal) && JS_IsBool(showAlwaysVal)) {
+			button->setShowToolTipAlways(JS_ToBool(cx, showAlwaysVal) != 0);
+		} else if (JS_IsException(showAlwaysVal)) {
+			(void)JS_GetException(cx);
 		}
-		JS::RootedValue tooltipIconValue(cx);
-		if (JS_GetProperty(cx, options, "tooltipIcon", &tooltipIconValue)
-			&& tooltipIconValue.isString()) {
-			const std::string icon = JsToNativeString(cx, tooltipIconValue.toString());
+		JS_FreeValue(cx, showAlwaysVal);
+		if (const auto icon = Sandbox::JsGui::optOptionalString(cx, options, "tooltipIcon");
+			icon.has_value()) {
 			button->setToolTipIcon(
-				icon == "info" ? Lotte::Gui::ToolTipIcon::Info
-				: icon == "warning" ? Lotte::Gui::ToolTipIcon::Warning
-				: icon == "error" ? Lotte::Gui::ToolTipIcon::Error
+				*icon == "info" ? Lotte::Gui::ToolTipIcon::Info
+				: *icon == "warning" ? Lotte::Gui::ToolTipIcon::Warning
+				: *icon == "error" ? Lotte::Gui::ToolTipIcon::Error
 				: Lotte::Gui::ToolTipIcon::NoIcon);
 		}
 
-		JS::RootedObject object(cx,
-			JS_NewObjectWithGivenProto(cx, &ButtonClass.protoClass, *ButtonClass.prototype));
-		setNativePointer(object, new std::shared_ptr<Sandbox::ScriptButton>(button));
-		JS_SetReservedSlot(object, 1,
-			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(button.get())));
-		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
-		JS_DefineProperty(cx, object, "__isWidget", isWidget,
-			JSPROP_READONLY | JSPROP_PERMANENT);
-		// The handler lives on the wrapper, so defining it before `addButton()` means
-		// no click can reach an object whose property is not there yet.
-		JS::RootedValue undefined(cx, JS::UndefinedValue());
-		JS_DefineProperty(cx, object, "onClick", undefined, JSPROP_ENUMERATE | JSPROP_PERMANENT);
-		connectSignalToJS(cx, object, "onClick", button->activated);
-		if (boolProperty(cx, options, "attach", true)) {
+		JSValue obj = Sandbox::JsGui::newInstanceForTarget(cx, newTarget, gButtonClassId);
+		if (JS_IsException(obj)) {
+			return JS_EXCEPTION;
+		}
+		auto* holder = new ButtonHolder(cx, button);
+		JS_SetOpaque(obj, holder);
+		JS_DefinePropertyValueStr(cx, obj, "onClick", JS_UNDEFINED,
+								  JS_PROP_ENUMERABLE | JS_PROP_WRITABLE);
+		Mh::Scripting::Qjs::connectQjsSignal(cx, obj, "onClick", button->activated, *holder);
+		if (Sandbox::JsGui::optBool(cx, options, "attach", true)) {
 			host->gui->addButton(button);
 		}
-		args.rval().setObject(*object);
-		return true;
-	}, cx, argc, vp);
+		return obj;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief Finalizer of `GUI.Button`: drops the shared widget.
-void js_gui_button_finalizer(JS::GCContext* gcx, JSObject* obj)
+JSValue js_button_get_valid(JSContext* cx, JSValueConst thisVal)
 {
-	finalizeNative<std::shared_ptr<Sandbox::ScriptButton>>(gcx, obj);
+	return Mh::Scripting::Qjs::qjsValidGetter<ButtonHolder>(cx, gButtonClassId, thisVal);
 }
 
-/// @brief `button.x`.
-bool js_button_get_x(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_dispose(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), canvasRectOf(buttonFromThis(args)).origin.x);
-		return true;
-	}, cx, argc, vp);
+	return Mh::Scripting::Qjs::qjsDisposeMethod<ButtonHolder>(cx, gButtonClassId, thisVal);
 }
 
-/// @brief `button.x = value`.
-bool js_button_set_x(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_x(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		auto button = buttonFromThis(args);
+	try {
+		return JS_NewFloat64(cx, double(canvasRectOf(buttonFromThis(cx, thisVal)).origin.x));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_button_set_x(JSContext* cx, JSValueConst thisVal, JSValueConst val)
+{
+	try {
+		double d = 0.0;
+		if (JS_ToFloat64(cx, &d, val) < 0) return JS_EXCEPTION;
+		auto* button = buttonFromThis(cx, thisVal);
 		Sandbox::CanvasRect rect = canvasRectOf(button);
-		rect.origin.x = static_cast<float>(args.get(0).toNumber());
-		placeAt(args, button, rect);
-		return true;
-	}, cx, argc, vp);
+		rect.origin.x = static_cast<float>(d);
+		gHost->gui->setCanvasRect(*button, rect);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.y`.
-bool js_button_get_y(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_y(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), canvasRectOf(buttonFromThis(args)).origin.y);
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewFloat64(cx, double(canvasRectOf(buttonFromThis(cx, thisVal)).origin.y));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.y = value`.
-bool js_button_set_y(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_set_y(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		auto button = buttonFromThis(args);
+	try {
+		double d = 0.0;
+		if (JS_ToFloat64(cx, &d, val) < 0) return JS_EXCEPTION;
+		auto* button = buttonFromThis(cx, thisVal);
 		Sandbox::CanvasRect rect = canvasRectOf(button);
-		rect.origin.y = static_cast<float>(args.get(0).toNumber());
-		placeAt(args, button, rect);
-		return true;
-	}, cx, argc, vp);
+		rect.origin.y = static_cast<float>(d);
+		gHost->gui->setCanvasRect(*button, rect);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-} // namespace
-
-
-
-namespace {
-
-/// @brief `button.width`.
-bool js_button_get_width(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_width(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), canvasRectOf(buttonFromThis(args)).size.x);
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewFloat64(cx, double(canvasRectOf(buttonFromThis(cx, thisVal)).size.x));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.width = value`.
-bool js_button_set_width(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_set_width(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		auto button = buttonFromThis(args);
+	try {
+		double d = 0.0;
+		if (JS_ToFloat64(cx, &d, val) < 0) return JS_EXCEPTION;
+		auto* button = buttonFromThis(cx, thisVal);
 		Sandbox::CanvasRect rect = canvasRectOf(button);
-		rect.size.x = static_cast<float>(args.get(0).toNumber());
-		placeAt(args, button, rect);
-		return true;
-	}, cx, argc, vp);
+		rect.size.x = static_cast<float>(d);
+		gHost->gui->setCanvasRect(*button, rect);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.height`.
-bool js_button_get_height(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_height(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), canvasRectOf(buttonFromThis(args)).size.y);
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewFloat64(cx, double(canvasRectOf(buttonFromThis(cx, thisVal)).size.y));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.height = value`.
-bool js_button_set_height(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_set_height(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		auto button = buttonFromThis(args);
+	try {
+		double d = 0.0;
+		if (JS_ToFloat64(cx, &d, val) < 0) return JS_EXCEPTION;
+		auto* button = buttonFromThis(cx, thisVal);
 		Sandbox::CanvasRect rect = canvasRectOf(button);
-		rect.size.y = static_cast<float>(args.get(0).toNumber());
-		placeAt(args, button, rect);
-		return true;
-	}, cx, argc, vp);
+		rect.size.y = static_cast<float>(d);
+		gHost->gui->setCanvasRect(*button, rect);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.enabled`.
-bool js_button_get_enabled(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_enabled(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(),
-			buttonFromThis(args)->getFlag(Lotte::Gui::WidgetStateFlag::Enabled));
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, buttonFromThis(cx, thisVal)->getFlag(Lotte::Gui::WidgetStateFlag::Enabled));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.enabled = value`.
-bool js_button_set_enabled(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_set_enabled(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		buttonFromThis(args)->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(
-			args.get(0).toBoolean());
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+	try {
+		const int b = JS_ToBool(cx, val);
+		if (b < 0) return JS_EXCEPTION;
+		buttonFromThis(cx, thisVal)->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(b != 0);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.hidden`.
-bool js_button_get_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_hidden(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), buttonFromThis(args)->hidden());
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, buttonFromThis(cx, thisVal)->hidden());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.hidden = value`.
-bool js_button_set_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_set_hidden(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		buttonFromThis(args)->setHidden(args.get(0).toBoolean());
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+	try {
+		const int b = JS_ToBool(cx, val);
+		if (b < 0) return JS_EXCEPTION;
+		buttonFromThis(cx, thisVal)->setHidden(b != 0);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.hovered`: true while the pointer is over the button.
-bool js_button_get_hovered(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_hovered(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(),
-			buttonFromThis(args)->getFlag(Lotte::Gui::WidgetStateFlag::InMouseFocus));
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, buttonFromThis(cx, thisVal)->getFlag(Lotte::Gui::WidgetStateFlag::InMouseFocus));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.pressed`: true while the button is held down.
-bool js_button_get_pressed(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_get_pressed(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), buttonFromThis(args)->pressed());
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, buttonFromThis(cx, thisVal)->pressed());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `button.remove()`: takes the widget off the screen.
-bool js_button_remove(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_button_remove(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.Button.remove: graphics is not available");
 		}
-		host->gui->removeWidget(buttonFromThis(args).get());
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		host->gui->removeWidget(buttonFromThis(cx, thisVal));
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
 } // namespace
 
-void RegisterGuiClasses(JSContext* cx, const JS::HandleObject& global, Sandbox::ScriptHost& host)
+void RegisterGuiClasses(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host)
 {
 	gHost = &host;
-
-	std::memset(&ButtonClass.protoClass, 0, sizeof(JSClass));
-	std::memset(&ButtonClass.ops, 0, sizeof(JSClassOps));
-	ButtonClass.name = "Button";
-	ButtonClass.nargs = 1;
-	ButtonClass.constructor = js_gui_button_constructor;
-	ButtonClass.ops.construct = js_gui_button_constructor;
-	ButtonClass.ops.finalize = js_gui_button_finalizer;
-	ButtonClass.protoClass.cOps = &ButtonClass.ops;
-	ButtonClass.protoClass.name = "Button";
-	// Foreground finalization: the finalizer releases a shared widget, and that
-	// widget's signal owns a JavaScript root.
-	ButtonClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
-	ButtonClass.prototype = std::make_unique<JS::RootedObject>(cx,
-		JS_NewObject(cx, &ButtonClass.protoClass));
-	ButtonClass.ps.push_back(JS_PSGS("x", js_button_get_x, js_button_set_x, JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PSGS("y", js_button_get_y, js_button_set_y, JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PSGS("width", js_button_get_width, js_button_set_width,
-		JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PSGS("height", js_button_get_height, js_button_set_height,
-		JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PSGS("enabled", js_button_get_enabled, js_button_set_enabled,
-		JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PSGS("hidden", js_button_get_hidden, js_button_set_hidden,
-		JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PSG("hovered", js_button_get_hovered, JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PSG("pressed", js_button_get_pressed, JSPROP_ENUMERATE));
-	ButtonClass.ps.push_back(JS_PS_END);
-	ButtonClass.static_ps.push_back(JS_PS_END);
-	ButtonClass.fs.push_back(JS_FN("remove", js_button_remove, 0, 0));
-	ButtonClass.fs.push_back(JS_FS_END);
-	ButtonClass.static_fs.push_back(JS_FS_END);
-	ButtonClass.registerToJS(cx, global, *ButtonClass.prototype);
+	static const JSCFunctionListEntry kProto[] = {
+		JS_CGETSET_DEF("valid", js_button_get_valid, nullptr),
+		JS_CFUNC_DEF("dispose", 0, js_button_dispose),
+		JS_CGETSET_DEF("x", js_button_get_x, js_button_set_x),
+		JS_CGETSET_DEF("y", js_button_get_y, js_button_set_y),
+		JS_CGETSET_DEF("width", js_button_get_width, js_button_set_width),
+		JS_CGETSET_DEF("height", js_button_get_height, js_button_set_height),
+		JS_CGETSET_DEF("enabled", js_button_get_enabled, js_button_set_enabled),
+		JS_CGETSET_DEF("hidden", js_button_get_hidden, js_button_set_hidden),
+		JS_CGETSET_DEF("hovered", js_button_get_hovered, nullptr),
+		JS_CGETSET_DEF("pressed", js_button_get_pressed, nullptr),
+		JS_CFUNC_DEF("remove", 0, js_button_remove),
+	};
+	Sandbox::JsGui::registerDirectClass<ButtonHolder>(
+		cx, moduleObj, gButtonClassId, "Button", js_button_constructor, 1,
+		kProto, static_cast<int>(sizeof(kProto) / sizeof(kProto[0])), true);
 }
 
 } // namespace JS
-

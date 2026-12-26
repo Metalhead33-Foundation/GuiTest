@@ -1,43 +1,37 @@
 #include "JsGuiWidget.hpp"
 #include "GuiWidgetBridge.hpp"
-#include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Log.hpp>
-#include <Scripting/QuickJS/JsDelegate.hpp>
-#include <Scripting/QuickJS/JsUtil.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Scripting/QuickJS/Compat/JsCompat.hpp>
+#include <ScriptHost.hpp>
+#include <Scripting/QuickJS/JsBindingRuntime.hpp>
+#include <Scripting/QuickJS/JsDelegate.hpp>
+#include <cstdint>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 namespace JS {
 
 namespace {
 
-/// @brief The host every wrapper in this translation unit talks to.
 Sandbox::ScriptHost* gHost = nullptr;
+JSClassID gWidgetClassId = 0;
 
-/// @brief A widget composed of native children and script callbacks.
 class JsCompositeWidget final : public Lotte::Gui::Widget
 {
 public:
-	/**
-	 * @brief Reads the child list from the implementation object.
-	 * @param cx Context the object belongs to.
-	 * @param implementation The wrapper object (`this` in the script).
-	 */
-	JsCompositeWidget(JSContext* cx, JS::HandleObject implementation)
-		: impl(cx, implementation)
+	JsCompositeWidget(JSContext* cx, JSValueConst options)
+		: impl(cx, options)
 	{
-		// A widget starts with no state bits; a control's constructor sets `Enabled`. A composite
-		// must too, or the focus router treats its whole subtree as disabled and refuses to focus
-		// a child even though the child was returned by `focusTargetAt()`.
 		setFlag(true, Lotte::Gui::WidgetStateFlag::Enabled);
 		refreshChildren(cx);
 	}
 
-	/** @brief Re-reads `implementation.children`. */
+	void releaseDelegate() noexcept
+	{
+		impl.release();
+	}
+
 	void refreshChildren(JSContext* cx)
 	{
 		for (Lotte::Gui::Widget* previous : childWidgets) {
@@ -46,128 +40,129 @@ public:
 			}
 		}
 		childWidgets.clear();
-		JS::RootedObject target(cx);
-		target.set(impl.object());
-		JSAutoRealm realm(cx, target);
-		JS::RootedValue value(cx);
-		if (!JS_GetProperty(cx, target, "children", &value) || !value.isObject()) {
+		if (!impl.alive()) {
 			return;
 		}
-		JS::RootedObject array(cx, &value.toObject());
-		bool isArray = false;
-		if (!JS::IsArrayObject(cx, array, &isArray) || !isArray) {
+		JSValue value = JS_UNDEFINED;
+		if (!impl.get("children", &value) || !JS_IsObject(value)
+			|| Mh::Scripting::Qjs::qjsIsArray(cx, value) <= 0) {
+			JS_FreeValue(cx, value);
 			return;
 		}
-		uint32_t length = 0;
-		JS::GetArrayLength(cx, array, &length);
-		for (uint32_t index = 0; index < length; ++index) {
-			JS::RootedValue element(cx);
-			JS_GetElement(cx, array, index, &element);
-			if (!element.isObject()) continue;
-			if (Lotte::Gui::Widget* direct = Sandbox::JsGui::widgetFromJsValue(cx, element.raw())) {
-				direct->setParent(this);
-				childWidgets.push_back(direct);
-				continue;
+		JSValue lenVal = JS_GetPropertyStr(cx, value, "length");
+		std::uint32_t length = 0;
+		if (!JS_IsException(lenVal) && JS_ToUint32(cx, &length, lenVal) >= 0) {
+			for (std::uint32_t i = 0; i < length; ++i) {
+				JSValue elem = JS_GetPropertyUint32(cx, value, i);
+				if (JS_IsException(elem)) {
+					(void)JS_GetException(cx);
+					continue;
+				}
+				if (Lotte::Gui::Widget* direct = Sandbox::JsGui::widgetFromJsValue(cx, elem)) {
+					direct->setParent(this);
+					childWidgets.push_back(direct);
+				}
+				JS_FreeValue(cx, elem);
 			}
-			JS::RootedObject child(cx, &element.toObject());
-			JS::RootedValue marker(cx);
-			if (!JS_GetProperty(cx, child, "__isWidget", &marker) ||
-				!marker.isBoolean() || !marker.toBoolean()) {
-				continue;
-			}
-			auto* widget = static_cast<Lotte::Gui::Widget*>(
-				JS::GetMaybePtrFromReservedSlot<void>(child, 1));
-			if (widget != nullptr) {
-				widget->setParent(this);
-				childWidgets.push_back(widget);
-			}
+		} else {
+			(void)JS_GetException(cx);
 		}
+		JS_FreeValue(cx, lenVal);
+		JS_FreeValue(cx, value);
 	}
 
-	/** @brief Replaces the child array and refreshes the C++ view of it. */
-	void setChildren(JSContext* cx, JS::HandleValue value)
+	void setChildren(JSContext* cx, JSValueConst value)
 	{
-		JS::RootedObject target(cx);
-		target.set(impl.object());
-		JSAutoRealm realm(cx, target);
-		JS_SetProperty(cx, target, "children", value);
+		if (!impl.alive()) {
+			return;
+		}
+		impl.set("children", JS_DupValue(cx, value));
 		refreshChildren(cx);
 		if (gHost != nullptr && gHost->gui != nullptr) {
 			gHost->gui->refreshWidgetServices(*this);
 		}
 	}
 
-	/** @brief Reads the script-visible child array. */
-	bool childrenValue(JSContext* cx, JS::MutableHandleValue value)
+	JSValue childrenValue(JSContext* cx)
 	{
-		JS::RootedObject target(cx);
-		target.set(impl.object());
-		JSAutoRealm realm(cx, target);
-		return JS_GetProperty(cx, target, "children", value);
+		JSValue val = JS_UNDEFINED;
+		if (!impl.alive() || !impl.get("children", &val)) {
+			JS_FreeValue(cx, val);
+			return JS_UNDEFINED;
+		}
+		return val;
 	}
 
-	/** @brief Removes one child from the array; true when the array changed. */
-	bool removeChild(JSContext* cx, JS::HandleObject child)
+	bool removeChild(JSContext* cx, JSValueConst child)
 	{
-		JS::RootedObject target(cx);
-		target.set(impl.object());
-		JSAutoRealm realm(cx, target);
-		JS::RootedValue current(cx);
-		if (!JS_GetProperty(cx, target, "children", &current) || !current.isObject()) {
+		if (!impl.alive() || !JS_IsObject(child)) {
 			return false;
 		}
-		JS::RootedObject array(cx, &current.toObject());
-		bool isArray = false;
-		if (!JS::IsArrayObject(cx, array, &isArray) || !isArray) {
+		JSValue current = JS_UNDEFINED;
+		if (!impl.get("children", &current) || !JS_IsObject(current)
+			|| Mh::Scripting::Qjs::qjsIsArray(cx, current) <= 0) {
+			JS_FreeValue(cx, current);
 			return false;
 		}
-		uint32_t length = 0;
-		JS::GetArrayLength(cx, array, &length);
-		JS::RootedObject kept(cx, JS::NewArrayObject(cx, 0));
-		uint32_t keptIndex = 0;
+		JSValue lenVal = JS_GetPropertyStr(cx, current, "length");
+		std::uint32_t length = 0;
+		if (JS_IsException(lenVal) || JS_ToUint32(cx, &length, lenVal) < 0) {
+			(void)JS_GetException(cx);
+			JS_FreeValue(cx, lenVal);
+			JS_FreeValue(cx, current);
+			return false;
+		}
+		JS_FreeValue(cx, lenVal);
+
+		JSValue kept = JS_NewArray(cx);
+		if (JS_IsException(kept)) {
+			JS_FreeValue(cx, current);
+			return false;
+		}
+		std::uint32_t keptIndex = 0;
 		bool removed = false;
-		for (uint32_t index = 0; index < length; ++index) {
-			JS::RootedValue element(cx);
-			JS_GetElement(cx, array, index, &element);
-			if (element.isObject() && &element.toObject() == child) {
-				removed = true;
+		void* targetPtr = JS_VALUE_GET_PTR(child);
+		for (std::uint32_t i = 0; i < length; ++i) {
+			JSValue elem = JS_GetPropertyUint32(cx, current, i);
+			if (JS_IsException(elem)) {
+				(void)JS_GetException(cx);
 				continue;
 			}
-			JS_SetElement(cx, kept, keptIndex++, element);
+			if (JS_IsObject(elem) && JS_VALUE_GET_PTR(elem) == targetPtr) {
+				removed = true;
+				JS_FreeValue(cx, elem);
+				continue;
+			}
+			JS_SetPropertyUint32(cx, kept, keptIndex++, elem);
 		}
+		JS_FreeValue(cx, current);
 		if (removed) {
-			JS::RootedValue next(cx, JS::ObjectValue(*kept));
-			setChildren(cx, next);
+			setChildren(cx, kept);
 		}
+		JS_FreeValue(cx, kept);
 		return removed;
 	}
 
-	/** @brief The children, in yield order. */
-	const std::vector<Lotte::Gui::Widget*>& children() const noexcept { return childWidgets; }
-
-	/** @brief Stores the script's click handler on the rooted options object. */
-	void setClickHandler(JSContext* cx, JS::HandleValue value)
+	void setClickHandler(JSContext* cx, JSValueConst value)
 	{
-		JS::RootedObject target(cx);
-		target.set(impl.object());
-		JSAutoRealm realm(cx, target);
-		JS_SetProperty(cx, target, "onClick", value);
+		if (impl.alive()) {
+			impl.set("onClick", JS_DupValue(cx, value));
+		}
 	}
 
-	/** @brief Reads the script's click handler into @p value. */
-	bool clickHandler(JSContext* cx, JS::MutableHandleValue value)
+	JSValue clickHandler(JSContext* cx)
 	{
-		JS::RootedObject target(cx);
-		target.set(impl.object());
-		JSAutoRealm realm(cx, target);
-		return JS_GetProperty(cx, target, "onClick", value);
+		JSValue val = JS_UNDEFINED;
+		if (!impl.alive() || !impl.get("onClick", &val)) {
+			JS_FreeValue(cx, val);
+			return JS_UNDEFINED;
+		}
+		return val;
 	}
 
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override
 	{
-		// A composite is one click target for the scene, so it forwards to the child under
-		// the pointer. Reverse order is the paint order: the topmost widget wins.
 		const glm::fvec2 position = topLeft() + offset;
 		for (auto it = childWidgets.rbegin(); it != childWidgets.rend(); ++it) {
 			Lotte::Gui::Widget* child = *it;
@@ -177,31 +172,37 @@ public:
 			child->onClick(position - child->topLeft(), button, state, clicks);
 			return true;
 		}
+		if (!impl.alive()) {
+			return false;
+		}
 		try {
 			JSContext* cx = impl.context();
-			JS::RootedObject target(cx);
-		target.set(impl.object());
-		JSAutoRealm realm(cx, target);
-			JS::RootedValue result(cx);
-			JS::Value argv[5] = {
-				JS::NumberValue(offset.x), JS::NumberValue(offset.y),
-				JS::NumberValue(double(button)), JS::NumberValue(double(state)),
-				JS::NumberValue(double(clicks))
+			JSValueConst argv[5] = {
+				JS_NewFloat64(cx, double(offset.x)),
+				JS_NewFloat64(cx, double(offset.y)),
+				JS_NewFloat64(cx, double(button)),
+				JS_NewFloat64(cx, double(state)),
+				JS_NewFloat64(cx, double(clicks))
 			};
-			if (!impl.call("onClick", JS::HandleValueArray::fromMarkedLocation(5, argv), &result)) {
+			JSValue result = JS_UNDEFINED;
+			const bool called = impl.call("onClick", 5, argv, &result);
+			for (JSValueConst v : argv) {
+				JS_FreeValue(cx, v);
+			}
+			if (!called) {
 				return false;
 			}
-			return result.toBoolean();
+			const bool ok = JS_ToBool(cx, result) > 0;
+			JS_FreeValue(cx, result);
+			return ok;
 		} catch (const std::exception& error) {
 			Sandbox::log("GUI.Widget: onClick failed: %s", error.what());
 			return false;
 		}
 	}
 
-	/** @brief A composite draws nothing itself; the render list draws its children. */
 	void render(Lotte::Gui::GuiRenderer& renderer) override { (void)renderer; }
 
-	/** @brief Finds the deepest focusable child under a widget-local point. */
 	Lotte::Gui::Widget* focusTargetAt(const glm::fvec2& offset) override
 	{
 		const glm::fvec2 position = topLeft() + offset;
@@ -217,7 +218,6 @@ public:
 		return selectable() ? this : nullptr;
 	}
 
-	/** @brief A composite has no animation of its own. */
 	void timedUpdate(float deltaSeconds) override { (void)deltaSeconds; }
 
 	void iterateOverChildren(const ChildIterator& iterator) override
@@ -235,224 +235,175 @@ public:
 	}
 
 private:
-	/** @brief The rooted wrapper object; `children` and `onClick` live on it. */
 	Delegate impl;
-	/** @brief The native children, in yield order. */
 	std::vector<Lotte::Gui::Widget*> childWidgets;
 };
 
-/// @brief The `GUI.Widget` class.
-ClassCreator WidgetClass;
+using WidgetHolder = Mh::Scripting::Qjs::NativeHolder<
+	JsCompositeWidget, Mh::Scripting::Qjs::NativeOwnership::Shared>;
 
-/// @brief Reads a numeric property, falling back when it is missing or not a number.
-double numberProperty(JSContext* cx, JS::HandleObject object, const char* name, double fallback)
+JsCompositeWidget* widgetFromThis(JSContext* cx, JSValueConst thisVal)
 {
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isNumber()) {
-		return fallback;
-	}
-	return value.toNumber();
+	return Mh::Scripting::Qjs::requireHolder<WidgetHolder>(cx, gWidgetClassId, thisVal)->raw();
 }
 
-/// @brief Reads a boolean property, falling back when it is missing.
-bool boolProperty(JSContext* cx, JS::HandleObject object, const char* name, bool fallback)
+JSValue js_widget_constructor(JSContext* cx, JSValueConst newTarget, int argc, JSValueConst* argv)
 {
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || value.isUndefined()) {
-		return fallback;
-	}
-	return value.toBoolean();
-}
-
-/// @brief The composite behind `this`, never null.
-std::shared_ptr<JsCompositeWidget> widgetFromThis(JS::CallArgs& args)
-{
-	auto holder = getNativePointer<std::shared_ptr<JsCompositeWidget>>(
-		args.thisv().toObjectOrNull());
-	if (!holder || !*holder) {
-		throw std::runtime_error("GUI.Widget: the widget is not valid");
-	}
-	return *holder;
-}
-
-/// @brief `new GUI.Widget(options)`.
-bool js_gui_widget_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.Widget: graphics is not available");
 		}
-		JS::RootedObject options(cx, JS_NewPlainObject(cx));
-		if (argc >= 1 && args.get(0).isObject()) {
-			options = &args.get(0).toObject();
+		JSValue ownedOptions = JS_UNDEFINED;
+		JSValueConst options = JS_UNDEFINED;
+		if (argc >= 1 && JS_IsObject(argv[0])) {
+			options = argv[0];
+		} else {
+			ownedOptions = JS_NewObjectProto(cx, JS_NULL);
+			if (JS_IsException(ownedOptions)) {
+				return JS_EXCEPTION;
+			}
+			options = ownedOptions;
 		}
-		// The options object is the implementation target, not the wrapper: the wrapper
-		// owns the native widget, so rooting the wrapper from the widget would be a
-		// reference cycle the collector cannot see. `children` and `onClick` stay on the
-		// options object, which the widget roots for its lifetime.
 		auto widget = std::make_shared<JsCompositeWidget>(cx, options);
-		JS::RootedObject object(cx,
-			JS_NewObjectWithGivenProto(cx, &WidgetClass.protoClass, *WidgetClass.prototype));
-		Sandbox::CanvasRect rect;
-		rect.origin.x = static_cast<float>(numberProperty(cx, options, "x", 0.0));
-		rect.origin.y = static_cast<float>(numberProperty(cx, options, "y", 0.0));
-		rect.size.x = static_cast<float>(numberProperty(cx, options, "width", 0.0));
-		rect.size.y = static_cast<float>(numberProperty(cx, options, "height", 0.0));
+		if (!JS_IsUndefined(ownedOptions)) {
+			JS_FreeValue(cx, ownedOptions);
+		}
+		const Sandbox::CanvasRect rect =
+			Sandbox::JsGui::optCanvasRect(cx, options, glm::fvec2(0.0f, 0.0f));
 		host->gui->setCanvasRect(*widget, rect);
-		widget->setHidden(boolProperty(cx, options, "hidden", false));
-		widget->setTabStop(boolProperty(cx, options, "tabStop", false));
-		setNativePointer(object, new std::shared_ptr<JsCompositeWidget>(widget));
-		JS_SetReservedSlot(object, 1,
-			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(widget.get())));
-		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
-		JS_DefineProperty(cx, object, "__isWidget", isWidget,
-			JSPROP_READONLY | JSPROP_PERMANENT);
-		if (boolProperty(cx, options, "attach", true)) {
+		widget->setHidden(Sandbox::JsGui::optBool(cx, options, "hidden", false));
+		widget->setTabStop(Sandbox::JsGui::optBool(cx, options, "tabStop", false));
+
+		JSValue obj = Sandbox::JsGui::newInstanceForTarget(cx, newTarget, gWidgetClassId);
+		if (JS_IsException(obj)) {
+			widget->releaseDelegate();
+			return JS_EXCEPTION;
+		}
+		auto* holder = new WidgetHolder(cx, widget);
+		holder->connections().add(Mh::Scripting::AnyScopedConnection(
+			[widget]() { widget->releaseDelegate(); }));
+		JS_SetOpaque(obj, holder);
+		if (Sandbox::JsGui::optBool(cx, options, "attach", true)) {
 			host->gui->addWidget(widget);
 		}
-		args.rval().setObject(*object);
-		return true;
-	}, cx, argc, vp);
+		return obj;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief Finalizer of `GUI.Widget`: drops the composite.
-void js_gui_widget_finalizer(JS::GCContext* gcx, JSObject* obj)
+JSValue js_widget_get_valid(JSContext* cx, JSValueConst thisVal)
 {
-	finalizeNative<std::shared_ptr<JsCompositeWidget>>(gcx, obj);
+	return Mh::Scripting::Qjs::qjsValidGetter<WidgetHolder>(cx, gWidgetClassId, thisVal);
 }
 
-/// @brief `widget.hidden`.
-bool js_gui_widget_get_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_dispose(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)cx;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		args.rval().setBoolean(widgetFromThis(args)->hidden());
-		return true;
-	}, cx, argc, vp);
+	return Mh::Scripting::Qjs::qjsDisposeMethod<WidgetHolder>(cx, gWidgetClassId, thisVal);
 }
 
-/// @brief `widget.hidden = value`.
-bool js_gui_widget_set_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_get_hidden(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)cx;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		widgetFromThis(args)->setHidden(args.get(0).toBoolean());
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, widgetFromThis(cx, thisVal)->hidden());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `widget.children`.
-bool js_gui_widget_get_children(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_set_hidden(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		if (!widgetFromThis(args)->childrenValue(cx, args.rval())) {
-			args.rval().setUndefined();
-		}
-		return true;
-	}, cx, argc, vp);
+	try {
+		const int b = JS_ToBool(cx, val);
+		if (b < 0) return JS_EXCEPTION;
+		widgetFromThis(cx, thisVal)->setHidden(b != 0);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `widget.children = [...]`.
-bool js_gui_widget_set_children(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_get_children(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		widgetFromThis(args)->setChildren(cx, args.get(0));
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+	try {
+		return widgetFromThis(cx, thisVal)->childrenValue(cx);
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `widget.removeChild(child)`.
-bool js_gui_widget_remove_child(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_set_children(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
+		widgetFromThis(cx, thisVal)->setChildren(cx, val);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_widget_remove_child(JSContext* cx, JSValueConst thisVal, int argc, JSValueConst* argv)
+{
+	try {
 		bool removed = false;
-		if (args.get(0).isObject()) {
-			JS::RootedObject child(cx, &args.get(0).toObject());
-			removed = widgetFromThis(args)->removeChild(cx, child);
+		if (argc >= 1 && JS_IsObject(argv[0])) {
+			removed = widgetFromThis(cx, thisVal)->removeChild(cx, argv[0]);
 		}
-		args.rval().setBoolean(removed);
-		return true;
-	}, cx, argc, vp);
+		return JS_NewBool(cx, removed);
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `widget.onClick`.
-bool js_gui_widget_get_on_click(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_get_on_click(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		if (!widgetFromThis(args)->clickHandler(cx, args.rval())) {
-			args.rval().setUndefined();
-		}
-		return true;
-	}, cx, argc, vp);
+	try {
+		return widgetFromThis(cx, thisVal)->clickHandler(cx);
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `widget.onClick = value`.
-bool js_gui_widget_set_on_click(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_set_on_click(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		widgetFromThis(args)->setClickHandler(cx, args.get(0));
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+	try {
+		widgetFromThis(cx, thisVal)->setClickHandler(cx, val);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `widget.remove()`.
-bool js_gui_widget_remove(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_widget_remove(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)cx;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		if (gHost != nullptr && gHost->gui != nullptr) {
-			gHost->gui->removeWidget(widgetFromThis(args).get());
+			gHost->gui->removeWidget(widgetFromThis(cx, thisVal));
 		}
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
 } // namespace
 
-void RegisterGuiWidgetClass(JSContext* cx, const JS::HandleObject& global,
-							Sandbox::ScriptHost& host)
+void RegisterGuiWidgetClass(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host)
 {
 	gHost = &host;
-	std::memset(&WidgetClass.protoClass, 0, sizeof(JSClass));
-	std::memset(&WidgetClass.ops, 0, sizeof(JSClassOps));
-	WidgetClass.name = "Widget";
-	WidgetClass.nargs = 1;
-	WidgetClass.constructor = js_gui_widget_constructor;
-	WidgetClass.ops.construct = js_gui_widget_constructor;
-	WidgetClass.ops.finalize = js_gui_widget_finalizer;
-	WidgetClass.protoClass.cOps = &WidgetClass.ops;
-	WidgetClass.protoClass.name = "Widget";
-	WidgetClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
-	WidgetClass.prototype = std::make_unique<JS::RootedObject>(cx,
-		JS_NewObject(cx, &WidgetClass.protoClass));
-	WidgetClass.ps.push_back(JS_PSGS("hidden", js_gui_widget_get_hidden,
-		js_gui_widget_set_hidden, JSPROP_ENUMERATE));
-	WidgetClass.ps.push_back(JS_PSGS("children", js_gui_widget_get_children,
-		js_gui_widget_set_children, JSPROP_ENUMERATE));
-	WidgetClass.ps.push_back(JS_PSGS("onClick", js_gui_widget_get_on_click,
-		js_gui_widget_set_on_click, JSPROP_ENUMERATE));
-	WidgetClass.ps.push_back(JS_PS_END);
-	WidgetClass.static_ps.push_back(JS_PS_END);
-	WidgetClass.fs.push_back(JS_FN("remove", js_gui_widget_remove, 0, 0));
-	WidgetClass.fs.push_back(JS_FN("removeChild", js_gui_widget_remove_child, 1, 0));
-	WidgetClass.fs.push_back(JS_FS_END);
-	WidgetClass.static_fs.push_back(JS_FS_END);
-	WidgetClass.registerToJS(cx, global, *WidgetClass.prototype);
+	static const JSCFunctionListEntry kProto[] = {
+		JS_CGETSET_DEF("valid", js_widget_get_valid, nullptr),
+		JS_CFUNC_DEF("dispose", 0, js_widget_dispose),
+		JS_CGETSET_DEF("hidden", js_widget_get_hidden, js_widget_set_hidden),
+		JS_CGETSET_DEF("children", js_widget_get_children, js_widget_set_children),
+		JS_CGETSET_DEF("onClick", js_widget_get_on_click, js_widget_set_on_click),
+		JS_CFUNC_DEF("remove", 0, js_widget_remove),
+		JS_CFUNC_DEF("removeChild", 1, js_widget_remove_child),
+	};
+	Sandbox::JsGui::registerDirectClass<WidgetHolder>(
+		cx, moduleObj, gWidgetClassId, "Widget", js_widget_constructor, 1,
+		kProto, static_cast<int>(sizeof(kProto) / sizeof(kProto[0])), true);
 }
 
 } // namespace JS
-

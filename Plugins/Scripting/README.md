@@ -601,9 +601,11 @@ JSON.
         (`JSClassID` widget registry replacing `__isWidget` slot-1 for migrated classes),
         and migrated `System`, `CheckBox`, `ComboBox`, `TextInput`, `Layout`, `Label` and
         `Dial` to direct QuickJS (zero `JsCompat`).
-  - [ ] **Slice 2B (remaining 6 GUI wrappers):** migrate `Button` (`JsGuiWrappers`),
+  - [x] **Slice 2B (remaining 6 GUI wrappers + `JsDelegate`):** upgraded
+        `QuickJS/JsDelegate.hpp` to direct QuickJS, migrated `Button` (`JsGuiWrappers`),
         `Slider`, `Splitter`, `MenuBar`, `Widget` and `Models`/`ListBox` to direct QuickJS
-        and switch `"GUI"` to `insertRawModule()`.
+        (replacing `__isWidget` and `__isItemModel` with explicit `JSClassID` checks), and
+        switched `"CONFIG"` and `"GUI"` to `insertRawModule()`.
   - [ ] **Slice 3 (retire `JsCompat`):** verify headless `focus.json` / `settings.json`
         parity and delete `Plugins/Scripting/QuickJS/Compat/JsCompat.{hpp,cpp}`.
 - [ ] **Phase 5 — Implement all WasmJIT embedder seams (`Plugins/Scripting/Wasm/`):**

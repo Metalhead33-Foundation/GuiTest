@@ -3,35 +3,30 @@
 /**
  * @file JsGuiModels.hpp
  * @brief `GUI.ItemModel`, `GUI.ListModel`, `GUI.TableModel` and `GUI.ListBox`.
- *
- * The three model classes are the "abstract class implemented by a script" case: each
- * derives from a Lotte model base and forwards every virtual call to the JavaScript
- * object the constructor received. `ListBox` is the first consumer: it takes a model,
- * so a script can drive a native list without mirroring it into a `StringItemModel`.
  */
-#include <Scripting/QuickJS/Compat/JsCompat.hpp>
+#include <quickjs.h>
 
-namespace Sandbox { struct ScriptHost; }
+namespace Sandbox {
+struct ScriptHost;
+}
 
 namespace JS {
 
 /**
- * @brief Registers the three model constructors on the `GUI` module object.
+ * @brief Registers the three model constructors and role/flag enums on `GUI`.
  * @param cx Context to define the classes in.
- * @param global The `GUI` module object.
+ * @param moduleObj The `GUI` module object.
  * @param host Host the list box (and the model's script object) belongs to.
  */
-void RegisterGuiModelClasses(JSContext* cx, const JS::HandleObject& global,
-							 Sandbox::ScriptHost& host);
+void RegisterGuiModelClasses(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host);
 
 /**
- * @brief Registers `GUI.ListBox`.
+ * @brief Registers `GUI.ListBox` on `GUI`.
  * @param cx Context to define the class in.
- * @param global The `GUI` module object.
+ * @param moduleObj The `GUI` module object.
  * @param host Host the scene and the theme come from.
  */
-void RegisterGuiListBoxClass(JSContext* cx, const JS::HandleObject& global,
-							 Sandbox::ScriptHost& host);
+void RegisterGuiListBoxClass(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host);
 
 } // namespace JS
 
