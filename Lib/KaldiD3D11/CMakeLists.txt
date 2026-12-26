@@ -1,3 +1,5 @@
+find_package(SpirvCross REQUIRED COMPONENTS Core HLSL)
+
 set(_kd3d_common "${CMAKE_SOURCE_DIR}/Lib/KaldiD3DCommon")
 
 add_library(KaldiD3D11 SHARED
@@ -14,8 +16,8 @@ target_include_directories(KaldiD3D11 PRIVATE
 )
 target_link_libraries(KaldiD3D11 PRIVATE
     MhLib::Kaldi
-    spirv-cross-core
-    spirv-cross-hlsl
+    SpirvCross::Core
+    SpirvCross::HLSL
 )
 
 set(_kd3d11_backend_sources
@@ -40,8 +42,9 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             $<$<COMPILE_LANGUAGE:CXX>:-include${_kd3d_common}/NativeWin32Shim.hpp>
         )
         target_sources(KaldiD3D11 PRIVATE ${_kd3d11_backend_sources})
+        pkg_check_modules(KD3D11_XCB REQUIRED IMPORTED_TARGET xcb)
         target_link_directories(KaldiD3D11 PRIVATE "${_dxvk_install}/lib64")
-        target_link_libraries(KaldiD3D11 PRIVATE dxvk_d3d11 dxvk_dxgi xcb)
+        target_link_libraries(KaldiD3D11 PRIVATE dxvk_d3d11 dxvk_dxgi PkgConfig::KD3D11_XCB)
         set_property(TARGET KaldiD3D11 APPEND PROPERTY BUILD_RPATH "${_dxvk_install}/lib64")
     endif()
 endif()

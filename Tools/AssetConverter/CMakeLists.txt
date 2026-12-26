@@ -1,3 +1,5 @@
+find_package(assimp CONFIG REQUIRED)
+
 add_executable(AssetConverter
     main.cpp
     AssetConvert.cpp
@@ -11,5 +13,5 @@ target_link_libraries(AssetConverter PRIVATE
     MhLib::Gltf
     MhLib::Assimp
     MhLib::Lotte
-    assimp
+    assimp::assimp
 )

@@ -1,3 +1,5 @@
+find_package(LibJit REQUIRED)
+
 add_library(LibJit SHARED
     LibJitContext.cpp
     LibJitBackend.cpp
@@ -14,7 +16,7 @@ set_target_properties(LibJit PROPERTIES
 )
 target_link_libraries(LibJit
     PUBLIC  WasmJIT::WasmBase
-    PRIVATE jit
+    PRIVATE LibJit::LibJit
 )
 if(UNIX AND NOT APPLE)
     target_link_options(LibJit PRIVATE -Wl,--no-undefined)

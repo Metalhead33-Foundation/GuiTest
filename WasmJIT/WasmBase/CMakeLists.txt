@@ -1,4 +1,8 @@
 pkg_check_modules(LIBFFI REQUIRED IMPORTED_TARGET libffi)
+find_package(hwy CONFIG QUIET)
+if(NOT TARGET hwy::hwy)
+    pkg_check_modules(HWY REQUIRED IMPORTED_TARGET libhwy)
+endif()
 find_package(nlohmann_json QUIET)
 if(NOT nlohmann_json_FOUND)
     pkg_check_modules(NLOHMANN_JSON REQUIRED IMPORTED_TARGET nlohmann_json)
@@ -74,9 +78,13 @@ target_link_libraries(WasmBase
         MhLib::Euphemy
     PRIVATE
         PkgConfig::LIBFFI
-        hwy
         ${CMAKE_DL_LIBS}
 )
+if(TARGET hwy::hwy)
+    target_link_libraries(WasmBase PRIVATE hwy::hwy)
+else()
+    target_link_libraries(WasmBase PRIVATE PkgConfig::HWY)
+endif()
 if(TARGET nlohmann_json::nlohmann_json)
     target_link_libraries(WasmBase PRIVATE nlohmann_json::nlohmann_json)
 else()

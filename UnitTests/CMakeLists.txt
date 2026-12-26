@@ -7,6 +7,9 @@ if(NOT nlohmann_json_FOUND)
     pkg_check_modules(NLOHMANN_JSON REQUIRED IMPORTED_TARGET nlohmann_json)
 endif()
 find_package(OpenSSL REQUIRED)
+find_package(assimp CONFIG REQUIRED)
+find_package(PhysFS REQUIRED)
+find_package(SpirvCross REQUIRED COMPONENTS Core GLSL HLSL)
 
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
 pkg_check_modules(LIBUNIBREAK REQUIRED IMPORTED_TARGET libunibreak)
@@ -571,12 +574,12 @@ target_link_libraries(UnitTests PRIVATE
     PkgConfig::LIBUNIBREAK
     PkgConfig::SPIRV_TOOLS
     PkgConfig::YAML_0_1
-    assimp
-    physfs
+    assimp::assimp
+    PhysFS::PhysFS
     OpenSSL::Crypto
-    spirv-cross-core
-    spirv-cross-glsl
-    spirv-cross-hlsl
+    SpirvCross::Core
+    SpirvCross::GLSL
+    SpirvCross::HLSL
 )
 if(TARGET Catch2::Catch2WithMain)
     target_link_libraries(UnitTests PRIVATE Catch2::Catch2WithMain)

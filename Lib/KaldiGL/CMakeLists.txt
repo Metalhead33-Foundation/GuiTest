@@ -1,3 +1,5 @@
+find_package(SpirvCross REQUIRED COMPONENTS Core GLSL)
+
 set(_kgl_common "${CMAKE_SOURCE_DIR}/Lib/KaldiGLCommon")
 
 add_library(KaldiGL SHARED
@@ -36,9 +38,10 @@ target_include_directories(KaldiGL PRIVATE
 target_link_libraries(KaldiGL PRIVATE
     MhLib::Kaldi
     MhLib::Elvavena
-    spirv-cross-core
-    spirv-cross-glsl
+    SpirvCross::Core
+    SpirvCross::GLSL
 )
 if(UNIX AND NOT APPLE)
-    target_link_libraries(KaldiGL PRIVATE X11)
+    find_package(X11 REQUIRED)
+    target_link_libraries(KaldiGL PRIVATE X11::X11)
 endif()

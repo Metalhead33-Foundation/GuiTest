@@ -1,6 +1,16 @@
 find_package(OpenMP QUIET)
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(PNG REQUIRED)
+find_package(GIF REQUIRED)
+find_package(TurboJPEG REQUIRED)
+find_package(SndFile REQUIRED)
+find_package(SampleRate REQUIRED)
+find_package(OpenMPT REQUIRED)
+find_package(WebP REQUIRED COMPONENTS webp webpdecoder webpdemux webpmux)
+find_package(Zstd REQUIRED)
+find_package(Snappy CONFIG REQUIRED)
+find_package(PhysFS REQUIRED)
 
 add_library(Euphemy SHARED
     Asset/EuphAssetRuntime.cpp
@@ -82,19 +92,19 @@ target_link_libraries(Euphemy
         MhLib::Elvavena
     PRIVATE
         ${CMAKE_DL_LIBS}
-        png16
-        gif
-        turbojpeg
-        sndfile
-        samplerate
-        openmpt
-        webp
-        webpdecoder
-        webpdemux
-        webpmux
-        zstd
-        snappy
-        physfs
+        PNG::PNG
+        GIF::GIF
+        TurboJPEG::TurboJPEG
+        SndFile::sndfile
+        SampleRate::samplerate
+        OpenMPT::OpenMPT
+        WebP::webp
+        WebP::webpdecoder
+        WebP::webpdemux
+        WebP::webpmux
+        Zstd::Zstd
+        Snappy::snappy
+        PhysFS::PhysFS
         OpenSSL::SSL
         OpenSSL::Crypto
         ZLIB::ZLIB

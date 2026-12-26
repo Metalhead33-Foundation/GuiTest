@@ -1,3 +1,7 @@
+find_package(SndFile REQUIRED)
+find_package(SampleRate REQUIRED)
+find_package(OpenMPT REQUIRED)
+
 add_library(Haruka SHARED
     Advanced/HrAudioScene.cpp
     Advanced/HrkHrtfRenderer.cpp
@@ -41,7 +45,7 @@ mh_configure_shared_lib(Haruka MH_HARUKA_EXPORT)
 
 target_link_libraries(Haruka
     PUBLIC  MhLib::Euphemy MhLib::Elvavena
-    PRIVATE sndfile samplerate openmpt
+    PRIVATE SndFile::sndfile SampleRate::samplerate OpenMPT::OpenMPT
 )
 
 pkg_check_modules(PORTAUDIO QUIET IMPORTED_TARGET portaudio-2.0)

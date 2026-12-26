@@ -1,4 +1,4 @@
-find_package(asmjit QUIET)
+find_package(asmjit CONFIG REQUIRED)
 
 add_library(Asmjit SHARED
     AsmjitContext.cpp
@@ -12,9 +12,7 @@ set_target_properties(Asmjit PROPERTIES
     VERSION 1.0.0
     SOVERSION 1
 )
-target_link_libraries(Asmjit PUBLIC WasmJIT::WasmBase)
-if(TARGET asmjit::asmjit)
-    target_link_libraries(Asmjit PRIVATE asmjit::asmjit)
-else()
-    target_link_libraries(Asmjit PRIVATE asmjit)
-endif()
+target_link_libraries(Asmjit
+    PUBLIC  WasmJIT::WasmBase
+    PRIVATE asmjit::asmjit
+)

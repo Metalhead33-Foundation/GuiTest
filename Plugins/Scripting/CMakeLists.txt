@@ -21,39 +21,24 @@ target_link_libraries(MhScripting
 )
 target_compile_definitions(MhScripting PUBLIC MH_SCRIPTING_HAS_WASMJIT)
 
-# QuickJS detection matching the retired QuickJs.pri policy.
-set(_qjs_found OFF)
+# QuickJS detection via cmake/FindQuickJS.cmake (matching the retired QuickJs.pri policy).
+find_package(QuickJS QUIET)
+
 set(_qjs_mode "none")
 set(_qjs_consumer_defines "")
 set(_qjs_prefix_resolved "")
 
-if("${MHLIB_QUICKJS_PREFIX}" STREQUAL "")
-    pkg_check_modules(QUICKJS_NG QUIET IMPORTED_TARGET quickjs-ng)
-    if(QUICKJS_NG_FOUND)
-        set(_qjs_found ON)
-        set(_qjs_mode "pkgconfig")
-        target_link_libraries(MhScripting PUBLIC PkgConfig::QUICKJS_NG)
+if(QuickJS_FOUND)
+    target_link_libraries(MhScripting PUBLIC QuickJS::QuickJS)
+    set(_qjs_mode "${QuickJS_MODE}")
+    if(QuickJS_FLAVOR STREQUAL "ng")
         target_compile_definitions(MhScripting PUBLIC MH_SCRIPTING_HAS_QUICKJS MH_SCRIPTING_QUICKJS_NG)
         set(_qjs_consumer_defines "MH_SCRIPTING_HAS_QUICKJS MH_SCRIPTING_QUICKJS_NG")
     else()
-        set(_qjs_prefix "/usr/local")
+        set(_qjs_prefix_resolved "${QuickJS_PREFIX}")
+        target_compile_definitions(MhScripting PUBLIC MH_SCRIPTING_HAS_QUICKJS)
+        set(_qjs_consumer_defines "MH_SCRIPTING_HAS_QUICKJS")
     endif()
-else()
-    set(_qjs_prefix "${MHLIB_QUICKJS_PREFIX}")
-endif()
-
-if(NOT _qjs_found AND EXISTS "${_qjs_prefix}/include/quickjs/quickjs.h")
-    set(_qjs_found ON)
-    set(_qjs_mode "prefix")
-    set(_qjs_prefix_resolved "${_qjs_prefix}")
-    target_include_directories(MhScripting SYSTEM PUBLIC "${_qjs_prefix}/include/quickjs")
-    target_link_directories(MhScripting PUBLIC "${_qjs_prefix}/lib/quickjs")
-    target_link_libraries(MhScripting PUBLIC quickjs m ${CMAKE_DL_LIBS} Threads::Threads)
-    target_compile_definitions(MhScripting PUBLIC MH_SCRIPTING_HAS_QUICKJS)
-    set(_qjs_consumer_defines "MH_SCRIPTING_HAS_QUICKJS")
-endif()
-
-if(_qjs_found)
     target_sources(MhScripting PRIVATE
         Binary/BinaryQuickJs.cpp
         QuickJS/JsBindingRuntime.cpp

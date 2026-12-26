@@ -1,4 +1,6 @@
 pkg_check_modules(LIBFFI REQUIRED IMPORTED_TARGET libffi)
+find_package(LibJit REQUIRED)
+find_package(asmjit CONFIG REQUIRED)
 find_package(nlohmann_json QUIET)
 if(NOT nlohmann_json_FOUND)
     pkg_check_modules(NLOHMANN_JSON REQUIRED IMPORTED_TARGET nlohmann_json)
@@ -161,14 +163,10 @@ target_link_libraries(WasmJit PRIVATE
     WasmJIT::LibJit
     WasmJIT::Asmjit
     WasmJIT::Sljit
-    jit
+    LibJit::LibJit
+    asmjit::asmjit
     PkgConfig::LIBFFI
 )
-if(TARGET asmjit::asmjit)
-    target_link_libraries(WasmJit PRIVATE asmjit::asmjit)
-else()
-    target_link_libraries(WasmJit PRIVATE asmjit)
-endif()
 if(TARGET Catch2::Catch2WithMain)
     target_link_libraries(WasmJit PRIVATE Catch2::Catch2WithMain)
 else()

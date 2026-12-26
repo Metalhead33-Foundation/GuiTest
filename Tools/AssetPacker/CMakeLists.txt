@@ -1,5 +1,6 @@
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(Zstd REQUIRED)
 
 add_executable(AssetPacker
     main.cpp
@@ -11,6 +12,6 @@ target_link_libraries(AssetPacker PRIVATE
     MhLib::Euphemy
     MhLib::Elvavena
     ZLIB::ZLIB
-    zstd
+    Zstd::Zstd
     OpenSSL::Crypto
 )
