@@ -104,6 +104,20 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 			options.shadowReportPath = argv[++read];
 		} else if (argument == "--profile") {
 			options.profile = true;
+		} else if (argument == "--backend" && read + 1 < argc) {
+			std::string value = argv[++read];
+			std::string lower = value;
+			std::transform(lower.begin(), lower.end(), lower.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if (lower == "vulkan" || lower == "vk") {
+				options.backendLibrary = "libKaldiVK.so";
+			} else if (lower == "gl" || lower == "opengl") {
+				options.backendLibrary = "libKaldiGL.so";
+			} else if (lower == "gles") {
+				options.backendLibrary = "libKaldiGLES.so";
+			} else {
+				options.backendLibrary = std::move(value);
+			}
 		} else {
 			// Everything else is kept: `--theme` still works, and so does whatever a future mode
 			// adds. Only the options this function owns are removed from the vector.

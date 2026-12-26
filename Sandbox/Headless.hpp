@@ -81,6 +81,8 @@ struct HeadlessOptions {
 	std::string shadowReportPath = "shadow-report.json";
 	/** @brief True when per-pass GPU/CPU frame profiling logs are enabled (`--profile`). */
 	bool profile = false;
+	/** @brief Optional Kaldi backend override (`--backend`), e.g. `libKaldiVK.so` or `vulkan`. */
+	std::string backendLibrary;
 };
 
 /**

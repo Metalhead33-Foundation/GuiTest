@@ -384,6 +384,9 @@ void GameSystem::startGraphics()
 		// against, and it has no device-memory pool of its own to exhaust. The configuration still
 		// selects another one (`libKaldiVK.so`, `libKaldiGLES.so`) when it names one.
 		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiGL.so"));
+	if (!headless.backendLibrary.empty()) {
+		settings.backendLibrary = headless.backendLibrary;
+	}
 	// 10-bit output is an opt-in (`[Graphics] bTenBitOutput`): forwarded to the backend as
 	// `MhRenderingDeviceCreationInfo::tenBitOutput`, which only a backend whose surface offers a
 	// ten-bit format honours (`HalCapabilities::presentationFormat` reports what was got).

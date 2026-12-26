@@ -16,6 +16,7 @@
 #include <Elvavena/Io/ElvStreamBuffer.hpp>
 #include <Scripting/QuickJS/JsCore.hpp>
 #include <filesystem>
+#include <memory_resource>
 #include <algorithm>
 #include <cstdio>
 #include <sys/resource.h>
@@ -72,8 +73,19 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 	PhysFS::System physfsSystem;
-	const std::string writepath = std::string(physfsSystem.getBaseDir()) + physfsSystem.separator() + "overwrite";
+	const std::filesystem::path writeDirPath =
+		(std::filesystem::path(physfsSystem.getBaseDir()) / "overwrite").lexically_normal();
+	std::error_code writeDirError;
+	std::filesystem::create_directories(writeDirPath, writeDirError);
+	if (writeDirError) {
+		std::cerr << "Setup: could not create write directory '" << writeDirPath.string()
+		          << "': " << writeDirError.message() << std::endl;
+	}
+	const std::string writepath = writeDirPath.string();
 	physfsSystem.setWriteDir(writepath.c_str());
+	if (physfsSystem.getWriteDir() == nullptr) {
+		std::cerr << "Setup: PhysFS rejected write directory '" << writepath << "'" << std::endl;
+	}
 
 	auto mountAll = [&](const std::vector<std::pair<std::string, std::string>>& mounts) {
 		for (const auto& [path, mountPoint] : mounts) {
@@ -87,20 +99,16 @@ int main(int argc, char *argv[])
 		{ physfsSystem.getBaseDir(), "/" },
 		{ writepath,                 "/" },
 	});
-	physfsSystem.setWriteDir(writepath.c_str());
-	std::printf(mountPathFormatForPrintf, writepath.c_str());
-	physfsSystem.mount(physfsSystem.getBaseDir(),"/");
-	std::printf(mountPathFormatForPrintf, "");
-	physfsSystem.mount(writepath.c_str(),"/");
 	Euph::Conf::Configuration config;
 	// The saved settings, read *after* the write directory is on the search path (above) and before
 	// anything asks for one. Removing this block is invisible until the next launch: every setting
 	// silently falls back to its default while the file on disk still holds the real values, which
 	// is exactly how the master volume came to reset itself to 100% on every start.
 	{
-		auto inifile = physfsSystem.open("config.ini", Elv::Io::Mode::READ);
+		auto inifile = physfsSystem.openUnique("config.ini", Elv::Io::Mode::READ,
+			std::pmr::get_default_resource());
 
-		if (inifile->isValid()) {
+		if (inifile && inifile->isValid()) {
 			Elv::Io::DeviceStreamBuffer<char> buf(*inifile);
 			std::istream stream(&buf);
 			stream.seekg(0);
@@ -255,14 +263,16 @@ int main(int argc, char *argv[])
 	// separate, latent problem in this tree's exit path - and the run is repeatable anyway because
 	// `overwrite/config.ini` is the sandbox's own copy.
 	{
-		auto inifile = physfsSystem.open("config.ini", Elv::Io::Mode::WRITE);
+		auto inifile = physfsSystem.openUnique("config.ini", Elv::Io::Mode::WRITE,
+			std::pmr::get_default_resource());
 
-		if(inifile->isValid()) {
+		if (inifile && inifile->isValid()) {
 			Elv::Io::DeviceStreamBuffer<char> buf(*inifile);
 			std::ostream stream(&buf);
 			stream << "; header test\n";
 			//stream.seekg(0);
 			stream << config << std::endl;
+			stream.flush();
 		}
 		else {
 			std::cerr << "Failed to open INI config for writing!" << std::endl;
