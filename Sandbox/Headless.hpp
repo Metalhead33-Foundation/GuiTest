@@ -79,6 +79,8 @@ struct HeadlessOptions {
 	std::string shadowReportDir;
 	/** @brief Destination JSON for the shadow stability report. */
 	std::string shadowReportPath = "shadow-report.json";
+	/** @brief True when per-pass GPU/CPU frame profiling logs are enabled (`--profile`). */
+	bool profile = false;
 };
 
 /**

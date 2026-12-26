@@ -87,6 +87,7 @@
  * window's buffers. That keeps one caller protocol across GL and Vulkan.
  */
 #include "GlBackend.hpp"
+#include <array>
 #if KALDIGL_IS_GLES
 #include <glad/gles2.h>
 #else
@@ -509,8 +510,9 @@ private:
 	Kld::HalStatus buildComputePipeline(GlPipelineObject& object,
 					    const Kld::OpCreateComputePipeline& op);
 
-	void applyDefaultTextureParameters(GlTextureObject& object) const;
+	void applyDefaultTextureParameters(GlTextureObject& object);
 	void reapplyVertexState();
+	void resetStateCache() noexcept;
 	Kld::HalStatus attachImage(const GlTextureObject& object, GLenum framebufferTarget,
 				   GLenum attachment, std::uint8_t mipLevel, std::uint16_t layer);
 	Kld::HalStatus blit2D(const GlTextureObject& source, std::uint16_t sourceX,
@@ -577,6 +579,30 @@ private:
 	Kld::RenderPassPlan passPlan_;
 	std::vector<VertexBindingState> vertexBindings_;
 	IndexBindingState indexBinding_;
+
+	// ── Redundant GL state-change cache ──────────────────────────────────
+	struct CachedTextureBinding {
+		GLenum target = 0;
+		GLuint name = 0;
+	};
+	struct CachedBufferRange {
+		GLuint name = 0;
+		GLintptr offset = 0;
+		GLsizeiptr size = 0;
+	};
+	std::array<CachedTextureBinding, 64> boundTextures_ {};
+	std::array<GLuint, 64> boundSamplers_ {};
+	std::array<CachedBufferRange, 32> boundUbos_ {};
+	std::array<CachedBufferRange, 32> boundSsbos_ {};
+	GLuint boundIndexBufferVao_ = 0;
+	GLuint boundIndexBufferName_ = 0;
+	bool hasCachedBlend_ = false;
+	Kld::OpSetBlendState cachedBlend_ {};
+	bool hasCachedDepthStencil_ = false;
+	Kld::OpSetDepthStencilState cachedDepthStencil_ {};
+	bool hasCachedRasterizer_ = false;
+	Kld::OpSetRasterizerState cachedRasterizer_ {};
+	GLbitfield pendingBarrierMask_ = 0;
 
 	bool frameActive_ = false;
 	std::uint64_t frameIndex_ = 0;

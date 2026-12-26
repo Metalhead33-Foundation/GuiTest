@@ -1551,9 +1551,18 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		throw std::logic_error("HdrChain: the output target is invalid");
 	}
 
+	CommandBuffer& commands = factory_->commands();
+	const auto writeStamp = [&](std::uint32_t offset) {
+		if (timestampPool_ != 0u) {
+			commands.push({ Kld::Opcode::WriteTimestamp,
+				{ .opWriteTimestamp = { timestampPool_, timestampFirstQuery_ + offset,
+										Kld::PIPELINE_STAGE_BOTTOM_OF_PIPE } } });
+		}
+	};
+
 	// 0. Resolve the multisampled scene target (colour and depth) before any post stage samples
 	//    it. A single-sample scene target records nothing here.
-	scene_.resolve(factory_->commands());
+	scene_.resolve(commands);
 
 	// 0. Optional depth-only AO. Its output is the colour the rest of the chain consumes; the
 	// scene target itself stays untouched because a pass may not sample the image it writes.
@@ -1566,11 +1575,13 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 			ssaoTarget_.colorImage().id());
 		sceneColour = ssaoTarget_.colorImage().id();
 	}
+	writeStamp(0u);
 
 	// 0b. Optional bounded screen-space transmission/refraction resolve. It reads the scene
 	// colour, depth, geometric normal and the two forward MRT records and writes a separate
 	// resolved scene-colour target (a pass may not sample the image it writes).
-	if (description_.transmissionEnabled && transmission_.isValid() && transmissionTarget_.isValid()) {
+	if (description_.transmissionEnabled && transmissionActive_
+		&& transmission_.isValid() && transmissionTarget_.isValid()) {
 		// The Hi-Z chain: a caller that recorded it early (`recordDepthHierarchy`, for a pass
 		// ahead of this resolve) has already published it; otherwise build it from the scene
 		// depth now. Either way the transmission pass reads the farthest channel.
@@ -1684,13 +1695,16 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//    which is what `buildPlan` describes.
 	// The bright-pass threshold is in the camera's exposed units, so the exposure the grading
 	// pass will apply - the manual multiplier and the measured one - goes in here too.
+	writeStamp(1u);
 	const Kld::HandleId bloom = bloom_.record(sceneColour, grade.exposure, exposureImage);
+	writeStamp(2u);
 
 	// 2. Tonemap + exposure + the CLUT as a compute dispatch. With no AA selected the composite
 	//    writes the caller's target directly; otherwise it writes the LDR intermediate.
 	if (description_.antialias == AntialiasMode::None) {
 		grade_.record(bloom, grade, output.colorImage().id(), output.width(), output.height(),
 				lut, exposureImage);
+		writeStamp(3u);
 		return;
 	}
 	grade_.record(bloom, grade, ldr_.colorImage().id(), ldr_.width(), ldr_.height(), lut,
@@ -1701,6 +1715,7 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		fxaa_.record(ldr_.colorImage().id(), output.colorImage().id());
 	else
 		smaa_.record(ldr_.colorImage().id(), output.colorImage().id());
+	writeStamp(3u);
 }
 
 void HdrChain::recordDepthHierarchy(Kld::HandleId sceneDepth)

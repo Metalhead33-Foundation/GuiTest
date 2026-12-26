@@ -27,6 +27,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -654,10 +655,13 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
 	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
 	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
-	std::uint32_t probeBounces, bool lensFlare, bool autoExposure)
+	std::uint32_t probeBounces, bool lensFlare, bool autoExposure,
+	bool hiZOcclusion, bool profileEnabled)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->autoExposure_ = autoExposure;
+	view->hiZOcclusion_ = hiZOcclusion;
+	view->profileEnabled_ = profileEnabled;
 	view->shadowQuality_ = shadowQuality;
 	view->shadowFilter_ = shadowFilter;
 	view->probeBounces_ = std::min(probeBounces, Lotte::Gfx::ProbeUpdateMaxBounces);
@@ -2585,6 +2589,14 @@ void GltfSceneView::uploadGeometry()
 	}
 	geometryUploaded_ = true;
 	staticShadowsDirty_ = true;
+	hasTransmissiveDraws_ = false;
+	for (const auto& holder : draws_) {
+		if (holder && holder->drawable && holder->uploaded && holder->uploaded->isValid()
+			&& holder->transmissive) {
+			hasTransmissiveDraws_ = true;
+			break;
+		}
+	}
 	Sandbox::log("glTF: uploaded %u triangle(s), %.1f MiB of vertex/index data", triangles_,
 		double(geometryGpuBytes_) / (1024.0 * 1024.0));
 }
@@ -3280,10 +3292,139 @@ void GltfSceneView::clearSelection() noexcept
 	selectedItem_ = kNoSelection;
 }
 
+void GltfSceneView::setProfilingEnabled(bool enabled) noexcept
+{
+	profileEnabled_ = enabled;
+	if (!enabled) {
+		if (hdr_) {
+			hdr_->setTimestampPool(0u, 0u);
+		}
+		profShadowMs_ = 0.0;
+		profPrepMs_ = 0.0;
+		profPrepassMs_ = 0.0;
+		profForwardMs_ = 0.0;
+		profPostMs_ = 0.0;
+		profHostRecordMs_ = 0.0;
+		profEndFrameMs_ = 0.0;
+		profFrameDeltaMs_ = 0.0;
+		profCpuSamples_ = 0u;
+		profHostSamples_ = 0u;
+	}
+}
+
+void GltfSceneView::recordHostTimings(double sceneRecordMs, double endFrameMs,
+	double frameDeltaMs) noexcept
+{
+	if (!profileEnabled_) {
+		return;
+	}
+	profHostRecordMs_ += sceneRecordMs;
+	profEndFrameMs_ += endFrameMs;
+	profFrameDeltaMs_ += frameDeltaMs;
+	++profHostSamples_;
+}
+
+void GltfSceneView::onProfileQueryResults(const std::uint64_t* values, std::uint32_t count,
+	void* userData)
+{
+	if (values == nullptr || userData == nullptr) {
+		return;
+	}
+	auto* self = static_cast<GltfSceneView*>(userData);
+	const std::uint32_t copyCount = std::min<std::uint32_t>(count, kProfileQueryCount);
+	for (std::uint32_t i = 0u; i < copyCount; ++i) {
+		self->lastGpuTicks_[i] = values[i];
+	}
+	self->lastGpuTicksValid_ = (copyCount == kProfileQueryCount);
+}
+
 void GltfSceneView::render()
 {
 	if (!isValid() || !progress_.ready)
 		return;
+	using ProfClock = std::chrono::steady_clock;
+	const auto msBetween = [](ProfClock::time_point a, ProfClock::time_point b) noexcept {
+		return std::chrono::duration<double, std::milli>(b - a).count();
+	};
+	Kld::HandleId activeProfilePool = 0u;
+	if (profileEnabled_) {
+		if (!profilePoolsReady_ && context_->device() != nullptr) {
+			const Kld::HalCapabilities& caps = context_->device()->capabilities();
+			profileQueriesSupported_ = caps.supportsQueries && caps.timestampPeriodNs > 0.0f;
+			profileTimestampPeriodNs_ = caps.timestampPeriodNs;
+			if (profileQueriesSupported_) {
+				for (Lotte::QueryPool& pool : profilePools_) {
+					pool = Lotte::KldOopDetail::createQueryPool(context_->resources().commands(),
+						Kld::QueryType::Timestamp, kProfileQueryCount);
+				}
+			}
+			profilePoolsReady_ = true;
+		}
+		if (profileFrameCount_ > 0u && (profileFrameCount_ % 60u) == 0u) {
+			if (profileQueriesSupported_) {
+				const std::size_t readSlot = static_cast<std::size_t>((profileFrameCount_ - 2u) % 3u);
+				if (profilePoolWritten_[readSlot] && profilePools_[readSlot].id() != 0u) {
+					context_->resources().commands().push({ Kld::Opcode::ReadQueryResults,
+						{ .opReadQueryResults = { profilePools_[readSlot].id(), 0u, kProfileQueryCount,
+												  &GltfSceneView::onProfileQueryResults, this } } });
+				}
+			}
+			const double cpuN = profCpuSamples_ > 0u ? double(profCpuSamples_) : 1.0;
+			const double hostN = profHostSamples_ > 0u ? double(profHostSamples_) : 1.0;
+			const double avgDelta = profHostSamples_ > 0u ? (profFrameDeltaMs_ / hostN) : 0.0;
+			const double fps = avgDelta > 1e-4 ? (1000.0 / avgDelta) : 0.0;
+			const std::string_view backend = context_->rendererName();
+			Sandbox::log("Profile [%.*s %ux%u | %.1f FPS (%.2f ms) | tris=%u | draws: sh=%zu pre=%zu opq=%zu trn=%zu]",
+				int(backend.size()), backend.data(), unsigned(target_.width()), unsigned(target_.height()),
+				fps, avgDelta, triangles_, profShadowDraws_, profPrepassDraws_,
+				profOpaqueDraws_, profTranspDraws_);
+			Sandbox::log("  CPU (avg ms): shadow=%.2f prep=%.2f prepass=%.2f forward=%.2f post=%.2f | record=%.2f endFrame=%.2f",
+				profShadowMs_ / cpuN, profPrepMs_ / cpuN, profPrepassMs_ / cpuN,
+				profForwardMs_ / cpuN, profPostMs_ / cpuN,
+				profHostRecordMs_ / hostN, profEndFrameMs_ / hostN);
+			if (lastGpuTicksValid_ && profileTimestampPeriodNs_ > 0.0f) {
+				const auto dtMs = [&](std::size_t a, std::size_t b) noexcept {
+					const std::uint64_t t0 = lastGpuTicks_[a];
+					const std::uint64_t t1 = lastGpuTicks_[b];
+					return t1 >= t0
+						? Kld::timestampTicksToNanoseconds(t1 - t0, profileTimestampPeriodNs_) * 1e-6
+						: 0.0;
+				};
+				Sandbox::log("  GPU (ms): total=%.2f | shadow=%.2f clearSky=%.2f prepass=%.2f opaque=%.2f hiZ=%.2f transp=%.2f ssao=%.2f preBloom=%.2f bloom=%.2f gradeAA=%.2f",
+					dtMs(0, 11), dtMs(0, 1), dtMs(1, 2), dtMs(2, 3), dtMs(3, 4),
+					dtMs(4, 5), dtMs(5, 6), dtMs(6, 7), dtMs(7, 8), dtMs(8, 9), dtMs(9, 10));
+			}
+			profShadowMs_ = 0.0;
+			profPrepMs_ = 0.0;
+			profPrepassMs_ = 0.0;
+			profForwardMs_ = 0.0;
+			profPostMs_ = 0.0;
+			profHostRecordMs_ = 0.0;
+			profEndFrameMs_ = 0.0;
+			profFrameDeltaMs_ = 0.0;
+			profCpuSamples_ = 0u;
+			profHostSamples_ = 0u;
+		}
+		if (profileQueriesSupported_) {
+			const std::size_t slot = static_cast<std::size_t>(profileFrameCount_ % 3u);
+			activeProfilePool = profilePools_[slot].id();
+			if (activeProfilePool != 0u) {
+				profilePools_[slot].reset(0u, kProfileQueryCount);
+				profilePools_[slot].writeTimestamp(0u, Kld::PIPELINE_STAGE_BOTTOM_OF_PIPE);
+				profilePoolWritten_[slot] = true;
+			}
+		}
+		hdr_->setTimestampPool(activeProfilePool, 7u);
+	} else {
+		hdr_->setTimestampPool(0u, 0u);
+	}
+	const auto writeProfStamp = [&](std::uint32_t query) {
+		if (activeProfilePool != 0u) {
+			context_->resources().commands().push({ Kld::Opcode::WriteTimestamp,
+				{ .opWriteTimestamp = { activeProfilePool, query,
+										Kld::PIPELINE_STAGE_BOTTOM_OF_PIPE } } });
+		}
+	};
 	if (proceduralReady_) {
 		Lotte::CommandBuffer& commands = context_->resources().commands();
 		if (proceduralTerrain_) {
@@ -3472,6 +3613,7 @@ void GltfSceneView::render()
 	// The shadow pass clears each cascade target on its first caster, or explicitly when there is
 	// none. One scene traversal per cascade keeps the culling code in one place.
 	const auto recordShadow = [&] {
+	const auto shadowCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
 	if (!shadowPass_.isValid())
 		return;
 	// Shadow casters are rendered two-sided: a curtain sheet (or any thin double-sided mesh) must
@@ -3578,6 +3720,12 @@ void GltfSceneView::render()
 		clearShadow.clearColor = true;
 		clearShadow.clearDepth = true;
 		shadowPass_.recordBatch(*cascadeAtlas, shadowBatchTiles_, clearShadow);
+		if (profileEnabled_) {
+			std::size_t count = 0u;
+			for (const auto& t : shadowBatchTiles_) count += t.draws.size();
+			for (const auto& t : instShadowBatchTiles_) count += t.draws.size();
+			profShadowDraws_ = count;
+		}
 		if (instancedShadowPass_.isValid() && !instShadowBatchTiles_.empty()) {
 			Lotte::Gfx::RenderPassOptions noClear;
 			noClear.clearColor = false;
@@ -3605,8 +3753,13 @@ void GltfSceneView::render()
 	}
 
 	// Static spot and point shadows are cached until geometry, lights, or animations change.
-	if (!staticShadowsDirty_ && !animationsActive)
+	if (!staticShadowsDirty_ && !animationsActive) {
+		writeProfStamp(1u);
+		if (profileEnabled_) {
+			profShadowMs_ += msBetween(shadowCpuStart, ProfClock::now());
+		}
 		return;
+	}
 
 	std::vector<Elv::Util::Aabb> shadowCasterBounds;
 	shadowCasterBounds.reserve(sceneNodes_.size());
@@ -3732,9 +3885,14 @@ void GltfSceneView::render()
 	}
 	if (progress_.ready && !animationsActive)
 		staticShadowsDirty_ = false;
+	writeProfStamp(1u);
+	if (profileEnabled_) {
+		profShadowMs_ += msBetween(shadowCpuStart, ProfClock::now());
+	}
 	};
 
 	const auto recordScene = [&] {
+	const auto prepCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
 	// `bWboit` with the emit pipelines installed: the transparent queue is summed into the WBOIT
 	// accumulation/revealage targets (`WboitPass::recordEmit`) instead of being blended into the
 	// scene target; `HdrChain::resolve` composites the resolved result.
@@ -3804,7 +3962,7 @@ void GltfSceneView::render()
 		clearOptions.clearDepth = true;
 		Lotte::Gfx::RenderPassScope clearPass = hdr_->sceneTarget().beginPass(commands, clearOptions);
 	}
-	if (hdr_->transmissionSurfaceTarget().isValid()) {
+	if (hasTransmissiveDraws_ && hdr_->transmissionSurfaceTarget().isValid()) {
 		Lotte::Gfx::RenderPassOptions clearOptions;
 		clearOptions.clearColor = true;
 		clearOptions.clearDepth = true;
@@ -4045,6 +4203,15 @@ void GltfSceneView::render()
 	Lotte::Gfx::RenderPassOptions noClearOptions;
 	noClearOptions.clearColor = false;
 	noClearOptions.clearDepth = false;
+	writeProfStamp(2u);
+	const auto prepassCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
+	if (profileEnabled_) {
+		profPrepMs_ += msBetween(prepCpuStart, prepassCpuStart);
+		profPrepassDraws_ = depthPrepassDraws_.size() + instDepthPrepassDraws_.size();
+		profOpaqueDraws_ = opaqueBatchDraws_.size() + instOpaqueBatchDraws_.size()
+			+ transmissiveBatchDraws_.size();
+		profTranspDraws_ = transparentRefs.size();
+	}
 
 	// Batched depth prepass: fills the scene depth buffer with colour writes disabled so skybox
 	// pixels stay intact and the opaque PBR uber-shader skips every occluded fragment via early-Z.
@@ -4086,6 +4253,11 @@ void GltfSceneView::render()
 		preBlend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
 		commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = preBlend } });
 	}
+	writeProfStamp(3u);
+	const auto forwardCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
+	if (profileEnabled_) {
+		profPrepassMs_ += msBetween(prepassCpuStart, forwardCpuStart);
+	}
 
 	// Batched opaque forward passes (one render pass per target/pipeline class).
 	if (!opaqueBatchDraws_.empty()) {
@@ -4100,9 +4272,11 @@ void GltfSceneView::render()
 		pass_.recordBatch(hdr_->transmissionSurfaceTarget(), frame_, transmissiveBatchDraws_,
 			cascadeShadowHandles, noClearOptions);
 	}
-	// Record the GPU Hi-Z chain and mip-level occlusion trace over the opaque depth buffer so
-	// subsequent frames can drop proven-occluded items with zero CPU depth readback.
-	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
+	writeProfStamp(4u);
+	// Record the GPU Hi-Z chain and mip-level occlusion trace over the opaque depth buffer when
+	// explicitly opted in (`bHiZOcclusion`). Disabled by default because `OpReadBuffer` stalls the
+	// GPU pipeline mid-frame; Early-Z from the depth prepass already culls occluded pixels.
+	if (hiZOcclusion_ && hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
 			&& hdr_->depthHierarchyFarthestImage() != 0u) {
 		hdr_->recordDepthHierarchy(hdr_->sceneTarget().depthImage().id());
 		hiZConsumer_->recordHierarchy(commands, canonicalViewProjection,
@@ -4111,6 +4285,7 @@ void GltfSceneView::render()
 			hiZCandidateBounds_, Lotte::Gfx::DepthPolarity::ZeroIsNear,
 			Elv::Util::ClipDepthRange::ZeroToOne, !context_->resources().conventions().yDown());
 	}
+	writeProfStamp(5u);
 	previousOcclusionEye_ = eye;
 	previousOcclusionForward_ = camera_->forward();
 	previousOcclusionPoseValid_ = true;
@@ -4291,11 +4466,16 @@ void GltfSceneView::render()
 		lowVisibilityLogged_ = false;
 	}
 	(void)drawnItems;
+	writeProfStamp(6u);
+	if (profileEnabled_) {
+		profForwardMs_ += msBetween(forwardCpuStart, ProfClock::now());
+	}
 	};
 
 	// The frame graph's compiled order drives the three renderer-owned passes. The HDR chain's
 	// internal bloom/tonemap/AA order is its own compiled plan; this graph is the outer frame.
 	const auto recordPost = [&] {
+	const auto postCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
 	// Selection outline: draw the selected item's visible fragments into the mask target
 	// (depth-tested against the scene depth). An empty list still clears the mask, so a miss
 	// cannot leave the previous selection outlined.
@@ -4361,6 +4541,7 @@ void GltfSceneView::render()
 		screenFlares = Lotte::Gfx::resolveScreenFlares(sprites, canonicalViewProjection,
 			glm::fvec2(float(target_.width()), float(target_.height())), nullptr);
 	}
+	hdr_->setTransmissionActive(!transmissiveBatchDraws_.empty());
 	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
 		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
 		screenFlares);
@@ -4371,6 +4552,10 @@ void GltfSceneView::render()
 			&exposureState_);
 	}
 	previousCanonicalViewProjection_ = unjitteredCanonicalViewProjection;
+	writeProfStamp(11u);
+	if (profileEnabled_) {
+		profPostMs_ += msBetween(postCpuStart, ProfClock::now());
+	}
 	};
 
 	const std::span<const std::uint32_t> order = frameGraph_.executionOrder();
@@ -4390,6 +4575,10 @@ void GltfSceneView::render()
 			else if (name == "post")
 				recordPost();
 		}
+	}
+	if (profileEnabled_) {
+		++profCpuSamples_;
+		++profileFrameCount_;
 	}
 }
 

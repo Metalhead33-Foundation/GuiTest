@@ -817,6 +817,27 @@ public:
 	 */
 	void setSsaoSettings(const SsaoSettings& settings) noexcept { description_.ao = settings; }
 
+	/**
+	 * @brief Enables or skips the screen-space transmission resolve for subsequent frames.
+	 * @param active True to execute the transmission pass when enabled in description.
+	 *
+	 * Defaults to @c true so existing callers run unchanged. A scene with no transmissive
+	 * draws can pass @c false to avoid dispatching the full-resolution refraction shader.
+	 */
+	void setTransmissionActive(bool active) noexcept { transmissionActive_ = active; }
+
+	/**
+	 * @brief Installs an optional timestamp query pool for per-stage GPU profiling in @ref resolve.
+	 * @param pool Timestamp query pool handle, or @c 0 to disable timestamps.
+	 * @param firstQuery First query index; four slots (`+0..+3`) are written:
+	 *        after SSAO, before bloom, after bloom, and after grade/AA.
+	 */
+	void setTimestampPool(Kld::HandleId pool, std::uint32_t firstQuery) noexcept
+	{
+		timestampPool_ = pool;
+		timestampFirstQuery_ = firstQuery;
+	}
+
 	/** @brief Clears temporal history on the next resolve (resize, teleport, scene change). */
 	void resetHistory() noexcept
 	{
@@ -949,6 +970,12 @@ private:
 	DepthHierarchyPass depthHierarchy_;
 	/// @brief True between @ref recordDepthHierarchy and the @ref resolve that consumes the chain.
 	bool depthHierarchyRecorded_ = false;
+	/// @brief Allows callers with no transmissive geometry to skip the transmission resolve.
+	bool transmissionActive_ = true;
+	/// @brief Optional timestamp query pool for profiling @ref resolve stages.
+	Kld::HandleId timestampPool_ = 0u;
+	/// @brief First of four consecutive timestamp slots written inside @ref resolve.
+	std::uint32_t timestampFirstQuery_ = 0u;
 	BloomPass bloom_;
 	ColorGradingPass grade_;
 	SmaaPass smaa_;

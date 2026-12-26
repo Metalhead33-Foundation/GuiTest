@@ -478,6 +478,8 @@ Kld::HalStatus CommandExecutor::destroyPipeline(const Kld::OpDestroyPipeline& op
 		boundPipeline_ = 0;
 		currentProgram_ = 0;
 		currentVertexArray_ = defaultVertexArray_;
+		boundIndexBufferVao_ = 0;
+		boundIndexBufferName_ = 0;
 	}
 	releasePipelineObjects(found->second);
 	pipelines_.erase(found);
@@ -519,7 +521,10 @@ void CommandExecutor::reapplyVertexState()
 	}
 	if (indexBinding_.valid) {
 		GlBufferObject* object = buffer(indexBinding_.buffer);
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, object != nullptr ? object->name : 0);
+		const GLuint name = object != nullptr ? object->name : 0;
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, name);
+		boundIndexBufferVao_ = currentVertexArray_;
+		boundIndexBufferName_ = name;
 	}
 }
 
@@ -529,13 +534,17 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	if (object == nullptr) {
 		return failInvalidHandle("pipeline", op.id);
 	}
-	glUseProgram(object->program);
-	glBindVertexArray(object->vao != 0 ? object->vao : defaultVertexArray_);
-	currentProgram_ = object->program;
-	currentVertexArray_ = object->vao != 0 ? object->vao : defaultVertexArray_;
-	boundPipeline_ = op.id;
-	boundComputePipeline_ = 0;
-	computePipelineActive_ = false;
+	const bool samePipeline =
+		(op.id == boundPipeline_ && !computePipelineActive_ && currentProgram_ == object->program);
+	if (!samePipeline) {
+		glUseProgram(object->program);
+		glBindVertexArray(object->vao != 0 ? object->vao : defaultVertexArray_);
+		currentProgram_ = object->program;
+		currentVertexArray_ = object->vao != 0 ? object->vao : defaultVertexArray_;
+		boundPipeline_ = op.id;
+		boundComputePipeline_ = 0;
+		computePipelineActive_ = false;
+	}
 	// A pipeline created with fixed state (`OpCreatePipeline::state`) applies it here, exactly as
 	// the three `OpSet*State` handlers would - "as if recorded right before the bind". A later
 	// state op still overrides the matching part.
@@ -551,13 +560,15 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 			return state;
 		}
 	}
-	// Vertex and index buffer bindings are VAO state, so a pipeline switch has to
-	// reapply what the stream recorded.
-	reapplyVertexState();
-	// The patch size is context state here, unlike Vulkan where it is baked into the pipeline
-	// object, so binding a tessellating pipeline is what sets it.
-	if (object->patchControlPoints != 0) {
-		glPatchParameteri(GL_PATCH_VERTICES, static_cast<GLint>(object->patchControlPoints));
+	if (!samePipeline) {
+		// Vertex and index buffer bindings are VAO state, so a pipeline switch has to
+		// reapply what the stream recorded.
+		reapplyVertexState();
+		// The patch size is context state here, unlike Vulkan where it is baked into the pipeline
+		// object, so binding a tessellating pipeline is what sets it.
+		if (object->patchControlPoints != 0) {
+			glPatchParameteri(GL_PATCH_VERTICES, static_cast<GLint>(object->patchControlPoints));
+		}
 	}
 #if !KALDIGL_IS_GLES
 	// Desktop GL runs a fragment shader once per sample only while `GL_SAMPLE_SHADING` is on at a
@@ -583,6 +594,10 @@ Kld::HalStatus CommandExecutor::bindComputePipeline(const Kld::OpBindComputePipe
 	GlPipelineObject* object = computePipeline(op.id);
 	if (object == nullptr) {
 		return failInvalidHandle("compute pipeline", op.id);
+	}
+	if (op.id == boundComputePipeline_ && computePipelineActive_
+	    && currentProgram_ == object->program) {
+		return Kld::HalOk;
 	}
 	glUseProgram(object->program);
 	currentProgram_ = object->program;
@@ -615,9 +630,16 @@ Kld::HalStatus CommandExecutor::bindTexture(const Kld::OpBindTexture& op)
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "the bound texture's target does not match the declared binding type");
 	}
+	if (op.slot < boundTextures_.size() && boundTextures_[op.slot].target == target
+	    && boundTextures_[op.slot].name == object->name) {
+		return Kld::HalOk;
+	}
 	glActiveTexture(GL_TEXTURE0 + op.slot);
 	glBindTexture(target, object->name);
 	glActiveTexture(GL_TEXTURE0);
+	if (op.slot < boundTextures_.size()) {
+		boundTextures_[op.slot] = CachedTextureBinding { target, object->name };
+	}
 	return Kld::HalOk;
 }
 
@@ -640,14 +662,24 @@ Kld::HalStatus CommandExecutor::bindSampler(const Kld::OpBindSampler& op)
 	}
 	if (bound == nullptr) {
 		// No program is bound yet: preserve the explicit texture-unit binding.
-		glBindSampler(op.slot, object->name);
+		if (op.slot >= boundSamplers_.size() || boundSamplers_[op.slot] != object->name) {
+			glBindSampler(op.slot, object->name);
+			if (op.slot < boundSamplers_.size()) {
+				boundSamplers_[op.slot] = object->name;
+			}
+		}
 		return Kld::HalOk;
 	}
 	// GL addresses samplers by texture unit, not by the SPIR-V set-1 sampler binding. Apply
 	// the sampler to every unit whose merged combined sampler uses this binding.
 	for (const auto& [samplerBinding, textureUnit] : bound->samplerUnits) {
 		if (samplerBinding == op.slot) {
-			glBindSampler(textureUnit, object->name);
+			if (textureUnit >= boundSamplers_.size() || boundSamplers_[textureUnit] != object->name) {
+				glBindSampler(textureUnit, object->name);
+				if (textureUnit < boundSamplers_.size()) {
+					boundSamplers_[textureUnit] = object->name;
+				}
+			}
 		}
 	}
 	return Kld::HalOk;
@@ -667,7 +699,16 @@ Kld::HalStatus CommandExecutor::bindUniformBuffer(const Kld::OpBindUniformBuffer
 	if (op.offset > object->size || size > object->size - op.offset) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "the uniform range is outside the buffer");
 	}
-	glBindBufferRange(GL_UNIFORM_BUFFER, op.slot, object->name, op.offset, size);
+	const auto offset = static_cast<GLintptr>(op.offset);
+	const auto rangeSize = static_cast<GLsizeiptr>(size);
+	if (op.slot < boundUbos_.size() && boundUbos_[op.slot].name == object->name
+	    && boundUbos_[op.slot].offset == offset && boundUbos_[op.slot].size == rangeSize) {
+		return Kld::HalOk;
+	}
+	glBindBufferRange(GL_UNIFORM_BUFFER, op.slot, object->name, offset, rangeSize);
+	if (op.slot < boundUbos_.size()) {
+		boundUbos_[op.slot] = CachedBufferRange { object->name, offset, rangeSize };
+	}
 	return Kld::HalOk;
 }
 
@@ -685,7 +726,16 @@ Kld::HalStatus CommandExecutor::bindStorageBuffer(const Kld::OpBindStorageBuffer
 	if (op.offset > object->size || size > object->size - op.offset) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "the storage range is outside the buffer");
 	}
-	glBindBufferRange(GL_SHADER_STORAGE_BUFFER, op.slot, object->name, op.offset, size);
+	const auto offset = static_cast<GLintptr>(op.offset);
+	const auto rangeSize = static_cast<GLsizeiptr>(size);
+	if (op.slot < boundSsbos_.size() && boundSsbos_[op.slot].name == object->name
+	    && boundSsbos_[op.slot].offset == offset && boundSsbos_[op.slot].size == rangeSize) {
+		return Kld::HalOk;
+	}
+	glBindBufferRange(GL_SHADER_STORAGE_BUFFER, op.slot, object->name, offset, rangeSize);
+	if (op.slot < boundSsbos_.size()) {
+		boundSsbos_[op.slot] = CachedBufferRange { object->name, offset, rangeSize };
+	}
 	return Kld::HalOk;
 }
 
@@ -728,6 +778,11 @@ Kld::HalStatus CommandExecutor::bindVertexBuffer(const Kld::OpBindVertexBuffer& 
 		return failInvalidHandle("buffer", op.buffer);
 	}
 	VertexBindingState& state = vertexBindings_[op.binding];
+	if (currentVertexArray_ != 0 && state.valid && state.buffer == op.buffer
+	    && state.offset == op.offset && state.stride == op.stride
+	    && state.divisor == op.instanceDivisor) {
+		return Kld::HalOk;
+	}
 	state.buffer = op.buffer;
 	state.offset = op.offset;
 	state.stride = op.stride;
@@ -752,8 +807,11 @@ Kld::HalStatus CommandExecutor::bindIndexBuffer(const Kld::OpBindIndexBuffer& op
 	indexBinding_.offset = op.offset;
 	indexBinding_.type = op.type;
 	indexBinding_.valid = true;
-	if (currentVertexArray_ != 0) {
+	if (currentVertexArray_ != 0
+	    && (boundIndexBufferVao_ != currentVertexArray_ || boundIndexBufferName_ != object->name)) {
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, object->name);
+		boundIndexBufferVao_ = currentVertexArray_;
+		boundIndexBufferName_ = object->name;
 	}
 	return Kld::HalOk;
 }
@@ -785,6 +843,7 @@ Kld::HalStatus CommandExecutor::drawArrays(GLenum mode, std::uint32_t first, std
 	if (count == 0 || instances == 0) {
 		return Kld::HalOk;
 	}
+	pendingBarrierMask_ = 0;
 #if KALDIGL_IS_GLES
 	if (baseInstance != 0) {
 		return failUnsupported("OpenGL ES has no base-instance draws");
@@ -824,6 +883,7 @@ Kld::HalStatus CommandExecutor::drawElements(GLenum mode, std::uint32_t indexCou
 	if (indexCount == 0 || instances == 0) {
 		return Kld::HalOk;
 	}
+	pendingBarrierMask_ = 0;
 	const GLenum type = detail::indexType(indexBinding_.type);
 	const auto offset = reinterpret_cast<const void*>(
 		static_cast<std::uintptr_t>(indexBinding_.offset) + byteOffset);
@@ -942,6 +1002,7 @@ Kld::HalStatus CommandExecutor::drawIndirect(const Kld::OpDrawIndirect& op)
 	}
 #endif
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
 
@@ -986,6 +1047,7 @@ Kld::HalStatus CommandExecutor::drawIndexedIndirect(const Kld::OpDrawIndexedIndi
 	}
 #endif
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
 
@@ -995,9 +1057,14 @@ Kld::HalStatus CommandExecutor::dispatchCompute(const Kld::OpDispatchCompute& op
 		return fail(Kld::HalStatusCode::InvalidCommand, "no compute pipeline is bound");
 	}
 	glDispatchCompute(op.groupCountX, op.groupCountY, op.groupCountZ);
-	// GL does not track resource states; a full barrier is the portable
-	// conservative choice before following commands observe the dispatch.
-	glMemoryBarrier(GL_ALL_BARRIER_BITS);
+	// Targeted compute-output barrier: covers every stage that reads compute writes
+	// while letting subsequent redundant image/buffer barriers short-circuit.
+	constexpr GLbitfield kComputeBarrierBits =
+		GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT
+		| GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT
+		| GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT;
+	glMemoryBarrier(kComputeBarrierBits);
+	pendingBarrierMask_ = kComputeBarrierBits;
 	return Kld::HalOk;
 }
 
@@ -1014,7 +1081,12 @@ Kld::HalStatus CommandExecutor::dispatchComputeIndirect(
 	glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, object->name);
 	glDispatchComputeIndirect(op.offset);
 	glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
-	glMemoryBarrier(GL_ALL_BARRIER_BITS);
+	constexpr GLbitfield kComputeBarrierBits =
+		GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT
+		| GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT
+		| GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT;
+	glMemoryBarrier(kComputeBarrierBits);
+	pendingBarrierMask_ = kComputeBarrierBits;
 	return Kld::HalOk;
 }
 
@@ -1055,6 +1127,7 @@ Kld::HalStatus CommandExecutor::drawPatches(const Kld::OpDrawPatches& op)
 			return fail(Kld::HalStatusCode::InvalidCommand, "the patch range is too large");
 		}
 		glDrawArrays(GL_PATCHES, static_cast<GLint>(first), static_cast<GLsizei>(vertices));
+		pendingBarrierMask_ = 0;
 		return Kld::HalOk;
 	}
 	// The element width lives on `OpBindIndexBuffer`, so the draw names the buffer it was bound
@@ -1073,6 +1146,7 @@ Kld::HalStatus CommandExecutor::drawPatches(const Kld::OpDrawPatches& op)
 				 detail::indexType(indexBinding_.type),
 				 reinterpret_cast<const void*>(static_cast<std::uintptr_t>(byteOffset)),
 				 static_cast<GLint>(op.baseVertex));
+	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
 
@@ -1102,7 +1176,12 @@ Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh& op)
 	glDrawMeshTasksNV(0, op.groupCountX);
 	// Mesh shader output is consumed by later commands (a following draw or a read), so the
 	// barrier is the same conservative one a compute dispatch uses.
-	glMemoryBarrier(GL_ALL_BARRIER_BITS);
+	constexpr GLbitfield kComputeBarrierBits =
+		GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT
+		| GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT
+		| GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT;
+	glMemoryBarrier(kComputeBarrierBits);
+	pendingBarrierMask_ = kComputeBarrierBits;
 	return Kld::HalOk;
 #endif
 }

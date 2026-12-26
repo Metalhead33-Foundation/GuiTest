@@ -1531,6 +1531,14 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 							  0.0f, 1.0f);
 
+	// Bind the first draw's pipeline before frame samplers so backends that resolve
+	// sampler bindings against the active pipeline (OpenGL) apply them to the right units.
+	Kld::HandleId lastPipeline = 0u;
+	if (!resolved.empty()) {
+		lastPipeline = resolved.front().pipelineId;
+		commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { lastPipeline } } });
+	}
+
 	// Bind frame-constant textures, samplers, UBOs, and SSBOs ONCE.
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0u, shadows[0], Kld::TextureBindingType::Texture2D } } });
@@ -1615,8 +1623,7 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 															: static_cast<std::uint32_t>(sizeof(glm::fvec4) * 3u * (ForwardPassCascadeMaxLevels + 1u)),
 											   Kld::StorageAccess::ReadOnly } } });
 
-	// Differential per-draw state tracking.
-	Kld::HandleId lastPipeline = 0u;
+	// Differential per-draw state tracking (`lastPipeline` was bound above for frame samplers).
 	bool hasMesh = false;
 	MeshView lastMesh {};
 	std::uint32_t lastSurfaceOffset = std::numeric_limits<std::uint32_t>::max();

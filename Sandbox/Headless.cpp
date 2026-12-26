@@ -102,6 +102,8 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 			options.shadowReportDir = argv[++read];
 		} else if (argument == "--report" && read + 1 < argc) {
 			options.shadowReportPath = argv[++read];
+		} else if (argument == "--profile") {
+			options.profile = true;
 		} else {
 			// Everything else is kept: `--theme` still works, and so does whatever a future mode
 			// adds. Only the options this function owns are removed from the vector.

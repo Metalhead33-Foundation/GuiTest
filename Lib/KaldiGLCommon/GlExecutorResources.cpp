@@ -64,7 +64,20 @@ Kld::HalStatus CommandExecutor::destroyBuffer(const Kld::OpDestroy& op)
 	}
 	if (indexBinding_.buffer == op.id) {
 		indexBinding_ = IndexBindingState {};
+		boundIndexBufferVao_ = 0;
+		boundIndexBufferName_ = 0;
 	}
+	for (CachedBufferRange& entry : boundUbos_) {
+		if (entry.name == found->second.name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	for (CachedBufferRange& entry : boundSsbos_) {
+		if (entry.name == found->second.name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	pendingBarrierMask_ = 0;
 	glDeleteBuffers(1, &found->second.name);
 	buffers_.erase(found);
 	return Kld::HalOk;
@@ -81,6 +94,17 @@ Kld::HalStatus CommandExecutor::resizeBuffer(const Kld::OpResizeBufferObject& op
 	// after a resize, so a fresh allocation is sufficient.
 	glBufferData(object->target, op.size, nullptr, GL_DYNAMIC_DRAW);
 	glBindBuffer(object->target, 0);
+	for (CachedBufferRange& entry : boundUbos_) {
+		if (entry.name == object->name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	for (CachedBufferRange& entry : boundSsbos_) {
+		if (entry.name == object->name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	pendingBarrierMask_ = 0;
 	object->size = op.size;
 	return Kld::HalOk;
 }
@@ -103,6 +127,7 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 	glBindBuffer(object->target, object->name);
 	glBufferSubData(object->target, op.offset, op.size, op.data);
 	glBindBuffer(object->target, 0);
+	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
 
@@ -130,6 +155,7 @@ Kld::HalStatus CommandExecutor::mapBuffer(const Kld::OpMapBufferObject& op)
 	}
 	glUnmapBuffer(object->target);
 	glBindBuffer(object->target, 0);
+	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
 
@@ -160,9 +186,11 @@ Kld::HalStatus CommandExecutor::createVertexArray(const Kld::OpCreateVertexArray
 	return Kld::HalOk;
 }
 
-void CommandExecutor::applyDefaultTextureParameters(GlTextureObject& object) const
+void CommandExecutor::applyDefaultTextureParameters(GlTextureObject& object)
 {
 	glBindTexture(object.target, object.name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glTexParameteri(object.target, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(object.target, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(object.target, GL_TEXTURE_WRAP_R, GL_REPEAT);
@@ -539,6 +567,11 @@ Kld::HalStatus CommandExecutor::destroyTexture(const Kld::OpDestroy& op)
 		return failInvalidHandle("texture", op.id);
 	}
 	uploadQueue_.cancelForHandle(op.id);
+	for (CachedTextureBinding& entry : boundTextures_) {
+		if (entry.name == found->second.name) {
+			entry = CachedTextureBinding {};
+		}
+	}
 	glDeleteTextures(1, &found->second.name);
 	textures_.erase(found);
 	return Kld::HalOk;
@@ -611,6 +644,8 @@ Kld::HalStatus CommandExecutor::updateTexture2D(const Kld::OpUpdateTexture2D& op
 		return Kld::HalOk;
 	}
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height,
 			translated->format, translated->type, op.pixels);
@@ -722,6 +757,8 @@ Kld::HalStatus CommandExecutor::bindTile(const Kld::OpBindTile& op)
 		return failUnsupported("the tiled texture's format has no client-side upload format");
 	}
 	glBindTexture(object->target, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	const bool committed = detail::commitTexturePages(
 		object->target, static_cast<GLint>(op.mipLevel), static_cast<GLint>(originX),
 		static_cast<GLint>(originY), 0, pageWidth, pageHeight, 1, source != nullptr);
@@ -761,6 +798,8 @@ Kld::HalStatus CommandExecutor::updateCompressedTexture2D(
 		return fail(Kld::HalStatusCode::InvalidCommand, "the compressed update has no payload");
 	}
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glCompressedTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height,
 				  object->internalFormat, static_cast<GLsizei>(op.byteSize), op.data);
 	return Kld::HalOk;
@@ -782,6 +821,8 @@ Kld::HalStatus CommandExecutor::updateTextureCubeFace(const Kld::OpUpdateTexture
 			    "the cube face update needs an uncompressed format and pixel data");
 	}
 	glBindTexture(GL_TEXTURE_CUBE_MAP, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage2D(detail::cubeFaceTarget(op.face), op.mipLevel, op.x, op.y, op.width, op.height,
 			translated->format, translated->type, op.pixels);
@@ -808,6 +849,8 @@ Kld::HalStatus CommandExecutor::updateTexture2DArray(const Kld::OpUpdateTexture2
 		return fail(Kld::HalStatusCode::InvalidCommand, "the array layer is out of range");
 	}
 	glBindTexture(GL_TEXTURE_2D_ARRAY, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage3D(GL_TEXTURE_2D_ARRAY, op.mipLevel, op.x, op.y, op.layer, op.width, op.height, 1,
 			translated->format, translated->type, op.pixels);
@@ -827,6 +870,8 @@ Kld::HalStatus CommandExecutor::generateTextureMipmaps(const Kld::OpGenerateText
 		return failUnsupported("a tiled texture cannot generate mipmaps from uncommitted pages");
 	}
 	glBindTexture(object->target, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glGenerateMipmap(object->target);
 	return Kld::HalOk;
 }
@@ -881,6 +926,11 @@ Kld::HalStatus CommandExecutor::destroySampler(const Kld::OpDestroy& op)
 	const auto found = samplers_.find(op.id);
 	if (found == samplers_.end()) {
 		return failInvalidHandle("sampler", op.id);
+	}
+	for (GLuint& entry : boundSamplers_) {
+		if (entry == found->second.name) {
+			entry = 0u;
+		}
 	}
 	glDeleteSamplers(1, &found->second.name);
 	samplers_.erase(found);
@@ -984,6 +1034,8 @@ Kld::HalStatus CommandExecutor::createMultisampledImage2D(
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
 	}
 	glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, object.name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, op.samples, object.internalFormat, op.width,
 				  op.height, GL_TRUE);
 	images_.emplace(op.id, object);
@@ -1006,6 +1058,8 @@ Kld::HalStatus CommandExecutor::updateImage2D(const Kld::OpUpdateImage2D& op)
 			    "the image update needs an uncompressed format and pixel data");
 	}
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height, translated->format,
 			translated->type, op.pixels);
@@ -1018,6 +1072,11 @@ Kld::HalStatus CommandExecutor::destroyImage(const Kld::OpDestroyImage& op)
 	const auto found = images_.find(op.id);
 	if (found == images_.end()) {
 		return failInvalidHandle("image", op.id);
+	}
+	for (CachedTextureBinding& entry : boundTextures_) {
+		if (entry.name == found->second.name) {
+			entry = CachedTextureBinding {};
+		}
 	}
 	glDeleteTextures(1, &found->second.name);
 	images_.erase(found);

@@ -663,13 +663,13 @@ CHECK(op.opt.opBindUniformBuffer.size == 176u);
 	// counts, which `ssao.comp.hlsl` reads from `variantInfo.y`/`.z`.
 	const Kld::GfxOp* uniformBuffer = nullptr;
 	for (const Kld::GfxOp& op : ops) {
-		if (op.opcode == Kld::Opcode::CreateBufferObject
-			&& op.opt.opCreateBufferObject.data != nullptr)
+		if (op.opcode == Kld::Opcode::UpdateBufferObject
+			&& op.opt.opUpdateBufferObject.data != nullptr)
 			uniformBuffer = &op;
 	}
 	REQUIRE(uniformBuffer != nullptr);
-	CHECK(uniformBuffer->opt.opCreateBufferObject.size == 176u);
-	const auto* values = static_cast<const float*>(uniformBuffer->opt.opCreateBufferObject.data);
+	CHECK(uniformBuffer->opt.opUpdateBufferObject.size == 176u);
+	const auto* values = static_cast<const float*>(uniformBuffer->opt.opUpdateBufferObject.data);
 	CHECK(values[40] == Catch::Approx(3.0f));
 	CHECK(values[41] == Catch::Approx(6.0f));
 	CHECK(values[42] == Catch::Approx(4.0f));
@@ -683,12 +683,12 @@ CHECK(op.opt.opBindUniformBuffer.size == 176u);
 baseAll.begin() + static_cast<std::ptrdiff_t>(baseBefore), baseAll.end());
 	const Kld::GfxOp* baseBuffer = nullptr;
 	for (const Kld::GfxOp& op : baseOps) {
-		if (op.opcode == Kld::Opcode::CreateBufferObject
-			&& op.opt.opCreateBufferObject.data != nullptr)
+		if (op.opcode == Kld::Opcode::UpdateBufferObject
+			&& op.opt.opUpdateBufferObject.data != nullptr)
 			baseBuffer = &op;
 	}
 	REQUIRE(baseBuffer != nullptr);
-	const auto* baseValues = static_cast<const float*>(baseBuffer->opt.opCreateBufferObject.data);
+	const auto* baseValues = static_cast<const float*>(baseBuffer->opt.opUpdateBufferObject.data);
 	CHECK(baseValues[40] == Catch::Approx(0.0f));
 }
 
