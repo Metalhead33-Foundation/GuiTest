@@ -16,3 +16,5 @@ target_link_libraries(Asmjit
     PUBLIC  WasmJIT::WasmBase
     PRIVATE asmjit::asmjit
 )
+
+mh_install_library(Asmjit EXPORT_SET WasmJITTargets)

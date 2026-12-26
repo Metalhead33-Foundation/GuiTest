@@ -29,3 +29,5 @@ elseif(WIN32)
 elseif(ANDROID)
     target_compile_definitions(KaldiVK PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
 endif()
+
+mh_install_library(KaldiVK)

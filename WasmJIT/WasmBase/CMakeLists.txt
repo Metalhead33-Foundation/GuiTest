@@ -68,8 +68,12 @@ set_target_properties(WasmBase PROPERTIES
 
 target_compile_definitions(WasmBase PRIVATE HWY_SHARED_DEFINE)
 target_include_directories(WasmBase PUBLIC
-    "${CMAKE_SOURCE_DIR}/WasmJIT"
-    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "$<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/WasmJIT>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>"
+    "$<INSTALL_INTERFACE:${MHLIB_INSTALL_INCLUDEDIR}>"
+    "$<INSTALL_INTERFACE:${MHLIB_INSTALL_INCLUDEDIR}/WasmBase>"
+    "$<INSTALL_INTERFACE:${MHLIB_INSTALL_INCLUDEDIR}/WasmBase/internal>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
 )
 
 target_link_libraries(WasmBase
@@ -122,9 +126,9 @@ file(GLOB _wasm_all_headers
 set(_wasm_public_headers ${_wasm_all_headers})
 list(REMOVE_ITEM _wasm_public_headers ${_wasm_internal_headers})
 
-install(TARGETS WasmBase LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES ${_wasm_public_headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/wasmjit")
-install(FILES ${_wasm_internal_headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/wasmjit/internal")
+mh_install_library(WasmBase EXPORT_SET WasmJITTargets)
+install(FILES ${_wasm_public_headers} DESTINATION "${MHLIB_INSTALL_INCLUDEDIR}/WasmBase")
+install(FILES ${_wasm_internal_headers} DESTINATION "${MHLIB_INSTALL_INCLUDEDIR}/WasmBase/internal")
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/wasmjit.pc.in"

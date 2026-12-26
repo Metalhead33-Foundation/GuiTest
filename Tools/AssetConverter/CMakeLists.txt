@@ -15,3 +15,5 @@ target_link_libraries(AssetConverter PRIVATE
     MhLib::Lotte
     assimp::assimp
 )
+
+mh_install_executable(AssetConverter)

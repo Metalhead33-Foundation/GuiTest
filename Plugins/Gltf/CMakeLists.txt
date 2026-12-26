@@ -13,7 +13,11 @@ add_library(LotteGltf SHARED
 add_library(MhLib::Gltf ALIAS LotteGltf)
 mh_configure_shared_lib(LotteGltf MH_GLTF_EXPORT)
 
-target_include_directories(LotteGltf PUBLIC "${CMAKE_SOURCE_DIR}/Plugins")
+target_include_directories(LotteGltf PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Plugins>"
+    "$<INSTALL_INTERFACE:${MHLIB_INSTALL_INCLUDEDIR}>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+)
 target_link_libraries(LotteGltf
     PUBLIC  MhLib::Lotte
     PRIVATE PkgConfig::SIMDJSON PkgConfig::SIMDUTF
@@ -23,3 +27,6 @@ if(TARGET fastgltf::fastgltf)
 else()
     target_link_libraries(LotteGltf PRIVATE "${MHLIB_FASTGLTF_LIB}")
 endif()
+
+mh_install_library(LotteGltf EXPORT_NAME Gltf)
+mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Gltf)

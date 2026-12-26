@@ -8,3 +8,5 @@ set_target_properties(WasmStub PROPERTIES
     SOVERSION 1
 )
 target_link_libraries(WasmStub PUBLIC WasmJIT::WasmBase)
+
+mh_install_library(WasmStub EXPORT_SET WasmJITTargets)

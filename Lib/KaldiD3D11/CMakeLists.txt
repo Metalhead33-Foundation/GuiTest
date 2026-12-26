@@ -48,3 +48,5 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         set_property(TARGET KaldiD3D11 APPEND PROPERTY BUILD_RPATH "${_dxvk_install}/lib64")
     endif()
 endif()
+
+mh_install_library(KaldiD3D11)

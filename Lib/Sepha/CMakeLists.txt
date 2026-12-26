@@ -143,3 +143,6 @@ endif()
 
 set(MHLIB_SEPHA_HAS_X11 ${_sepha_has_x11} CACHE INTERNAL "Whether Sepha built X11 backend")
 set(MHLIB_SEPHA_HAS_XCB ${_sepha_has_xcb} CACHE INTERNAL "Whether Sepha built XCB backend")
+
+mh_install_library(Sepha)
+mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Sepha)

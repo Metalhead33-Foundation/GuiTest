@@ -15,3 +15,5 @@ target_link_libraries(AssetPacker PRIVATE
     Zstd::Zstd
     OpenSSL::Crypto
 )
+
+mh_install_executable(AssetPacker)

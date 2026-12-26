@@ -34,3 +34,5 @@ target_link_libraries(KaldiGLES PRIVATE
     SpirvCross::Core
     SpirvCross::GLSL
 )
+
+mh_install_library(KaldiGLES)

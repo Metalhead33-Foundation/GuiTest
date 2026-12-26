@@ -8,6 +8,7 @@ project(MhLib
 # Shared policy, options, host tool discovery, and vendored extern/ helpers.
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(MhOptions)
+include(MhInstall)
 include(MhExtern)
 
 if(MHLIB_BUILD_TESTS OR MHLIB_BUILD_WASMJIT_TESTS)
@@ -63,4 +64,59 @@ configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mhlib-consumer.pri.in"
     "${CMAKE_CURRENT_BINARY_DIR}/mhlib-consumer.pri"
     @ONLY
+)
+
+# Install CMake package exports and config under `${MHLIB_INSTALL_CMAKEDIR}`.
+set(MHLIB_HAS_SPIRVASM "${MHLIB_BUILD_CORE}")
+if(NOT DEFINED MHLIB_SPIRV_HEADERS_MODE)
+    set(MHLIB_SPIRV_HEADERS_MODE "config")
+endif()
+if(NOT DEFINED MHLIB_INSTALLED_WITH_QUICKJS)
+    set(MHLIB_INSTALLED_WITH_QUICKJS OFF)
+endif()
+
+if(MHLIB_BUILD_WASMJIT)
+    install(EXPORT WasmJITTargets
+        FILE WasmJITTargets.cmake
+        NAMESPACE WasmJIT::
+        DESTINATION "${MHLIB_INSTALL_CMAKEDIR}"
+    )
+endif()
+
+if(MHLIB_BUILD_CORE OR MHLIB_BUILD_PLUGINS)
+    install(EXPORT MhLibTargets
+        FILE MhLibTargets.cmake
+        NAMESPACE MhLib::
+        DESTINATION "${MHLIB_INSTALL_CMAKEDIR}"
+    )
+endif()
+
+if(MHLIB_BUILD_PLUGINS AND MHLIB_PLUGIN_SCRIPTING)
+    install(EXPORT MhLibScriptingTargets
+        FILE MhLibScriptingTargets.cmake
+        NAMESPACE MhLib::
+        DESTINATION "${MHLIB_INSTALL_CMAKEDIR}"
+    )
+endif()
+
+if(MHLIB_BUILD_PLUGINS AND MHLIB_PLUGIN_SCRIPTING AND MHLIB_INSTALLED_WITH_QUICKJS)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/FindQuickJS.cmake"
+        DESTINATION "${MHLIB_INSTALL_CMAKEDIR}/Modules"
+    )
+endif()
+
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MhLibConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfig.cmake"
+    INSTALL_DESTINATION "${MHLIB_INSTALL_CMAKEDIR}"
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfigVersion.cmake"
+    DESTINATION "${MHLIB_INSTALL_CMAKEDIR}"
 )

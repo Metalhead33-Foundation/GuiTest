@@ -27,5 +27,12 @@ add_library(Elvavena SHARED
 add_library(MhLib::Elvavena ALIAS Elvavena)
 mh_configure_shared_lib(Elvavena MH_UTIL_EXPORT)
 
-target_include_directories(Elvavena PUBLIC "${CMAKE_SOURCE_DIR}/Lib")
+target_include_directories(Elvavena PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Lib>"
+    "$<INSTALL_INTERFACE:${MHLIB_INSTALL_INCLUDEDIR}>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+)
 target_link_libraries(Elvavena PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+
+mh_install_library(Elvavena)
+mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Elvavena)

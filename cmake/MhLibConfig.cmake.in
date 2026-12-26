@@ -1,0 +1,38 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+find_dependency(Threads)
+
+if(@MHLIB_HAS_SPIRVASM@)
+    if("@MHLIB_SPIRV_HEADERS_MODE@" STREQUAL "config")
+        find_dependency(SPIRV-Headers CONFIG)
+    else()
+        find_dependency(PkgConfig)
+        pkg_check_modules(SPIRV_HEADERS REQUIRED IMPORTED_TARGET SPIRV-Headers)
+    endif()
+endif()
+
+if(@MHLIB_INSTALLED_WITH_QUICKJS@)
+    set(_mhlib_saved_module_path "${CMAKE_MODULE_PATH}")
+    list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/Modules")
+    find_dependency(QuickJS)
+    set(CMAKE_MODULE_PATH "${_mhlib_saved_module_path}")
+    unset(_mhlib_saved_module_path)
+endif()
+
+# Load exports in topological order:
+#   MhLibTargets -> WasmJITTargets -> MhLibScriptingTargets.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/MhLibTargets.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/MhLibTargets.cmake")
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/WasmJITTargets.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/WasmJITTargets.cmake")
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/MhLibScriptingTargets.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/MhLibScriptingTargets.cmake")
+endif()
+
+check_required_components(MhLib)

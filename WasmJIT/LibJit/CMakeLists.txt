@@ -30,8 +30,7 @@ add_custom_command(TARGET LibJit POST_BUILD
     VERBATIM
 )
 
-include(GNUInstallDirs)
-install(TARGETS LibJit LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+mh_install_library(LibJit EXPORT_SET WasmJITTargets)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/libwasmjit-backend-libjit.so"
-    DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    DESTINATION "${MHLIB_INSTALL_LIBDIR}"
 )

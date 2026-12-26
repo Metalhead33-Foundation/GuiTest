@@ -27,3 +27,5 @@ if(TARGET nlohmann_json::nlohmann_json)
 else()
     target_link_libraries(wasmjit-bindings PRIVATE PkgConfig::NLOHMANN_JSON)
 endif()
+
+mh_install_executable(wasmjit-bindings)

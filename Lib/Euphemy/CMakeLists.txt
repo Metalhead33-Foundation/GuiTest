@@ -128,3 +128,6 @@ if(WEBM_CODECS_FOUND)
     target_link_libraries(Euphemy PRIVATE PkgConfig::WEBM_CODECS)
     target_compile_definitions(Euphemy PUBLIC MH_EUPH_HAS_WEBM_CODECS)
 endif()
+
+mh_install_library(Euphemy)
+mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Euphemy)

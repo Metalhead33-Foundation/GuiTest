@@ -53,3 +53,5 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         )
     endif()
 endif()
+
+mh_install_library(KaldiD3D12)

@@ -45,3 +45,5 @@ if(UNIX AND NOT APPLE)
     find_package(X11 REQUIRED)
     target_link_libraries(KaldiGL PRIVATE X11::X11)
 endif()
+
+mh_install_library(KaldiGL)

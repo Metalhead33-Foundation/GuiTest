@@ -17,3 +17,5 @@ target_compile_definitions(ShaderGen PRIVATE
     SHADERGEN_DXC="${MHLIB_DXC}"
     SHADERGEN_NAGA="${MHLIB_NAGA}"
 )
+
+mh_install_executable(ShaderGen)

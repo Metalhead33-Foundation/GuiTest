@@ -12,7 +12,11 @@ add_library(MhScripting SHARED
 add_library(MhLib::Scripting ALIAS MhScripting)
 mh_configure_shared_lib(MhScripting MH_SCRIPTING_EXPORT)
 
-target_include_directories(MhScripting PUBLIC "${CMAKE_SOURCE_DIR}/Plugins")
+target_include_directories(MhScripting PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Plugins>"
+    "$<INSTALL_INTERFACE:${MHLIB_INSTALL_INCLUDEDIR}>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+)
 target_link_libraries(MhScripting
     PUBLIC
         MhLib::Elvavena
@@ -52,6 +56,15 @@ else()
     message(STATUS "QuickJS not detected: building MhScripting without QuickJS core (override with -DMHLIB_QUICKJS_PREFIX=...)")
 endif()
 
+if(QuickJS_FOUND)
+    set(MHLIB_INSTALLED_WITH_QUICKJS ON CACHE INTERNAL "Whether MhScripting links QuickJS")
+else()
+    set(MHLIB_INSTALLED_WITH_QUICKJS OFF CACHE INTERNAL "Whether MhScripting links QuickJS")
+endif()
+
 set(MHLIB_QUICKJS_CONSUMER_DEFINES "${_qjs_consumer_defines}" CACHE INTERNAL "QuickJS defines for mhlib-consumer.pri")
 set(MHLIB_QUICKJS_CONSUMER_MODE "${_qjs_mode}" CACHE INTERNAL "QuickJS mode for mhlib-consumer.pri")
 set(MHLIB_QUICKJS_CONSUMER_PREFIX "${_qjs_prefix_resolved}" CACHE INTERNAL "QuickJS prefix for mhlib-consumer.pri")
+
+mh_install_library(MhScripting EXPORT_SET MhLibScriptingTargets EXPORT_NAME Scripting)
+mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Scripting)

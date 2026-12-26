@@ -1,7 +1,7 @@
 prefix=@CMAKE_INSTALL_PREFIX@
 exec_prefix=${prefix}
-libdir=${prefix}/lib
-includedir=${prefix}/include
+libdir=${prefix}/@MHLIB_INSTALL_LIBDIR@
+includedir=${prefix}/@MHLIB_INSTALL_INCLUDEDIR@
 
 Name: wasmjit
 Description: Embeddable WebAssembly runtime with a pluggable code generator
@@ -10,4 +10,4 @@ Version: 1.0.0
 # selected by name or loaded through WASMJIT_BACKEND_PATH.
 Libs: -L${libdir} -lWasmBase -lElvavena -lEuphemy
 Libs.private: -lhwy -ldl -lffi
-Cflags: -I${includedir} -I${includedir}/wasmjit -I${includedir}/wasmjit/internal
+Cflags: -I${includedir} -I${includedir}/WasmBase -I${includedir}/WasmBase/internal

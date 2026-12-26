@@ -23,5 +23,4 @@ if(UNIX AND NOT APPLE)
     target_link_options(Sljit PRIVATE -Wl,--no-undefined)
 endif()
 
-include(GNUInstallDirs)
-install(TARGETS Sljit LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+mh_install_library(Sljit EXPORT_SET WasmJITTargets)

@@ -53,3 +53,6 @@ if(PORTAUDIO_FOUND)
     target_link_libraries(Haruka PRIVATE PkgConfig::PORTAUDIO)
     target_compile_definitions(Haruka PRIVATE MH_HAS_PORTAUDIO)
 endif()
+
+mh_install_library(Haruka)
+mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Haruka)

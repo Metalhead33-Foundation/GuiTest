@@ -267,11 +267,18 @@ target_link_libraries(Lotte
         MhLib::Kaldi
         MhLib::Euphemy
         MhLib::Elvavena
-        MhLib::NetSurfCss
     PRIVATE
+        "$<BUILD_INTERFACE:MhLib::NetSurfCss>"
         PkgConfig::HARFBUZZ
         PkgConfig::LIBUNIBREAK
 )
-if(TARGET MhLib::SheenBidi)
-    target_link_libraries(Lotte PRIVATE MhLib::SheenBidi)
+if(MHLIB_HAS_LIBCSS)
+    target_compile_definitions(Lotte PUBLIC LTE_WITH_LIBCSS)
 endif()
+if(TARGET SheenBidi)
+    target_sources(Lotte PRIVATE $<TARGET_OBJECTS:SheenBidi>)
+    target_include_directories(Lotte PRIVATE "${CMAKE_SOURCE_DIR}/extern/SheenBidi/Headers")
+endif()
+
+mh_install_library(Lotte)
+mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Lotte)
