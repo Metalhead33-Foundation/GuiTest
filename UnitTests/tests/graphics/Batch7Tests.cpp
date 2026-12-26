@@ -8,6 +8,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/Scene/LteSceneNode.hpp>
+#include <Lotte/Scene/LteScenePose.hpp>
 #include <Lotte/Scene/LteSceneSkin.hpp>
 #include <Elvavena/Util/Runtime/ElvSettings.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -168,4 +169,143 @@ TEST_CASE("DebugDrawPass records depth-tested and overlay DrawLines commands", "
 	REQUIRE(depthStates == 2u);
 	REQUIRE(sawDepthTestOn);
 	REQUIRE(sawDepthTestOff);
+}
+
+// ---------------------------------------------------------------------------
+// Feature 7.2 — Runtime pose blending, masks, root motion, IK & look-at
+// ---------------------------------------------------------------------------
+
+TEST_CASE("RigPose, BoneMask, PoseCrossfade, additive blend, and previousPalette work", "[scene][pose][lotte]") {
+	SceneGraph graph;
+	auto root = std::make_shared<SceneTransform>("root");
+	auto spine = std::make_shared<SceneTransform>("spine");
+	auto arm = std::make_shared<SceneTransform>("arm");
+	spine->setPosition({ 0.0, 1.0, 0.0 });
+	arm->setPosition({ 0.5, 0.0, 0.0 });
+	root->addChild(spine);
+	spine->addChild(arm);
+	auto skin = std::make_shared<SceneSkinNode>("skin");
+	skin->setJoints({ root, spine, arm });
+	graph.addChild(root);
+	graph.addChild(skin);
+
+	SceneUpdateContext ctx {};
+	skin->update(ctx);
+	const glm::mat4 firstPalette0 = skin->palette().matrices()[0];
+	root->setPosition({ 2.0, 0.0, 0.0 });
+	skin->update(ctx);
+	REQUIRE(skin->previousPalette().matrices()[0] == firstPalette0);
+	REQUIRE(skin->palette().matrices()[0][3].x == Catch::Approx(2.0f));
+	skin->rememberPreviousPalette();
+	REQUIRE(skin->previousPalette().matrices()[0] == skin->palette().matrices()[0]);
+
+	RigPose base = RigPose::captureFromSkin(*skin);
+	RigPose overlay = base;
+	overlay.joint(0).translation = { 10.0, 0.0, 0.0 }; // lower body / root
+	overlay.joint(1).translation = { 0.0, 3.0, 0.0 };  // spine
+	overlay.joint(2).translation = { 1.5, 0.0, 0.0 };  // arm
+
+	const BoneMask upperMask = BoneMask::fromBranch(*skin, spine->id(), 1.0f, 0.0f);
+	REQUIRE(upperMask.weightAt(0) == Catch::Approx(0.0f));
+	REQUIRE(upperMask.weightAt(1) == Catch::Approx(1.0f));
+	REQUIRE(upperMask.weightAt(2) == Catch::Approx(1.0f));
+
+	const RigPose masked = blendPoses(base, overlay, 1.0f, &upperMask);
+	REQUIRE(masked.joint(0).translation.x == Catch::Approx(2.0));
+	REQUIRE(masked.joint(1).translation.y == Catch::Approx(3.0));
+	REQUIRE(masked.joint(2).translation.x == Catch::Approx(1.5));
+
+	// Crossfade smoothstep midpoint.
+	PoseCrossfade fade;
+	fade.start(1.0, true);
+	REQUIRE(fade.active());
+	fade.advance(0.5);
+	REQUIRE(fade.weight() == Catch::Approx(0.5f));
+	const RigPose mid = fade.evaluate(base, overlay);
+	REQUIRE(mid.joint(0).translation.x == Catch::Approx(6.0));
+	fade.advance(0.5);
+	REQUIRE_FALSE(fade.active());
+	REQUIRE(fade.weight() == Catch::Approx(1.0f));
+
+	// Additive blend relative to reference pose.
+	RigPose ref = base;
+	RigPose addPose = base;
+	addPose.joint(1).translation.y += 2.0;
+	const RigPose added = blendPoses(base, addPose, 0.5f, nullptr, true, &ref);
+	REQUIRE(added.joint(1).translation.y == Catch::Approx(base.joint(1).translation.y + 1.0));
+}
+
+TEST_CASE("extractRootMotion handles linear motion and loop wrap-around", "[scene][pose][lotte]") {
+	SceneGraph graph;
+	auto root = std::make_shared<SceneTransform>("root");
+	graph.addChild(root);
+	const SceneNodeId ids[1] { root->id() };
+
+	RigPose prev = RigPose::captureFromGraph(graph, ids);
+	prev.joint(0).translation = { 1.0, 0.5, 2.0 };
+	prev.joint(0).rotation = glm::angleAxis(0.1, glm::dvec3(0.0, 1.0, 0.0));
+
+	RigPose cur = prev;
+	cur.joint(0).translation = { 3.0, 0.7, 5.0 };
+	cur.joint(0).rotation = glm::angleAxis(0.4, glm::dvec3(0.0, 1.0, 0.0));
+
+	RootMotionSettings s;
+	s.extractHorizontalTranslation = true;
+	s.extractVerticalTranslation = false;
+	s.extractYawRotation = true;
+	s.zeroExtractedOnPose = true;
+
+	const RootMotionDelta linear = extractRootMotion(cur, prev, s);
+	CHECK(linear.translationDelta.x == Catch::Approx(2.0));
+	CHECK(linear.translationDelta.y == Catch::Approx(0.0));
+	CHECK(linear.translationDelta.z == Catch::Approx(3.0));
+	CHECK(linear.yawDeltaRadians == Catch::Approx(0.3).margin(1e-6));
+	CHECK(cur.joint(0).translation.x == Catch::Approx(0.0));
+	CHECK(cur.joint(0).translation.y == Catch::Approx(0.7));
+	CHECK(cur.joint(0).translation.z == Catch::Approx(0.0));
+
+	// Wrapped loop: prev at 9.0, end at 10.0, start at 0.0, cur at 1.5 -> delta = 2.5.
+	RigPose loopStart = RigPose::captureFromGraph(graph, ids);
+	RigPose loopEnd = loopStart;
+	loopEnd.joint(0).translation = { 10.0, 0.0, 0.0 };
+	prev.joint(0).translation = { 9.0, 0.0, 0.0 };
+	cur.joint(0).translation = { 1.5, 0.0, 0.0 };
+	const RootMotionDelta wrapped = extractRootMotion(cur, prev, s, true, &loopEnd, &loopStart);
+	CHECK(wrapped.translationDelta.x == Catch::Approx(2.5));
+}
+
+TEST_CASE("solveTwoBoneIk reaches target and solveLookAt respects clamps", "[scene][pose][lotte]") {
+	SceneGraph graph;
+	auto shoulder = std::make_shared<SceneTransform>("shoulder");
+	auto elbow = std::make_shared<SceneTransform>("elbow");
+	auto wrist = std::make_shared<SceneTransform>("wrist");
+	elbow->setPosition({ 1.0, 0.0, 0.0 });
+	wrist->setPosition({ 1.0, 0.0, 0.0 });
+	shoulder->addChild(elbow);
+	elbow->addChild(wrist);
+	graph.addChild(shoulder);
+
+	TwoBoneIkRequest ik;
+	ik.rootJoint = shoulder->id();
+	ik.midJoint = elbow->id();
+	ik.endJoint = wrist->id();
+	ik.targetWorld = { 1.0, 1.0, 0.0 };
+	ik.poleWorld = { 0.0, 0.0, 1.0 };
+	REQUIRE(solveTwoBoneIk(graph, ik));
+
+	const glm::dvec3 reached(wrist->worldMatrix()[3]);
+	CHECK(glm::length(reached - ik.targetWorld) < 1e-3);
+	CHECK(elbow->worldMatrix()[3].z > 0.0); // bent toward +Z pole
+
+	// Look-at: unclamped target directly on +X.
+	auto head = std::make_shared<SceneTransform>("head");
+	graph.addChild(head);
+	LookAtRequest look;
+	look.joint = head->id();
+	look.targetWorld = { 5.0, 0.0, 0.0 };
+	look.maxYawRadians = glm::radians(45.0);
+	REQUIRE(solveLookAt(graph, look));
+	const glm::dvec3 aimed = head->rotation() * glm::dvec3(0.0, 0.0, 1.0);
+	const double yaw = std::atan2(aimed.x, aimed.z);
+	CHECK(yaw == Catch::Approx(glm::radians(45.0)).margin(1e-4)); // clamped to 45 deg
 }
