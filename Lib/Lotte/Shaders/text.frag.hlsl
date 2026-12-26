@@ -6,6 +6,9 @@ struct VsOutput {
     float2 uv : TEXCOORD0;
     float4 color : COLOR;
     float4 params : TEXCOORD1;
+    float4 outlineColor : TEXCOORD2;
+    float4 glowColor : TEXCOORD3;
+    float4 effectParams : TEXCOORD4;
 };
 
 float median3(float r, float g, float b) {
@@ -31,6 +34,40 @@ float4 main(VsOutput input) : SV_Target {
     // runway too), which turned a bold title into a blob. Positive dilates,
     // negative thins.
     float weightOffset = input.params.w / pxRange;
-    float alpha = saturate((distance - 0.5 + weightOffset) * pxRange + 0.5);
-    return float4(input.color.rgb, input.color.a * alpha);
+    float signedPx = (distance - 0.5 + weightOffset) * pxRange;
+    float soft = max(input.effectParams.z, 0.0);
+    float fillCoverage = (soft > 1.0e-4)
+        ? saturate(signedPx / (1.0 + soft * 2.0) + 0.5)
+        : saturate(signedPx + 0.5);
+
+    float outlinePx = max(input.effectParams.x, 0.0);
+    float glowPx = max(input.effectParams.y, 0.0);
+    if (outlinePx <= 1.0e-4 && glowPx <= 1.0e-4) {
+        return float4(input.color.rgb, input.color.a * fillCoverage);
+    }
+
+    float fillA = input.color.a * fillCoverage;
+    float3 premul = input.color.rgb * fillA;
+    float outAlpha = fillA;
+
+    if (outlinePx > 1.0e-4 && input.outlineColor.a > 1.0e-4) {
+        float outlineCov = saturate(signedPx + outlinePx + 0.5);
+        float strokeA = input.outlineColor.a * outlineCov;
+        premul = premul + input.outlineColor.rgb * strokeA * (1.0 - outAlpha);
+        outAlpha = outAlpha + strokeA * (1.0 - outAlpha);
+    }
+
+    if (glowPx > 1.0e-4 && input.glowColor.a > 1.0e-4) {
+        float edge0 = -outlinePx - glowPx;
+        float edge1 = -outlinePx + 0.5;
+        float glowCov = smoothstep(edge0, edge1, signedPx);
+        float glowA = input.glowColor.a * glowCov;
+        premul = premul + input.glowColor.rgb * glowA * (1.0 - outAlpha);
+        outAlpha = outAlpha + glowA * (1.0 - outAlpha);
+    }
+
+    if (outAlpha <= 1.0e-5) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    return float4(premul / outAlpha, outAlpha);
 }

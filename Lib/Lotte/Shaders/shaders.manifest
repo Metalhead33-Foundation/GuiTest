@@ -23,6 +23,12 @@ gui.colour.vert     hlsl      vertex     main   gui_colour.vert.hlsl
 gui.colour.frag     hlsl      fragment   main   gui_colour.frag.hlsl
 gui.textured.vert   hlsl      vertex     main   gui_textured.vert.hlsl
 gui.textured.frag   hlsl      fragment   main   gui_textured.frag.hlsl
+gui.shape.vert      hlsl      vertex     main   gui_shape.vert.hlsl
+gui.shape.frag      hlsl      fragment   main   gui_shape.frag.hlsl
+gui.masked.vert     hlsl      vertex     main   gui_masked.vert.hlsl
+gui.masked.frag     hlsl      fragment   main   gui_masked.frag.hlsl
+gui.effect.vert     hlsl      vertex     main   gui_effect.vert.hlsl
+gui.effect.frag     hlsl      fragment   main   gui_effect.frag.hlsl
 text.vert           hlsl      vertex     main   text.vert.hlsl
 text.frag           hlsl      fragment   main   text.frag.hlsl
 grade.composite     hlsl      compute    main   grading.comp.hlsl

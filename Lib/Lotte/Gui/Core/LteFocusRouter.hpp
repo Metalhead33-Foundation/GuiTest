@@ -112,6 +112,15 @@ public:
 	void setRoots(Roots roots);
 	/** @brief The roots in force. */
 	const Roots& roots() const noexcept { return roots_; }
+	/**
+	 * @brief Restricts navigation to @p root and its descendants (e.g. a modal screen).
+	 * @param root Scope subtree root, or null to restore navigation across all @ref roots().
+	 */
+	void setScopeRoot(Widget* root);
+	/** @brief The active scope root, or null when unscoped. */
+	Widget* scopeRoot() const noexcept { return scopeRoot_; }
+	/** @brief Focuses the first selectable widget in the current chain. */
+	bool focusFirst();
 
 	///@name The current widget
 	///@{
@@ -236,6 +245,8 @@ private:
 
 	/** @brief Place the walk starts from. */
 	Roots roots_;
+	/** @brief Optional subtree root limiting navigation to a modal or screen. */
+	Widget* scopeRoot_ = nullptr;
 	/** @brief The focused widget, or null. */
 	Widget* current = nullptr;
 	/** @brief Veto checked before a focus change; empty allows every change. */

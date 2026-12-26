@@ -13,6 +13,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Lotte/Gui/Core/LteGuiTransform.hpp>
 #include <Lotte/Gui/Core/LteKaldiGuiRenderer.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <optional>
@@ -279,4 +280,178 @@ TEST_CASE("A clip only affects the geometry drawn inside it", "[gui][clip]")
 	renderer.beginFrame();
 	CHECK(renderer.clipDepth() == 0);
 	CHECK(renderer.clipRect().width == 640.0f);
+	CHECK_FALSE(renderer.activeClip().has_value());
+}
+
+TEST_CASE("activeClip reflects nested intersections and multi-flush keeps upload pointers valid", "[gui][clip]")
+{
+	Lotte::CommandBuffer dispatcher;
+	AxisRecordingDevice device(Kld::ClipSpaceYAxis::Down);
+	Lotte::Gfx::ResourceFactory factory(dispatcher, &device);
+	Lotte::Gui::KaldiGuiRenderer renderer(factory, Lotte::Gui::KaldiGuiRendererSettings{ 640, 480 });
+
+	renderer.beginFrame();
+	CHECK_FALSE(renderer.activeClip().has_value());
+	renderer.pushClip(Lotte::Gfx::PixelRect { 10.0f, 20.0f, 100.0f, 80.0f });
+	REQUIRE(renderer.activeClip().has_value());
+	CHECK(renderer.activeClip()->x == Catch::Approx(10.0f));
+	CHECK(renderer.activeClip()->y == Catch::Approx(20.0f));
+	renderer.pushClip(Lotte::Gfx::PixelRect { 50.0f, 40.0f, 200.0f, 30.0f });
+	REQUIRE(renderer.activeClip().has_value());
+	CHECK(renderer.activeClip()->x == Catch::Approx(50.0f));
+	CHECK(renderer.activeClip()->y == Catch::Approx(40.0f));
+	CHECK(renderer.activeClip()->width == Catch::Approx(60.0f));
+	CHECK(renderer.activeClip()->height == Catch::Approx(30.0f));
+	renderer.popClip();
+	renderer.popClip();
+	CHECK_FALSE(renderer.activeClip().has_value());
+
+	// Flush multiple batches in one frame forcing vertex vector growth between flushes.
+	Lotte::Gui::ColouredQuad first;
+	first.topLeft = glm::fvec2(0.0f, 0.0f);
+	first.bottomRight = glm::fvec2(10.0f, 10.0f);
+	first.colour = glm::fvec4(1.0f, 0.0f, 0.0f, 1.0f);
+	renderer.render(first);
+	renderer.flush();
+
+	for (int i = 0; i < 64; ++i) {
+		Lotte::Gui::ColouredQuad extra;
+		extra.topLeft = glm::fvec2(float(i), 20.0f);
+		extra.bottomRight = glm::fvec2(float(i) + 10.0f, 30.0f);
+		extra.colour = glm::fvec4(0.0f, 1.0f, 0.0f, 1.0f);
+		renderer.render(extra);
+	}
+	renderer.flush();
+
+	std::size_t drawCount = 0;
+	for (const Kld::GfxOp& op : writeOps(dispatcher)) {
+		if (op.opcode == Kld::Opcode::DrawIndexedTriangles) {
+			++drawCount;
+		}
+		if (op.opcode == Kld::Opcode::CreateBufferObject &&
+			op.opt.opCreateBufferObject.policy == Kld::BUFFER_USAGE_VERTEX &&
+			op.opt.opCreateBufferObject.data != nullptr) {
+			const auto* verts = static_cast<const Lotte::Gui::ColouredGuiVertex*>(
+				op.opt.opCreateBufferObject.data);
+			CHECK(verts[0].colour.r == Catch::Approx(1.0f));
+			CHECK(verts[0].colour.g == Catch::Approx(0.0f));
+		}
+	}
+	CHECK(drawCount >= 2u);
+}
+
+TEST_CASE("KaldiGuiRenderer applies blend modes, transforms, opacity, tint and Tier 1 primitives", "[gui][tier1]")
+{
+	Lotte::CommandBuffer dispatcher;
+	AxisRecordingDevice device(Kld::ClipSpaceYAxis::Down);
+	Lotte::Gfx::ResourceFactory factory(dispatcher, &device);
+	Lotte::Gui::KaldiGuiRenderer renderer(factory, Lotte::Gui::KaldiGuiRendererSettings{ 640, 480 });
+	const std::uint32_t customId = renderer.registerCustomEffect("gui.effect.frag");
+	REQUIRE(customId == 1u);
+
+	renderer.beginFrame();
+	renderer.pushBlendMode(Lotte::Gui::GuiBlendMode::Additive);
+	CHECK(renderer.blendMode() == Lotte::Gui::GuiBlendMode::Additive);
+	Lotte::Gui::ColouredQuad additiveQuad;
+	additiveQuad.topLeft = glm::fvec2(0.0f, 0.0f);
+	additiveQuad.bottomRight = glm::fvec2(10.0f, 10.0f);
+	additiveQuad.colour = glm::fvec4(1.0f, 0.5f, 0.25f, 0.8f);
+	renderer.render(additiveQuad);
+	renderer.popBlendMode();
+
+	renderer.pushBlendMode(Lotte::Gui::GuiBlendMode::Multiply);
+	renderer.pushOpacity(0.5f);
+	renderer.pushTint(glm::fvec4(0.5f, 1.0f, 1.0f, 1.0f));
+	Lotte::Gui::GuiTransform2D xf;
+	xf.translation = glm::fvec2(20.0f, 30.0f);
+	xf.scale = glm::fvec2(2.0f, 1.0f);
+	renderer.pushTransform(xf.matrix(glm::fvec2(0.0f)));
+	renderer.render(additiveQuad);
+	renderer.popTransform();
+	renderer.popTint();
+	renderer.popOpacity();
+	renderer.popBlendMode();
+
+	renderer.pushBlendMode(Lotte::Gui::GuiBlendMode::Premultiplied);
+	Lotte::Gui::ColouredTexturedTriangle tri;
+	tri.position[0] = glm::fvec2(0.0f, 0.0f);
+	tri.position[1] = glm::fvec2(10.0f, 0.0f);
+	tri.position[2] = glm::fvec2(5.0f, 10.0f);
+	tri.binding.texture = 7u;
+	renderer.render(tri);
+
+	Lotte::Gui::ColouredTexturedPolygon poly;
+	poly.positions = { { 0.0f, 0.0f }, { 10.0f, 0.0f }, { 12.0f, 8.0f }, { 2.0f, 10.0f } };
+	poly.uvs = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+	poly.binding.texture = 7u;
+	renderer.render(poly);
+	renderer.popBlendMode();
+
+	Lotte::Gui::SdfRect rect;
+	rect.topLeft = glm::fvec2(10.0f, 10.0f);
+	rect.bottomRight = glm::fvec2(110.0f, 60.0f);
+	rect.cornerRadii = glm::fvec4(8.0f, 8.0f, 2.0f, 2.0f);
+	rect.chamfered = true;
+	rect.borderWidth = 2.0f;
+	rect.borderColour = glm::fvec4(0.2f, 0.9f, 1.0f, 1.0f);
+	renderer.render(rect);
+
+	Lotte::Gui::SdfArc arc;
+	arc.centre = glm::fvec2(80.0f, 80.0f);
+	arc.innerRadius = 10.0f;
+	arc.outerRadius = 24.0f;
+	arc.startAngleRadians = 0.0f;
+	arc.sweepAngleRadians = 3.14159f;
+	renderer.render(arc);
+
+	Lotte::Gui::MaskedTexturedQuad masked;
+	masked.topLeft = glm::fvec2(0.0f, 0.0f);
+	masked.bottomRight = glm::fvec2(64.0f, 64.0f);
+	masked.contentBinding.texture = 9u;
+	masked.mode = Lotte::Gui::GuiMaskMode::Circle;
+	renderer.render(masked);
+
+	for (auto kind : { Lotte::Gui::GuiEffectKind::BackdropBlur,
+					   Lotte::Gui::GuiEffectKind::Scanlines,
+					   Lotte::Gui::GuiEffectKind::Hologram,
+					   Lotte::Gui::GuiEffectKind::NightVision,
+					   Lotte::Gui::GuiEffectKind::Sheen }) {
+		Lotte::Gui::GuiEffectQuad fx;
+		fx.topLeft = glm::fvec2(0.0f, 0.0f);
+		fx.bottomRight = glm::fvec2(32.0f, 32.0f);
+		fx.kind = kind;
+		renderer.render(fx);
+	}
+
+	Lotte::Gui::CustomEffectQuad custom;
+	custom.effectId = customId;
+	custom.topLeft = glm::fvec2(0.0f, 0.0f);
+	custom.bottomRight = glm::fvec2(32.0f, 32.0f);
+	renderer.render(custom);
+	renderer.flush();
+
+	bool sawAdditive = false;
+	bool sawMultiply = false;
+	bool sawPremul = false;
+	std::size_t drawCount = 0;
+	for (const Kld::GfxOp& op : writeOps(dispatcher)) {
+		if (op.opcode == Kld::Opcode::SetBlendState) {
+			const auto& b = op.opt.opSetBlendState;
+			if (b.srcColor == Kld::BlendFactor::SrcAlpha && b.dstColor == Kld::BlendFactor::One) {
+				sawAdditive = true;
+			}
+			if (b.srcColor == Kld::BlendFactor::DstColor && b.dstColor == Kld::BlendFactor::OneMinusSrcAlpha) {
+				sawMultiply = true;
+			}
+			if (b.srcColor == Kld::BlendFactor::One && b.dstColor == Kld::BlendFactor::OneMinusSrcAlpha) {
+				sawPremul = true;
+			}
+		} else if (op.opcode == Kld::Opcode::DrawIndexedTriangles) {
+			++drawCount;
+		}
+	}
+	CHECK(sawAdditive);
+	CHECK(sawMultiply);
+	CHECK(sawPremul);
+	CHECK(drawCount >= 6u);
 }

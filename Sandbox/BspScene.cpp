@@ -186,8 +186,8 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 	view->skybox_ = Lotte::Gfx::SkyboxPass::create(*view->factory_, view->factory_->conventions());
 	view->loadSkybox(io);
 
-	view->buildVertexBuffer();
 	view->loadTextures(io, textureRoot);
+	view->buildVertexBuffer();
 
 	// The camera starts where the level's player entity says, in engine space. The entity's origin
 	// is at the player's feet (Quake convention), so the view is lifted to eye height; without
@@ -392,19 +392,32 @@ void BspScene::buildVertexBuffer()
 	meshView_.indexCount = maxIndices;
 	meshView_.indexType = Kld::IndexType::Uint32;
 
-	// Static shadow index buffer containing every drawable surface of the level so roofs and walls
-	// outside the camera's PVS/frustum still cast directional shadows into the view in one draw
-	// per cascade.
+	// Static shadow index buffer containing every opaque, non-decal drawable surface so roofs
+	// and walls outside the camera's PVS/frustum cast directional shadows without decal quads.
 	Lotte::Bsp::BspDrawList allDrawList;
 	const bool prevPvs = culler_.pvsEnabled();
 	culler_.setPvsEnabled(false);
 	culler_.cull(Elv::Util::Frustum {}, glm::vec3(0.0f), allDrawList);
 	culler_.setPvsEnabled(prevPvs);
-	shadowIndexCount_ = static_cast<std::uint32_t>(allDrawList.indices.size());
+	std::vector<std::uint32_t> shadowIndices;
+	shadowIndices.reserve(allDrawList.indices.size());
+	for (const Lotte::Bsp::BspBatch& batch : allDrawList.batches) {
+		if (batch.texture < batchTextures_.size()) {
+			const BatchTexture& bt = batchTextures_[batch.texture];
+			if (bt.polygonOffset || bt.blendMode != Lotte::Bsp::BspBlendMode::Opaque)
+				continue;
+		}
+		const std::uint32_t end = std::min<std::uint32_t>(
+			batch.firstIndex + batch.indexCount, static_cast<std::uint32_t>(allDrawList.indices.size()));
+		shadowIndices.insert(shadowIndices.end(),
+			allDrawList.indices.begin() + batch.firstIndex,
+			allDrawList.indices.begin() + end);
+	}
+	shadowIndexCount_ = static_cast<std::uint32_t>(shadowIndices.size());
 	if (shadowIndexCount_ > 0u) {
 		shadowIndexBuffer_.emplace(factory_->createBuffer(
 			shadowIndexCount_ * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
-			Kld::BUFFER_USAGE_INDEX, allDrawList.indices.data()));
+			Kld::BUFFER_USAGE_INDEX, shadowIndices.data()));
 		shadowMeshView_.vertexBuffer = vertexBuffer_->id();
 		shadowMeshView_.indexBuffer = shadowIndexBuffer_->id();
 		shadowMeshView_.layout = &vertexData_->vertexLayout().descriptor();
@@ -514,7 +527,8 @@ void BspScene::loadTextures(Elv::Io::System& io, const std::string& textureRoot)
 	static const char* const kExtensions[] { ".tga", ".jpg", ".png" };
 	static const char* const kFormats[] { "TGA", "JPEG", "PNG" };
 
-	const auto tryLoad = [&](std::size_t index, const std::string& stem) -> bool {
+	const auto tryLoad = [&](std::size_t index, const std::string& stem,
+			bool& hasRealAlphaMask, bool& hasPartialAlpha) -> bool {
 		if (stem.empty())
 			return false;
 		const auto attempt = [&](const std::string& candidate) -> bool {
@@ -527,6 +541,21 @@ void BspScene::loadTextures(Elv::Io::System& io, const std::string& textureRoot)
 					const std::vector<std::byte> encoded = file->readAllAsVector<std::byte>();
 					const Lotte::Gfx::Rgba8Image image =
 						Lotte::Gfx::decodeImagePayload(encoded, kFormats[codec]);
+					bool hasTransparent = false;
+					bool hasOpaque = false;
+					bool partial = false;
+					for (const Euph::Media::Image::PixelRGBA_U8& p : image.getPixels()) {
+						if (p.a < 250u)
+							hasTransparent = true;
+						if (p.a > 128u)
+							hasOpaque = true;
+						if (p.a > 10u && p.a < 245u)
+							partial = true;
+						if (hasTransparent && hasOpaque && partial)
+							break;
+					}
+					hasRealAlphaMask = hasTransparent && hasOpaque;
+					hasPartialAlpha = partial;
 					auto decoded = std::make_shared<Euph::Media::Image::DecodeTarget>(
 						Euph::Media::Image::fromImageToDecodeTarget(image));
 					batchTextures_[index].texture.emplace(factory_->createTexture2D(decoded));
@@ -554,13 +583,37 @@ void BspScene::loadTextures(Elv::Io::System& io, const std::string& textureRoot)
 		const std::optional<Lotte::Bsp::BspShaderInfo> shader = shaders_.resolve(name);
 		if (shader && shader->isSkipped())
 			continue;
+		BatchTexture& bt = batchTextures_[index];
+		if (shader) {
+			bt.blendMode = shader->blendMode;
+			bt.alphaFunc = shader->alphaFunc;
+			bt.polygonOffset = shader->usesPolygonOffset();
+			bt.depthWrite = shader->hasExplicitDepthWrite
+				? shader->depthWrite
+				: (bt.blendMode == Lotte::Bsp::BspBlendMode::Opaque);
+		}
+		bool hasRealAlphaMask = false;
+		bool hasPartialAlpha = false;
 		bool loaded = false;
 		if (shader && !shader->diffuseMap.empty())
-			loaded = tryLoad(index, shader->diffuseMap);
+			loaded = tryLoad(index, shader->diffuseMap, hasRealAlphaMask, hasPartialAlpha);
 		if (!loaded)
-			loaded = tryLoad(index, name);
-		if (!loaded)
+			loaded = tryLoad(index, name, hasRealAlphaMask, hasPartialAlpha);
+		if (!loaded) {
 			++unresolvedTextures_;
+		} else if (hasRealAlphaMask && bt.blendMode == Lotte::Bsp::BspBlendMode::Opaque &&
+				   bt.alphaFunc == Lotte::Bsp::BspAlphaFunc::None) {
+			// Apply alpha heuristic only for textures without an explicit `.shader` entry or
+			// shaders tagged as decals/translucent without specifying `blendFunc`/`alphaFunc`.
+			if (!shader || shader->usesPolygonOffset() || shader->translucent) {
+				if (hasPartialAlpha) {
+					bt.blendMode = Lotte::Bsp::BspBlendMode::Alpha;
+					bt.depthWrite = false;
+				} else {
+					bt.alphaFunc = Lotte::Bsp::BspAlphaFunc::Ge128;
+				}
+			}
+		}
 	}
 }
 
@@ -848,15 +901,154 @@ void BspScene::render()
 		}
 		const Lotte::Scene::SceneDrawList sceneDraws =
 			Lotte::Scene::cullScene(sceneGraph_, camera, cullSettings);
-		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
-			Lotte::Gfx::MaterialTextureHandles textures;
-			if (const auto it = nodeToBatchSlot_.find(draw.node);
-					it != nodeToBatchSlot_.end() && it->second < batchTextures_.size()) {
-				textures.baseColour = batchTextures_[it->second].handle;
+		const auto applyAlphaTest = [](Lotte::Material::SurfaceConstants& s,
+				Lotte::Bsp::BspAlphaFunc af) noexcept {
+			if (af == Lotte::Bsp::BspAlphaFunc::Ge128) {
+				s.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
+				s.surfaceParameters.w = 0.5f;
+			} else if (af == Lotte::Bsp::BspAlphaFunc::Gt0) {
+				s.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
+				s.surfaceParameters.w = 0.01f;
+			} else {
+				s.flags.y = 0u;
+				s.surfaceParameters.w = 0.0f;
 			}
-			pass_.record(hdr_->sceneTarget(), frame_, surface_, meshView_, draw.range,
+		};
+		const auto configureBlend = [](Kld::OpSetBlendState& state,
+				Lotte::Bsp::BspBlendMode mode) noexcept {
+			state.enabled = mode != Lotte::Bsp::BspBlendMode::Opaque;
+			state.colorOp = Kld::BlendOp::Add;
+			state.alphaOp = Kld::BlendOp::Add;
+			switch (mode) {
+			case Lotte::Bsp::BspBlendMode::Alpha:
+				state.srcColor = Kld::BlendFactor::SrcAlpha;
+				state.dstColor = Kld::BlendFactor::OneMinusSrcAlpha;
+				state.srcAlpha = Kld::BlendFactor::One;
+				state.dstAlpha = Kld::BlendFactor::OneMinusSrcAlpha;
+				break;
+			case Lotte::Bsp::BspBlendMode::Additive:
+				state.srcColor = Kld::BlendFactor::One;
+				state.dstColor = Kld::BlendFactor::One;
+				state.srcAlpha = Kld::BlendFactor::Zero;
+				state.dstAlpha = Kld::BlendFactor::One;
+				break;
+			case Lotte::Bsp::BspBlendMode::AdditiveAlpha:
+				state.srcColor = Kld::BlendFactor::SrcAlpha;
+				state.dstColor = Kld::BlendFactor::One;
+				state.srcAlpha = Kld::BlendFactor::Zero;
+				state.dstAlpha = Kld::BlendFactor::One;
+				break;
+			case Lotte::Bsp::BspBlendMode::Multiply:
+				state.srcColor = Kld::BlendFactor::DstColor;
+				state.dstColor = Kld::BlendFactor::Zero;
+				state.srcAlpha = Kld::BlendFactor::Zero;
+				state.dstAlpha = Kld::BlendFactor::One;
+				break;
+			case Lotte::Bsp::BspBlendMode::InverseMultiply:
+				state.srcColor = Kld::BlendFactor::Zero;
+				state.dstColor = Kld::BlendFactor::OneMinusSrcColor;
+				state.srcAlpha = Kld::BlendFactor::Zero;
+				state.dstAlpha = Kld::BlendFactor::One;
+				break;
+			case Lotte::Bsp::BspBlendMode::Opaque:
+			default:
+				state.srcColor = Kld::BlendFactor::One;
+				state.dstColor = Kld::BlendFactor::Zero;
+				state.srcAlpha = Kld::BlendFactor::One;
+				state.dstAlpha = Kld::BlendFactor::Zero;
+				break;
+			}
+		};
+
+		struct PendingDraw {
+			std::size_t slot = 0u;
+			Lotte::Gfx::MeshDrawRange range;
+		};
+		std::vector<PendingDraw> opaqueDraws;
+		std::vector<PendingDraw> opaqueDecalDraws;
+		std::vector<PendingDraw> blendedDraws;
+		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
+			const auto it = nodeToBatchSlot_.find(draw.node);
+			if (it == nodeToBatchSlot_.end())
+				continue;
+			const std::size_t slot = it->second;
+			const BatchTexture* mat = slot < batchTextures_.size() ? &batchTextures_[slot] : nullptr;
+			if (mat != nullptr && mat->blendMode != Lotte::Bsp::BspBlendMode::Opaque)
+				blendedDraws.push_back(PendingDraw { slot, draw.range });
+			else if (mat != nullptr && mat->polygonOffset)
+				opaqueDecalDraws.push_back(PendingDraw { slot, draw.range });
+			else
+				opaqueDraws.push_back(PendingDraw { slot, draw.range });
+		}
+
+		const auto emitDraw = [&](const PendingDraw& item) {
+			Lotte::Gfx::MaterialTextureHandles textures;
+			Lotte::Material::SurfaceConstants drawSurface = surface_;
+			if (item.slot < batchTextures_.size()) {
+				const BatchTexture& mat = batchTextures_[item.slot];
+				textures.baseColour = mat.handle;
+				applyAlphaTest(drawSurface, mat.alphaFunc);
+				// Multiplicative decals must output raw linear albedo in [0, 1] rather than
+				// HDR-lit radiance (~4.0), so grime/scorch overlays darken walls accurately.
+				if (mat.blendMode == Lotte::Bsp::BspBlendMode::Multiply ||
+					mat.blendMode == Lotte::Bsp::BspBlendMode::InverseMultiply) {
+					drawSurface.flags.x = Lotte::Material::SurfaceConstants::UnlitFlag;
+				}
+			}
+			pass_.record(hdr_->sceneTarget(), frame_, drawSurface, meshView_, item.range,
 				shadowAtlasHandles, textures, options);
 			++recorded;
+		};
+
+		// Bucket 1: opaque and alpha-tested world geometry.
+		for (const PendingDraw& item : opaqueDraws)
+			emitDraw(item);
+
+		// Bucket 2: opaque / alpha-tested `polygonOffset` decals pulled toward the camera.
+		if (!opaqueDecalDraws.empty()) {
+			rasterState.depthBiasEnabled = true;
+			rasterState.depthBiasConstantFactor = -2.0f;
+			rasterState.depthBiasSlopeFactor = -1.5f;
+			rasterState.depthBiasClamp = 0.0f;
+			commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = rasterState } });
+			for (const PendingDraw& item : opaqueDecalDraws)
+				emitDraw(item);
+		}
+
+		// Bucket 3: blended decals and translucent surfaces with negative depth bias.
+		if (!blendedDraws.empty()) {
+			bool lastDepthWrite = depthState.depthWriteEnabled;
+			bool lastBiasStrong = rasterState.depthBiasEnabled &&
+				rasterState.depthBiasConstantFactor <= -1.5f;
+			bool lastBiasWeak = rasterState.depthBiasEnabled && !lastBiasStrong;
+			Lotte::Bsp::BspBlendMode lastBlend = Lotte::Bsp::BspBlendMode::Opaque;
+			for (const PendingDraw& item : blendedDraws) {
+				const BatchTexture& mat = batchTextures_[item.slot];
+				if (mat.depthWrite != lastDepthWrite) {
+					depthState.depthWriteEnabled = mat.depthWrite;
+					commands.push({ Kld::Opcode::SetDepthStencilState,
+						{ .opSetDepthStencilState = depthState } });
+					lastDepthWrite = mat.depthWrite;
+				}
+				const bool wantStrong = mat.polygonOffset;
+				if ((wantStrong && !lastBiasStrong) || (!wantStrong && !lastBiasWeak)) {
+					rasterState.depthBiasEnabled = true;
+					rasterState.depthBiasConstantFactor = wantStrong ? -2.0f : -1.0f;
+					rasterState.depthBiasSlopeFactor = wantStrong ? -1.5f : -1.0f;
+					rasterState.depthBiasClamp = 0.0f;
+					commands.push({ Kld::Opcode::SetRasterizerState,
+						{ .opSetRasterizerState = rasterState } });
+					lastBiasStrong = wantStrong;
+					lastBiasWeak = !wantStrong;
+				}
+				if (mat.blendMode != lastBlend) {
+					configureBlend(blendState, mat.blendMode);
+					commands.push({ Kld::Opcode::SetBlendState,
+						{ .opSetBlendState = blendState } });
+					lastBlend = mat.blendMode;
+				}
+				emitDraw(item);
+			}
 		}
 	}
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
@@ -878,6 +1070,10 @@ void BspScene::render()
 	postRaster.cullMode = Kld::CullMode::NoCulling;
 	postRaster.frontFace = factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise);
 	postRaster.polygonMode = Kld::PolygonMode::Fill;
+	postRaster.depthBiasEnabled = false;
+	postRaster.depthBiasConstantFactor = 0.0f;
+	postRaster.depthBiasSlopeFactor = 0.0f;
+	postRaster.depthBiasClamp = 0.0f;
 	commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = postRaster } });
 	Kld::OpSetDepthStencilState depthOff {};
 	depthOff.depthTestEnabled = false;

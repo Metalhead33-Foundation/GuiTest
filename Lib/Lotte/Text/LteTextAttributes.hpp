@@ -25,6 +25,7 @@
 #include <Lotte/Text/LteFontWeight.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,6 +74,22 @@ struct TextAttributes {
 	bool underline = false;
 	/** @brief Strikethrough: draw a line through the run. */
 	bool strikethrough = false;
+	/** @brief Optional bottom fill colour for a vertical gradient; empty uses @ref colour. */
+	std::optional<Colour> bottomColour;
+	/** @brief Outline/stroke colour (straight alpha). */
+	Colour outlineColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Outline/stroke width in layout pixels; `0` disables the outline. */
+	float outlineWidth = 0.0f;
+	/** @brief Drop shadow colour (straight alpha). */
+	Colour shadowColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Drop shadow offset in layout pixels. */
+	glm::fvec2 shadowOffset = glm::fvec2(0.0f);
+	/** @brief Drop shadow edge softness in layout pixels. */
+	float shadowSoftness = 0.0f;
+	/** @brief Outer glow colour (straight alpha). */
+	Colour glowColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Outer glow radius in layout pixels; `0` disables the glow. */
+	float glowRadius = 0.0f;
 	/**
 	 * @brief Optional BCP-47 language tag (for example `"en"`, `"tr"`, `"ja"`, `"ar"`).
 	 *

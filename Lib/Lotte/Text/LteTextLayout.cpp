@@ -61,7 +61,7 @@ return box;
 }
 
 /** @brief Returns the style index for an attribute set, adding it when new. */
-std::uint32_t findOrAddStyle(TextLayout& layout, const TextAttributes& attributes)
+std::uint32_t findOrAddStyle(TextLayout& layout, const TextAttributes& attributes, float scale)
 {
 TextStyle style;
 style.colour = attributes.colour;
@@ -70,6 +70,14 @@ style.bold = attributes.isBold();
 style.weight = attributes.effectiveWeight();
 style.underline = attributes.underline;
 style.strikethrough = attributes.strikethrough;
+style.bottomColour = attributes.bottomColour;
+style.outlineColour = attributes.outlineColour;
+style.outlineWidth = attributes.outlineWidth * scale;
+style.shadowColour = attributes.shadowColour;
+style.shadowOffset = attributes.shadowOffset * scale;
+style.shadowSoftness = attributes.shadowSoftness * scale;
+style.glowColour = attributes.glowColour;
+style.glowRadius = attributes.glowRadius * scale;
 for (std::size_t i = 0; i < layout.styles.size(); ++i) {
 if (layout.styles[i] == style) return std::uint32_t(i);
 }
@@ -323,7 +331,7 @@ const float referenceSize = getReferencePixelSize(face);
 const float requestedSize = attributes.size > 0.0f ? attributes.size : referenceSize;
 const float runScale = state.scale * (requestedSize / referenceSize);
 const float paddingRatio = getGlyphPaddingRatio(face);
-const std::uint32_t styleIndex = findOrAddStyle(layout, attributes);
+const std::uint32_t styleIndex = findOrAddStyle(layout, attributes, state.scale);
 const std::uint32_t faceIndex = findOrAddFace(layout, face);
 const float emSize = requestedSize * state.scale;
 const std::string_view effectiveLanguage = !attributes.language.empty()
@@ -334,6 +342,26 @@ const float lineStartX = state.origin.x;
 float segmentStartX = state.cursor.x;
 float penX = state.cursor.x;
 float penY = state.cursor.y;
+const float startY = penY;
+const float ascent = face.ascender > 0.0f
+? face.ascender * runScale
+: (face.faceHeight > 0.0f ? face.faceHeight * runScale * 0.8f : emSize * 0.8f);
+const float descent = face.descender < 0.0f
+? -face.descender * runScale
+: (face.faceHeight > 0.0f ? face.faceHeight * runScale * 0.2f : emSize * 0.2f);
+const auto recordTypographicLine = [&](float baselineY) {
+const float lineTop = baselineY - ascent;
+const float lineBottom = baselineY + descent;
+if (!layout.hasTypographicMetrics) {
+layout.typographicTop = lineTop;
+layout.typographicBottom = lineBottom;
+layout.hasTypographicMetrics = true;
+} else {
+layout.typographicTop = std::min(layout.typographicTop, lineTop);
+layout.typographicBottom = std::max(layout.typographicBottom, lineBottom);
+}
+};
+recordTypographicLine(startY);
 
 const auto placeGlyph = [&](char32_t codePoint) {
 const auto glyphIt = face.glyphs.find(std::uint32_t(codePoint));
@@ -439,6 +467,7 @@ continue;
 }
 if (codePoint == U'\n') {
 emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
+recordTypographicLine(penY);
 const float nominalHeight = face.faceHeight > 0.0f ? face.faceHeight * runScale : 0.0f;
 penY += std::max(state.lineHeight, nominalHeight) + state.spacing;
 penX = lineStartX;
@@ -472,8 +501,8 @@ index = end;
 
 emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
 state.cursor = glm::fvec2(penX, penY);
-const float descent = face.descender < 0.0f ? -face.descender * runScale : 0.0f;
-layout.height = std::max(layout.height, penY + descent);
+recordTypographicLine(penY);
+layout.height = std::max(layout.height, penY + (face.descender < 0.0f ? -face.descender * runScale : 0.0f));
 }
 
 TextLayout layoutResolvedRuns(const std::vector<ResolvedTextRun>& runs,

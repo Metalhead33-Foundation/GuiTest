@@ -67,6 +67,10 @@ struct JklSurface {
 	/// @brief Surface flag bits: `0x200` marks a horizon sky, `0x400` a ceiling sky.
 	static constexpr std::uint32_t kFlagHorizonSky = 0x200u;
 	static constexpr std::uint32_t kFlagCeilingSky = 0x400u;
+	/// @brief Face flag bit marking a double-sided surface.
+	static constexpr std::uint32_t kFaceFlagDoubleSided = 0x1u;
+	/// @brief Face flag bit marking a translucent surface (water, glass, energy fields).
+	static constexpr std::uint32_t kFaceFlagTranslucent = 0x2u;
 
 	/// @brief Index into @ref JklMap::materials, or `-1` for an open/material-less face.
 	std::int32_t material = -1;
@@ -95,6 +99,16 @@ struct JklSurface {
 	[[nodiscard]] bool isSky() const noexcept
 	{
 		return (surfaceFlags & (kFlagHorizonSky | kFlagCeilingSky)) != 0u;
+	}
+	/** @brief True when this surface is flagged double-sided (`faceFlags & 0x1`). */
+	[[nodiscard]] bool isDoubleSided() const noexcept
+	{
+		return (faceFlags & kFaceFlagDoubleSided) != 0u;
+	}
+	/** @brief True when this surface is flagged translucent (`faceFlags & 0x2`). */
+	[[nodiscard]] bool isTranslucent() const noexcept
+	{
+		return (faceFlags & kFaceFlagTranslucent) != 0u;
 	}
 };
 

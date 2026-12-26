@@ -199,10 +199,10 @@ void Dial::render(GuiRenderer& renderer)
 		sprite.position[1] = topRight;
 		sprite.position[2] = bottomLeft;
 		sprite.position[3] = bottomRight;
-		sprite.uv[0] = glm::fvec2(0.0f, 0.0f);
-		sprite.uv[1] = glm::fvec2(1.0f, 0.0f);
-		sprite.uv[2] = glm::fvec2(0.0f, 1.0f);
-		sprite.uv[3] = glm::fvec2(1.0f, 1.0f);
+		sprite.uv[0] = glm::fvec2(skin.uv[0].x, skin.uv[0].y);
+		sprite.uv[1] = glm::fvec2(skin.uv[1].x, skin.uv[0].y);
+		sprite.uv[2] = glm::fvec2(skin.uv[0].x, skin.uv[1].y);
+		sprite.uv[3] = glm::fvec2(skin.uv[1].x, skin.uv[1].y);
 		sprite.binding = skin.binding;
 		sprite.colour = skin.tint;
 		renderer.render(sprite);

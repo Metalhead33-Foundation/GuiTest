@@ -712,6 +712,9 @@ std::shared_ptr<Widget> instantiateControl(const GuiControlSpec& spec,
 	if (!spec.tooltip.empty()) {
 		widget->setToolTip(spec.tooltip);
 	}
+	if (!spec.styleClass.empty()) {
+		widget->setStyleClass(spec.styleClass);
+	}
 	if (!spec.id.empty()) {
 		out.byId.emplace(spec.id, widget);
 	}

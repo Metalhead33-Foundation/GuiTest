@@ -33,6 +33,7 @@
 #include <Lotte/Gui/Access/LteAccessible.hpp>
 #include <Lotte/Gui/Core/LteDataObject.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderable.hpp>
+#include <Lotte/Gui/Core/LteGuiTransform.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Core/LteLayout.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
@@ -397,6 +398,40 @@ public:
 	float toolTipReshowDelay() const noexcept { return toolTipReshowDelayValue; }
 	/** @brief Per-widget auto-pop delay, or a negative value when the style applies. */
 	float toolTipAutoPopDelay() const noexcept { return toolTipAutoPopDelayValue; }
+
+	/// @name Visual compositing, transforms and hit-test shape
+	///@{
+	/** @brief Local opacity in `[0, 1]`. */
+	float opacity() const noexcept { return opacity_; }
+	/** @brief Sets local opacity, clamped to `[0, 1]`. */
+	void setOpacity(float value) noexcept;
+	/** @brief Accumulated opacity multiplied up the parent chain. */
+	float effectiveOpacity() const noexcept;
+	/** @brief Local colour tint multiplier. */
+	const glm::fvec4& tint() const noexcept { return tint_; }
+	/** @brief Sets the local colour tint multiplier. */
+	void setTint(const glm::fvec4& value) noexcept { tint_ = value; }
+	/** @brief Accumulated tint up the parent chain with @ref effectiveOpacity() in alpha. */
+	glm::fvec4 effectiveTint() const noexcept;
+	/** @brief Local 2D affine transform around its normalized pivot. */
+	const GuiTransform2D& transform() const noexcept { return transform_; }
+	/** @brief Sets the local 2D affine transform. */
+	void setTransform(const GuiTransform2D& value) noexcept { transform_ = value; }
+	/** @brief True when this widget or any ancestor carries a non-identity transform. */
+	bool hasTransform() const noexcept;
+	/** @brief Local 3x3 affine matrix around this widget's pivot point. */
+	glm::fmat3 localMatrix() const noexcept;
+	/** @brief World 3x3 affine matrix accumulated from root to this widget. */
+	glm::fmat3 worldMatrix() const noexcept;
+	/** @brief Non-rectangular hit-test mask (defaults to full rectangle). */
+	const HitTestMask& hitTestMask() const noexcept { return hitTestMask_; }
+	/** @brief Installs a non-rectangular hit-test mask consulted by @ref contains(). */
+	void setHitTestMask(HitTestMask mask) { hitTestMask_ = std::move(mask); }
+	/** @brief Optional theme style-class variant (e.g. `"primary"`, `"close"`, `"holo"`). */
+	const std::string& styleClass() const noexcept { return styleClass_; }
+	/** @brief Sets the optional theme style-class variant queried on @ref Lotte::Gui::Theme. */
+	void setStyleClass(std::string value) { styleClass_ = std::move(value); }
+	///@}
 	/** @brief The pointer shape the host should show over this widget. */
 	virtual PointerCursor pointerCursor() const noexcept { return PointerCursor::Arrow; }
 	/**
@@ -603,6 +638,8 @@ protected:
 	 */
 	virtual void timedUpdate(float deltaSeconds) = 0;
 
+	friend class ScreenStack;
+
 private:
 	/** @brief Current interaction-state bitmask. */
 	WidgetState state_ = 0;
@@ -651,6 +688,16 @@ private:
 	glm::fvec2 topLeft_ = glm::fvec2(0.0f);
 	/** @brief Bottom-right corner in pixels. */
 	glm::fvec2 bottomRight_ = glm::fvec2(0.0f);
+	/** @brief Local opacity in `[0, 1]`. */
+	float opacity_ = 1.0f;
+	/** @brief Local colour tint multiplier. */
+	glm::fvec4 tint_ = glm::fvec4(1.0f);
+	/** @brief Local 2D affine transform. */
+	GuiTransform2D transform_ {};
+	/** @brief Optional non-rectangular hit-test shape. */
+	HitTestMask hitTestMask_ {};
+	/** @brief Optional theme style-class variant identifier (e.g. `"primary"`, `"close"`). */
+	std::string styleClass_;
 };
 
 } // namespace Gui

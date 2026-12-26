@@ -349,5 +349,259 @@ ThemeDefinition materializeGuiThemeRecipe(const GuiThemeRecipe& recipe,
 	return definition;
 }
 
+GuiThemeRecipe guiThemeRecipeFor(ThemeAtlasRecipe recipe)
+{
+	GuiThemeRecipe out = defaultGuiThemeRecipe();
+	auto makeRole = [](const char* face, float size, Text::Colour colour,
+					   Text::FontWeight weight = Text::DefaultFontWeight) {
+		ThemeTextStyleDefinition style;
+		style.face = face;
+		style.size = size;
+		style.colour = colour;
+		style.weight = weight;
+		return style;
+	};
+	switch (recipe) {
+	case ThemeAtlasRecipe::CrpgStone:
+	case ThemeAtlasRecipe::Count:
+		out.name = "crpg_stone";
+		return out;
+	case ThemeAtlasRecipe::Parchment: {
+		out.name = "parchment";
+		const glm::fvec4 warmTint(1.06f, 0.98f, 0.84f, 1.0f);
+		for (auto& elem : out.elements) {
+			if (!elem.has_value()) continue;
+			elem->metrics.cornerRadius = 4.0f;
+			for (auto& v : elem->variants) v.tint *= warmTint;
+		}
+		if (auto& panel = out.elements[static_cast<std::size_t>(ThemeElement::Panel)]) {
+			panel->variants.front().kind = GuiRecipeKind::Parchment;
+			panel->variants.front().material = GuiRecipeMaterial::Parchment;
+		}
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Body)] =
+			makeRole("serif", 18.0f, Text::Colour(0.18f, 0.12f, 0.06f, 1.0f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Label)] =
+			makeRole("serif", 16.0f, Text::Colour(0.24f, 0.15f, 0.07f, 1.0f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Heading)] =
+			makeRole("serif", 26.0f, Text::Colour(0.46f, 0.12f, 0.08f, 1.0f), Text::FontWeight::Bold);
+		out.roles[static_cast<std::size_t>(ThemeTextRole::WindowTitle)] =
+			makeRole("serif", 20.0f, Text::Colour(0.32f, 0.18f, 0.06f, 1.0f), Text::FontWeight::Bold);
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Placeholder)] =
+			makeRole("serif", 15.0f, Text::Colour(0.48f, 0.38f, 0.28f, 0.85f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::ToolTip)] =
+			makeRole("serif", 15.0f, Text::Colour(0.20f, 0.13f, 0.06f, 1.0f));
+		return out;
+	}
+	case ThemeAtlasRecipe::TacticalMilitary: {
+		out.name = "tactical_military";
+		const glm::fvec4 oliveTint(0.84f, 0.94f, 0.78f, 1.0f);
+		for (auto& elem : out.elements) {
+			if (!elem.has_value()) continue;
+			elem->metrics.cornerRadius = 0.0f;
+			elem->metrics.borderWidth = 1.5f;
+			for (auto& v : elem->variants) v.tint *= oliveTint;
+		}
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Body)] =
+			makeRole("mono", 15.0f, Text::Colour(0.76f, 0.92f, 0.68f, 1.0f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Label)] =
+			makeRole("mono", 14.0f, Text::Colour(0.88f, 0.86f, 0.54f, 1.0f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Heading)] =
+			makeRole("mono", 22.0f, Text::Colour(0.95f, 0.74f, 0.24f, 1.0f), Text::FontWeight::Bold);
+		out.roles[static_cast<std::size_t>(ThemeTextRole::WindowTitle)] =
+			makeRole("mono", 16.0f, Text::Colour(0.80f, 0.95f, 0.66f, 1.0f), Text::FontWeight::Bold);
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Placeholder)] =
+			makeRole("mono", 13.0f, Text::Colour(0.52f, 0.64f, 0.48f, 0.85f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::ToolTip)] =
+			makeRole("mono", 13.0f, Text::Colour(0.84f, 0.96f, 0.74f, 1.0f));
+		return out;
+	}
+	case ThemeAtlasRecipe::SciFiHolo: {
+		out.name = "scifi_holo";
+		const glm::fvec4 holoTint(0.58f, 0.96f, 1.12f, 0.92f);
+		for (auto& elem : out.elements) {
+			if (!elem.has_value()) continue;
+			elem->metrics.cornerRadius = 2.0f;
+			elem->metrics.borderWidth = 1.0f;
+			for (auto& v : elem->variants) v.tint *= holoTint;
+		}
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Body)] =
+			makeRole("sans", 16.0f, Text::Colour(0.72f, 0.94f, 1.0f, 1.0f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Label)] =
+			makeRole("sans", 15.0f, Text::Colour(0.54f, 0.90f, 1.0f, 1.0f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Heading)] =
+			makeRole("sans", 24.0f, Text::Colour(0.88f, 0.98f, 1.0f, 1.0f), Text::FontWeight::Bold);
+		out.roles[static_cast<std::size_t>(ThemeTextRole::WindowTitle)] =
+			makeRole("sans", 18.0f, Text::Colour(0.42f, 0.96f, 1.0f, 1.0f), Text::FontWeight::Bold);
+		out.roles[static_cast<std::size_t>(ThemeTextRole::Placeholder)] =
+			makeRole("sans", 14.0f, Text::Colour(0.40f, 0.68f, 0.80f, 0.85f));
+		out.roles[static_cast<std::size_t>(ThemeTextRole::ToolTip)] =
+			makeRole("sans", 14.0f, Text::Colour(0.76f, 0.96f, 1.0f, 1.0f));
+		return out;
+	}
+	}
+	return out;
+}
+
+ThemeDefinition makePresetThemeDefinition(ThemeAtlasRecipe recipe, std::uint32_t seed)
+{
+	ThemeAtlasDefinition atlas;
+	atlas.alias = "PROC";
+	atlas.source = ThemeAtlasSource::Procedural;
+	atlas.recipe = recipe == ThemeAtlasRecipe::Count ? ThemeAtlasRecipe::CrpgStone : recipe;
+	atlas.proceduralSeed = seed;
+	atlas.proceduralScalePercent = 100;
+
+	const GuiThemeRecipe builtRecipe = guiThemeRecipeFor(atlas.recipe);
+	ThemeDefinition def = materializeGuiThemeRecipe(builtRecipe, { atlas }, nullptr);
+
+	auto setSound = [&](ThemeSoundRole role, const char* cue) {
+		def.sounds[static_cast<std::size_t>(role)] = cue;
+	};
+	switch (atlas.recipe) {
+	case ThemeAtlasRecipe::Parchment:
+		setSound(ThemeSoundRole::Hover, "sfx/ui_parchment_hover");
+		setSound(ThemeSoundRole::Click, "sfx/ui_quill_click");
+		setSound(ThemeSoundRole::Confirm, "sfx/ui_wax_seal");
+		setSound(ThemeSoundRole::Cancel, "sfx/ui_page_turn");
+		setSound(ThemeSoundRole::WindowOpen, "sfx/ui_book_open");
+		setSound(ThemeSoundRole::WindowClose, "sfx/ui_book_close");
+		setSound(ThemeSoundRole::Error, "sfx/ui_quill_scratch");
+		break;
+	case ThemeAtlasRecipe::TacticalMilitary:
+		setSound(ThemeSoundRole::Hover, "sfx/ui_tac_tick");
+		setSound(ThemeSoundRole::Click, "sfx/ui_tac_switch");
+		setSound(ThemeSoundRole::Confirm, "sfx/ui_radio_ack");
+		setSound(ThemeSoundRole::Cancel, "sfx/ui_radio_nack");
+		setSound(ThemeSoundRole::WindowOpen, "sfx/ui_hud_deploy");
+		setSound(ThemeSoundRole::WindowClose, "sfx/ui_hud_stow");
+		setSound(ThemeSoundRole::Error, "sfx/ui_tac_buzz");
+		break;
+	case ThemeAtlasRecipe::SciFiHolo:
+		setSound(ThemeSoundRole::Hover, "sfx/ui_holo_ping");
+		setSound(ThemeSoundRole::Click, "sfx/ui_holo_select");
+		setSound(ThemeSoundRole::Confirm, "sfx/ui_holo_confirm");
+		setSound(ThemeSoundRole::Cancel, "sfx/ui_holo_dismiss");
+		setSound(ThemeSoundRole::WindowOpen, "sfx/ui_holo_materialize");
+		setSound(ThemeSoundRole::WindowClose, "sfx/ui_holo_fade");
+		setSound(ThemeSoundRole::Error, "sfx/ui_holo_fault");
+		break;
+	case ThemeAtlasRecipe::CrpgStone:
+	case ThemeAtlasRecipe::Count:
+		setSound(ThemeSoundRole::Hover, "sfx/ui_stone_hover");
+		setSound(ThemeSoundRole::Click, "sfx/ui_stone_click");
+		setSound(ThemeSoundRole::Confirm, "sfx/ui_stone_confirm");
+		setSound(ThemeSoundRole::Cancel, "sfx/ui_stone_cancel");
+		setSound(ThemeSoundRole::WindowOpen, "sfx/ui_stone_open");
+		setSound(ThemeSoundRole::WindowClose, "sfx/ui_stone_close");
+		setSound(ThemeSoundRole::Error, "sfx/ui_stone_error");
+		break;
+	}
+
+	const glm::fvec4 primaryTint =
+		(atlas.recipe == ThemeAtlasRecipe::Parchment) ? glm::fvec4(1.12f, 0.88f, 0.42f, 1.0f)
+		: (atlas.recipe == ThemeAtlasRecipe::TacticalMilitary) ? glm::fvec4(0.95f, 0.78f, 0.25f, 1.0f)
+		: (atlas.recipe == ThemeAtlasRecipe::SciFiHolo) ? glm::fvec4(0.28f, 0.92f, 1.0f, 1.0f)
+		: glm::fvec4(1.15f, 0.96f, 0.56f, 1.0f);
+
+	// Button.primary
+	{
+		ThemeStyleClassEntry entry;
+		entry.element = ThemeElement::Button;
+		entry.styleClass = "primary";
+		ThemeSkinVariant idle;
+		idle.stateMask = 0;
+		idle.skin.atlas = "PROC";
+		idle.skin.part = Procedural::GuiAtlasPart::ButtonIdle;
+		idle.skin.slice = sliceOf(12.0f);
+		idle.skin.tint = primaryTint;
+		ThemeSkinVariant hover = idle;
+		hover.stateMask = static_cast<WidgetState>(WidgetStateFlag::InMouseFocus);
+		hover.skin.part = Procedural::GuiAtlasPart::ButtonHover;
+		ThemeSkinLayerDefinition sheen;
+		sheen.kind = ThemeSkinLayerKind::TintFill;
+		sheen.blendMode = GuiBlendMode::Additive;
+		sheen.tint = glm::fvec4(primaryTint.x, primaryTint.y, primaryTint.z, 0.22f);
+		hover.skin.layers.push_back(sheen);
+		entry.definition.skins.push_back(std::move(idle));
+		entry.definition.skins.push_back(std::move(hover));
+		entry.definition.metrics.padding = glm::fvec2(14.0f, 8.0f);
+		def.styleClasses.push_back(std::move(entry));
+	}
+	// Button.close
+	{
+		ThemeStyleClassEntry entry;
+		entry.element = ThemeElement::Button;
+		entry.styleClass = "close";
+		ThemeSkinVariant idle;
+		idle.skin.atlas = "PROC";
+		idle.skin.part = Procedural::GuiAtlasPart::ButtonIdle;
+		idle.skin.slice = sliceOf(12.0f);
+		idle.skin.tint = glm::fvec4(0.95f, 0.34f, 0.30f, 1.0f);
+		entry.definition.skins.push_back(std::move(idle));
+		entry.definition.metrics.padding = glm::fvec2(4.0f, 4.0f);
+		def.styleClasses.push_back(std::move(entry));
+	}
+	// Button.icon
+	{
+		ThemeStyleClassEntry entry;
+		entry.element = ThemeElement::Button;
+		entry.styleClass = "icon";
+		ThemeSkinVariant idle;
+		idle.skin.atlas = "PROC";
+		idle.skin.part = Procedural::GuiAtlasPart::Slot;
+		entry.definition.skins.push_back(std::move(idle));
+		entry.definition.metrics.padding = glm::fvec2(2.0f, 2.0f);
+		def.styleClasses.push_back(std::move(entry));
+	}
+	// Panel.parchment (composable multi-layer: tiled fill + 9-slice frame + corner ornaments)
+	{
+		ThemeStyleClassEntry entry;
+		entry.element = ThemeElement::Panel;
+		entry.styleClass = "parchment";
+		ThemeSkinVariant base;
+		ThemeSkinLayerDefinition fill;
+		fill.kind = ThemeSkinLayerKind::TiledFill;
+		fill.atlas = "PROC";
+		fill.part = Procedural::GuiAtlasPart::Parchment;
+		fill.tint = glm::fvec4(1.0f, 0.96f, 0.88f, 1.0f);
+		ThemeSkinLayerDefinition border;
+		border.kind = ThemeSkinLayerKind::NineSlice;
+		border.atlas = "PROC";
+		border.part = Procedural::GuiAtlasPart::BorderStrip;
+		border.slice = sliceOf(16.0f, 8.0f, 16.0f, 8.0f);
+		ThemeSkinLayerDefinition corners;
+		corners.kind = ThemeSkinLayerKind::CornerOrnaments;
+		corners.atlas = "PROC";
+		corners.part = Procedural::GuiAtlasPart::WindowCorner;
+		corners.ornamentSize = glm::fvec2(24.0f, 24.0f);
+		base.skin.layers.push_back(std::move(fill));
+		base.skin.layers.push_back(std::move(border));
+		base.skin.layers.push_back(std::move(corners));
+		entry.definition.skins.push_back(std::move(base));
+		def.styleClasses.push_back(std::move(entry));
+	}
+	// Panel.holo (composable multi-layer: translucent tint + additive cyan sheen)
+	{
+		ThemeStyleClassEntry entry;
+		entry.element = ThemeElement::Panel;
+		entry.styleClass = "holo";
+		ThemeSkinVariant base;
+		ThemeSkinLayerDefinition body;
+		body.kind = ThemeSkinLayerKind::TintFill;
+		body.tint = glm::fvec4(0.04f, 0.16f, 0.24f, 0.78f);
+		ThemeSkinLayerDefinition glow;
+		glow.kind = ThemeSkinLayerKind::TintFill;
+		glow.blendMode = GuiBlendMode::Additive;
+		glow.tint = glm::fvec4(0.10f, 0.58f, 0.78f, 0.18f);
+		glow.inset = glm::fvec4(-2.0f);
+		base.skin.layers.push_back(std::move(body));
+		base.skin.layers.push_back(std::move(glow));
+		entry.definition.skins.push_back(std::move(base));
+		entry.definition.metrics.borderWidth = 1.0f;
+		def.styleClasses.push_back(std::move(entry));
+	}
+	return def;
+}
+
 } // namespace Gui
 } // namespace Lotte

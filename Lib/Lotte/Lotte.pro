@@ -165,6 +165,8 @@ SOURCES += \
     Gui/Core/LteDpiScale.cpp \
     Gui/Core/LteThemeContrast.cpp \
     Gui/Core/LteThemeColorScheme.cpp \
+    Gui/Core/LteTween.cpp \
+    Gui/Core/LteUiSound.cpp \
     Gui/Core/LteValidation.cpp \
     Gui/Core/LteDataObject.cpp \
     Gui/Core/LteDragDrop.cpp \
@@ -174,11 +176,25 @@ SOURCES += \
     Gui/Core/LteMessageFilter.cpp \
     Gui/Core/LteFormHost.cpp \
     Gui/Core/LteGuiViewport.cpp \
+    Gui/Core/LteHudLayout.cpp \
+    Gui/Core/LteScreenStack.cpp \
+    Gui/Core/LteWindowDesktop.cpp \
+    Gui/Core/LteInputPrompts.cpp \
+    Gui/Core/LteWorldHud.cpp \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
     Gui/Controls/LteLabelAnimation.cpp \
     Gui/Controls/LteWidgetAnimation.cpp \
     Gui/Controls/LteWindowFrame.cpp \
+    Gui/Controls/LteItemSlot.cpp \
+    Gui/Controls/LteRadialMenu.cpp \
+    Gui/Controls/LteCompassStrip.cpp \
+    Gui/Controls/LteTacticalMap.cpp \
+    Gui/Controls/LteResourceBar.cpp \
+    Gui/Controls/LteModelPreview.cpp \
+    Gui/Controls/LteDialogueView.cpp \
+    Gui/Controls/LteGameOptions.cpp \
+    Gui/Controls/LteNodeGraphCanvas.cpp \
     Gui/Controls/LteButton.cpp \
     Gui/Controls/LteCheckBox.cpp \
     Gui/Controls/LteScrollBar.cpp \
@@ -391,6 +407,9 @@ HEADERS += \
     Gui/Core/LteWidget.hpp \
     Gui/Core/LteGuiRenderCache.hpp \
     Gui/Core/LteGuiRenderer.hpp \
+    Gui/Core/LteGuiTransform.hpp \
+    Gui/Core/LteTween.hpp \
+    Gui/Core/LteUiSound.hpp \
     Gui/Controls/LteTextureView.hpp \
     Gui/Core/LteGuiVertex.hpp \
     Gui/Core/LteKaldiGuiRenderer.hpp \
@@ -399,12 +418,26 @@ HEADERS += \
     Gui/Controls/LteSlider.hpp \
     Gui/Controls/LteAbstractSlider.hpp \
     Gui/Core/LteGuiViewport.hpp \
+    Gui/Core/LteHudLayout.hpp \
+    Gui/Core/LteScreenStack.hpp \
+    Gui/Core/LteWindowDesktop.hpp \
+    Gui/Core/LteInputPrompts.hpp \
+    Gui/Core/LteWorldHud.hpp \
     Gui/Core/LteThemeCss.hpp \
     Gui/Core/LteKeyEvent.hpp \
     Gui/Controls/LteLabel.hpp \
     Gui/Controls/LteLabelAnimation.hpp \
     Gui/Controls/LteWidgetAnimation.hpp \
     Gui/Controls/LteWindowFrame.hpp \
+    Gui/Controls/LteItemSlot.hpp \
+    Gui/Controls/LteRadialMenu.hpp \
+    Gui/Controls/LteCompassStrip.hpp \
+    Gui/Controls/LteTacticalMap.hpp \
+    Gui/Controls/LteResourceBar.hpp \
+    Gui/Controls/LteModelPreview.hpp \
+    Gui/Controls/LteDialogueView.hpp \
+    Gui/Controls/LteGameOptions.hpp \
+    Gui/Controls/LteNodeGraphCanvas.hpp \
     Gui/Controls/LteButton.hpp \
     Gui/Controls/LteCheckBox.hpp \
     Gui/Core/LteRangeValue.hpp \

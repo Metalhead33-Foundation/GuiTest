@@ -48,6 +48,29 @@ void expandBox(Elv::Util::Aabb& box, const glm::vec3& point) noexcept
 	box.maximum = glm::max(box.maximum, point);
 }
 
+/// @brief True when a `.jkl` surface index references a renderable non-sky polygon.
+bool isDrawableSurface(const JklMap& map, std::int32_t surfaceIndex) noexcept
+{
+	if (surfaceIndex < 0 || static_cast<std::size_t>(surfaceIndex) >= map.surfaces.size())
+		return false;
+	const JklSurface& surf = map.surfaces[static_cast<std::size_t>(surfaceIndex)];
+	return surf.vertices.size() >= 3u && surf.geoMode != 0u && !surf.isSky();
+}
+
+/// @brief Representative center point for a sector (uses `center` when `radius > 0`, else box center).
+glm::vec3 sectorCenterOf(const JklMap& map, std::int32_t sectorIndex,
+						 const Elv::Util::Aabb& fallbackBounds) noexcept
+{
+	if (sectorIndex >= 0 && static_cast<std::size_t>(sectorIndex) < map.sectors.size()) {
+		const JklSector& sec = map.sectors[static_cast<std::size_t>(sectorIndex)];
+		if (sec.radius > 0.0f)
+			return sec.center;
+	}
+	if (!fallbackBounds.isEmpty())
+		return 0.5f * (fallbackBounds.minimum + fallbackBounds.maximum);
+	return glm::vec3(0.0f);
+}
+
 } // namespace
 
 bool JklCuller::build(const JklMap& map, std::span<const glm::uvec2> materialSizes)
@@ -147,6 +170,49 @@ bool JklCuller::build(const JklMap& map, std::span<const glm::uvec2> materialSiz
 		drawable.material = surf.material;
 		drawable.firstIndex = firstIndex;
 		drawable.indexCount = static_cast<std::uint32_t>(triangleIndices_.size()) - firstIndex;
+		drawable.translucent = surf.isTranslucent();
+		drawable.surfaceIndex = static_cast<std::uint32_t>(surfIdx);
+		if (surf.adjoin >= 0 && static_cast<std::size_t>(surf.adjoin) < map.adjoins.size()) {
+			const JklAdjoin& adj = map.adjoins[static_cast<std::size_t>(surf.adjoin)];
+			if (adj.mirror >= 0 && static_cast<std::size_t>(adj.mirror) < map.adjoins.size()) {
+				const JklAdjoin& mirrorAdj = map.adjoins[static_cast<std::size_t>(adj.mirror)];
+				if (mirrorAdj.surface >= 0 &&
+					mirrorAdj.surface != static_cast<std::int32_t>(surfIdx) &&
+					mirrorAdj.sector >= 0 &&
+					static_cast<std::size_t>(mirrorAdj.sector) < sectors_.size() &&
+					mirrorAdj.sector != surf.sector &&
+					isDrawableSurface(map, mirrorAdj.surface)) {
+					drawable.hasDrawableMirror = true;
+					drawable.mirrorSurfaceIndex = static_cast<std::uint32_t>(mirrorAdj.surface);
+					glm::vec3 surfCenter(0.0f);
+					for (const JklSurfaceVertex& sv : surf.vertices)
+						surfCenter += map.vertices[sv.vertex];
+					surfCenter /= static_cast<float>(surf.vertices.size());
+					drawable.cullPlanePoint = surfCenter;
+					glm::vec3 n = surf.normal;
+					const float nLen = glm::length(n);
+					n = nLen > 1e-6f ? (n / nLen) : glm::vec3(0.0f, 0.0f, 1.0f);
+					// Orient the culling plane normal strictly into `surf.sector` so the
+					// side-of-plane test keeps only the viewer-facing half of coplanar
+					// mirrored adjoins (such as water surfaces) regardless of winding.
+					const glm::vec3 myCenter =
+						sectorCenterOf(map, surf.sector, sectors_[static_cast<std::size_t>(surf.sector)].bounds);
+					const glm::vec3 otherCenter =
+						sectorCenterOf(map, mirrorAdj.sector,
+									   sectors_[static_cast<std::size_t>(mirrorAdj.sector)].bounds);
+					const glm::vec3 intoMySector = myCenter - otherCenter;
+					if (glm::dot(intoMySector, intoMySector) > 1e-8f) {
+						if (glm::dot(n, intoMySector) < 0.0f)
+							n = -n;
+					} else {
+						const glm::vec3 fallback = myCenter - surfCenter;
+						if (glm::dot(fallback, fallback) > 1e-8f && glm::dot(n, fallback) < 0.0f)
+							n = -n;
+					}
+					drawable.cullPlaneNormal = n;
+				}
+			}
+		}
 		const std::uint32_t drawableIndex = static_cast<std::uint32_t>(drawables_.size());
 		drawables_.push_back(drawable);
 		sector.drawables.push_back(drawableIndex);
@@ -158,10 +224,13 @@ bool JklCuller::build(const JklMap& map, std::span<const glm::uvec2> materialSiz
 		return false;
 	}
 
-	// Assign a stable per-material rank so visible drawables sort cleanly into material batches.
+	// Assign a stable rank placing all opaque drawables before translucent drawables, and
+	// grouping by material within each queue so batches stay contiguous.
 	std::vector<std::uint32_t> order(drawables_.size());
 	std::iota(order.begin(), order.end(), 0u);
 	std::stable_sort(order.begin(), order.end(), [this](std::uint32_t a, std::uint32_t b) {
+		if (drawables_[a].translucent != drawables_[b].translucent)
+			return !drawables_[a].translucent;
 		return drawables_[a].material < drawables_[b].material;
 	});
 	for (std::uint32_t rank = 0; rank < order.size(); ++rank)
@@ -305,16 +374,24 @@ void JklCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye,
 	std::sort(visible_.begin(), visible_.end(), [this](std::uint32_t a, std::uint32_t b) {
 		return drawables_[a].rank < drawables_[b].rank;
 	});
+	const bool cullMirroredAdjoins = frustum.isValid() || portalCullingEnabled_;
 	for (const std::uint32_t idx : visible_) {
 		const Drawable& d = drawables_[idx];
 		if (d.indexCount == 0u)
 			continue;
-		if (!out.batches.empty() && out.batches.back().material == d.material) {
+		if (cullMirroredAdjoins && d.hasDrawableMirror) {
+			const float side = glm::dot(d.cullPlaneNormal, eye - d.cullPlanePoint);
+			if (side < -1e-5f || (std::abs(side) <= 1e-5f && d.surfaceIndex > d.mirrorSurfaceIndex))
+				continue;
+		}
+		if (!out.batches.empty() && out.batches.back().material == d.material &&
+			out.batches.back().translucent == d.translucent) {
 			out.batches.back().indexCount += d.indexCount;
 		} else {
 			out.batches.push_back(JklBatch { d.material,
 											 static_cast<std::uint32_t>(out.indices.size()),
-											 d.indexCount });
+											 d.indexCount,
+											 d.translucent });
 		}
 		out.indices.insert(out.indices.end(), triangleIndices_.begin() + d.firstIndex,
 						   triangleIndices_.begin() + d.firstIndex + d.indexCount);

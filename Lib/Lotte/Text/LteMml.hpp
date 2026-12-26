@@ -38,6 +38,8 @@
 
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Text/LteMarkupStack.hpp>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -156,9 +158,24 @@ public:
 	/** @brief Returns the attached element observer, or null. */
 	MmlElementObserver* getElementObserver() const { return elementObserver; }
 
+	/**
+	 * @brief Callback resolving inline `[action:<name>]` / `[action=<name>]` prompt tags.
+	 *
+	 * Returning a string emits it directly as literal text inside the active style stack
+	 * (so glyphs like `[E]` are not re-parsed as MML tags). Returning `std::nullopt` leaves
+	 * the tag to normal processing.
+	 */
+	using ActionResolver = std::function<std::optional<std::string>(std::string_view actionName)>;
+	/** @brief Installs or clears the inline action-prompt resolver. */
+	void setActionResolver(ActionResolver resolver) { actionResolver_ = std::move(resolver); }
+	/** @brief Current inline action-prompt resolver, or empty. */
+	const ActionResolver& actionResolver() const noexcept { return actionResolver_; }
+
 private:
 	/** @brief Optional styling layer; not owned. */
 	MmlElementObserver* elementObserver = nullptr;
+	/** @brief Optional inline action-prompt resolver. */
+	ActionResolver actionResolver_;
 };
 
 }

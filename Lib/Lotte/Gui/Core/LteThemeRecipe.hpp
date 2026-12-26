@@ -97,6 +97,23 @@ MH_LOTTE_API bool resolveGuiRecipe(const GuiRecipeVariant& recipe, Procedural::G
 /** @brief The C++ default recipe covering every non-excluded ThemeElement. */
 MH_LOTTE_API GuiThemeRecipe defaultGuiThemeRecipe();
 
+/**
+ * @brief Returns a complete contrasting theme recipe for @p recipe.
+ *
+ * Provides `CrpgStone` (default), `Parchment`, `TacticalMilitary`, and `SciFiHolo`.
+ */
+MH_LOTTE_API GuiThemeRecipe guiThemeRecipeFor(ThemeAtlasRecipe recipe);
+
+/**
+ * @brief Builds a ready-to-validate @ref Lotte::Gui::ThemeDefinition for one preset recipe.
+ *
+ * Includes procedural atlas wiring, contrasting text roles, semantic sound cues, and
+ * style-class variants (`button.primary`, `button.close`, `button.icon`, `panel.parchment`,
+ * `panel.holo`) using multi-layer skins.
+ */
+MH_LOTTE_API ThemeDefinition makePresetThemeDefinition(ThemeAtlasRecipe recipe,
+														std::uint32_t seed = 1337);
+
 /** @brief True when a ThemeElement is intentionally left untextured for now. */
 MH_LOTTE_API bool guiThemeElementIsRecipeExcluded(ThemeElement element) noexcept;
 

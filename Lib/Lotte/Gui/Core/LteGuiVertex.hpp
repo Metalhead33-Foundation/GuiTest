@@ -91,6 +91,96 @@ struct ColouredTexturedGuiVertex {
 	}
 };
 
+/** @brief Vertex for analytical SDF rounded rects, chamfered rects and radial arcs. */
+struct GuiShapeVertex {
+	/** @brief Clip-space position (converted from pixel space by the renderer). */
+	glm::fvec2 position = glm::fvec2(0.0f);
+	/** @brief Position relative to the shape centre, in pixels. */
+	glm::fvec2 localPos = glm::fvec2(0.0f);
+	/** @brief Fill colour (straight alpha). */
+	glm::fvec4 fillColour = glm::fvec4(1.0f);
+	/** @brief Border colour (straight alpha). */
+	glm::fvec4 borderColour = glm::fvec4(0.0f);
+	/** @brief `(halfW, halfH, borderWidth, shapeType)`. */
+	glm::fvec4 shapeParams = glm::fvec4(0.0f);
+	/** @brief Per-corner radii/chamfers `(TL, TR, BR, BL)` or arc `(innerR, outerR, start, sweep)`. */
+	glm::fvec4 cornerData = glm::fvec4(0.0f);
+
+	/** @brief Returns the Kaldi layout for this vertex type. */
+	static const Kld::VertexDescriptor& getVertexDescriptor()
+	{
+		static const Kld::AttributeDescriptor attributes[] = {
+			Kld::AttributeDescriptor{ "POSITION", 0, Kld::PrimitiveType::F32x2, offsetof(GuiShapeVertex, position) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(GuiShapeVertex, localPos) },
+			Kld::AttributeDescriptor{ "COLOR", 0, Kld::PrimitiveType::F32x4, offsetof(GuiShapeVertex, fillColour) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 1, Kld::PrimitiveType::F32x4, offsetof(GuiShapeVertex, borderColour) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 2, Kld::PrimitiveType::F32x4, offsetof(GuiShapeVertex, shapeParams) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 3, Kld::PrimitiveType::F32x4, offsetof(GuiShapeVertex, cornerData) }
+		};
+		static const Kld::VertexDescriptor descriptor{ sizeof(GuiShapeVertex), attributes };
+		return descriptor;
+	}
+};
+
+/** @brief Vertex for texture- or SDF-masked quads. */
+struct GuiMaskedVertex {
+	/** @brief Clip-space position. */
+	glm::fvec2 position = glm::fvec2(0.0f);
+	/** @brief Content texture coordinate. */
+	glm::fvec2 uv = glm::fvec2(0.0f);
+	/** @brief Mask texture coordinate. */
+	glm::fvec2 maskUv = glm::fvec2(0.0f);
+	/** @brief Tint applied to the content sample. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+	/** @brief `(halfW, halfH, maskMode, radiusPx)`. */
+	glm::fvec4 maskParams = glm::fvec4(0.0f);
+	/** @brief Position relative to the quad centre, in pixels. */
+	glm::fvec2 localPos = glm::fvec2(0.0f);
+
+	/** @brief Returns the Kaldi layout for this vertex type. */
+	static const Kld::VertexDescriptor& getVertexDescriptor()
+	{
+		static const Kld::AttributeDescriptor attributes[] = {
+			Kld::AttributeDescriptor{ "POSITION", 0, Kld::PrimitiveType::F32x2, offsetof(GuiMaskedVertex, position) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(GuiMaskedVertex, uv) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 1, Kld::PrimitiveType::F32x2, offsetof(GuiMaskedVertex, maskUv) },
+			Kld::AttributeDescriptor{ "COLOR", 0, Kld::PrimitiveType::F32x4, offsetof(GuiMaskedVertex, colour) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 2, Kld::PrimitiveType::F32x4, offsetof(GuiMaskedVertex, maskParams) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 3, Kld::PrimitiveType::F32x2, offsetof(GuiMaskedVertex, localPos) }
+		};
+		static const Kld::VertexDescriptor descriptor{ sizeof(GuiMaskedVertex), attributes };
+		return descriptor;
+	}
+};
+
+/** @brief Vertex for built-in and custom offline UI effect quads. */
+struct GuiEffectVertex {
+	/** @brief Clip-space position. */
+	glm::fvec2 position = glm::fvec2(0.0f);
+	/** @brief Source texture coordinate. */
+	glm::fvec2 uv = glm::fvec2(0.0f);
+	/** @brief Effect tint colour. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+	/** @brief Effect parameters `(intensityOrRadius, timeSec, freq, extra)`. */
+	glm::fvec4 params = glm::fvec4(0.0f);
+	/** @brief Built-in kind and texel size `(effectKind, texelX, texelY, 0)`. */
+	glm::fvec4 extra = glm::fvec4(0.0f);
+
+	/** @brief Returns the Kaldi layout for this vertex type. */
+	static const Kld::VertexDescriptor& getVertexDescriptor()
+	{
+		static const Kld::AttributeDescriptor attributes[] = {
+			Kld::AttributeDescriptor{ "POSITION", 0, Kld::PrimitiveType::F32x2, offsetof(GuiEffectVertex, position) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(GuiEffectVertex, uv) },
+			Kld::AttributeDescriptor{ "COLOR", 0, Kld::PrimitiveType::F32x4, offsetof(GuiEffectVertex, colour) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 1, Kld::PrimitiveType::F32x4, offsetof(GuiEffectVertex, params) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 2, Kld::PrimitiveType::F32x4, offsetof(GuiEffectVertex, extra) }
+		};
+		static const Kld::VertexDescriptor descriptor{ sizeof(GuiEffectVertex), attributes };
+		return descriptor;
+	}
+};
+
 /**
  * @brief Expands glyph quads into tinted vertices, resolving colours from the layout.
  * @param layout Layout that produced @a quads; supplies the per-glyph colours.

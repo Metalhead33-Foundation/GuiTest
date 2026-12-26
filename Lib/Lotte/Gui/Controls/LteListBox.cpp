@@ -1021,12 +1021,13 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 	const float contentRight = maximum.x - edges.z - padding.x;
 	const float contentBottom = maximum.y - edges.w - padding.y;
 	const bool clampToContent = overflow != ListOverflow::Expand;
-	// A partially visible row keeps its (clipped) highlight, but no content: the text pass has no
-	// scissor of its own, so a glyph centred in the sliver would leave the list. A whole row is
-	// always inside the content rectangle, which is what makes this the safe rule.
+	const bool canClip = renderer.supportsClipping();
+	// A renderer without a scissor drops partially visible rows so glyphs cannot leave the list.
+	// When clipping is available, keep the row and its un-squished bounds so the text pass clips
+	// at the exact content rectangle without jumping the baseline.
 	const bool complete = topLeft.x >= contentLeft - 0.5f && topLeft.y >= contentTop - 0.5f
 		&& bottomRight.x <= contentRight + 0.5f && bottomRight.y <= contentBottom + 0.5f;
-	if (!complete && clampToContent) {
+	if (!complete && clampToContent && !canClip) {
 		return;
 	}
 	// The icon is content, not decoration: it is drawn before the caption and the caption starts
@@ -1059,11 +1060,15 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 		block.attributes.colour = style.itemTextHover;
 		block.attributes.underline = true;
 	}
-	block.topLeft = glm::fvec2(textLeft,
-							   std::max(topLeft.y, clampToContent ? contentTop : minimum.y));
-	block.bottomRight = glm::fvec2(
-		std::min(bottomRight.x - style.textPadding, clampToContent ? contentRight : bottomRight.x),
-		std::min(bottomRight.y, clampToContent ? contentBottom : maximum.y));
+	if (clampToContent && !canClip) {
+		block.topLeft = glm::fvec2(textLeft, std::max(topLeft.y, contentTop));
+		block.bottomRight = glm::fvec2(
+			std::min(bottomRight.x - style.textPadding, contentRight),
+			std::min(bottomRight.y, contentBottom));
+	} else {
+		block.topLeft = glm::fvec2(textLeft, topLeft.y);
+		block.bottomRight = glm::fvec2(bottomRight.x - style.textPadding, bottomRight.y);
+	}
 	block.align = LabelAlign::Left;
 	if (block.bottomRight.x <= block.topLeft.x || block.bottomRight.y <= block.topLeft.y) {
 		return;

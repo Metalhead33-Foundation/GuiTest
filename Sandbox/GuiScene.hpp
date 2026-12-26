@@ -33,7 +33,10 @@
 #include <Lotte/Gui/Core/LteFocusRouter.hpp>
 #include <Lotte/Gui/Core/LteGuiRootNode.hpp>
 #include <Lotte/Gui/Core/LteGuiViewport.hpp>
+#include <Lotte/Gui/Core/LteHudLayout.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
+#include <Lotte/Gui/Controls/LteComboBox.hpp>
+#include <Lotte/Gui/Controls/LteDial.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
 #include <Lotte/Gui/Controls/LtePopupHost.hpp>
@@ -42,6 +45,8 @@
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
+#include <Lotte/Gui/Core/LteTween.hpp>
+#include <Lotte/Gui/Core/LteUiSound.hpp>
 #include <Lotte/Gui/Core/LteTextMeasureCache.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
@@ -312,6 +317,14 @@ public:
 	void setPixelScale(float newScale) noexcept;
 	/** @brief Real pixels per canvas unit, as applied to the font size. */
 	float pixelScale() const noexcept { return resolutionScale; }
+	/** @brief Sets the render layer key used for z-interleaved quad/text ordering. */
+	void setZIndex(std::int32_t value) noexcept { layerIndex = value; }
+	/** @brief Render layer key used for z-interleaved quad/text ordering. */
+	std::int32_t zIndex() const noexcept { return layerIndex; }
+	/** @brief Sets an optional scissor rectangle in top-left window pixels. */
+	void setClipRect(std::optional<Lotte::Gfx::PixelRect> value) noexcept { clip = value; }
+	/** @brief Optional scissor rectangle in top-left window pixels. */
+	const std::optional<Lotte::Gfx::PixelRect>& clipRect() const noexcept { return clip; }
 
 	/** @brief True when the layout has to be recomputed before drawing. */
 	bool dirty() const noexcept { return needsLayout; }
@@ -343,6 +356,10 @@ private:
 	bool needsLayout = true;
 	/** @brief True when the label is not drawn. */
 	bool hiddenFlag = false;
+	/** @brief Render layer key for z-interleaved text emission. */
+	std::int32_t layerIndex = 0;
+	/** @brief Optional scissor rectangle captured from the owning control. */
+	std::optional<Lotte::Gfx::PixelRect> clip;
 };
 
 /**
@@ -497,6 +514,28 @@ public:
 	void setCanvasRect(ScriptLabel& label, const CanvasRect& rect);
 	/** @brief The canvas box of a label, or a zero rectangle when unknown. */
 	CanvasRect canvasRect(const ScriptLabel& label) const;
+	/** @brief Sets the overscan safe area applied to HUD edge-anchored placements. */
+	void setHudSafeArea(const Lotte::Gui::SafeAreaInsets& insets);
+	/** @brief Current overscan safe area for HUD placements. */
+	const Lotte::Gui::SafeAreaInsets& hudSafeArea() const noexcept { return hudSafeArea_; }
+	/**
+	 * @brief Anchors a widget to the full viewport edges instead of the centered canvas.
+	 * @param widget Widget to place; clears any prior @ref setCanvasRect() entry for it.
+	 * @param placement Edge anchor, size, offset, margins, and flags.
+	 */
+	void setHudPlacement(Lotte::Gui::Widget& widget, const Lotte::Gui::HudPlacement& placement);
+	/** @brief Removes any HUD placement registered for @p widget. */
+	void clearHudPlacement(Lotte::Gui::Widget& widget);
+	/** @brief Returns the HUD placement registered for @p widget, if any. */
+	std::optional<Lotte::Gui::HudPlacement> hudPlacement(const Lotte::Gui::Widget& widget) const;
+	/**
+	 * @brief Anchors a label to the full viewport edges instead of the centered canvas.
+	 * @param label Label to place; clears any prior @ref setCanvasRect() entry for it.
+	 * @param placement Edge anchor, size, offset, margins, and flags.
+	 */
+	void setHudPlacement(ScriptLabel& label, const Lotte::Gui::HudPlacement& placement);
+	/** @brief Removes any HUD placement registered for @p label. */
+	void clearHudPlacement(ScriptLabel& label);
 	/**
 	 * @brief Re-derives every pixel rectangle and font scale from the canvas rectangles.
 	 *
@@ -538,13 +577,15 @@ public:
 	/**
 	 * @brief Queues a text block a control painted during this frame's render.
 	 * @param block The block the control handed its `TextPainter`.
+	 * @param clip Optional scissor rectangle active when the block was painted.
 	 *
 	 * Text is laid out and uploaded by the text pass, which happens *before* the frame
 	 * opens (glyph atlases cannot be created inside a render pass). The blocks collected
 	 * here are therefore drawn by the next frame's text pass, which is invisible for a
 	 * static caption and costs one frame for a caret.
 	 */
-	void drawTextBlock(const Lotte::Gui::TextBlock& block);
+	void drawTextBlock(const Lotte::Gui::TextBlock& block,
+					   std::optional<Lotte::Gfx::PixelRect> clip = std::nullopt);
 	/**
 	 * @brief The painter to install on a control's label or text field.
 	 * @return A callback that routes the block into @ref drawTextBlock.
@@ -592,11 +633,16 @@ public:
 	 * @return True when a field consumed it.
 	 */
 	bool handleTextInput(std::string_view text);
-	/**
-	 * @brief Advances per-control animation: a text field's caret blink.
-	 * @param deltaSeconds Elapsed time since the previous call.
-	 */
+	/** @brief Advances per-control animation: a text field's caret blink, tweens and sound cooldowns. */
 	void update(float deltaSeconds);
+	/** @brief Continuous property tween and spring scheduler owned by this scene. */
+	Lotte::Gui::TweenManager& tweens() noexcept { return tweenManager; }
+	/** @brief Const accessor to the tween scheduler. */
+	const Lotte::Gui::TweenManager& tweens() const noexcept { return tweenManager; }
+	/** @brief Theme-driven UI sound cue router owned by this scene. */
+	Lotte::Gui::UiSoundRouter& sounds() noexcept { return soundRouter; }
+	/** @brief Const accessor to the UI sound router. */
+	const Lotte::Gui::UiSoundRouter& sounds() const noexcept { return soundRouter; }
 	///@}
 	/**
 	 * @brief Registers a label so it is laid out and drawn.
@@ -681,6 +727,12 @@ public:
 	 * @param renderer Renderer to submit the quads to.
 	 */
 	void render(Lotte::Gui::GuiRenderer& renderer);
+	/**
+	 * @brief Draws widgets and, when @p textRenderer is non-null, interleaves text per z-layer.
+	 * @param renderer Renderer to submit the quads to.
+	 * @param textRenderer Optional text renderer already begun for this frame.
+	 */
+	void render(Lotte::Gui::GuiRenderer& renderer, Lotte::Text::TextRenderer* textRenderer);
 	/** @brief Last known pointer position in window pixels. */
 	/** @brief The pointer shape of the widget under the pointer. */
 	Lotte::Gui::PointerCursor hoveredPointerCursor() const noexcept { return hoverCursor; }
@@ -731,16 +783,19 @@ private:
 	std::shared_ptr<Lotte::Gui::ToolTip> toolTipWidget;
 	/** @brief Who has the keyboard and in what order Tab visits them. */
 	Lotte::Gui::FocusRouter focusRouter;
+	/** @brief Continuous property tween and spring scheduler. */
+	Lotte::Gui::TweenManager tweenManager;
+	/** @brief Semantic UI audio event router. */
+	Lotte::Gui::UiSoundRouter soundRouter;
 	/** @brief Rebuilds the router's roots from the registered widgets. */
 	void syncFocusRoots();
-	/**
-	 * @brief The union of every open popup level, as `(min.x, min.y, max.x, max.y)`.
-	 *
-	 * A stack means a drop-down can have a submenu beside it; text under *any* level has to be
-	 * dropped for the frame, so the scene asks for the whole occupied area rather than the top
-	 * level's rectangle. Degenerate (`max <= min`) when nothing is open.
-	 */
-	glm::fvec4 popupOverlay() const;
+	/** @brief Re-applies viewport/DPI-scaled pixel metrics to registered controls and tooltip. */
+	void applyScaledStyles();
+	/** @brief Captures unscaled base styles for a widget subtree on first sight. */
+	void captureBaseStyles(Lotte::Gui::Renderable& node);
+	/** @brief Renders visible labels and transient labels in `(afterLayer, upToLayer]`. */
+	void emitTextLayers(Lotte::Text::TextRenderer& textRenderer,
+						std::int32_t afterLayer, std::int32_t upToLayer, bool includeLower);
 	/** @brief Every widget this scene created, including detached ones. */
 	std::vector<std::shared_ptr<Lotte::Gui::Widget>> buttons;
 	/** @brief Active loading cover, or null. */
@@ -777,11 +832,31 @@ private:
 		/** @brief Box in canvas units. */
 		CanvasRect rect {};
 	};
+	/** @brief A widget anchored relative to the full viewport via @ref Lotte::Gui::HudPlacement. */
+	struct HudWidgetPlacement {
+		/** @brief The placed widget; owned by the scene's keep-alive list. */
+		Lotte::Gui::Widget* widget = nullptr;
+		/** @brief Viewport-relative placement rule. */
+		Lotte::Gui::HudPlacement placement {};
+	};
+	/** @brief A label anchored relative to the full viewport via @ref Lotte::Gui::HudPlacement. */
+	struct HudLabelPlacement {
+		/** @brief The placed label; @ref labels owns it. */
+		ScriptLabel* label = nullptr;
+		/** @brief Viewport-relative placement rule. */
+		Lotte::Gui::HudPlacement placement {};
+	};
 
 	/** @brief Every widget the scene placed, with its canvas rectangle. */
 	std::vector<WidgetPlacement> widgetPlacements;
 	/** @brief Every label the scene placed, with its canvas box. */
 	std::vector<LabelPlacement> labelPlacements;
+	/** @brief Every widget anchored directly to the viewport edges. */
+	std::vector<HudWidgetPlacement> hudWidgetPlacements;
+	/** @brief Every label anchored directly to the viewport edges. */
+	std::vector<HudLabelPlacement> hudLabelPlacements;
+	/** @brief Overscan safe-area insets applied to HUD edge anchors. */
+	Lotte::Gui::SafeAreaInsets hudSafeArea_ {};
 	/** @brief Last known pointer position in window pixels. */
 	glm::fvec2 mouse = glm::fvec2(0.0f);
 	/** @brief Pointer shape of the deepest widget under the mouse. */
@@ -803,6 +878,10 @@ private:
 		Lotte::Gui::TextRange selection {};
 		/** @brief Plate colour of @ref selection. */
 		glm::fvec4 selectionColour = glm::fvec4(0.0f);
+		/** @brief Render layer captured when the owning control painted this block. */
+		std::int32_t layerOrder = 0;
+		/** @brief Optional scissor rectangle active when the block was painted. */
+		std::optional<Lotte::Gfx::PixelRect> clip;
 	};
 
 	/**
@@ -827,16 +906,21 @@ private:
 	 */
 	void forEachLabel(const std::function<void(const LabelPtr&)>& visit) const;
 
-	/** @brief Index of the first block the popup painted, in the current frame's list. */
-	std::size_t overlayTextStart = 0;
+	/** @brief Layer order currently being rendered while collecting @ref paintedText. */
+	std::int32_t currentRenderLayer = 0;
+	/** @brief Unscaled baseline tooltip style scaled by viewport/DPI in @ref applyScaledStyles. */
+	Lotte::Gui::ToolTipStyle baseToolTipStyle {};
+	/** @brief Unscaled baseline styles captured per widget instance. */
+	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::ListBoxStyle> baseListBoxStyles;
+	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::ComboBoxStyle> baseComboBoxStyles;
+	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::TextInputStyle> baseTextInputStyles;
+	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::DialStyle> baseDialStyles;
 	/** @brief Blocks painted during the frame that is currently being rendered. */
 	std::vector<PaintedText> paintedText;
 	/** @brief What the last completed frame painted, kept for the headless state dump. */
 	std::vector<PaintedTextInfo> paintedLastFrame;
 	/** @brief Labels built from the previous frame's blocks, drawn by this frame's text pass. */
 	std::vector<LabelPtr> transientLabels;
-	/** @brief Number of leading transient labels owned by the page, filtered against overlays. */
-	std::size_t transientOverlayStart = 0;
 };
 
 } // namespace Sandbox

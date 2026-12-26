@@ -322,14 +322,19 @@ void GameSystem::installLabelLayout()
 		run.attributes = attributes;
 		runs.push_back(std::move(run));
 		Lotte::Text::TextLayoutOptions options;
-		options.scale = guiScene->viewport()->scale();
+		const auto viewport = guiScene->viewport();
+		options.scale = viewport ? viewport->scale() * viewport->displayScale().text : 1.0f;
 		const Lotte::Text::TextLayout layout = Lotte::Text::layoutRuns(runs,
 			[this](const std::string& family, Lotte::Text::FontWeight weight) {
 				return fontRepository->faceFor(family, weight);
 			},
 			options);
 		const Lotte::Text::TextBounds bounds = layout.bounds();
-		return glm::fvec2(bounds.width(), bounds.height());
+		const float width = std::max(bounds.width(), layout.endOffset.x);
+		const float height = layout.hasTypographicMetrics
+			? layout.typographicHeight()
+			: bounds.height();
+		return glm::fvec2(width, height);
 	});
 }
 
@@ -800,6 +805,21 @@ void GameSystem::startTheme()
 		guiScene->focus().ringDash = metrics.focusDash;
 	}
 	Sandbox::log("Theme '%s': %zu atlas(es) uploaded", std::string(theme->name()).c_str(), uploaded);
+	if (!themeHotReloader) {
+		themeHotReloader = std::make_unique<Sandbox::ThemeHotReloader>();
+		themeHotReloader->onThemeChanged = [this](const std::filesystem::path& path) {
+			Sandbox::log("Theme hot-reload triggered by %s", path.c_str());
+			startTheme();
+			if (scriptHost) {
+				scriptHost->theme = theme.get();
+			}
+		};
+	}
+	const std::filesystem::path themeFile("gfx/theme_000.json");
+	std::error_code themeEc;
+	if (std::filesystem::exists(themeFile, themeEc)) {
+		themeHotReloader->watchThemeFile(themeFile);
+	}
 }
 
 void GameSystem::startScript()
@@ -811,6 +831,23 @@ void GameSystem::startScript()
 	scriptHost->viewport = glm::uvec2(std::uint32_t(width), std::uint32_t(height));
 	scriptHost->localization = &localization;
 	scriptHost->soundPlayer = soundPlayer.get();
+	if (guiScene) {
+		guiScene->sounds().setSink([this](const Lotte::Gui::UiSoundEvent& event) {
+			if (event.cueId.empty() || !soundPlayer || !mixer) {
+				return;
+			}
+			auto it = uiSoundCache.find(event.cueId);
+			if (it == uiSoundCache.end()) {
+				Hrk::SoundBufferHandle buffer =
+					Sandbox::prepareSound(iosys, mixer.get(), event.cueId);
+				it = uiSoundCache.emplace(event.cueId, std::move(buffer)).first;
+			}
+			if (it->second.valid()) {
+				Sandbox::AudioLock lock(audioDevice.get());
+				soundPlayer->play(it->second, 1.0f);
+			}
+		});
+	}
 	scriptHost->config = &config;
 	scriptHost->requestQuit = [this] { requestQuit(); };
 	// The demonstration level: the menu asks, the application loads and presents.
@@ -1012,6 +1049,9 @@ void GameSystem::updateLogic(float deltaSeconds)
 	// machine that renders at 30 Hz blinks at the same speed as one that renders at 300.
 	if (guiScene) {
 		guiScene->update(deltaSeconds);
+	}
+	if (themeHotReloader) {
+		(void)themeHotReloader->poll();
 	}
 	// One line, one second in: the callback count is the only honest answer to "is this
 	// machine actually being fed?". A stream that opened and started but is never pulled is
@@ -1464,27 +1504,19 @@ void GameSystem::render(float deltaSeconds)
 		// Nested surfaces are prepassed here, before the GUI batch, not from their widgets.
 		renderNestedSurface();
 	}
-	// The widgets first, then the text on top of them, then the cursor: the same
-	// layering the hard-coded demo used, now driven by what the script created.
-	if (guiScene && drawInterface) {
-		guiScene->render(*guiRenderer);
+	const bool interleavedText = textRenderer && fontReady;
+	if (interleavedText) {
+		textRenderer->setViewportSize(std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		textRenderer->beginFrame();
 	}
-	// The GUI renderer batches geometry and emits it in `flush()`. The text pass records
-	// into the *same* command buffer and binds its own pipeline, so the widget batch has
-	// to be emitted here: without this flush every widget would be drawn after - and
-	// therefore on top of - the text, which hides exactly the captions that sit on a
-	// button. (`GuiRenderer::flush()` is documented to be callable at any time.)
+	// Widgets and text flush together per z-layer so overlays (pop-ups, tooltips, stacked
+	// windows) naturally occlude underlying captions without dropping whole labels.
+	if (guiScene && drawInterface) {
+		guiScene->render(*guiRenderer, interleavedText ? textRenderer.get() : nullptr);
+	}
 	guiRenderer->flush();
-	if (textRenderer && fontReady) {
+	if (interleavedText) {
 		try {
-			textRenderer->setViewportSize(std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
-			textRenderer->beginFrame();
-			// The scene's labels are ordinary text blocks from the text pipeline's point
-			// of view: they were laid out and prepared before the frame opened, so this
-			// pass only queues them and one flush covers all of them.
-			if (guiScene && drawInterface) {
-				guiScene->renderText(*textRenderer);
-			}
 			const std::size_t glyphs = textRenderer->render(sampleLayout)
 				+ textRenderer->render(fpsLayout_);
 			const std::size_t runs = textRenderer->queuedRunCount();

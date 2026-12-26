@@ -290,12 +290,80 @@ void Widget::layout()
 	}
 }
 
-bool Widget::contains(const glm::fvec2& point) const noexcept
+void Widget::setOpacity(float value) noexcept
 {
+	opacity_ = std::clamp(value, 0.0f, 1.0f);
+}
+
+float Widget::effectiveOpacity() const noexcept
+{
+	float result = opacity_;
+	for (const Widget* node = parent_; node != nullptr; node = node->parent_) {
+		result *= node->opacity_;
+	}
+	return result;
+}
+
+glm::fvec4 Widget::effectiveTint() const noexcept
+{
+	glm::fvec4 result = tint_;
+	result.a *= opacity_;
+	for (const Widget* node = parent_; node != nullptr; node = node->parent_) {
+		result *= node->tint_;
+		result.a *= node->opacity_;
+	}
+	return result;
+}
+
+bool Widget::hasTransform() const noexcept
+{
+	for (const Widget* node = this; node != nullptr; node = node->parent_) {
+		if (!node->transform_.isIdentity()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+glm::fmat3 Widget::localMatrix() const noexcept
+{
+	if (transform_.isIdentity()) {
+		return glm::fmat3(1.0f);
+	}
 	const glm::fvec2 minimum = glm::min(topLeft_, bottomRight_);
 	const glm::fvec2 maximum = glm::max(topLeft_, bottomRight_);
-	return point.x >= minimum.x && point.x <= maximum.x &&
-		   point.y >= minimum.y && point.y <= maximum.y;
+	const glm::fvec2 pivotPoint = minimum + (maximum - minimum) * transform_.pivot;
+	return transform_.matrix(pivotPoint);
+}
+
+glm::fmat3 Widget::worldMatrix() const noexcept
+{
+	if (parent_ == nullptr) {
+		return localMatrix();
+	}
+	return parent_->worldMatrix() * localMatrix();
+}
+
+bool Widget::contains(const glm::fvec2& point) const noexcept
+{
+	glm::fvec2 testPoint = point;
+	if (hasTransform()) {
+		glm::fmat3 inv(1.0f);
+		if (!GuiTransform2D::tryInvert(worldMatrix(), inv)) {
+			return false;
+		}
+		testPoint = GuiTransform2D::transformPoint(inv, point);
+	}
+	const glm::fvec2 minimum = glm::min(topLeft_, bottomRight_);
+	const glm::fvec2 maximum = glm::max(topLeft_, bottomRight_);
+	if (testPoint.x < minimum.x || testPoint.x > maximum.x
+		|| testPoint.y < minimum.y || testPoint.y > maximum.y) {
+		return false;
+	}
+	if (hitTestMask_.kind != HitTestShapeKind::Rectangle) {
+		return hitTestMask_.hitTest(testPoint - minimum, maximum - minimum);
+	}
+	return true;
 }
 
 void Widget::onPointerMove(const glm::fvec2& offset)

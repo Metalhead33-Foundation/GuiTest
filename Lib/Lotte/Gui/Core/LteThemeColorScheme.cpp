@@ -202,6 +202,12 @@ std::optional<ThemeSkin> AppearanceTheme::skin(ThemeElement element, WidgetState
 	return base.skin(element, state);
 }
 
+std::optional<ThemeSkin> AppearanceTheme::skin(ThemeElement element, std::string_view styleClass,
+	WidgetState state) const
+{
+	return base.skin(element, styleClass, state);
+}
+
 Text::TextAttributes AppearanceTheme::textStyle(ThemeTextRole role, WidgetState state) const
 {
 	Text::TextAttributes style = base.textStyle(role, state);
@@ -224,6 +230,18 @@ std::optional<Text::TextAttributes> AppearanceTheme::elementTextStyle(ThemeEleme
 	return style;
 }
 
+std::optional<Text::TextAttributes> AppearanceTheme::elementTextStyle(ThemeElement element,
+	std::string_view styleClass, WidgetState state) const
+{
+	std::optional<Text::TextAttributes> style = base.elementTextStyle(element, styleClass, state);
+	if (!style.has_value() || !assertsSurface(resolvedAppearance)) {
+		return style;
+	}
+	style->colour = ensureContrast(style->colour, colourTokens_.surface,
+		requiredTextContrast(*style, resolvedAppearance.highContrast));
+	return style;
+}
+
 ThemeMetrics AppearanceTheme::metrics(ThemeElement element) const
 {
 	ThemeMetrics answer = base.metrics(element);
@@ -231,6 +249,20 @@ ThemeMetrics AppearanceTheme::metrics(ThemeElement element) const
 		answer.borderWidth = std::max(answer.borderWidth, metricTokens_.borderWidth);
 	}
 	return answer;
+}
+
+ThemeMetrics AppearanceTheme::metrics(ThemeElement element, std::string_view styleClass) const
+{
+	ThemeMetrics answer = base.metrics(element, styleClass);
+	if (resolvedAppearance.highContrast) {
+		answer.borderWidth = std::max(answer.borderWidth, metricTokens_.borderWidth);
+	}
+	return answer;
+}
+
+std::string_view AppearanceTheme::soundCue(ThemeSoundRole role) const
+{
+	return base.soundCue(role);
 }
 
 } // namespace Gui

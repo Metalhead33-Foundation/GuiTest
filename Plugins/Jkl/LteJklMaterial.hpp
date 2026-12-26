@@ -60,6 +60,8 @@ struct MH_JKL_API JklMaterialImage {
 	std::uint32_t width = 0;
 	/// @brief Original texture height in texels.
 	std::uint32_t height = 0;
+	/// @brief True when the decoded image contains at least one transparent pixel (alpha < 255).
+	bool hasTransparency = false;
 	/// @brief Why decoding failed; empty on success.
 	std::string error;
 

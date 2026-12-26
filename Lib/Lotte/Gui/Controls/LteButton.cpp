@@ -273,7 +273,7 @@ glm::fvec4 AbstractButton::captionColour() const noexcept
 			// knows nothing about the theme. The style's disabled face is the best surface this
 			// widget knows, because a themed face is a texture and has no single colour.
 			Text::TextAttributes base = themedTheme->textStyle(ThemeTextRole::Label, state());
-			if (const auto elementStyle = themedTheme->elementTextStyle(themedElement, state())) {
+			if (const auto elementStyle = themedTheme->elementTextStyle(themedElement, styleClass(), state())) {
 				base = *elementStyle;
 			}
 			return disabledForeground(base.colour, style.faceDisabled, minimumDisabledTextContrast);
@@ -283,7 +283,7 @@ glm::fvec4 AbstractButton::captionColour() const noexcept
 	if (themedTheme != nullptr) {
 		// An element-specific caption style wins over the generic label role, exactly like
 		// `Theme::elementTextStyle` documents.
-		if (const auto elementStyle = themedTheme->elementTextStyle(themedElement, state())) {
+		if (const auto elementStyle = themedTheme->elementTextStyle(themedElement, styleClass(), state())) {
 			return elementStyle->colour;
 		}
 		return themedTheme->textStyle(ThemeTextRole::Label, state()).colour;
@@ -321,8 +321,8 @@ void Button::paintFace(GuiRenderer& renderer)
 		return;
 	}
 	if (themedBy() != nullptr) {
-		if (const auto skin = themedBy()->skin(themeElement(), state());
-			skin.has_value() && skin->binding.texture != 0u) {
+		if (const auto skin = themedBy()->skin(themeElement(), styleClass(), state());
+			skin.has_value() && (skin->binding.texture != 0u || !skin->layers.empty())) {
 			// Nine quads, so the bevel keeps its authored width however wide the button is.
 			drawSkin(renderer, *skin, topLeft(), bottomRight());
 			return;

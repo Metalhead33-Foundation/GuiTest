@@ -50,12 +50,14 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderCache.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/Gui/Core/LteGuiVertex.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace Lotte {
@@ -130,6 +132,43 @@ public:
 	void render(const ColouredTexturedQuad& target) override;
 	void render(const GradientTexturedQuad& target) override;
 	void render(const ColouredTexturedQuadCorners& target) override;
+	bool supportsTexturedTriangles() const noexcept override { return true; }
+	void render(const ColouredTexturedTriangle& target) override;
+	void render(const ColouredTexturedPolygon& target) override;
+	void render(const SdfRect& target) override;
+	void render(const SdfArc& target) override;
+	void render(const MaskedTexturedQuad& target) override;
+	void render(const GuiEffectQuad& target) override;
+	void render(const CustomEffectQuad& target) override;
+
+	void pushBlendMode(GuiBlendMode mode) override;
+	void popBlendMode() override;
+	GuiBlendMode blendMode() const noexcept override;
+
+	void pushTransform(const glm::fmat3& matrix) override;
+	void popTransform() override;
+	glm::fmat3 currentTransform() const noexcept override;
+
+	void pushOpacity(float opacity) override;
+	void popOpacity() override;
+	float currentOpacity() const noexcept override;
+
+	void pushTint(const glm::fvec4& tint) override;
+	void popTint() override;
+	glm::fvec4 currentTint() const noexcept override;
+
+	/**
+	 * @brief Registers an offline-compiled fragment shader for @ref CustomEffectQuad.
+	 *
+	 * Common use-cases include SDF/MSDF/MSDFA textured labels shaded as metallic bevels,
+	 * glowing runes, animated flames, or holographic emblems from a single distance-field
+	 * texture.
+	 *
+	 * @param fragmentShaderName Manifest name passed to `Gfx::embeddedShader()`.
+	 * @return 1-based effect identifier for @ref CustomEffectQuad::effectId.
+	 * @throws std::out_of_range When @p fragmentShaderName is not in the embedded manifest.
+	 */
+	std::uint32_t registerCustomEffect(std::string_view fragmentShaderName);
 	/**
 	 * @brief Records every pending batch, in the order textured, coloured, lines.
 	 *
@@ -153,6 +192,11 @@ public:
 	void pushClip(const Gfx::PixelRect& rect) override;
 	/** @brief Flushes the current batch and ends the innermost clip. */
 	void popClip() override;
+	/** @brief Effective clip rectangle when a clip is pushed, or empty when unclipped. */
+	std::optional<Gfx::PixelRect> activeClip() const noexcept override
+	{
+		return clipStack_.empty() ? std::nullopt : std::optional<Gfx::PixelRect>(clipRect());
+	}
 	///@}
 
 	/**
@@ -176,8 +220,38 @@ private:
 		std::uint32_t indexCount = 0;
 	};
 
-	/** @brief Pixel position to the backend's clip space (see @ref Gfx::ClipSpaceConventions). */
+	/** @brief One texture-state run inside the masked batch. */
+	struct MaskedRun {
+		Kld::HandleId contentTexture = 0;
+		Kld::HandleId maskTexture = 0;
+		std::uint32_t indexBegin = 0;
+		std::uint32_t indexCount = 0;
+	};
+
+	/** @brief One texture/pipeline run inside the effect batch. */
+	struct EffectRun {
+		Kld::HandleId sourceTexture = 0;
+		std::uint32_t customEffectId = 0;
+		std::uint32_t indexBegin = 0;
+		std::uint32_t indexCount = 0;
+	};
+
+	/** @brief Owned custom effect pipeline built from an embedded fragment shader. */
+	struct CustomEffectPipeline {
+		Gfx::Pipeline shader;
+		std::vector<Kld::ShaderBinaryDescriptor> descriptors;
+		Kld::VertexDescriptor input {};
+		Lotte::Pipeline pipeline;
+	};
+
+	/** @brief Applies the active 2D transform and converts pixels to clip space. */
 	glm::fvec2 toNdc(glm::fvec2 pixel) const noexcept;
+	/** @brief Applies active tint and opacity multipliers to @p colour. */
+	glm::fvec4 modulateColour(const glm::fvec4& colour) const noexcept;
+	/** @brief Builds the HAL blend state for a @ref GuiBlendMode. */
+	static Kld::OpSetBlendState blendStateFor(GuiBlendMode mode) noexcept;
+	/** @brief Ensures the textured run matches @p binding. */
+	void ensureTexturedRun(const GuiTextureBinding& binding);
 	/** @brief Appends four coloured corners as two triangles. */
 	void appendColouredQuad(glm::fvec2 topLeft, glm::fvec2 bottomRight,
 				const glm::fvec4 (&colours)[4]);
@@ -193,6 +267,12 @@ private:
 	void flushColoured();
 	/** @brief Records the pending line run. */
 	void flushLines();
+	/** @brief Records pending SDF shape draws. */
+	void flushShapes();
+	/** @brief Records pending masked quad runs. */
+	void flushMasked();
+	/** @brief Records pending built-in and custom effect runs. */
+	void flushEffects();
 
 	/** @brief Non-owning resource factory. */
 	Gfx::ResourceFactory& factory_;
@@ -212,21 +292,56 @@ private:
 	Kld::PipelineBindingLayout texturedBindings_ {};
 	Lotte::Pipeline texturedPipeline_;
 
+	/** @brief Analytical SDF shape pipeline (`gui.shape.vert`/`frag`). */
+	Gfx::Pipeline shapeShader_;
+	std::vector<Kld::ShaderBinaryDescriptor> shapeDescriptors_;
+	Kld::VertexDescriptor shapeInput_ {};
+	Lotte::Pipeline shapePipeline_;
+
+	/** @brief Masked quad pipeline (`gui.masked.vert`/`frag`, 2 sampled textures). */
+	Gfx::Pipeline maskedShader_;
+	std::vector<Kld::ShaderBinaryDescriptor> maskedDescriptors_;
+	Kld::VertexDescriptor maskedInput_ {};
+	Kld::SampledTextureBindingLayout maskedSampledLayouts_[2] {};
+	Kld::SamplerBindingLayout maskedSamplerLayout_ {};
+	Kld::PipelineBindingLayout maskedBindings_ {};
+	Lotte::Pipeline maskedPipeline_;
+
+	/** @brief UI effect pipeline (`gui.effect.vert`/`frag`). */
+	Gfx::Pipeline effectShader_;
+	std::vector<Kld::ShaderBinaryDescriptor> effectDescriptors_;
+	Kld::VertexDescriptor effectInput_ {};
+	Kld::SampledTextureBindingLayout effectSampledLayout_ {};
+	Kld::SamplerBindingLayout effectSamplerLayout_ {};
+	Kld::PipelineBindingLayout effectBindings_ {};
+	Lotte::Pipeline effectPipeline_;
+	/** @brief Custom effect pipelines registered by @ref registerCustomEffect(). */
+	std::vector<CustomEffectPipeline> customEffectPipelines_;
+
+	/** @brief 1x1 white fallback texture for unbacked mask/effect quads. */
+	Gfx::WriteableTexture2D whiteTexture_;
+
 	/** @brief Sampler used by every textured draw. */
 	Lotte::Sampler sampler_;
-	/** @brief Straight-alpha blend state applied before each run. */
+	/** @brief Active blend state applied before each run. */
 	Kld::OpSetBlendState blend_ {};
 
 	/** @brief CPU geometry caches. */
 	GuiGeometryBatch<ColouredGuiVertex> colourBatch_;
 	GuiGeometryBatch<ColouredGuiVertex> lineBatch_;
 	GuiGeometryBatch<ColouredTexturedGuiVertex> texturedBatch_;
+	GuiGeometryBatch<GuiShapeVertex> shapeBatch_;
+	GuiGeometryBatch<GuiMaskedVertex> maskedBatch_;
+	GuiGeometryBatch<GuiEffectVertex> effectBatch_;
 
-	/** @brief Index offset already recorded this frame, per coloured batch. */
+	/** @brief Index offset already recorded this frame, per batch. */
 	std::uint32_t colourDrawn_ = 0;
 	std::uint32_t lineDrawn_ = 0;
-	/** @brief Texture-state runs accumulated for this frame's textured batch. */
+	std::uint32_t shapeDrawn_ = 0;
+	/** @brief Texture-state runs accumulated for this frame's textured/masked/effect batches. */
 	std::vector<TexturedRun> texturedRuns_;
+	std::vector<MaskedRun> maskedRuns_;
+	std::vector<EffectRun> effectRuns_;
 	/** @brief Texture the next appended quad belongs to. */
 	GuiTextureBinding activeTexture_ {};
 
@@ -237,6 +352,14 @@ private:
 	Gfx::ClipSpaceConventions conventions_;
 	/** @brief Open clip rectangles, in top-left pixels; intersected by @ref clipRect. */
 	std::vector<Gfx::PixelRect> clipStack_;
+	/** @brief Active blend mode stack. */
+	std::vector<GuiBlendMode> blendStack_;
+	/** @brief Accumulated 2D transform stack. */
+	std::vector<glm::fmat3> transformStack_;
+	/** @brief Accumulated scalar opacity stack. */
+	std::vector<float> opacityStack_;
+	/** @brief Accumulated tint/opacity stack. */
+	std::vector<glm::fvec4> tintStack_;
 };
 
 } // namespace Gui

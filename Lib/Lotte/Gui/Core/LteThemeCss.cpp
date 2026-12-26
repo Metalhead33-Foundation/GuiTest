@@ -151,6 +151,17 @@ std::size_t resolveThemeCssInPlace(ThemeDefinition& definition, std::vector<std:
 		if (resolved.metrics.borderWidth > 0.0f) slot->metrics.borderWidth = resolved.metrics.borderWidth;
 		++applied;
 	}
+	for (ThemeStyleClassEntry& entry : definition.styleClasses) {
+		if (!entry.definition.textStyle.has_value() || entry.definition.textStyle->css.empty()) continue;
+		const ThemeCssStyle resolved = resolveThemeCss(entry.definition.textStyle->css,
+													   *entry.definition.textStyle);
+		report(resolved.problems);
+		if (!resolved.valid) continue;
+		entry.definition.textStyle = resolved.text;
+		if (resolved.metrics.padding != glm::fvec2(0.0f)) entry.definition.metrics.padding = resolved.metrics.padding;
+		if (resolved.metrics.borderWidth > 0.0f) entry.definition.metrics.borderWidth = resolved.metrics.borderWidth;
+		++applied;
+	}
 	for (std::optional<ThemeTextStyleDefinition>& role : definition.roles) {
 		if (!role.has_value() || role->css.empty()) continue;
 		const ThemeCssStyle resolved = resolveThemeCss(role->css, *role);

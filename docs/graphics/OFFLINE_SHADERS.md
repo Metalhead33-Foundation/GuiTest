@@ -109,7 +109,7 @@ report only. `--write-stats <file>` saves a run and `--baseline <file>` prints e
 delta; the numbers are a review signal and never a build condition, because `spirv-opt`,
 SPIRV-Cross and the driver each produce their own final mix
 (`Tools/ShaderGen/README.md` §3.1). At the time of that measurement the tree reported
-**139 modules, 1 596 132 bytes, 87 171 instructions** (the current manifest embeds **154 modules**).
+**139 modules, 1 596 132 bytes, 87 171 instructions** (the current manifest embeds **160 modules**).
 
 ## 5. What was removed, what stayed
 

@@ -97,6 +97,17 @@ struct DialStyle {
 	float ringThickness = 1.0f;
 	/** @brief Number of line segments in the fallback ring; `0` omits it. */
 	int ringSegments = 48;
+
+	/** @brief Returns a copy with pixel stroke thicknesses scaled by @p factor. */
+	[[nodiscard]] DialStyle scaled(float factor) const noexcept
+	{
+		const float k = factor > 0.0f ? factor : 1.0f;
+		DialStyle out = *this;
+		out.pointerThickness *= k;
+		out.tickThickness *= k;
+		out.ringThickness *= k;
+		return out;
+	}
 };
 
 /** @brief A rotary control: the pointer's angle around the centre selects the value. */

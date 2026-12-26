@@ -16,6 +16,7 @@ from its index, or an index that is missing from this page, fails `UnitTests '[d
 
 | Node | What lives there |
 |---|---|
+| \subpage docs_tutorials_index | **Start here.** Hands-on subsystem tutorials and the end-to-end roadmap to building a game on MhLib |
 | \subpage docs_graphics_index | The Kaldi walkthrough, the shader pipeline, and the passes and matrices a renderer is built on |
 | \subpage docs_gui_index | The control model, the widget rules, the render-surface seam and the in-game GUI roadmap |
 | \subpage docs_modules_index | One page per module: status, implemented surface, TODOs |
@@ -48,7 +49,7 @@ all read alike.
 | Kind | What a sentence in it means | Where it lives |
 |---|---|---|
 | **Contract / reference** | a statement about shipped behaviour; changing it needs a decision, not a commit | [`DOCUMENTATION.md`](DOCUMENTATION.md), the headers, the "Implemented" halves of the module pages |
-| **Guide** | how to use the shipped thing, with worked examples | @ref doc_kaldi_tutorial, @ref doc_shaders, @ref doc_gui_tutorial |
+| **Guide** | how to use the shipped thing, with worked examples | @ref docs_tutorials_index, @ref doc_kaldi_tutorial, @ref doc_shaders, @ref doc_gui_tutorial |
 | **Study** | a question answered with evidence; it opens no work, and its verdict may be "boundary" | the CSS section of @ref doc_mml |
 | **Status report** | a dated snapshot of implemented vs TODO for one module | every `<Module>/README.md` (@ref docs_modules_index) |
 | **History** | what happened and why, not what is true today | git history; a note records the current contract, not its ancestry |

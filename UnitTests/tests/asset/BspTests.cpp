@@ -1135,3 +1135,283 @@ TEST_CASE("BspShaderTable resolves diffuse maps, inheritance and skip directives
 	CHECK(list.indices == std::vector<std::uint32_t> { 0u, 1u, 2u });
 }
 
+TEST_CASE("BspShaderTable parses polygonOffset, blendFunc, alphaFunc, implicit directives and cull", "[bsp]")
+{
+	using Lotte::Bsp::BspAlphaFunc;
+	using Lotte::Bsp::BspBlendMode;
+	using Lotte::Bsp::BspCullMode;
+	Lotte::Bsp::BspShaderTable shaders;
+	shaders.parse(R"(
+		textures/decals/poster_alpha
+		{
+			polygonOffset
+			{
+				map textures/decals/poster.tga
+				blendFunc blend
+			}
+		}
+
+		textures/decals/poster_explicit
+		{
+			polygonOffset
+			{
+				map textures/decals/poster2.tga
+				blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+			}
+		}
+
+		textures/decals/scorch_filter
+		{
+			polygonOffset
+			{
+				map textures/decals/scorch.tga
+				blendFunc filter
+			}
+		}
+
+		textures/decals/stain_explicit_mul
+		{
+			polygonOffset
+			{
+				map textures/decals/stain.tga
+				blendFunc GL_DST_COLOR GL_ZERO
+			}
+		}
+
+		textures/decals/invmul
+		{
+			{
+				map textures/decals/invmul.tga
+				blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
+			}
+		}
+
+		textures/fx/glow_add
+		{
+			{
+				map textures/fx/glow.tga
+				blendFunc add
+			}
+		}
+
+		textures/fx/glow_add_explicit
+		{
+			{
+				map textures/fx/glow2.tga
+				blendFunc GL_ONE GL_ONE
+			}
+		}
+
+		textures/fx/spark_add_alpha
+		{
+			{
+				map textures/fx/spark.tga
+				blendFunc GL_SRC_ALPHA GL_ONE
+			}
+		}
+
+		textures/grates/fence_ge128
+		{
+			cull none
+			{
+				map textures/grates/fence.tga
+				alphaFunc GE128
+				depthWrite
+			}
+		}
+
+		textures/grates/leaf_gt0
+		{
+			cull disable
+			{
+				map textures/grates/leaf.tga
+				alphaFunc GT0
+			}
+		}
+
+		textures/grates/lt128_test
+		{
+			cull back
+			{
+				map textures/grates/test.tga
+				alphaFunc LT128
+			}
+		}
+
+		textures/rtcw/implicit_mask_self
+		{
+			implicitMask -
+		}
+
+		textures/rtcw/implicit_mask_path
+		{
+			implicitMask textures/rtcw/grate_mask.tga
+		}
+
+		textures/rtcw/implicit_blend_self
+		{
+			implicitBlend -
+		}
+
+		textures/rtcw/implicit_blend_path
+		{
+			implicitBlend textures/rtcw/glass_panel.tga
+		}
+
+		textures/walls/lightmap_first_opaque
+		{
+			{
+				map $lightmap
+				rgbGen identity
+			}
+			{
+				map textures/walls/brick.tga
+				blendFunc GL_DST_COLOR GL_ZERO
+			}
+		}
+
+		textures/walls/diffuse_first_opaque
+		{
+			{
+				map textures/walls/stone.tga
+			}
+			{
+				map $lightmap
+				blendFunc filter
+			}
+		}
+
+		textures/decals/decal_base
+		{
+			polygonOffset
+			sort decal
+			surfaceparm trans
+			cull none
+			{
+				map textures/decals/base.tga
+				blendFunc blend
+			}
+		}
+
+		textures/decals/decal_child
+		{
+			q3map_baseshader textures/decals/decal_base
+		}
+
+		textures/decals/alpha_child
+		{
+			q3map_baseshader textures/grates/fence_ge128
+		}
+	)");
+
+	const auto poster = shaders.resolve("textures/decals/poster_alpha");
+	REQUIRE(poster.has_value());
+	CHECK(poster->polygonOffset);
+	CHECK(poster->usesPolygonOffset());
+	CHECK(poster->blendMode == BspBlendMode::Alpha);
+	CHECK(poster->isBlended());
+	CHECK_FALSE(poster->depthWrite);
+
+	const auto posterExplicit = shaders.resolve("textures/decals/poster_explicit");
+	REQUIRE(posterExplicit.has_value());
+	CHECK(posterExplicit->polygonOffset);
+	CHECK(posterExplicit->blendMode == BspBlendMode::Alpha);
+	CHECK_FALSE(posterExplicit->depthWrite);
+
+	const auto scorch = shaders.resolve("textures/decals/scorch_filter");
+	REQUIRE(scorch.has_value());
+	CHECK(scorch->polygonOffset);
+	CHECK(scorch->blendMode == BspBlendMode::Multiply);
+
+	const auto stain = shaders.resolve("textures/decals/stain_explicit_mul");
+	REQUIRE(stain.has_value());
+	CHECK(stain->polygonOffset);
+	CHECK(stain->blendMode == BspBlendMode::Multiply);
+
+	const auto invmul = shaders.resolve("textures/decals/invmul");
+	REQUIRE(invmul.has_value());
+	CHECK(invmul->blendMode == BspBlendMode::InverseMultiply);
+
+	const auto glowAdd = shaders.resolve("textures/fx/glow_add");
+	REQUIRE(glowAdd.has_value());
+	CHECK(glowAdd->blendMode == BspBlendMode::Additive);
+
+	const auto glowAddExplicit = shaders.resolve("textures/fx/glow_add_explicit");
+	REQUIRE(glowAddExplicit.has_value());
+	CHECK(glowAddExplicit->blendMode == BspBlendMode::Additive);
+
+	const auto spark = shaders.resolve("textures/fx/spark_add_alpha");
+	REQUIRE(spark.has_value());
+	CHECK(spark->blendMode == BspBlendMode::AdditiveAlpha);
+
+	const auto fence = shaders.resolve("textures/grates/fence_ge128");
+	REQUIRE(fence.has_value());
+	CHECK(fence->cull == BspCullMode::None);
+	CHECK(fence->blendMode == BspBlendMode::Opaque);
+	CHECK(fence->alphaFunc == BspAlphaFunc::Ge128);
+	CHECK(fence->depthWrite);
+	CHECK(fence->hasExplicitDepthWrite);
+
+	const auto leaf = shaders.resolve("textures/grates/leaf_gt0");
+	REQUIRE(leaf.has_value());
+	CHECK(leaf->cull == BspCullMode::None);
+	CHECK(leaf->alphaFunc == BspAlphaFunc::Gt0);
+
+	const auto lt128 = shaders.resolve("textures/grates/lt128_test");
+	REQUIRE(lt128.has_value());
+	CHECK(lt128->cull == BspCullMode::Back);
+	CHECK(lt128->alphaFunc == BspAlphaFunc::Lt128);
+
+	const auto maskSelf = shaders.resolve("textures/rtcw/implicit_mask_self");
+	REQUIRE(maskSelf.has_value());
+	CHECK(maskSelf->diffuseMap == "textures/rtcw/implicit_mask_self");
+	CHECK(maskSelf->alphaFunc == BspAlphaFunc::Ge128);
+	CHECK(maskSelf->blendMode == BspBlendMode::Opaque);
+
+	const auto maskPath = shaders.resolve("textures/rtcw/implicit_mask_path");
+	REQUIRE(maskPath.has_value());
+	CHECK(maskPath->diffuseMap == "textures/rtcw/grate_mask");
+	CHECK(maskPath->alphaFunc == BspAlphaFunc::Ge128);
+
+	const auto blendSelf = shaders.resolve("textures/rtcw/implicit_blend_self");
+	REQUIRE(blendSelf.has_value());
+	CHECK(blendSelf->diffuseMap == "textures/rtcw/implicit_blend_self");
+	CHECK(blendSelf->blendMode == BspBlendMode::Alpha);
+	CHECK_FALSE(blendSelf->depthWrite);
+
+	const auto blendPath = shaders.resolve("textures/rtcw/implicit_blend_path");
+	REQUIRE(blendPath.has_value());
+	CHECK(blendPath->diffuseMap == "textures/rtcw/glass_panel");
+	CHECK(blendPath->blendMode == BspBlendMode::Alpha);
+
+	// Multi-stage lightmapped opaque shaders must stay opaque (not Multiply).
+	const auto lmFirst = shaders.resolve("textures/walls/lightmap_first_opaque");
+	REQUIRE(lmFirst.has_value());
+	CHECK(lmFirst->blendMode == BspBlendMode::Opaque);
+	CHECK(lmFirst->depthWrite);
+	CHECK(lmFirst->diffuseMap == "textures/walls/brick");
+
+	const auto diffFirst = shaders.resolve("textures/walls/diffuse_first_opaque");
+	REQUIRE(diffFirst.has_value());
+	CHECK(diffFirst->blendMode == BspBlendMode::Opaque);
+	CHECK(diffFirst->depthWrite);
+	CHECK(diffFirst->diffuseMap == "textures/walls/stone");
+
+	// Inheritance via q3map_baseshader.
+	const auto child = shaders.resolve("textures/decals/decal_child");
+	REQUIRE(child.has_value());
+	CHECK(child->polygonOffset);
+	CHECK(child->sortDecal);
+	CHECK(child->usesPolygonOffset());
+	CHECK(child->translucent);
+	CHECK(child->cull == BspCullMode::None);
+	CHECK(child->blendMode == BspBlendMode::Alpha);
+	CHECK_FALSE(child->depthWrite);
+
+	const auto alphaChild = shaders.resolve("textures/decals/alpha_child");
+	REQUIRE(alphaChild.has_value());
+	CHECK(alphaChild->cull == BspCullMode::None);
+	CHECK(alphaChild->alphaFunc == BspAlphaFunc::Ge128);
+	CHECK(alphaChild->depthWrite);
+}
+

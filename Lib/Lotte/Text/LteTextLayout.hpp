@@ -201,6 +201,22 @@ struct TextStyle {
 	bool underline = false;
 	/** @brief Whether the run is struck through. */
 	bool strikethrough = false;
+	/** @brief Optional bottom fill colour for a vertical gradient. */
+	std::optional<Colour> bottomColour;
+	/** @brief Outline/stroke colour. */
+	Colour outlineColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Scaled outline width in pixels. */
+	float outlineWidth = 0.0f;
+	/** @brief Drop shadow colour. */
+	Colour shadowColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Scaled drop shadow offset in pixels. */
+	glm::fvec2 shadowOffset = glm::fvec2(0.0f);
+	/** @brief Scaled drop shadow edge softness in pixels. */
+	float shadowSoftness = 0.0f;
+	/** @brief Outer glow colour. */
+	Colour glowColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Scaled outer glow radius in pixels. */
+	float glowRadius = 0.0f;
 
 	/** @brief Weight with the compatibility @ref bold flag applied. */
 	FontWeight effectiveWeight() const noexcept
@@ -290,6 +306,18 @@ struct TextLayout {
 	glm::fvec2 endOffset = glm::fvec2(0.0f);
 	/** @brief Layout-space `y` of the bottom of the last line (baseline + descender). */
 	float height = 0.0f;
+	/** @brief Layout-space `y` of the top of the first line (baseline - ascender). */
+	float typographicTop = 0.0f;
+	/** @brief Layout-space `y` of the bottom of the last line (baseline + descender). */
+	float typographicBottom = 0.0f;
+	/** @brief True when @ref typographicTop and @ref typographicBottom were populated. */
+	bool hasTypographicMetrics = false;
+
+	/** @brief Typographic height from the first line's ascender to the last line's descender. */
+	float typographicHeight() const noexcept
+	{
+		return hasTypographicMetrics ? std::max(typographicBottom - typographicTop, 0.0f) : 0.0f;
+	}
 
 	/** @brief Drops all glyphs, lines, styles and face references while keeping the capacity. */
 	void clear()
@@ -300,6 +328,9 @@ struct TextLayout {
 		faces.clear();
 		endOffset = glm::fvec2(0.0f);
 		height = 0.0f;
+		typographicTop = 0.0f;
+		typographicBottom = 0.0f;
+		hasTypographicMetrics = false;
 	}
 
 	/**
@@ -358,6 +389,10 @@ struct TextLayout {
 			line.to += delta;
 		}
 		endOffset += delta;
+		if (hasTypographicMetrics) {
+			typographicTop += delta.y;
+			typographicBottom += delta.y;
+		}
 	}
 };
 

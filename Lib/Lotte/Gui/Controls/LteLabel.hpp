@@ -35,6 +35,11 @@
  * state - a scene that needs branching frames drives this table or composes the label into a node
  * that does.
  *
+ * @note For a label whose texture is an SDF, MSDF, or MSDFA distance field requiring custom
+ *       shading (metallic bevels, glowing runes, animated flame or energy effects), submit a
+ *       @ref Lotte::Gui::CustomEffectQuad backed by an offline fragment shader registered via
+ *       @ref Lotte::Gui::KaldiGuiRenderer::registerCustomEffect().
+ *
  * @section lte_label_selection A caret is a position, a selection is a range
  *
  * The block reports text in the only coordinate a widget and a painter can both name without

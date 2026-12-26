@@ -38,6 +38,48 @@ void drawFrameOutline(GuiRenderer& renderer, const glm::fvec2& tl, const glm::fv
 	drawSolidRect(renderer, glm::fvec2(br.x - t, tl.y), br, colour);
 }
 
+float snapToGrid(float value, float origin, float grid) noexcept
+{
+	if (grid <= 0.0f) {
+		return value;
+	}
+	return origin + std::round((value - origin) / grid) * grid;
+}
+
+float bestAxisSnapDelta(float edgeA, float edgeB, const std::vector<float>& targets,
+			float threshold) noexcept
+{
+	float bestDelta = 0.0f;
+	float bestAbs = threshold + 1e-4f;
+	for (float target : targets) {
+		const float dA = target - edgeA;
+		if (std::abs(dA) < bestAbs) {
+			bestAbs = std::abs(dA);
+			bestDelta = dA;
+		}
+		const float dB = target - edgeB;
+		if (std::abs(dB) < bestAbs) {
+			bestAbs = std::abs(dB);
+			bestDelta = dB;
+		}
+	}
+	return bestDelta;
+}
+
+float bestSingleEdgeSnap(float edge, const std::vector<float>& targets, float threshold) noexcept
+{
+	float bestValue = edge;
+	float bestAbs = threshold + 1e-4f;
+	for (float target : targets) {
+		const float d = std::abs(target - edge);
+		if (d < bestAbs) {
+			bestAbs = d;
+			bestValue = target;
+		}
+	}
+	return bestValue;
+}
+
 } // namespace
 
 WindowFrame::WindowFrame()
@@ -79,6 +121,101 @@ void WindowFrame::setMinimumSize(glm::fvec2 value) noexcept
 void WindowFrame::setMaximumSize(glm::fvec2 value) noexcept
 {
 	maximumSize_ = glm::max(value, glm::fvec2(0.0f));
+}
+
+void WindowFrame::setPinned(bool value)
+{
+	if (pinned_ == value) {
+		return;
+	}
+	pinned_ = value;
+	pinnedChanged.emit(this, pinned_);
+}
+
+void WindowFrame::setSnapDistance(float pixels) noexcept
+{
+	snapDistance_ = std::max(0.0f, pixels);
+}
+
+void WindowFrame::setGridSize(float pixels) noexcept
+{
+	gridSize_ = std::max(0.0f, pixels);
+}
+
+void WindowFrame::setSnapTargetsProvider(SnapTargetsProvider provider)
+{
+	snapTargetsProvider_ = std::move(provider);
+}
+
+void WindowFrame::clampToWorkspace()
+{
+	if (!workspaceBounds_.has_value()) {
+		return;
+	}
+	const Gfx::PixelRect& ws = *workspaceBounds_;
+	glm::fvec2 tl = glm::min(topLeft(), bottomRight());
+	glm::fvec2 br = glm::max(topLeft(), bottomRight());
+	glm::fvec2 size = br - tl;
+
+	if (ws.width > 0.0f) {
+		size.x = std::min(size.x, ws.width);
+	}
+	if (ws.height > 0.0f) {
+		size.y = std::min(size.y, ws.height);
+	}
+	const float maxX = std::max(ws.x, ws.right() - size.x);
+	const float maxY = std::max(ws.y, ws.bottom() - size.y);
+	tl.x = std::clamp(tl.x, ws.x, maxX);
+	tl.y = std::clamp(tl.y, ws.y, maxY);
+
+	setPosition(tl, tl + size);
+	layoutContent();
+}
+
+WindowFrameState WindowFrame::captureState(std::string_view id) const
+{
+	const glm::fvec2 tl = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 br = glm::max(topLeft(), bottomRight());
+	WindowFrameState state;
+	state.id = std::string(id);
+	state.position = tl;
+	state.size = glm::fvec2(br.x - tl.x, collapsed_ ? expandedHeight_ : (br.y - tl.y));
+	state.collapsed = collapsed_;
+	state.pinned = pinned_;
+	state.visible = visible();
+	state.zOrder = zIndex();
+	return state;
+}
+
+void WindowFrame::applyState(const WindowFrameState& state)
+{
+	const float minW = std::max(minimumSize_.x, style_.buttonSize + 24.0f);
+	const float minH = std::max(minimumSize_.y, style_.titleBarHeight + style_.contentPadding * 2.0f);
+	const float maxW = maximumSize_.x > 0.0f ? maximumSize_.x : 1.0e9f;
+	const float maxH = maximumSize_.y > 0.0f ? maximumSize_.y : 1.0e9f;
+	const float width = std::clamp(state.size.x, minW, maxW);
+	const float height = std::clamp(state.size.y, minH, maxH);
+
+	expandedHeight_ = height;
+	const bool prevCollapsed = collapsed_;
+	collapsed_ = state.collapsed;
+	if (collapsed_) {
+		activeResizeEdges_ = WindowResizeEdge::None;
+		const float barH = std::max(style_.titleBarHeight, 12.0f);
+		setPosition(state.position, glm::fvec2(state.position.x + width, state.position.y + barH));
+	} else {
+		setPosition(state.position, glm::fvec2(state.position.x + width, state.position.y + height));
+	}
+	setPinned(state.pinned);
+	setHidden(!state.visible);
+	setZIndex(state.zOrder);
+	clampToWorkspace();
+	if (!collapsed_) {
+		layoutContent();
+	}
+	if (prevCollapsed != collapsed_) {
+		collapsedChanged.emit(this, collapsed_);
+	}
 }
 
 void WindowFrame::setCollapsed(bool value)
@@ -289,6 +426,35 @@ void WindowFrame::onPointerMove(const glm::fvec2& offset)
 		const glm::fvec2 size = glm::max(topLeft(), bottomRight())
 			- glm::min(topLeft(), bottomRight());
 		glm::fvec2 nextTopLeft = offset - moveOffset_;
+		const float originX = workspaceBounds_.has_value() ? workspaceBounds_->x : 0.0f;
+		const float originY = workspaceBounds_.has_value() ? workspaceBounds_->y : 0.0f;
+		if (gridSize_ > 0.0f) {
+			nextTopLeft.x = snapToGrid(nextTopLeft.x, originX, gridSize_);
+			nextTopLeft.y = snapToGrid(nextTopLeft.y, originY, gridSize_);
+		}
+		if (snapDistance_ > 0.0f) {
+			std::vector<float> xTargets;
+			std::vector<float> yTargets;
+			if (workspaceBounds_.has_value()) {
+				xTargets.push_back(workspaceBounds_->x);
+				xTargets.push_back(workspaceBounds_->right());
+				yTargets.push_back(workspaceBounds_->y);
+				yTargets.push_back(workspaceBounds_->bottom());
+			}
+			if (snapTargetsProvider_) {
+				const std::vector<Gfx::PixelRect> siblings = snapTargetsProvider_(*this);
+				for (const Gfx::PixelRect& rect : siblings) {
+					xTargets.push_back(rect.x);
+					xTargets.push_back(rect.right());
+					yTargets.push_back(rect.y);
+					yTargets.push_back(rect.bottom());
+				}
+			}
+			nextTopLeft.x += bestAxisSnapDelta(nextTopLeft.x, nextTopLeft.x + size.x,
+							   xTargets, snapDistance_);
+			nextTopLeft.y += bestAxisSnapDelta(nextTopLeft.y, nextTopLeft.y + size.y,
+							   yTargets, snapDistance_);
+		}
 		if (workspaceBounds_.has_value()) {
 			const Gfx::PixelRect& ws = *workspaceBounds_;
 			const float maxX = std::max(ws.x, ws.right() - size.x);
@@ -306,17 +472,54 @@ void WindowFrame::onPointerMove(const glm::fvec2& offset)
 		glm::fvec2 nextMin = resizeStartMin_;
 		glm::fvec2 nextMax = resizeStartMax_;
 
-		if (hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Left)) {
+		const bool dragLeft = hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Left);
+		const bool dragRight = hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Right);
+		const bool dragTop = hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Top);
+		const bool dragBottom = hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Bottom);
+
+		if (dragLeft) {
 			nextMin.x += delta.x;
 		}
-		if (hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Right)) {
+		if (dragRight) {
 			nextMax.x += delta.x;
 		}
-		if (hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Top)) {
+		if (dragTop) {
 			nextMin.y += delta.y;
 		}
-		if (hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Bottom)) {
+		if (dragBottom) {
 			nextMax.y += delta.y;
+		}
+
+		const float originX = workspaceBounds_.has_value() ? workspaceBounds_->x : 0.0f;
+		const float originY = workspaceBounds_.has_value() ? workspaceBounds_->y : 0.0f;
+		if (gridSize_ > 0.0f) {
+			if (dragLeft) nextMin.x = snapToGrid(nextMin.x, originX, gridSize_);
+			if (dragRight) nextMax.x = snapToGrid(nextMax.x, originX, gridSize_);
+			if (dragTop) nextMin.y = snapToGrid(nextMin.y, originY, gridSize_);
+			if (dragBottom) nextMax.y = snapToGrid(nextMax.y, originY, gridSize_);
+		}
+		if (snapDistance_ > 0.0f) {
+			std::vector<float> xTargets;
+			std::vector<float> yTargets;
+			if (workspaceBounds_.has_value()) {
+				xTargets.push_back(workspaceBounds_->x);
+				xTargets.push_back(workspaceBounds_->right());
+				yTargets.push_back(workspaceBounds_->y);
+				yTargets.push_back(workspaceBounds_->bottom());
+			}
+			if (snapTargetsProvider_) {
+				const std::vector<Gfx::PixelRect> siblings = snapTargetsProvider_(*this);
+				for (const Gfx::PixelRect& rect : siblings) {
+					xTargets.push_back(rect.x);
+					xTargets.push_back(rect.right());
+					yTargets.push_back(rect.y);
+					yTargets.push_back(rect.bottom());
+				}
+			}
+			if (dragLeft) nextMin.x = bestSingleEdgeSnap(nextMin.x, xTargets, snapDistance_);
+			if (dragRight) nextMax.x = bestSingleEdgeSnap(nextMax.x, xTargets, snapDistance_);
+			if (dragTop) nextMin.y = bestSingleEdgeSnap(nextMin.y, yTargets, snapDistance_);
+			if (dragBottom) nextMax.y = bestSingleEdgeSnap(nextMax.y, yTargets, snapDistance_);
 		}
 
 		if (workspaceBounds_.has_value()) {
@@ -334,12 +537,12 @@ void WindowFrame::onPointerMove(const glm::fvec2& offset)
 
 		const float width = std::clamp(nextMax.x - nextMin.x, minW, maxW);
 		const float height = std::clamp(nextMax.y - nextMin.y, minH, maxH);
-		if (hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Left)) {
+		if (dragLeft) {
 			nextMin.x = nextMax.x - width;
 		} else {
 			nextMax.x = nextMin.x + width;
 		}
-		if (hasResizeEdge(activeResizeEdges_, WindowResizeEdge::Top)) {
+		if (dragTop) {
 			nextMin.y = nextMax.y - height;
 		} else {
 			nextMax.y = nextMin.y + height;
@@ -368,7 +571,7 @@ void WindowFrame::render(GuiRenderer& renderer)
 
 	if (!collapsed_) {
 		if (themedTheme_ != nullptr) {
-			if (const std::optional<ThemeSkin> bg = themedTheme_->skin(ThemeElement::WindowBackground, state())) {
+			if (const std::optional<ThemeSkin> bg = themedTheme_->skin(ThemeElement::WindowBackground, styleClass(), state())) {
 				drawSkin(renderer, *bg, tl, br);
 			} else {
 				drawSolidRect(renderer, tl, br, style_.background);
@@ -382,7 +585,7 @@ void WindowFrame::render(GuiRenderer& renderer)
 	const glm::fvec2 barTl(bar.x, bar.y);
 	const glm::fvec2 barBr(bar.right(), bar.bottom());
 	if (themedTheme_ != nullptr) {
-		if (const std::optional<ThemeSkin> barSkin = themedTheme_->skin(ThemeElement::WindowTitleBar, state())) {
+		if (const std::optional<ThemeSkin> barSkin = themedTheme_->skin(ThemeElement::WindowTitleBar, styleClass(), state())) {
 			drawSkin(renderer, *barSkin, barTl, barBr);
 		} else {
 			drawSolidRect(renderer, barTl, barBr, active_ ? style_.titleBarActive : style_.titleBar);

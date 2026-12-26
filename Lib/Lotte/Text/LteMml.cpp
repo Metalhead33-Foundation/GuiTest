@@ -247,6 +247,23 @@ void MmlParser::processTag(std::string_view compactedTag)
 	const TagParts parts = parseTag(compactedTag);
 	if (parts.name.empty()) return;
 
+	if (!parts.closing && actionResolver_) {
+		std::string_view actionName;
+		if (parts.name.rfind("action:", 0) == 0) {
+			actionName = parts.name.substr(7);
+		} else if (parts.name == "action" && parts.hasParameters) {
+			actionName = parts.argument;
+		}
+		if (!actionName.empty()) {
+			if (const std::optional<std::string> resolved = actionResolver_(actionName)) {
+				if (RichTextProcessor* processor = getProcessor()) {
+					*processor << *resolved;
+				}
+				return;
+			}
+		}
+	}
+
 	std::string key;
 	key.reserve(parts.name.size() + 1);
 	if (parts.closing) key.push_back('/');

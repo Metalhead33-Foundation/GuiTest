@@ -503,3 +503,54 @@ TEST_CASE("A themed balloon draws its tail from the tooltip skin", "[gui][toolti
 	CHECK(shapes.textured.back().binding.texture == 1u);
 	CHECK(shapes.textured.back().colour == glm::fvec4(0.8f, 0.9f, 1.0f, 1.0f));
 }
+
+TEST_CASE("A tooltip clips painted text to its inner content rect and scales its style", "[gui][tooltip][clip]")
+{
+	class ClipRecorder : public GuiRenderer {
+	public:
+		std::vector<Lotte::Gfx::PixelRect> clips;
+		int pops = 0;
+		bool supportsClipping() const noexcept override { return true; }
+		void pushClip(const Lotte::Gfx::PixelRect& rect) override { clips.push_back(rect); }
+		void popClip() override { ++pops; }
+		void render(const ColouredQuad&) override {}
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle&) override {}
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad&) override {}
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+
+	ToolTip tip;
+	configure(tip);
+	Label target("target");
+	place(target, 100.0f, 100.0f, 200.0f, 140.0f);
+	target.setToolTip("Hello");
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+
+	RecordingPainter painter;
+	tip.setTextPainter(painter.painter());
+	ClipRecorder clipped;
+	tip.render(clipped);
+	REQUIRE(clipped.clips.size() == 1u);
+	CHECK(clipped.pops == 1);
+	REQUIRE(painter.blocks.size() == 1u);
+	CHECK(clipped.clips[0].x == painter.blocks[0].topLeft.x);
+	CHECK(clipped.clips[0].y == painter.blocks[0].topLeft.y);
+	CHECK(clipped.clips[0].right() == painter.blocks[0].bottomRight.x);
+	CHECK(clipped.clips[0].bottom() == painter.blocks[0].bottomRight.y);
+
+	ToolTipStyle base;
+	const ToolTipStyle scaled = base.scaled(1.5f);
+	CHECK(scaled.maximumWidth == base.maximumWidth * 1.5f);
+	CHECK(scaled.padding.x == base.padding.x * 1.5f);
+	CHECK(scaled.padding.y == base.padding.y * 1.5f);
+	CHECK(scaled.iconSize == base.iconSize * 1.5f);
+	CHECK(scaled.offset == base.offset * 1.5f);
+}
