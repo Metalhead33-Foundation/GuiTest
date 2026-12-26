@@ -240,9 +240,11 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	pass.result_ = RenderTarget::create(factory, description);
 
 	pass.uniformData_ = std::make_shared<Uniforms>();
-	// The resolve's compute rows run top-left; the sampled targets are row 0 = bottom on an
-	// OpenGL-family backend and row 0 = top on a y-down one.
-	pass.uniformData_->flipV = conventions.yDown() ? 0.0f : 1.0f;
+	// Background, accumulation, weight/moment, and result targets all share the backend's native
+	// render-target row order (`pixel` in -> `pixel` out); `ColorGradingPass` performs the single
+	// y-down -> bottom-up normalization at the end of `HdrChain`.
+	(void)conventions;
+	pass.uniformData_->flipV = 1.0f;
 	pass.uniformData_->targetTexelX = 1.0f / float(width);
 	pass.uniformData_->targetTexelY = 1.0f / float(height);
 	pass.uniformData_->layerCount = float(layers);

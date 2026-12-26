@@ -95,10 +95,10 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
         return;
     }
-    float2 uv = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
-    if (texelSize.w > 0.0) {
-        uv.y = 1.0 - uv.y;
-    }
-    const float3 scene = sceneColour.SampleLevel(flareSampler, uv, 0).rgb;
-    destinationImage[pixel] = float4(scene + flareLayer(uv), 1.0);
+    const float2 sampleUv = float2((pixel.x + 0.5) * texelSize.x, (pixel.y + 0.5) * texelSize.y);
+    // `texelSize.w` is the y-up flag (1 on OpenGL, 0 on Vulkan). The scene target is copied
+    // pixel-for-pixel (`sampleUv`); `flareLayer` expects NDC-up (0, 0) = bottom-left.
+    const float2 flareUv = texelSize.w > 0.5 ? sampleUv : float2(sampleUv.x, 1.0 - sampleUv.y);
+    const float3 scene = sceneColour.SampleLevel(flareSampler, sampleUv, 0).rgb;
+    destinationImage[pixel] = float4(scene + flareLayer(flareUv), 1.0);
 }
