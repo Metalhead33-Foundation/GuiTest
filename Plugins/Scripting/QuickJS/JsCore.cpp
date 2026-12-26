@@ -1,4 +1,5 @@
 #include "JsCore.hpp"
+#include "JsBindingRuntime.hpp"
 #include "JsUtil.hpp"
 #include "JsException.hpp"
 #include <algorithm>
@@ -72,6 +73,7 @@ Core::~Core()
 	JSContext* oldContext = cx;
 	setCurrentContext(cx);
 	if (cx != nullptr) {
+		Mh::Scripting::Qjs::releaseAllHolders(cx);
 		JS::ReleaseNativeObjects(cx);
 	}
 	clearAllClassPrototypes();
@@ -664,6 +666,7 @@ void Core::releaseNativeObjects()
 		return;
 	}
 	setCurrentContext(cx);
+	Mh::Scripting::Qjs::releaseAllHolders(cx);
 	JS::ReleaseNativeObjects(cx);
 }
 

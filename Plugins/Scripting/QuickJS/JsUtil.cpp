@@ -1,4 +1,6 @@
 #include "JsUtil.hpp"
+#include "JsBindingRuntime.hpp"
+#include "JsException.hpp"
 #include <algorithm>
 #include <exception>
 
@@ -63,12 +65,29 @@ JSObject* ClassCreator::registerToJS(JSContext* cx, JS::HandleObject obj, JS::Ha
 	return toReturn;
 }
 
+JSValue translateCurrentExceptionToJs(JSContext* cx) noexcept
+{
+	if (cx == nullptr) {
+		return JS_EXCEPTION;
+	}
+	try {
+		throw;
+	} catch (const JS::Exception& e) {
+		if (JS_HasException(cx)) {
+			return JS_EXCEPTION;
+		}
+		return JS_ThrowInternalError(cx, "%s", e.what());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
 bool executeJSNative(const JSNativeFunctionWrapper& fun, JSContext* cx, unsigned argc, JS::Value* vp)
 {
 	try {
 		return fun(cx, argc, vp);
-	} catch (const std::exception& exp) {
-		JS_ReportErrorASCII(cx, "JSNativeFunction: %s", exp.what());
+	} catch (...) {
+		(void)translateCurrentExceptionToJs(cx);
 		return false;
 	}
 }

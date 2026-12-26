@@ -2,10 +2,13 @@
 #define MH_SCRIPTING_QUICKJS_JSUTIL_HPP
 #include <Scripting/ScriptingLib.hpp>
 #include <Scripting/QuickJS/Compat/JsCompat.hpp>
+#include <Scripting/QuickJS/JsBindingCommon.hpp>
 #include <concepts>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -16,11 +19,32 @@
 #include <set>
 #include <functional>
 #include <memory>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <Elvavena/Util/Containers/ElvIntegralIterator.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <Elvavena/Util/Containers/ElvContainerBasic.hpp>
 
 namespace JS {
+
+using Mh::Scripting::AnyScopedConnection;
+using Mh::Scripting::ConnectionBag;
+using Mh::Scripting::EnumDescriptor;
+using Mh::Scripting::EnumEntry;
+using Mh::Scripting::EnumTraits;
+using Mh::Scripting::FlagEntry;
+using Mh::Scripting::FlagsDescriptor;
+using Mh::Scripting::FlagsTraits;
+using Mh::Scripting::LockPolicyLike;
+using Mh::Scripting::NoLockPolicy;
+
+/**
+ * @brief Translates the active C++ exception into a typed QuickJS exception.
+ * @param cx Active QuickJS context.
+ * @return Always `JS_EXCEPTION`.
+ */
+MH_SCRIPTING_API JSValue translateCurrentExceptionToJs(JSContext* cx) noexcept;
 
 MH_SCRIPTING_API std::string JsToNativeString(JSContext* cx, JSString* jsstring);
 
@@ -97,6 +121,20 @@ T* getNativePointer(JSObject* obj, std::size_t slot = 0)
 {
 	if (!obj) return nullptr;
 	return static_cast<T*>(JS::GetMaybePtrFromReservedSlot<void>(obj, slot));
+}
+
+/**
+ * @brief Reads a `std::shared_ptr<T>` stored by `setNativePointer(obj, new std::shared_ptr<T>(...))`.
+ * @tparam T Native type owned via shared pointer.
+ * @param obj Wrapper object; may be null.
+ * @param slot Reserved slot containing the `std::shared_ptr<T>*`.
+ * @return Copy of the shared pointer, or empty when absent or released.
+ */
+template <typename T>
+std::shared_ptr<T> getSharedNativePointer(JSObject* obj, std::size_t slot = 0)
+{
+	auto* holder = getNativePointer<std::shared_ptr<T>>(obj, slot);
+	return holder ? *holder : std::shared_ptr<T>{};
 }
 
 /**
@@ -555,6 +593,171 @@ struct ReturnValueWrapper<T> {
 	}
 };
 
+// Enum descriptor helpers and opt-in ReturnValueWrapper
+template <typename E>
+void setEnumReturnValue(JSContext* cx, JS::MutableHandleValue rval, E value, const EnumDescriptor<E>& desc) {
+	const std::string_view name = desc.toString(value);
+	JS::RootedString rstr(cx, detail::createJSString(cx, name.data(), name.size()));
+	rval.setString(rstr);
+}
+
+template <typename E>
+E enumFromValue(JSContext* cx, JS::HandleValue arg, const EnumDescriptor<E>& desc) {
+	if (arg.isString()) {
+		return desc.fromString(JsToNativeString(cx, arg.toString()));
+	}
+	if (arg.isNumber()) {
+		return desc.fromInteger(static_cast<std::int64_t>(arg.toNumber()));
+	}
+	throw std::invalid_argument(std::string("Expected string or integer for ") + desc.typeName);
+}
+
+template <typename E>
+void setFlagsReturnValue(JSContext* cx, JS::MutableHandleValue rval, E value, const FlagsDescriptor<E>& desc) {
+	(void)cx;
+	(void)desc;
+	rval.setNumber(static_cast<double>(FlagsDescriptor<E>::toMask(value)));
+}
+
+template <typename E>
+E flagsFromValue(JSContext* cx, JS::HandleValue arg, const FlagsDescriptor<E>& desc) {
+	if (arg.isNumber()) {
+		const double raw = arg.toNumber();
+		if (raw < 0.0) {
+			throw std::invalid_argument(std::string("Negative bitmask for ") + desc.typeName);
+		}
+		return FlagsDescriptor<E>::fromMask(static_cast<std::uint64_t>(raw));
+	}
+	bool isArray = false;
+	if (arg.isObject() && JS::IsArrayObject(cx, arg, &isArray) && isArray) {
+		const auto names = ReturnValueWrapper<std::vector<std::string>>::fromValue(cx, arg);
+		return desc.fromNames(names);
+	}
+	throw std::invalid_argument(std::string("Expected bitmask number or string array for ") + desc.typeName);
+}
+
+template <typename E>
+	requires (std::is_enum_v<E> && EnumTraits<E>::enabled)
+struct ReturnValueWrapper<E> {
+	static void setReturnValue(JSContext* cx, JS::MutableHandleValue rval, E value) {
+		setEnumReturnValue(cx, rval, value, EnumTraits<E>::descriptor());
+	}
+	static E fromValue(JSContext* cx, JS::HandleValue arg) {
+		return enumFromValue(cx, arg, EnumTraits<E>::descriptor());
+	}
+};
+
+template <typename E>
+	requires ((std::is_enum_v<E> || std::is_unsigned_v<E>) && FlagsTraits<E>::enabled)
+struct ReturnValueWrapper<E> {
+	static void setReturnValue(JSContext* cx, JS::MutableHandleValue rval, E value) {
+		setFlagsReturnValue(cx, rval, value, FlagsTraits<E>::descriptor());
+	}
+	static E fromValue(JSContext* cx, JS::HandleValue arg) {
+		return flagsFromValue(cx, arg, FlagsTraits<E>::descriptor());
+	}
+};
+
+// GLM math specializations (accepts array `[x, y, ...]` or object `{ x, y, ... }`)
+template <glm::length_t L, typename T, glm::qualifier Q>
+	requires (L >= 2 && L <= 4)
+struct ReturnValueWrapper<glm::vec<L, T, Q>> {
+	using Vec = glm::vec<L, T, Q>;
+
+	static void setReturnValue(JSContext* cx, JS::MutableHandleValue rval, const Vec& value) {
+		JS::RootedObject robj(cx, JS::NewArrayObject(cx, static_cast<std::size_t>(L)));
+		for (glm::length_t i = 0; i < L; ++i) {
+			JS::RootedValue elem(cx);
+			ReturnValueWrapper<std::decay_t<T>>::setReturnValue(cx, &elem, value[i]);
+			JS_SetElement(cx, robj, static_cast<std::uint32_t>(i), elem);
+		}
+		rval.setObjectOrNull(robj);
+	}
+
+	static Vec fromValue(JSContext* cx, JS::HandleValue arg) {
+		Vec result{};
+		bool isArray = false;
+		if (arg.isObject() && JS::IsArrayObject(cx, arg, &isArray) && isArray) {
+			JS::RootedObject jsArray(cx, &arg.toObject());
+			uint32_t len = 0;
+			JS::GetArrayLength(cx, jsArray, &len);
+			if (len < static_cast<uint32_t>(L)) {
+				throw std::invalid_argument("GLM vector array has fewer elements than required");
+			}
+			for (glm::length_t i = 0; i < L; ++i) {
+				JS::RootedValue elem(cx);
+				JS_GetElement(cx, jsArray, static_cast<uint32_t>(i), &elem);
+				result[i] = ReturnValueWrapper<std::decay_t<T>>::fromValue(cx, elem);
+			}
+			return result;
+		}
+		if (arg.isObject()) {
+			static constexpr const char* kAxes[4] = { "x", "y", "z", "w" };
+			JS::RootedObject obj(cx, &arg.toObject());
+			for (glm::length_t i = 0; i < L; ++i) {
+				JS::RootedValue elem(cx);
+				if (!JS_GetProperty(cx, obj, kAxes[i], &elem) || elem.isUndefined()) {
+					throw std::invalid_argument(std::string("Missing vector component '") + kAxes[i] + "'");
+				}
+				result[i] = ReturnValueWrapper<std::decay_t<T>>::fromValue(cx, elem);
+			}
+			return result;
+		}
+		throw std::invalid_argument("Expected an array or {x,y,...} object for GLM vector");
+	}
+};
+
+template <typename T, glm::qualifier Q>
+struct ReturnValueWrapper<glm::qua<T, Q>> {
+	using Quat = glm::qua<T, Q>;
+
+	static void setReturnValue(JSContext* cx, JS::MutableHandleValue rval, const Quat& q) {
+		ReturnValueWrapper<glm::vec<4, T, Q>>::setReturnValue(cx, rval, glm::vec<4, T, Q>(q.x, q.y, q.z, q.w));
+	}
+
+	static Quat fromValue(JSContext* cx, JS::HandleValue arg) {
+		const auto v = ReturnValueWrapper<glm::vec<4, T, Q>>::fromValue(cx, arg);
+		return Quat(v.w, v.x, v.y, v.z);
+	}
+};
+
+template <typename T, glm::qualifier Q>
+struct ReturnValueWrapper<glm::mat<4, 4, T, Q>> {
+	using Mat4 = glm::mat<4, 4, T, Q>;
+
+	static void setReturnValue(JSContext* cx, JS::MutableHandleValue rval, const Mat4& m) {
+		const T* data = glm::value_ptr(m);
+		JS::RootedObject robj(cx, JS::NewArrayObject(cx, 16));
+		for (uint32_t i = 0; i < 16; ++i) {
+			JS::RootedValue elem(cx);
+			ReturnValueWrapper<std::decay_t<T>>::setReturnValue(cx, &elem, data[i]);
+			JS_SetElement(cx, robj, i, elem);
+		}
+		rval.setObjectOrNull(robj);
+	}
+
+	static Mat4 fromValue(JSContext* cx, JS::HandleValue arg) {
+		bool isArray = false;
+		if (!arg.isObject() || !JS::IsArrayObject(cx, arg, &isArray) || !isArray) {
+			throw std::invalid_argument("Expected a 16-element array for mat4");
+		}
+		JS::RootedObject jsArray(cx, &arg.toObject());
+		uint32_t len = 0;
+		JS::GetArrayLength(cx, jsArray, &len);
+		if (len != 16) {
+			throw std::invalid_argument("mat4 array must have exactly 16 elements");
+		}
+		Mat4 m{};
+		T* data = glm::value_ptr(m);
+		for (uint32_t i = 0; i < 16; ++i) {
+			JS::RootedValue elem(cx);
+			JS_GetElement(cx, jsArray, i, &elem);
+			data[i] = ReturnValueWrapper<std::decay_t<T>>::fromValue(cx, elem);
+		}
+		return m;
+	}
+};
+
 // Convenience dispatch
 template <typename T>
 void setReturnValue(JSContext* cx, JS::MutableHandleValue rval, const T& value) {
@@ -591,13 +794,154 @@ void setJSValues(JSContext* cx, JS::RootedValueVector& valarr, Args&&... args) {
 	setJSValuesImpl(cx, valarr, std::index_sequence_for<Args...>{}, std::forward<Args>(args)...);
 }
 
-// Unified free function wrapper
+template <typename... Args, typename DefaultsTuple, std::size_t... Is>
+auto getNativeArgumentsWithDefaultsImpl(JSContext* cx, const JS::CallArgs& args,
+										const DefaultsTuple& defaults, std::index_sequence<Is...>) {
+	constexpr std::size_t totalArgs = sizeof...(Args);
+	constexpr std::size_t defaultCount = std::tuple_size_v<DefaultsTuple>;
+	constexpr std::size_t requiredArgs = totalArgs - defaultCount;
+	auto decodeOne = [&](auto indexConstant) {
+		constexpr std::size_t I = decltype(indexConstant)::value;
+		using ArgT = std::decay_t<std::tuple_element_t<I, std::tuple<Args...>>>;
+		if (args.length() > I && !args.get(static_cast<unsigned>(I)).isUndefined()) {
+			return ReturnValueWrapper<ArgT>::fromValue(cx, args.get(static_cast<unsigned>(I)));
+		}
+		if constexpr (I >= requiredArgs) {
+			return static_cast<ArgT>(std::get<I - requiredArgs>(defaults));
+		} else {
+			throw std::invalid_argument("Missing required argument");
+		}
+	};
+	return std::make_tuple(decodeOne(std::integral_constant<std::size_t, Is>{})...);
+}
+
+/**
+ * @brief Lightweight reader for options-bag constructor objects over `Compat/JsCompat.hpp`.
+ */
+class OptionsBagReader {
+public:
+	/**
+	 * @brief Wraps an options object (may be null, treated as empty).
+	 * @param cx Active QuickJS context.
+	 * @param object Options object handle.
+	 */
+	OptionsBagReader(JSContext* cx, JS::HandleObject object) noexcept
+		: cx_(cx), object_(object) {}
+
+	/**
+	 * @brief Checks whether property @p name is present and not `undefined`.
+	 * @param name Property name.
+	 * @return True if present and defined.
+	 */
+	bool has(const char* name) const {
+		if (!object_) return false;
+		JS::RootedValue value(cx_);
+		return JS_GetProperty(cx_, object_, name, &value) && !value.isUndefined();
+	}
+
+	/**
+	 * @brief Reads property @p name strictly as @p T, falling back when absent or `undefined`.
+	 * @tparam T Target C++ type.
+	 * @param name Property name.
+	 * @param fallback Value returned when absent.
+	 * @return Decoded value or @p fallback.
+	 */
+	template <typename T>
+	T get(const char* name, T fallback) const {
+		if (!object_) return fallback;
+		JS::RootedValue value(cx_);
+		if (!JS_GetProperty(cx_, object_, name, &value) || value.isUndefined()) {
+			return fallback;
+		}
+		return ReturnValueWrapper<std::decay_t<T>>::fromValue(cx_, value);
+	}
+
+	/**
+	 * @brief Reads property @p name leniently, returning @p fallback on missing or mismatched value.
+	 * @tparam T Target C++ type.
+	 * @param name Property name.
+	 * @param fallback Value returned when absent or conversion fails.
+	 * @return Decoded value or @p fallback.
+	 */
+	template <typename T>
+	T getLenient(const char* name, T fallback) const {
+		if (!object_) return fallback;
+		JS::RootedValue value(cx_);
+		if (!JS_GetProperty(cx_, object_, name, &value) || value.isUndefined()) {
+			return fallback;
+		}
+		try {
+			return ReturnValueWrapper<std::decay_t<T>>::fromValue(cx_, value);
+		} catch (...) {
+			return fallback;
+		}
+	}
+
+	/**
+	 * @brief Reads property @p name as `std::optional<T>` (`undefined`/`null` → `std::nullopt`).
+	 * @tparam T Inner C++ type.
+	 * @param name Property name.
+	 * @return Optional value.
+	 */
+	template <typename T>
+	std::optional<T> getOptional(const char* name) const {
+		if (!object_) return std::nullopt;
+		JS::RootedValue value(cx_);
+		if (!JS_GetProperty(cx_, object_, name, &value) || value.isNullOrUndefined()) {
+			return std::nullopt;
+		}
+		return ReturnValueWrapper<std::decay_t<T>>::fromValue(cx_, value);
+	}
+
+	/**
+	 * @brief Reads a required property @p name as @p T.
+	 * @tparam T Target C++ type.
+	 * @param name Property name.
+	 * @return Decoded value.
+	 * @throws std::invalid_argument When missing or `undefined`.
+	 */
+	template <typename T>
+	T require(const char* name) const {
+		if (!object_) {
+			throw std::invalid_argument(std::string("Missing required option '") + name + "'");
+		}
+		JS::RootedValue value(cx_);
+		if (!JS_GetProperty(cx_, object_, name, &value) || value.isUndefined()) {
+			throw std::invalid_argument(std::string("Missing required option '") + name + "'");
+		}
+		return ReturnValueWrapper<std::decay_t<T>>::fromValue(cx_, value);
+	}
+
+	/**
+	 * @brief Reads an enum property using an explicit @ref EnumDescriptor.
+	 * @tparam E Enumeration type.
+	 * @param name Property name.
+	 * @param desc Enum descriptor table.
+	 * @param fallback Value returned when absent or `undefined`.
+	 * @return Validated enumerator or @p fallback.
+	 */
+	template <typename E>
+	E getEnum(const char* name, const EnumDescriptor<E>& desc, E fallback) const {
+		if (!object_) return fallback;
+		JS::RootedValue value(cx_);
+		if (!JS_GetProperty(cx_, object_, name, &value) || value.isUndefined()) {
+			return fallback;
+		}
+		return enumFromValue(cx_, value, desc);
+	}
+
+private:
+	JSContext* cx_ = nullptr;
+	JS::HandleObject object_ = nullptr;
+};
+
+// Unified free function wrapper (with optional LockPolicy)
 template <typename Ret, typename... Args>
 bool jsFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (*func)(Args...)) {
 	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 
 	if (argc != sizeof...(Args)) {
-		JS_ReportErrorASCII(cx, "Wrong number of arguments (expected %zu, got %u)", sizeof...(Args), argc);
+		JS_ThrowTypeError(cx, "Wrong number of arguments (expected %zu, got %u)", sizeof...(Args), argc);
 		return false;
 	}
 
@@ -611,39 +955,86 @@ bool jsFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (*func)(
 			setReturnValue(cx, args.rval(), result);
 		}
 		return true;
-	} catch (const std::exception& e) {
-		JS_ReportErrorASCII(cx, "Exception: %s", e.what());
+	} catch (...) {
+		(void)translateCurrentExceptionToJs(cx);
 		return false;
 	}
 }
 
-// Unified member function wrapper
-namespace detail {
-template <typename T, typename MethodPtr, typename Ret, typename... Args>
-bool invokeMemberMethod(JSContext* cx, unsigned argc, JS::Value* vp, MethodPtr method) {
+template <LockPolicyLike LockPolicy, typename Ret, typename... Args>
+bool jsFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (*func)(Args...)) {
 	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 
-	if (!args.thisv().isObject()) {
-		JS_ReportErrorASCII(cx, "Invalid 'this' object");
-		return false;
-	}
-
-	auto obj = args.thisv().toObjectOrNull();
-	auto ptr = getNativePointer<T>(obj, 0);
-	if (!ptr) {
-		JS_ReportErrorASCII(cx, "Native object pointer is null");
-		return false;
-	}
-
 	if (argc != sizeof...(Args)) {
-		JS_ReportErrorASCII(cx, "Wrong number of arguments (expected %zu, got %u)", sizeof...(Args), argc);
+		JS_ThrowTypeError(cx, "Wrong number of arguments (expected %zu, got %u)", sizeof...(Args), argc);
 		return false;
 	}
 
 	try {
 		auto nativeArgs = getNativeArguments<Args...>(cx, args);
-		auto boundArgs = std::tuple_cat(std::make_tuple(ptr), std::move(nativeArgs));
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		if constexpr (std::is_void_v<Ret>) {
+			std::apply(func, std::move(nativeArgs));
+			args.rval().setUndefined();
+		} else {
+			Ret result = std::apply(func, std::move(nativeArgs));
+			setReturnValue(cx, args.rval(), result);
+		}
+		return true;
+	} catch (...) {
+		(void)translateCurrentExceptionToJs(cx);
+		return false;
+	}
+}
 
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename Ret, typename... Args, typename... Defaults>
+bool jsFunctionWrapperWithDefaults(JSContext* cx, unsigned argc, JS::Value* vp,
+								   Ret (*func)(Args...), const std::tuple<Defaults...>& defaults) {
+	static_assert(sizeof...(Defaults) <= sizeof...(Args), "Too many default arguments");
+	constexpr std::size_t requiredArgs = sizeof...(Args) - sizeof...(Defaults);
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+
+	if (argc < requiredArgs || argc > sizeof...(Args)) {
+		JS_ThrowTypeError(cx, "Wrong number of arguments (expected %zu..%zu, got %u)",
+						  requiredArgs, sizeof...(Args), argc);
+		return false;
+	}
+
+	try {
+		auto nativeArgs = getNativeArgumentsWithDefaultsImpl<Args...>(
+			cx, args, defaults, std::index_sequence_for<Args...>{});
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		if constexpr (std::is_void_v<Ret>) {
+			std::apply(func, std::move(nativeArgs));
+			args.rval().setUndefined();
+		} else {
+			Ret result = std::apply(func, std::move(nativeArgs));
+			setReturnValue(cx, args.rval(), result);
+		}
+		return true;
+	} catch (...) {
+		(void)translateCurrentExceptionToJs(cx);
+		return false;
+	}
+}
+
+// Unified member function wrapper (raw T* and std::shared_ptr<T>, with optional LockPolicy)
+namespace detail {
+template <LockPolicyLike LockPolicy, typename T, typename MethodPtr, typename Ret, typename... Args>
+bool invokeMemberMethodOnPtr(JSContext* cx, unsigned argc, JS::Value* vp, T* ptr, MethodPtr method) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!ptr) {
+		JS_ThrowTypeError(cx, "Native object pointer is null");
+		return false;
+	}
+	if (argc != sizeof...(Args)) {
+		JS_ThrowTypeError(cx, "Wrong number of arguments (expected %zu, got %u)", sizeof...(Args), argc);
+		return false;
+	}
+	try {
+		auto nativeArgs = getNativeArguments<Args...>(cx, args);
+		auto boundArgs = std::tuple_cat(std::make_tuple(ptr), std::move(nativeArgs));
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
 		if constexpr (std::is_void_v<Ret>) {
 			std::apply(method, std::move(boundArgs));
 			args.rval().setUndefined();
@@ -652,8 +1043,66 @@ bool invokeMemberMethod(JSContext* cx, unsigned argc, JS::Value* vp, MethodPtr m
 			setReturnValue(cx, args.rval(), result);
 		}
 		return true;
-	} catch (const std::exception& e) {
-		JS_ReportErrorASCII(cx, "Exception: %s", e.what());
+	} catch (...) {
+		(void)translateCurrentExceptionToJs(cx);
+		return false;
+	}
+}
+
+template <LockPolicyLike LockPolicy, typename T, typename MethodPtr, typename Ret, typename... Args>
+bool invokeMemberMethod(JSContext* cx, unsigned argc, JS::Value* vp, MethodPtr method) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) {
+		JS_ThrowTypeError(cx, "Invalid 'this' object");
+		return false;
+	}
+	auto obj = args.thisv().toObjectOrNull();
+	auto ptr = getNativePointer<T>(obj, 0);
+	return invokeMemberMethodOnPtr<LockPolicy, T, MethodPtr, Ret, Args...>(cx, argc, vp, ptr, method);
+}
+
+template <LockPolicyLike LockPolicy, typename T, typename MethodPtr, typename Ret, typename... Args>
+bool invokeSharedMemberMethod(JSContext* cx, unsigned argc, JS::Value* vp, MethodPtr method) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) {
+		JS_ThrowTypeError(cx, "Invalid 'this' object");
+		return false;
+	}
+	auto obj = args.thisv().toObjectOrNull();
+	auto holder = getSharedNativePointer<T>(obj, 0);
+	return invokeMemberMethodOnPtr<LockPolicy, T, MethodPtr, Ret, Args...>(cx, argc, vp, holder.get(), method);
+}
+
+template <LockPolicyLike LockPolicy, typename T, typename MethodPtr, typename Ret, typename DefaultsTuple, typename... Args>
+bool invokeMemberMethodWithDefaultsOnPtr(JSContext* cx, unsigned argc, JS::Value* vp, T* ptr,
+										 MethodPtr method, const DefaultsTuple& defaults) {
+	static_assert(std::tuple_size_v<DefaultsTuple> <= sizeof...(Args), "Too many default arguments");
+	constexpr std::size_t requiredArgs = sizeof...(Args) - std::tuple_size_v<DefaultsTuple>;
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!ptr) {
+		JS_ThrowTypeError(cx, "Native object pointer is null");
+		return false;
+	}
+	if (argc < requiredArgs || argc > sizeof...(Args)) {
+		JS_ThrowTypeError(cx, "Wrong number of arguments (expected %zu..%zu, got %u)",
+						  requiredArgs, sizeof...(Args), argc);
+		return false;
+	}
+	try {
+		auto nativeArgs = getNativeArgumentsWithDefaultsImpl<Args...>(
+			cx, args, defaults, std::index_sequence_for<Args...>{});
+		auto boundArgs = std::tuple_cat(std::make_tuple(ptr), std::move(nativeArgs));
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		if constexpr (std::is_void_v<Ret>) {
+			std::apply(method, std::move(boundArgs));
+			args.rval().setUndefined();
+		} else {
+			Ret result = std::apply(method, std::move(boundArgs));
+			setReturnValue(cx, args.rval(), result);
+		}
+		return true;
+	} catch (...) {
+		(void)translateCurrentExceptionToJs(cx);
 		return false;
 	}
 }
@@ -661,12 +1110,223 @@ bool invokeMemberMethod(JSContext* cx, unsigned argc, JS::Value* vp, MethodPtr m
 
 template <typename T, typename Ret, typename... Args>
 bool jsMemberFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*method)(Args...)) {
-	return detail::invokeMemberMethod<T, decltype(method), Ret, Args...>(cx, argc, vp, method);
+	return detail::invokeMemberMethod<NoLockPolicy, T, decltype(method), Ret, Args...>(cx, argc, vp, method);
 }
 
 template <typename T, typename Ret, typename... Args>
 bool jsMemberFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*method)(Args...) const) {
-	return detail::invokeMemberMethod<T, decltype(method), Ret, Args...>(cx, argc, vp, method);
+	return detail::invokeMemberMethod<NoLockPolicy, T, decltype(method), Ret, Args...>(cx, argc, vp, method);
+}
+
+template <LockPolicyLike LockPolicy, typename T, typename Ret, typename... Args>
+bool jsMemberFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*method)(Args...)) {
+	return detail::invokeMemberMethod<LockPolicy, T, decltype(method), Ret, Args...>(cx, argc, vp, method);
+}
+
+template <LockPolicyLike LockPolicy, typename T, typename Ret, typename... Args>
+bool jsMemberFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*method)(Args...) const) {
+	return detail::invokeMemberMethod<LockPolicy, T, decltype(method), Ret, Args...>(cx, argc, vp, method);
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args>
+bool jsSharedMemberFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*method)(Args...)) {
+	return detail::invokeSharedMemberMethod<LockPolicy, T, decltype(method), Ret, Args...>(cx, argc, vp, method);
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args>
+bool jsSharedMemberFunctionWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*method)(Args...) const) {
+	return detail::invokeSharedMemberMethod<LockPolicy, T, decltype(method), Ret, Args...>(cx, argc, vp, method);
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args, typename... Defaults>
+bool jsMemberFunctionWrapperWithDefaults(JSContext* cx, unsigned argc, JS::Value* vp,
+										 Ret (T::*method)(Args...), const std::tuple<Defaults...>& defaults) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) {
+		JS_ThrowTypeError(cx, "Invalid 'this' object");
+		return false;
+	}
+	auto* ptr = getNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	return detail::invokeMemberMethodWithDefaultsOnPtr<LockPolicy, T, decltype(method), Ret, std::tuple<Defaults...>, Args...>(
+		cx, argc, vp, ptr, method, defaults);
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args, typename... Defaults>
+bool jsMemberFunctionWrapperWithDefaults(JSContext* cx, unsigned argc, JS::Value* vp,
+										 Ret (T::*method)(Args...) const, const std::tuple<Defaults...>& defaults) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) {
+		JS_ThrowTypeError(cx, "Invalid 'this' object");
+		return false;
+	}
+	auto* ptr = getNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	return detail::invokeMemberMethodWithDefaultsOnPtr<LockPolicy, T, decltype(method), Ret, std::tuple<Defaults...>, Args...>(
+		cx, argc, vp, ptr, method, defaults);
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args, typename... Defaults>
+bool jsSharedMemberFunctionWrapperWithDefaults(JSContext* cx, unsigned argc, JS::Value* vp,
+											   Ret (T::*method)(Args...), const std::tuple<Defaults...>& defaults) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) {
+		JS_ThrowTypeError(cx, "Invalid 'this' object");
+		return false;
+	}
+	auto holder = getSharedNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	return detail::invokeMemberMethodWithDefaultsOnPtr<LockPolicy, T, decltype(method), Ret, std::tuple<Defaults...>, Args...>(
+		cx, argc, vp, holder.get(), method, defaults);
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args, typename... Defaults>
+bool jsSharedMemberFunctionWrapperWithDefaults(JSContext* cx, unsigned argc, JS::Value* vp,
+											   Ret (T::*method)(Args...) const, const std::tuple<Defaults...>& defaults) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) {
+		JS_ThrowTypeError(cx, "Invalid 'this' object");
+		return false;
+	}
+	auto holder = getSharedNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	return detail::invokeMemberMethodWithDefaultsOnPtr<LockPolicy, T, decltype(method), Ret, std::tuple<Defaults...>, Args...>(
+		cx, argc, vp, holder.get(), method, defaults);
+}
+
+// Property getter/setter wrappers (raw T* and std::shared_ptr<T>, with optional LockPolicy)
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret>
+bool jsPropertyGetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*getter)() const) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto* ptr = getNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!ptr) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		setReturnValue(cx, args.rval(), (ptr->*getter)());
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret>
+bool jsPropertyGetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*getter)()) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto* ptr = getNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!ptr) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		setReturnValue(cx, args.rval(), (ptr->*getter)());
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Field>
+bool jsPropertyGetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Field T::*field) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto* ptr = getNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!ptr) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		setReturnValue(cx, args.rval(), ptr->*field);
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Arg>
+bool jsPropertySetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, void (T::*setter)(Arg)) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto* ptr = getNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!ptr) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		auto value = ReturnValueWrapper<std::decay_t<Arg>>::fromValue(cx, args.get(0));
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		(ptr->*setter)(std::move(value));
+		args.rval().set(args.get(0));
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Field>
+bool jsPropertySetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Field T::*field) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto* ptr = getNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!ptr) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		auto value = ReturnValueWrapper<std::decay_t<Field>>::fromValue(cx, args.get(0));
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		ptr->*field = std::move(value);
+		args.rval().set(args.get(0));
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret>
+bool jsSharedPropertyGetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*getter)() const) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto holder = getSharedNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!holder) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		setReturnValue(cx, args.rval(), (holder.get()->*getter)());
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret>
+bool jsSharedPropertyGetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Ret (T::*getter)()) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto holder = getSharedNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!holder) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		setReturnValue(cx, args.rval(), (holder.get()->*getter)());
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Field>
+bool jsSharedPropertyGetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Field T::*field) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto holder = getSharedNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!holder) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		setReturnValue(cx, args.rval(), holder.get()->*field);
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Arg>
+bool jsSharedPropertySetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, void (T::*setter)(Arg)) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto holder = getSharedNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!holder) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		auto value = ReturnValueWrapper<std::decay_t<Arg>>::fromValue(cx, args.get(0));
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		(holder.get()->*setter)(std::move(value));
+		args.rval().set(args.get(0));
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
+}
+
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Field>
+bool jsSharedPropertySetterWrapper(JSContext* cx, unsigned argc, JS::Value* vp, Field T::*field) {
+	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	if (!args.thisv().isObject()) { JS_ThrowTypeError(cx, "Invalid 'this' object"); return false; }
+	auto holder = getSharedNativePointer<T>(args.thisv().toObjectOrNull(), 0);
+	if (!holder) { JS_ThrowTypeError(cx, "Native object pointer is null"); return false; }
+	try {
+		auto value = ReturnValueWrapper<std::decay_t<Field>>::fromValue(cx, args.get(0));
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		holder.get()->*field = std::move(value);
+		args.rval().set(args.get(0));
+		return true;
+	} catch (...) { (void)translateCurrentExceptionToJs(cx); return false; }
 }
 
 // Invoke a JS method on an object
@@ -741,6 +1401,51 @@ void connectProjectedSignalToJS(JSContext* cx, JS::HandleObject jsObject, std::s
 							 projector(std::forward<SignalArgs>(args)...));
 		} catch (const std::exception& e) {
 			JS_ReportErrorASCII(cx, "Exception in signal handler: %s", e.what());
+		}
+	});
+}
+
+// Cycle-safe scoped signal connectors (disconnect + drop JS root immediately via ConnectionBag)
+template <typename... SignalArgs>
+void connectSignalScoped(JSContext* cx, JS::HandleObject jsObject, std::string propertyName,
+						 Elv::Util::Signal<SignalArgs...>& signal, ConnectionBag& bag) {
+	auto rootedObj = std::make_shared<JS::PersistentRootedObject>(cx, jsObject);
+	auto conn = signal.connect([cx, rootedObj, prop = std::move(propertyName)](SignalArgs... args) {
+		try {
+			if (!rootedObj || !(*rootedObj)) {
+				return;
+			}
+			invokeJSCallback(cx, *rootedObj, prop.c_str(), std::forward<SignalArgs>(args)...);
+		} catch (...) {
+			(void)translateCurrentExceptionToJs(cx);
+		}
+	});
+	bag.add(std::move(conn), [rootedObj]() {
+		if (rootedObj) {
+			*rootedObj = nullptr;
+		}
+	});
+}
+
+template <typename Projector, typename... SignalArgs>
+void connectProjectedSignalScoped(JSContext* cx, JS::HandleObject jsObject, std::string propertyName,
+								  Elv::Util::Signal<SignalArgs...>& signal, Projector projector,
+								  ConnectionBag& bag) {
+	auto rootedObj = std::make_shared<JS::PersistentRootedObject>(cx, jsObject);
+	auto conn = signal.connect([cx, rootedObj, prop = std::move(propertyName), projector = std::move(projector)](SignalArgs... args) {
+		try {
+			if (!rootedObj || !(*rootedObj)) {
+				return;
+			}
+			invokeJSCallback(cx, *rootedObj, prop.c_str(),
+							 projector(std::forward<SignalArgs>(args)...));
+		} catch (...) {
+			(void)translateCurrentExceptionToJs(cx);
+		}
+	});
+	bag.add(std::move(conn), [rootedObj]() {
+		if (rootedObj) {
+			*rootedObj = nullptr;
 		}
 	});
 }

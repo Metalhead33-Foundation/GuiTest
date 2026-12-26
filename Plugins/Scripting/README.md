@@ -4,13 +4,14 @@
 
 *Canonical `WasmJIT + QuickJS` scripting middleware plugin and design ruminations for automated binding generation*
 
-**Status: Partial (Phase 0 design & Phase 1 QuickJS extraction complete).** This plugin builds
-the shared library (`libMhScripting`). When QuickJS is detected by `QuickJs.pri` (preferring
-system `quickjs-ng` shared `libqjs.so`, falling back to `QUICKJS_PREFIX`), it compiles the
-extracted QuickJS embedding core under `Plugins/Scripting/QuickJS/` (`MH_SCRIPTING_HAS_QUICKJS`)
-and exports `Mh::Scripting::scriptingHasQuickJs()`. Without QuickJS, it still builds cleanly as
-a minimal library exporting only `scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). `Sandbox/`
-and `UnitTests` (`[scripting][quickjs]`) consume `libMhScripting`.
+**Status: Partial (Phases 0–2 complete).** This plugin builds the shared library
+(`libMhScripting`). When QuickJS is detected by `QuickJs.pri` (preferring system `quickjs-ng`
+shared `libqjs.so`, falling back to `QUICKJS_PREFIX`), it compiles the extracted QuickJS
+embedding core, upgraded `JsUtil.hpp` trampolines and the direct-QuickJS C API binding runtime
+(`JsBindingRuntime.{hpp,cpp}`) under `Plugins/Scripting/QuickJS/` (`MH_SCRIPTING_HAS_QUICKJS`).
+Without QuickJS, it still builds cleanly as a minimal library exporting only
+`scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). `Sandbox/` and `UnitTests`
+(`[scripting][quickjs]`, `[scripting][quickjs][phase2]`) consume `libMhScripting`.
 
 ## Build and consumption
 
@@ -22,7 +23,7 @@ and `UnitTests` (`[scripting][quickjs]`) consume `libMhScripting`.
 | QuickJS detection | `QuickJs.pri`: prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `QUICKJS_PREFIX` (`/usr/local`) |
 | Current link dependencies | `Elvavena`, plus optional `quickjs-ng` (`-lqjs`) or `QUICKJS_PREFIX` (`-lquickjs`) |
 | Planned middleware dependencies | `WasmJIT` (sandboxed compiled gameplay/mod logic and all embedder seams in §5), `Elvavena` (`LogBus`, `Profiler`, `ThreadPool`, `PollingEventLoop`), `Euphemy` (`Configuration`, `FileWatcher`), plus optional binding adapters for `Haruka`, `Sepha` and `Lotte` |
-| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `QuickJs.pri`, `QuickJS/{JsCore,JsException,JsUtil}.{hpp,cpp}`, `QuickJS/JsDelegate.hpp`, `QuickJS/Compat/JsCompat.{hpp,cpp}`, `README.md` |
+| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `QuickJs.pri`, `QuickJS/{JsBindingCommon.hpp,JsBindingRuntime.{hpp,cpp},JsCore.{hpp,cpp},JsException.{hpp,cpp},JsUtil.{hpp,cpp},JsDelegate.hpp}`, `QuickJS/Compat/JsCompat.{hpp,cpp}`, `README.md` |
 | `Project.pro` subdir | `Scripting`, `.subdir = Plugins/Scripting`, `depends = Elvavena` |
 
 ## Implemented
@@ -32,7 +33,9 @@ and `UnitTests` (`[scripting][quickjs]`) consume `libMhScripting`.
 | `ScriptingLib.hpp`, `ScriptingStub.cpp` | `scriptingPluginVersion()`, `scriptingHasQuickJs()` | Reports `"0.1.0-quickjs"` or `"0.1.0-no-quickjs"` |
 | `QuickJs.pri` | Optional QuickJS build config | Prefers shared `quickjs-ng` over non-PIC static `libquickjs.a`; exports `MH_SCRIPTING_HAS_QUICKJS` |
 | `QuickJS/JsCore.{hpp,cpp}` | `JS::Core`, `ModuleFormat` | ES-module & CommonJS QuickJS loader, `import.meta.url`, `insertModule()`, `releaseNativeObjects()`; decoupled from `Sandbox` `JsRandom` |
-| `QuickJS/JsUtil.{hpp,cpp}` | `ReturnValueWrapper`, `ClassCreator`, `jsFunctionWrapper`, `jsMemberFunctionWrapper`, `connectSignalToJS` | Typed marshalling and `ClassCreator` prototype registry |
+| `QuickJS/JsBindingCommon.hpp` | `EnumDescriptor`/`EnumTraits`, `FlagsDescriptor`/`FlagsTraits`, `NoLockPolicy`/`LockPolicyLike`, `AnyScopedConnection`, `ConnectionBag` | Pure C++ header shared by `JsUtil.hpp` and `JsBindingRuntime.hpp` (no QuickJS or `JsCompat` dependency) |
+| `QuickJS/JsBindingRuntime.{hpp,cpp}` | `QjsValueCodec`, `QjsOptionsReader`, `NativeHolder` (`Unique`/`Shared`/`Borrowed`), `QjsCallbackRoot`, `qjsCall*` trampolines, `translateCurrentException` | Direct-QuickJS C API target for Phase 3 generated wrappers; hooked into `Core::releaseNativeObjects()` |
+| `QuickJS/JsUtil.{hpp,cpp}` | `ReturnValueWrapper` (incl. GLM, enum, flags), `OptionsBagReader`, `jsShared*`, property/default/lock-policy trampolines, `connect*Scoped`, `translateCurrentExceptionToJs` | Backwards-compatible upgrades closing all 8 §3.3 gaps |
 | `QuickJS/JsDelegate.hpp` | `JS::Delegate` | Rooted script-side delegate bridge for C++ abstract classes |
 | `QuickJS/JsException.{hpp,cpp}` | `JS::Exception` | C++ exception carrier for QuickJS pending errors (Bellard & `quickjs-ng` compatible) |
 | `QuickJS/Compat/JsCompat.{hpp,cpp}` | Deprecated `JS::` compatibility bridge | Retained until Phase 4 retires legacy `Sandbox/JS/Wrappers/`; supports both Bellard QuickJS and `quickjs-ng` |
@@ -199,8 +202,9 @@ hundreds of lines of raw `executeJSNative` lambdas:
 8. **No unified error translation** between C++ exceptions, QuickJS pending exceptions and
    `WASM::Trap`.
 
-Closing these eight small gaps in `JsUtil.hpp` shrinks the **generated** QuickJS C++ output
-dramatically — the generator emits compact declarative tables and typed trampoline
+Closing these eight small gaps in `JsUtil.hpp` (and mirroring them directly against the
+QuickJS C API in `JsBindingRuntime.hpp`, Phase 2 complete) shrinks the **generated** QuickJS
+C++ output dramatically — the generator emits compact declarative tables and typed trampoline
 instantiations instead of pages of brittle `CallArgs` code.
 
 ## 4. Proposed architecture: unified binding IR → dual-runtime emitters
@@ -564,10 +568,14 @@ JSON.
       `Plugins/Scripting/QuickJS/` behind optional qmake QuickJS detection (`QuickJs.pri`),
       decouple `JsRandom` back into `Sandbox/GameSystem.cpp`, add `[scripting][quickjs]`
       Catch2 tests, and keep `Sandbox/` building and running identically.
-- [ ] **Phase 2 — Upgrade `JsUtil.hpp` trampolines:** add `std::shared_ptr<T>` receiver
-      unwrapping, getter/setter property wrappers, options-bag readers, enum/bitflag and
-      `glm::vec*` `ReturnValueWrapper` specializations, lock-policy hooks,
-      `ScopedConnection`-backed `.dispose()`, and unified exception translation.
+- [x] **Phase 2 — Upgrade `JsUtil.hpp` trampolines & direct-QuickJS binding runtime:** added
+      `QuickJS/JsBindingCommon.hpp` (`EnumDescriptor`/`FlagsDescriptor`, `LockPolicyLike`,
+      `AnyScopedConnection`/`ConnectionBag`), upgraded `JsUtil.hpp` with `std::shared_ptr<T>`
+      receiver unwrapping, getter/setter property wrappers, `OptionsBagReader`, default-arg
+      helpers, enum/bitflag and `glm::vec*`/`quat`/`mat4` `ReturnValueWrapper` specializations,
+      lock-policy hooks, cycle-safe scoped signal connectors, and unified exception translation
+      — and implemented the zero-`JsCompat` direct-QuickJS runtime in
+      `QuickJS/JsBindingRuntime.{hpp,cpp}` wired into `Core::releaseNativeObjects()`.
 - [ ] **Phase 3 — Build the `mh.scripting/1` descriptor-driven generator tool (under `Tools/` or
       `WasmJIT/Tools/Bindings/`):** parse/validate `mh.scripting/1` (and optionally cross-check
       against `libclang` or SWIG/Glue candidates), emitting:
@@ -602,6 +610,8 @@ JSON.
 - [`docs/PLUGINS.md`](../../docs/PLUGINS.md) — plugin layout, `.pro`/`.pri` rules and docs registration.
 - [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md) — settled game-vs-engine boundary (§2.1).
 - [`Plugins/Scripting/QuickJS/JsCore.hpp`](QuickJS/JsCore.hpp) — QuickJS ES-module/CommonJS runtime and teardown.
+- [`Plugins/Scripting/QuickJS/JsBindingCommon.hpp`](QuickJS/JsBindingCommon.hpp) — QuickJS-free enum/flag descriptors, lock policies and `ConnectionBag`.
+- [`Plugins/Scripting/QuickJS/JsBindingRuntime.hpp`](QuickJS/JsBindingRuntime.hpp) — direct-QuickJS C API binding runtime (`QjsValueCodec`, `NativeHolder`, `QjsCallbackRoot`, trampolines).
 - [`Plugins/Scripting/QuickJS/JsUtil.hpp`](QuickJS/JsUtil.hpp) — `ReturnValueWrapper`, `invokeMemberMethod`, `jsFunctionWrapper`, `ClassCreator` and signal connectors.
 - [`Plugins/Scripting/QuickJS/JsDelegate.hpp`](QuickJS/JsDelegate.hpp) — rooted script-side delegate bridge for C++ abstract classes.
 

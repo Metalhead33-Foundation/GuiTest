@@ -502,6 +502,7 @@ SOURCES += \
     tests/asset/BuildTests.cpp \
     tests/asset/DaggerfallTests.cpp \
     tests/scripting/ScriptingQuickJsTests.cpp \
+    tests/scripting/ScriptingBindingRuntimeTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
