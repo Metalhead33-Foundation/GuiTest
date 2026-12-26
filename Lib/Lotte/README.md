@@ -970,21 +970,25 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       directions, a light straight behind the eye, a zero geometric normal, a parallel tangent)
       and pins both halves: the helpers return their documented fallback, `clamp01(NaN)` stays
       NaN, and a NaN that is not a direction (a NaN albedo) stays visible.
-- [ ] **Full textured PBR GPU skinning (+ morph + instancing).** Interpolate UVs, tangents and
-      vertex colours through the skinned and morphed-skinned vertex shader permutations
-      (`lambert_skinned*.vert.hlsl`) across forward, decal, selection-outline and shadow passes so
-      textured rigged characters draw directly on the GPU without CPU vertex baking
-      (`docs/ASSET_PIPELINE.md` §2.3.5, \ref doc_sdk_roadmap §7).
-- [ ] **Dynamic per-object, skinned and morphed motion vectors.** Emit a per-draw dynamic velocity
-      attachment for moving rigid transforms, skinned joint palettes (previous-frame palette) and
-      morph targets (consuming `MorphPreviousWeights`) alongside camera-only depth reprojection in
-      `VelocityPass`, preventing TAA ghosting on animated actors and enabling per-object motion
-      blur (\ref doc_sdk_roadmap §7).
-- [ ] **Runtime pose blending and local rig modifiers (`Scene/`).** Add pose-space evaluation
-      above `.lanim` clips (keeping blend trees out of the file format): smooth clip crossfades,
-      per-bone blend masks (for example upper-body actions over lower-body locomotion),
-      root-motion delta extraction hooks, and lightweight runtime two-bone analytic IK / look-at
-      joint modifiers feeding `SceneSkinNode` (\ref doc_sdk_roadmap §7).
+- [x] **Full textured PBR GPU skinning (+ morph + instancing).** Upgraded `lambert_skinned_body.hlsl`
+      and `lambert_morph_skinned_body.hlsl` to the canonical 8-channel PBR vertex layout (UV0, UV1,
+      cofactor-transformed normal and tangent with handedness), added
+      `lambert_instanced_skinned.vert`, `lambert_instanced_morph_skinned.vert` and
+      `shadow_instanced_skinned.vert`, added `ForwardPass::createInstancedSkinned`/
+      `createInstancedMorphedSkinned` and textured+shadowed skinned `record` overloads,
+      `ShadowPass::createInstancedSkinned`, and skinned `OutlinePass::setSkinnedMaskPipeline`
+      (`[forwardpass][skin][outline][lotte]`, `docs/ASSET_PIPELINE.md` §2.3.5, \ref doc_sdk_roadmap §7).
+- [x] **Dynamic per-object, skinned and morphed motion vectors.** Added `velocity_dynamic.vert`,
+      `velocity_dynamic_skinned.vert` and `velocity_dynamic.frag`, CPU `dynamicScreenVelocity`,
+      `SceneSkinNode::previousPalette()`/`rememberPreviousPalette()`, and
+      `VelocityPass::setDynamicPipelines`/`recordDynamic` (overlaying rigid, skinned and
+      morphed-skinned motion vectors onto the camera velocity target with `LoadOp::Load` and
+      optional `sharedDepth` testing) (`[motionblur][velocity][lotte]`, \ref doc_sdk_roadmap §7).
+- [x] **Runtime pose blending and local rig modifiers (`Scene/`).** Added `Scene/LteScenePose.hpp`
+      / `.cpp` (`RigPose`, `BoneMask::fromBranch`, `blendPoses` with shortest-arc slerp and
+      additive mode, `PoseCrossfade`, `extractRootMotion` with loop wrap-around, analytic
+      `solveTwoBoneIk`, and clamped `solveLookAt`) above `.lanim` clips
+      (`[scene][pose][lotte]`, \ref doc_sdk_roadmap §7).
 - [ ] **Frame-graph command execution and Tier-5 Clustered Deferred path (`GFX/`).** Record
       compiled `LinearFrameGraph` plans into `Kld::GfxOp` streams (emitting derived barriers and
       physically aliasing transient VRAM render targets, `docs/graphics/FRAME_GRAPH.md` §5), and
@@ -1000,10 +1004,12 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       `ScenePager` residency to `Euph::Asset::StreamingScheduler` and `GpuAssetStreamer`; and add
       versioned binary codecs + GPU upload helpers for `IrradianceProbeGrid` (`.lprobe`),
       `FogVolumeScene` and `SkyShell` (`docs/ASSET_STREAMING.md` §7, \ref doc_sdk_roadmap §7).
-- [ ] **Immediate 3D debug draw (`GFX/`).** Batch-record 3D debug primitives — lines, wireframe
-      AABBs/OBBs/spheres/frustums/cones, rays, skeleton joint hierarchies, light/probe gizmos and
-      world-space 3D text labels — with depth-tested and overlay/x-ray modes toggled through
-      `Elv::Util::RuntimeSettings` / `Console` (\ref doc_sdk_roadmap §7).
+- [x] **Immediate 3D debug draw (`GFX/`).** Added `GFX/LteDebugDraw.hpp` / `.cpp` with
+      `debug_line.vert`/`debug_line.frag`, `DebugDrawBuffer` (lines, axes, AABBs, OBBs, spheres,
+      capsules, frustums, cones, rays, skeleton hierarchies, point/spot light gizmos, probe grids,
+      and projected world-space labels), `DebugDrawPass` (depth-tested and overlay/x-ray
+      `OpDrawLines` buckets with `LoadOp::Load`), and `Elv::Util::RuntimeSettings` toggles
+      (`[debugdraw][lotte]`, \ref doc_sdk_roadmap §7).
 - [ ] **Text and GUI production polish (`Text/`, `Gui/`).** Add per-draw scissor clipping in
       `TextRenderer` (so partially visible scrolled rows clip glyphs cleanly rather than
       withholding text, `docs/gui/DELEGATION.md` §3), cross-run HarfBuzz shaping context,

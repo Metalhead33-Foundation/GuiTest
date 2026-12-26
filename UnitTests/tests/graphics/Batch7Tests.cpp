@@ -10,6 +10,7 @@
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LteMorphUpload.hpp>
+#include <Lotte/GFX/LteMotionBlurPass.hpp>
 #include <Lotte/GFX/LteOutlinePass.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
@@ -477,4 +478,121 @@ TEST_CASE("Textured PBR skinned, instanced-skinned, shadow, and outline passes r
 		const std::array<OutlineDraw, 1> draws { draw };
 		outline.recordMask(frame, draws);
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Feature 7.4 — Dynamic per-object, skinned & morphed motion vectors
+// ---------------------------------------------------------------------------
+
+TEST_CASE("dynamicScreenVelocity matches stationary camera and detects object motion", "[motionblur][velocity][lotte]") {
+	Camera cam;
+	cam.lookAt({ 0, 0, 5 }, { 0, 0, 0 });
+	cam.setPerspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	const glm::mat4 vp = cam.canonicalViewProjection();
+
+	// Stationary object + stationary camera -> zero velocity.
+	const glm::fvec2 zeroVel = dynamicScreenVelocity({ 0, 0, 0 }, { 0, 0, 0 }, vp, vp);
+	CHECK(zeroVel.x == Catch::Approx(0.0f).margin(1e-6f));
+	CHECK(zeroVel.y == Catch::Approx(0.0f).margin(1e-6f));
+
+	// Moving object to +X with stationary camera -> positive X velocity.
+	const glm::fvec2 moved = dynamicScreenVelocity({ 1, 0, 0 }, { 0, 0, 0 }, vp, vp);
+	CHECK(moved.x > 0.05f);
+	CHECK(moved.y == Catch::Approx(0.0f).margin(1e-5f));
+
+	// Point behind camera clamps safely to zero.
+	const glm::fvec2 behind = dynamicScreenVelocity({ 0, 0, 20 }, { 0, 0, 0 }, vp, vp);
+	CHECK(behind.x == 0.0f);
+	CHECK(behind.y == 0.0f);
+
+	// Parity with screenVelocity for static world points under both y-up and y-down.
+	Camera prevCam = cam;
+	prevCam.lookAt({ 0.5f, 0.25f, 5.0f }, { 0, 0, 0 });
+	const glm::mat4 prevVp = prevCam.canonicalViewProjection();
+	const glm::fvec2 yDownVel = dynamicScreenVelocity({ 0.2f, 0.1f, 0.0f }, { 0.2f, 0.1f, 0.0f },
+		vp, prevVp, ClipSpaceConventions::fromYAxis(Kld::ClipSpaceYAxis::Down));
+	const glm::fvec2 yUpVel = dynamicScreenVelocity({ 0.2f, 0.1f, 0.0f }, { 0.2f, 0.1f, 0.0f },
+		vp, prevVp, ClipSpaceConventions::fromYAxis(Kld::ClipSpaceYAxis::Up));
+	CHECK(yDownVel.x == Catch::Approx(yUpVel.x).margin(1e-5f));
+	CHECK(yDownVel.y == Catch::Approx(-yUpVel.y).margin(1e-5f));
+}
+
+TEST_CASE("VelocityPass records rigid, skinned, and morphed-skinned dynamic motion vectors", "[motionblur][velocity][lotte]") {
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	RenderTargetDescription desc;
+	desc.width = 32;
+	desc.height = 32;
+	desc.colorFormat = Kld::TextureFormat::RGBA16F;
+	desc.depth = true;
+	RenderTarget scene = RenderTarget::create(factory, desc);
+
+	VelocityPass velocity = VelocityPass::create(factory, 32, 32, factory.conventions(),
+		scene.depthImage().id());
+	REQUIRE(velocity.isValid());
+
+	const VertexLayout layout = fullPbrSkinnedLayout();
+	const MeshData mesh = fullPbrSkinnedQuad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+
+	velocity.setDynamicPipelines(
+		makeVertFragPipeline(layout, "velocity_dynamic.vert", "velocity_dynamic.frag"),
+		makeVertFragPipeline(layout, "velocity_dynamic_skinned.vert", "velocity_dynamic.frag"));
+	REQUIRE(velocity.hasDynamicPipelines());
+	REQUIRE(velocity.hasSkinnedDynamicPipeline());
+
+	UploadedSkinPalette curSkin(1);
+	UploadedSkinPalette prevSkin(1);
+	curSkin.recordCreate(commands);
+	prevSkin.recordCreate(commands);
+
+	MorphTargetSet morphSet;
+	morphSet.setVertexCount(4u);
+	MorphTarget target;
+	target.positions.assign(4u, glm::fvec3(0.0f, 0.5f, 0.0f));
+	REQUIRE(morphSet.addTarget(target, 0.8f));
+	morphSet.rememberWeights();
+	morphSet.setWeight(0u, 0.2f);
+	UploadedMorphTargets uploadedMorph = UploadedMorphTargets::create(factory, morphSet);
+	MorphPreviousWeights prevMorph = MorphPreviousWeights::create(factory, morphSet);
+
+	Camera cam;
+	cam.lookAt({ 0, 0, 5 }, { 0, 0, 0 });
+	const glm::mat4 vp = cam.canonicalViewProjection();
+
+	const std::size_t before = writeOps(commands).size();
+	velocity.record(scene.depthImage().id(), glm::inverse(vp), vp);
+
+	DynamicVelocityDraw rigid;
+	rigid.mesh = view;
+	rigid.range = range;
+	rigid.currentModel = glm::translate(glm::mat4(1.0f), glm::vec3(0.5f, 0.0f, 0.0f));
+
+	DynamicVelocityDraw skinned;
+	skinned.mesh = view;
+	skinned.range = range;
+	skinned.currentSkin = &curSkin;
+	skinned.previousSkin = &prevSkin;
+	skinned.morphTargets = &uploadedMorph;
+	skinned.previousMorphWeights = &prevMorph;
+
+	const std::array<DynamicVelocityDraw, 2> draws { rigid, skinned };
+	velocity.recordDynamic(vp, vp, draws);
+
+	const auto ops = writeOps(commands);
+	std::size_t indexedDraws = 0;
+	bool sawPrevSkinSlot = false;
+	bool sawPrevMorphSlot = false;
+	for (std::size_t i = before; i < ops.size(); ++i) {
+		if (ops[i].opcode == Kld::Opcode::DrawIndexedTriangles) ++indexedDraws;
+		if (ops[i].opcode == Kld::Opcode::BindStorageBuffer) {
+			if (ops[i].opt.opBindStorageBuffer.slot == 1u) sawPrevSkinSlot = true;
+			if (ops[i].opt.opBindStorageBuffer.slot == 7u) sawPrevMorphSlot = true;
+		}
+	}
+	REQUIRE(indexedDraws == 2u);
+	REQUIRE(sawPrevSkinSlot);
+	REQUIRE(sawPrevMorphSlot);
 }

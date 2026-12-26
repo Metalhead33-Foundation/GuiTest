@@ -168,3 +168,6 @@ water_surface.frag  hlsl      fragment   main   water_surface.frag.hlsl
 depth_hierarchy.comp hlsl     compute    main   depth_hierarchy.comp.hlsl
 debug_line.vert     hlsl      vertex     main   debug_line.vert.hlsl
 debug_line.frag     hlsl      fragment   main   debug_line.frag.hlsl
+velocity_dynamic.vert hlsl    vertex     main   velocity_dynamic.vert.hlsl
+velocity_dynamic_skinned.vert hlsl vertex main  velocity_dynamic_skinned.vert.hlsl
+velocity_dynamic.frag hlsl    fragment   main   velocity_dynamic.frag.hlsl
