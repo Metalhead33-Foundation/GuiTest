@@ -485,6 +485,7 @@ SOURCES += \
     tests/asset/AssimpMeshTests.cpp \
     tests/kaldi/BackendConfigTests.cpp \
     tests/elvavena/BitStreamTests.cpp \
+    tests/elvavena/CrashReportTests.cpp \
     tests/graphics/PingPongTests.cpp \
     tests/graphics/BlurTests.cpp \
     tests/graphics/ReflectionTests.cpp \

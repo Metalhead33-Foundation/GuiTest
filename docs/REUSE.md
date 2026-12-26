@@ -337,6 +337,7 @@ failure this section exists to catch.
 | [`ElvContainerBasic.hpp`](../Lib/Elvavena/Util/Containers/ElvContainerBasic.hpp) | `ContainerCommon`, `VectorLike`, `MapLike`, `SequentialContainer` | how does a template state the container it needs? |
 | [`ElvContiguousRingBuffer.hpp`](../Lib/Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp) | `ContiguousRingBuffer` | how do I hand a kernel or a parser a contiguous span of a ring? |
 | [`ElvContinuousIterator.hpp`](../Lib/Elvavena/Util/Containers/ElvContinuousIterator.hpp) | `continuous_iterator` | how is a chunked container iterated as one contiguous range? |
+| [`ElvCrashReport.hpp`](../Lib/Elvavena/Util/Runtime/ElvCrashReport.hpp) | `CrashReporter`, `CrashContext`, `CrashCallback` | how do I capture stack traces, settings/manifest dumps, log tails and fatal signal handlers? |
 | [`ElvDeferStack.hpp`](../Lib/Elvavena/Util/Core/ElvDeferStack.hpp) | `DeferStack` | how do I collect cleanups and run them LIFO without allocating? |
 | [`ElvDither.hpp`](../Lib/Elvavena/Util/Math/ElvDither.hpp) | `OrderedDither`, `thresholdMatrix`, `stippleAlpha`, `LOOKUP` | how is a value dithered, or alpha stippled, on a 4x4 pattern? |
 | [`ElvDoubleBufferedVector.hpp`](../Lib/Elvavena/Util/Containers/ElvDoubleBufferedVector.hpp) | `DoubleBufferedVector` | how do I swap "this frame" and "last frame" without copying? |

@@ -15,6 +15,7 @@ SOURCES += \
     Io/ElvPackageLinker.cpp \
     Net/ElvNetReplicationSchema.cpp \
     Net/ElvNetReplicationPolicy.cpp \
+    Util/Runtime/ElvCrashReport.cpp \
     Util/Runtime/ElvLogging.cpp \
     Util/Runtime/ElvLaunchOptions.cpp \
     Util/Runtime/ElvProfiler.cpp \
@@ -67,6 +68,7 @@ HEADERS += \
     Net/ElvNetRpc.hpp \
     Net/ElvNetSecurity.hpp \
     Net/ElvNetReplicationPolicy.hpp \
+    Util/Runtime/ElvCrashReport.hpp \
     Util/Runtime/ElvLogging.hpp \
     Util/Runtime/ElvLaunchOptions.hpp \
     Util/Runtime/ElvProfiler.hpp \
