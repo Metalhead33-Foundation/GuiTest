@@ -4,14 +4,16 @@
 
 *Canonical `WasmJIT + QuickJS` scripting middleware plugin and design ruminations for automated binding generation*
 
-**Status: Partial (Phases 0–2 complete).** This plugin builds the shared library
+**Status: Partial (Phases 0–3 complete).** This plugin builds the shared library
 (`libMhScripting`). When QuickJS is detected by `QuickJs.pri` (preferring system `quickjs-ng`
 shared `libqjs.so`, falling back to `QUICKJS_PREFIX`), it compiles the extracted QuickJS
 embedding core, upgraded `JsUtil.hpp` trampolines and the direct-QuickJS C API binding runtime
 (`JsBindingRuntime.{hpp,cpp}`) under `Plugins/Scripting/QuickJS/` (`MH_SCRIPTING_HAS_QUICKJS`).
 Without QuickJS, it still builds cleanly as a minimal library exporting only
-`scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). `Sandbox/` and `UnitTests`
-(`[scripting][quickjs]`, `[scripting][quickjs][phase2]`) consume `libMhScripting`.
+`scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). The offline `mh.scripting/1` generator
+lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` and `UnitTests`
+(`[scripting][quickjs]`, `[scripting][quickjs][phase2]`, `[scripting][generator][phase3]`)
+consume both.
 
 ## Build and consumption
 
@@ -576,14 +578,12 @@ JSON.
       lock-policy hooks, cycle-safe scoped signal connectors, and unified exception translation
       — and implemented the zero-`JsCompat` direct-QuickJS runtime in
       `QuickJS/JsBindingRuntime.{hpp,cpp}` wired into `Core::releaseNativeObjects()`.
-- [ ] **Phase 3 — Build the `mh.scripting/1` descriptor-driven generator tool (under `Tools/` or
-      `WasmJIT/Tools/Bindings/`):** parse/validate `mh.scripting/1` (and optionally cross-check
-      against `libclang` or SWIG/Glue candidates), emitting:
-  - [ ] QuickJS C++ wrapper `.hpp`/`.cpp` targeting QuickJS C API directly;
-  - [ ] TypeScript `.d.ts` declarations replacing manual `Sandbox/scripts/types/*.d.ts`;
-  - [ ] WasmJIT `HostClass`/`HostHandleTable`/`RegistryImportResolver` host glue and
-        lowered `wasmjit.binding/2` schemas for guest SDK emitters (C, C++, Rust,
-        AssemblyScript, WIT).
+- [x] **Phase 3 — Build the `mh.scripting/1` descriptor-driven generator tool
+      (`Tools/ScriptingGen/`):** parses/validates `mh.scripting/1` into a typed IR and emits:
+  - [x] QuickJS C++ wrapper `.hpp`/`.cpp` targeting QuickJS C API directly (`JsBindingRuntime.hpp`);
+  - [x] TypeScript `.d.ts` declarations replacing manual `Sandbox/scripts/types/*.d.ts`;
+  - [x] Lowered `wasmjit.binding/2` schemas validated by `WasmJIT/Tools/Bindings/wasmjit-bindings`
+        plus WasmJIT host-glue scaffold headers for Phase 5.
 - [ ] **Phase 4 — Migrate `Sandbox` wrappers slice by slice:** regenerate `Localization`,
       `Io`, `Audio` (`Sound`, `AudioPlayer`), `GUI` widgets (`CheckBox` → `Slider` → `Dial`
       → `Models`/`Delegate`), verify headless `focus.json` / `settings.json` parity, and
@@ -605,6 +605,7 @@ JSON.
 ## 9. References
 
 ### MhLib & Sandbox
+- [`Tools/ScriptingGen/README.md`](../../Tools/ScriptingGen/README.md) — offline `mh.scripting/1` binding generator CLI and emitters (`\ref mod_scriptinggen`).
 - [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md) — current TypeScript/QuickJS ES-module loader guide.
 - [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md) — script-implemented GUI models and composite widgets (`Delegate` pattern).
 - [`docs/PLUGINS.md`](../../docs/PLUGINS.md) — plugin layout, `.pro`/`.pri` rules and docs registration.

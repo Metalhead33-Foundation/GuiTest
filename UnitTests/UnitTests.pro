@@ -124,6 +124,11 @@ SOURCES += ../Tools/AssetConverter/AssimpExport.cpp
 SOURCES += ../Tools/AssetConverter/RecordConvert.cpp
 INCLUDEPATH += $$PWD/../Tools/VoiceAnalyser
 SOURCES += ../Tools/VoiceAnalyser/VoiceAnalysis.cpp
+INCLUDEPATH += $$PWD/../Tools/ScriptingGen
+SOURCES += ../Tools/ScriptingGen/DescriptorIr.cpp
+SOURCES += ../Tools/ScriptingGen/EmitQuickJs.cpp
+SOURCES += ../Tools/ScriptingGen/EmitTypeScript.cpp
+SOURCES += ../Tools/ScriptingGen/EmitWasmJit.cpp
 
 SOURCES += ../Lib/KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -503,6 +508,7 @@ SOURCES += \
     tests/asset/DaggerfallTests.cpp \
     tests/scripting/ScriptingQuickJsTests.cpp \
     tests/scripting/ScriptingBindingRuntimeTests.cpp \
+    tests/scripting/ScriptingGenTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \

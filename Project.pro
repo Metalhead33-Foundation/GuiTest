@@ -11,7 +11,7 @@ TEMPLATE = subdirs
 # `WasmJIT` project stay at the root. The subdir *names* are kept flat (`Elvavena`, not `Lib/Elvavena`) because every
 # `depends` and qmake variable below is keyed by the name; `.subdir` is what carries the
 # path.
-SUBDIRS = ShaderGen Elvavena Euphemy Lotte Gltf Assimp Procedural Bsp Jkl Build Daggerfall Scripting Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm AssetConverter AssetPacker VoiceAnalyser UnitTests Sandbox WasmJIT
+SUBDIRS = ShaderGen Elvavena Euphemy Lotte Gltf Assimp Procedural Bsp Jkl Build Daggerfall Scripting Haruka Kaldi Sepha KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm AssetConverter AssetPacker VoiceAnalyser ScriptingGen UnitTests Sandbox WasmJIT
 
 ShaderGen.subdir = Tools/ShaderGen
 AssetConverter.subdir = Tools/AssetConverter
@@ -63,6 +63,7 @@ AssetConverter.depends = Lotte Gltf Assimp
 AssetPacker.depends = Euphemy
 VoiceAnalyser.subdir = Tools/VoiceAnalyser
 VoiceAnalyser.depends = Lotte Euphemy
+ScriptingGen.subdir = Tools/ScriptingGen
 Haruka.depends = Elvavena Euphemy
 # Sepha uses Elvavena/Euphemy's shared string, file and memory helpers; Kaldi is included
 # header-only (`KldNativeWindow.hpp`) and is not a link dependency.

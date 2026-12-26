@@ -1,0 +1,105 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "Demo",
+  "cppNamespace": "Demo",
+  "headers": ["DemoWidgets.hpp"],
+  "enums": [
+    {
+      "name": "Align",
+      "cppType": "Demo::Align",
+      "values": [
+        { "name": "start", "cpp": "Start" },
+        { "name": "center", "cpp": "Center" },
+        { "name": "end", "cpp": "End" }
+      ]
+    }
+  ],
+  "flags": [
+    {
+      "name": "WidgetFlags",
+      "cppType": "Demo::WidgetFlags",
+      "bits": [
+        { "name": "visible", "cpp": "Visible" },
+        { "name": "enabled", "cpp": "Enabled" }
+      ]
+    }
+  ],
+  "values": [
+    {
+      "name": "Padding",
+      "cppType": "Demo::Padding",
+      "fields": [
+        { "name": "left", "type": "f32", "default": 0.0 },
+        { "name": "right", "type": "f32", "default": 0.0 }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "name": "CheckBox",
+      "version": 1,
+      "cppType": "Demo::CheckBox",
+      "ownership": "shared",
+      "wasmSelf": "both",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "text", "type": "string", "default": "", "cppSetter": "setText" },
+              { "name": "checked", "type": "bool", "default": false, "cppSetter": "setChecked" },
+              { "name": "align", "type": "enum:Align", "default": "start", "cppSetter": "setAlign" }
+            ]
+          }
+        }
+      ],
+      "properties": [
+        { "name": "checked", "type": "bool", "cppGet": "isChecked", "cppSet": "setChecked" },
+        { "name": "text", "type": "string", "cppGet": "text", "cppSet": "setText" }
+      ],
+      "methods": [
+        {
+          "name": "bump",
+          "cppName": "bump",
+          "const": false,
+          "params": [
+            { "name": "delta", "type": "i32" },
+            { "name": "scale", "type": "i32", "default": 1 }
+          ],
+          "returns": "i32"
+        }
+      ],
+      "signals": [
+        {
+          "name": "toggled",
+          "cppMember": "toggled",
+          "cppArgs": ["object:CheckBox", "bool"],
+          "project": { "dropArgs": [0] },
+          "jsEventName": "onChange"
+        }
+      ]
+    }
+  ],
+  "delegates": [
+    {
+      "name": "ItemModelDelegate",
+      "cppInterface": "Demo::AbstractItemModel",
+      "methods": [
+        { "name": "rowCount", "params": [], "returns": "i32", "optional": false },
+        { "name": "label", "params": [{ "name": "row", "type": "i32" }], "returns": "optional<string>", "optional": true, "defaultReturn": null }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "name": "add",
+      "cppName": "Demo::add",
+      "params": [
+        { "name": "a", "type": "i32" },
+        { "name": "b", "type": "i32", "default": 1 }
+      ],
+      "returns": "i32"
+    }
+  ]
+}
