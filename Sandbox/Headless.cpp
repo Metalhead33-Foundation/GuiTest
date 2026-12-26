@@ -113,8 +113,12 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 				options.backendLibrary = "libKaldiVK.so";
 			} else if (lower == "gl" || lower == "opengl") {
 				options.backendLibrary = "libKaldiGL.so";
-			} else if (lower == "gles") {
+			} else if (lower == "gles" || lower == "gles2" || lower == "gles3") {
 				options.backendLibrary = "libKaldiGLES.so";
+			} else if (lower == "d3d11" || lower == "dx11") {
+				options.backendLibrary = "libKaldiD3D11.so";
+			} else if (lower == "d3d12" || lower == "dx12") {
+				options.backendLibrary = "libKaldiD3D12.so";
 			} else {
 				options.backendLibrary = std::move(value);
 			}
