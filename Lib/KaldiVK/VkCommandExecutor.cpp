@@ -3,6 +3,7 @@
  * @brief Core of the Vulkan command executor: lifetime, submission, frames, state.
  */
 #include "VkCommandExecutor.hpp"
+#include "VkPipelineCache.hpp"
 #include <Kaldi/KldDispatch.hpp>
 #include <algorithm>
 #include <cstdio>
@@ -89,6 +90,21 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 	samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
 	if (vkCreateSampler(context_.device(), &samplerInfo, nullptr, &defaultSampler_) != VK_SUCCESS) {
 		throw std::runtime_error("VkCommandExecutor: vkCreateSampler failed");
+	}
+
+	if (vkCreatePipelineCache != nullptr) {
+		std::vector<std::uint8_t> initialData;
+		(void)PipelineCacheStore::load(context_.properties(), initialData);
+		VkPipelineCacheCreateInfo cacheInfo {};
+		cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+		cacheInfo.initialDataSize = initialData.size();
+		cacheInfo.pInitialData = initialData.empty() ? nullptr : initialData.data();
+		if (vkCreatePipelineCache(context_.device(), &cacheInfo, nullptr, &pipelineCache_)
+			!= VK_SUCCESS && !initialData.empty()) {
+			cacheInfo.initialDataSize = 0;
+			cacheInfo.pInitialData = nullptr;
+			(void)vkCreatePipelineCache(context_.device(), &cacheInfo, nullptr, &pipelineCache_);
+		}
 	}
 
 	dummyTexture_.euphemyFormat = Kld::TextureFormat::RGBA8U;
@@ -509,6 +525,24 @@ void CommandExecutor::releaseAll() noexcept
 		return;
 	}
 	(void)vkDeviceWaitIdle(context_.device());
+	if (pipelineCache_ != VK_NULL_HANDLE) {
+		if (vkGetPipelineCacheData != nullptr && PipelineCacheStore::attached()) {
+			std::size_t dataSize = 0;
+			if (vkGetPipelineCacheData(context_.device(), pipelineCache_, &dataSize, nullptr)
+				== VK_SUCCESS && dataSize > 0) {
+				std::vector<std::uint8_t> data(dataSize);
+				if (vkGetPipelineCacheData(context_.device(), pipelineCache_, &dataSize, data.data())
+					== VK_SUCCESS && dataSize > 0) {
+					data.resize(dataSize);
+					(void)PipelineCacheStore::store(context_.properties(), data);
+				}
+			}
+		}
+		if (vkDestroyPipelineCache != nullptr) {
+			vkDestroyPipelineCache(context_.device(), pipelineCache_, nullptr);
+		}
+		pipelineCache_ = VK_NULL_HANDLE;
+	}
 	// The device is idle, so every present has completed and swapchain handles can
 	// be destroyed immediately; the marker fence is no longer needed.
 	presentPending_ = false;

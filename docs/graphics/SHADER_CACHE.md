@@ -18,6 +18,7 @@ wondering where a `.bin` under `overwrite/shadercache/` comes from.
 ```text
 <write dir>/shadercache/gl/<key>.bin      desktop GL: the driver's linked program
 <write dir>/shadercache/gles/<key>.bin    OpenGL ES: the same, through the OES entry points
+<write dir>/shadercache/vk/<key>.bin      Vulkan: the driver's VkPipelineCache blob
 ```
 
 | Piece | Where |
@@ -153,10 +154,10 @@ which became §1.
 
 ## 6. What is *not* cached, and why
 
-- **Vulkan pipeline caches.** `VkPipelineCache` would remove the driver's pipeline
-  creation, but it needs a HAL opcode that hands a blob back and a place to keep it, and
-  its contents are as driver-specific as a program binary. Not implemented; no
-  measurement says it is worth it for three pipelines.
+- **Vulkan pipeline caches.** Implemented via `Lib/KaldiVK/VkPipelineCache.{hpp,cpp}`
+  (`vk/<key>.bin`, header `'K','V','K','P'`, keyed on `vendorID`, `deviceID`,
+  `driverVersion`, and `pipelineCacheUUID`) through the same `kld_attach_shader_cache`
+  host binding.
 - **D3D pipeline libraries / DXIL.** The D3D backends are stubs (§`mod_kaldid3d11`), and
   the artefact would need the same HAL channel as Vulkan's.
 - **Cross-compiled GLSL and HLSL.** `SPIRV-Cross` costs microseconds for these shaders and

@@ -242,11 +242,11 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [x] Define portable fallback values for `HalCapabilities` (default member initializers plus `halCapabilitiesNone()`) so backends that cannot probe a limit never report uninitialized data.
 - [ ] **Tile-local reuse for a tile-based GPU (input attachments) is the one render-pass piece still missing.** Load/store intent *is* acted on (`AttachmentLoadOp`/`AttachmentStoreOp` reach `VkExecutorResources`' `encodeLoadPolicy`/`encodeStorePolicy`, `RenderTarget` exposes store-policy toggles in `LteRenderTarget.hpp`), and the subpass/dependency vocabulary (`RenderPassSubpass`, `RenderPassDependency`, `OpNextSubpass`) is implemented. What no backend has is an *input attachment* / tile-local read of an attachment that stays on chip - the layered WBOIT emit and the multi-pass shadow reuse are where that cost would show first.
 - [ ] Shader-side atomics exist, but only 32-bit ones and no group-wide ballot or prefix operation. `InterlockedAdd` already compiles to SPIR-V and runs (`Lib/Lotte/Shaders/grass_compact.comp.hlsl`, `exposure_histogram.comp.hlsl`) over storage buffers and images; GLES 3.2 stops at 32-bit image atomics, and the portable subset has no `WaveActiveBallot`-style intrinsic (the grass compaction writes its prefix scan by hand in groupshared memory). Anything that needs an index and a count in one word has to pack them.
-- [ ] **Vulkan and Direct3D PSO / shader-binary disk caching.** Extend the
-      `kld_attach_shader_cache` host seam beyond OpenGL/GLES `GlProgramCache` to serialise
-      `VkPipelineCache` blobs on Vulkan and cached DXBC/DXIL bytecode plus
-      `ID3D12PipelineLibrary` PSOs on Direct3D 11/12, eliminating cold-start and first-draw
-      pipeline compilation stalls (\ref doc_sdk_roadmap §6).
+- [ ] **Vulkan and Direct3D PSO / shader-binary disk caching (Direct3D pending).** Vulkan
+      `VkPipelineCache` persistence is implemented (`VkPipelineCache.hpp`, `[kaldi][vk][cache]`)
+      and wired through `kld_attach_shader_cache` (`<dir>/vk/<key>.bin`); extending the seam to
+      DXBC/DXIL bytecode and `ID3D12PipelineLibrary` PSOs on Direct3D 11/12 remains pending native
+      Windows validation (\ref doc_sdk_roadmap §6).
 - [ ] **Present modes, frame pacing and swapchain resilience.** Expose portable VSync and
       present-mode control (`Immediate`, `Fifo`, `Mailbox`, tearing/adaptive VRR where supported),
       frame-latency pacing caps so frames in flight do not add multi-frame input lag when

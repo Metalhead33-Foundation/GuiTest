@@ -993,6 +993,8 @@ private:
 	VkTextureObject dummyTexture_;
 	VkBufferObject dummyBuffer_;
 	VkSampler defaultSampler_ = VK_NULL_HANDLE;
+	/** @brief Driver pipeline cache loaded from and saved to `PipelineCacheStore`. */
+	VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
 
 	/** @brief Feature gates captured once at construction. */
 	bool wideLines_ = false;

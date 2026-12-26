@@ -180,7 +180,7 @@ the words straight out of `Kld::ShaderBinaryDescriptor`.
 
 | File | State |
 |---|---|
-| `KldImplLib.h` | Declares the backend C ABI: `kld_create_rendering_device`, `kld_destroy_rendering_device`, `kld_get_renderer_name`, `kld_get_version`, `kld_get_last_error_message` |
+| `KldImplLib.h` | Declares the backend C ABI: `kld_create_rendering_device`, `kld_destroy_rendering_device`, `kld_get_renderer_name`, `kld_get_version`, `kld_get_last_error_message`, and the optional `kld_attach_shader_cache` (for `Vk::PipelineCacheStore`) |
 | `KaldiVulkanDevice.hpp` / `.cpp` | `Vk::Device : Kld::Device`; owns the `Vk::Context` and a `CommandExecutor`, implements `capabilities()` and `processCommandQueue()`, exposes `context()` and `executor()`; the C ABI creates/destroys a real device and keeps a thread-local error message |
 | `VkCommandExecutor.hpp` / `.cpp` | The submission core: three frame slots with their own command pool, command buffer and fence, a per-slot descriptor ring and retirement list, handle registries, state tracking, barriers, fences and debug labels |
 | `VkExecutorFrames.cpp` | Default swapchain creation, render pass/framebuffers, acquire/present (with the layout transitions), render-pass scoping and clears |
@@ -192,6 +192,7 @@ the words straight out of `Kld::ShaderBinaryDescriptor`.
 | `VkPlatform.hpp` / `.cpp` | Lib/glad/Vulkan bootstrap and `VkSurfaceKHR` creation from `Kld::SystemWindowInfo` (`VK_KHR_xlib_surface`, `VK_KHR_xcb_surface`, `VK_KHR_wayland_surface`, `VK_KHR_win32_surface`, `VK_KHR_android_surface`), plus `resultName()` |
 | `VkContext.hpp` / `.cpp` | Instance creation (with optional `VK_LAYER_KHRONOS_validation`), physical-device scoring, graphics/present queue selection, logical device and queue retrieval |
 | `VkMemory.hpp` / `.cpp` | The `VmaAllocator` owner (`Vk::MemoryAllocator`) plus the single `VMA_IMPLEMENTATION` translation unit; documents why VMA is pinned to Vulkan 1.0 and to glad's function loading |
+| `VkPipelineCache.hpp` / `.cpp` | `Vk::PipelineCacheStore`: on-disk `VkPipelineCache` persistence under `<dir>/vk/<key>.bin` wired through `kld_attach_shader_cache` |
 | `KaldiVulkanDevice.cpp` | Stub exports: create returns `nullptr`, destroy is a no-op, renderer name is `"Vulkan Renderer"`, version is `"0.0.1"`, last error is `nullptr` |
 | `VkUtil.hpp` / `VkUtil.cpp` | The Vulkan counterpart of `Lib/KaldiGLCommon/GlUtil`: Euphemy `Format` and `Kld::PrimitiveType` -> `VkFormat`, vertex binding/attribute descriptions, image/view types, sampler state, image usage, image layouts and access/stage masks |
 
@@ -217,3 +218,4 @@ it is unit-testable and reusable by any tooling that needs the same mappings.
 - [x] Support depth/stencil readback. Vulkan copies one aspect at a time, so the depth and stencil planes are gathered separately and interleaved on the host into the portable texel (`DEPTH_COMPONENT16/24/32/32F`, `DEPTH24_STENCIL8`, `DEPTH32F_STENCIL8`, `STENCIL_INDEX8`); the format features are checked first, and the image-usage filtering that makes depth/stencil attachment creation valid (`X8_D24` cannot be a storage image) landed with it.
 - [x] Validate the explicit-swapchain resize/destroy flow on lavapipe: a mapped XCB window under Xvfb with `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` acquires, clears, presents, resizes, presents again and destroys the explicit swapchain successfully (the surface format used is `BGRA8U`; lavapipe's XCB surface does not advertise `RGBA8U`).
 - [x] Report HAL 1.5 `timestampPeriodNs` (`VkPhysicalDeviceLimits::timestampPeriod`) and override `Device::queryMemoryTelemetry()` via VMA `vmaGetHeapBudgets()` across device-local heaps.
+- [x] Persist `VkPipelineCache` blobs to `<dir>/vk/<key>.bin` via `kld_attach_shader_cache` (`VkPipelineCache.hpp`, `[kaldi][vk][cache]`).

@@ -603,6 +603,7 @@ SOURCES += \
     tests/kaldi/KaldiDispatchTests.cpp \
     tests/kaldi/KaldiGuiRendererTests.cpp \
     tests/kaldi/KaldiHalTests.cpp \
+    tests/kaldi/VkPipelineCacheTests.cpp \
     tests/kaldi/KaldiParallelRecordingTests.cpp \
     tests/graphics/LightClusterTests.cpp \
     tests/euphemy/LocalizationTests.cpp \

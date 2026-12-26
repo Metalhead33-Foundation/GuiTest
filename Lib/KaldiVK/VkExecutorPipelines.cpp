@@ -357,7 +357,7 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	info.layout = object.layout;
 	info.renderPass = renderPass;
 	info.subpass = state.subpass;
-	const VkResult result = vkCreateGraphicsPipelines(context_.device(), VK_NULL_HANDLE, 1, &info,
+	const VkResult result = vkCreateGraphicsPipelines(context_.device(), pipelineCache_, 1, &info,
 							  nullptr, &pipeline);
 	cleanup();
 	if (result != VK_SUCCESS) {
@@ -388,7 +388,7 @@ Kld::HalStatus CommandExecutor::createComputeObject(VkPipelineObject& object)
 	info.stage.module = module;
 	info.stage.pName = "main";
 	info.layout = object.layout;
-	const VkResult result = vkCreateComputePipelines(context_.device(), VK_NULL_HANDLE, 1, &info,
+	const VkResult result = vkCreateComputePipelines(context_.device(), pipelineCache_, 1, &info,
 							 nullptr, &object.computePipeline);
 	vkDestroyShaderModule(context_.device(), module, nullptr);
 	if (result != VK_SUCCESS) {

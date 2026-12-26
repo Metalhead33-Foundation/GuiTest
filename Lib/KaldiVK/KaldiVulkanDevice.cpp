@@ -1,5 +1,6 @@
 #include "KaldiVulkanDevice.hpp"
 #include "VkCapabilities.hpp"
+#include "VkPipelineCache.hpp"
 #include <stdexcept>
 #include <string>
 
@@ -94,4 +95,17 @@ const char* kld_get_version(void)
 const char* kld_get_last_error_message(void)
 {
 	return vkLastError.empty() ? nullptr : vkLastError.c_str();
+}
+int kld_attach_shader_cache(const MhShaderCacheBinding* binding)
+{
+	if (binding == nullptr) {
+		Vk::PipelineCacheStore::detach();
+		return 0;
+	}
+	Vk::PipelineCacheStore::attach(
+		static_cast<Elv::Io::System*>(binding->ioSystem),
+		binding->directory != nullptr ? binding->directory : "",
+		binding->log,
+		binding->logUserData);
+	return Vk::PipelineCacheStore::attached() ? 1 : 0;
 }
