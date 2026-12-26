@@ -25,6 +25,12 @@ bool contains(const Map& map, Kld::HandleId id) noexcept
 	return map.find(id) != map.end();
 }
 
+/** @brief Avoids mutating VAO state when creating, resizing, updating, or mapping an index buffer. */
+GLenum bufferMutationTarget(GLenum target) noexcept
+{
+	return target == GL_ELEMENT_ARRAY_BUFFER ? GL_COPY_WRITE_BUFFER : target;
+}
+
 } // namespace
 
 Kld::HalStatus CommandExecutor::createBuffer(const Kld::OpCreateBufferObject& op)
@@ -36,13 +42,14 @@ Kld::HalStatus CommandExecutor::createBuffer(const Kld::OpCreateBufferObject& op
 	object.size = op.size;
 	object.policy = op.policy;
 	object.target = detail::bufferTarget(op.policy);
+	const GLenum target = bufferMutationTarget(object.target);
 	glGenBuffers(1, &object.name);
 	if (object.name == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenBuffers returned no name");
 	}
-	glBindBuffer(object.target, object.name);
-	glBufferData(object.target, op.size, op.data, GL_DYNAMIC_DRAW);
-	glBindBuffer(object.target, 0);
+	glBindBuffer(target, object.name);
+	glBufferData(target, op.size, op.data, GL_DYNAMIC_DRAW);
+	glBindBuffer(target, 0);
 	buffers_.emplace(op.id, object);
 	return Kld::HalOk;
 }
@@ -89,11 +96,12 @@ Kld::HalStatus CommandExecutor::resizeBuffer(const Kld::OpResizeBufferObject& op
 	if (object == nullptr) {
 		return failInvalidHandle("buffer", op.id);
 	}
-	glBindBuffer(object->target, object->name);
+	const GLenum target = bufferMutationTarget(object->target);
+	glBindBuffer(target, object->name);
 	// GL has no "resize with preservation"; the HAL allows backend-defined contents
 	// after a resize, so a fresh allocation is sufficient.
-	glBufferData(object->target, op.size, nullptr, GL_DYNAMIC_DRAW);
-	glBindBuffer(object->target, 0);
+	glBufferData(target, op.size, nullptr, GL_DYNAMIC_DRAW);
+	glBindBuffer(target, 0);
 	for (CachedBufferRange& entry : boundUbos_) {
 		if (entry.name == object->name) {
 			entry = CachedBufferRange {};
@@ -124,9 +132,10 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 			std::span<const std::byte>(bytes, op.size));
 		return Kld::HalOk;
 	}
-	glBindBuffer(object->target, object->name);
-	glBufferSubData(object->target, op.offset, op.size, op.data);
-	glBindBuffer(object->target, 0);
+	const GLenum target = bufferMutationTarget(object->target);
+	glBindBuffer(target, object->name);
+	glBufferSubData(target, op.offset, op.size, op.data);
+	glBindBuffer(target, 0);
 	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
@@ -141,20 +150,21 @@ Kld::HalStatus CommandExecutor::mapBuffer(const Kld::OpMapBufferObject& op)
 	if (op.offset > object->size || size > object->size - op.offset || op.callback == nullptr) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "buffer map range or callback is invalid");
 	}
-	glBindBuffer(object->target, object->name);
+	const GLenum target = bufferMutationTarget(object->target);
+	glBindBuffer(target, object->name);
 	const GLbitfield bits = toGlMapBits(op.access, op.offset == 0 && size == object->size);
-	void* mapped = glMapBufferRange(object->target, 0, object->size, bits);
+	void* mapped = glMapBufferRange(target, 0, object->size, bits);
 	if (mapped == nullptr) {
-		glBindBuffer(object->target, 0);
+		glBindBuffer(target, 0);
 		return fail(Kld::HalStatusCode::BackendError, "glMapBufferRange failed");
 	}
 	auto* bytes = static_cast<std::uint8_t*>(mapped) + op.offset;
 	op.callback(bytes, size, op.userData);
 	if (op.access != Kld::BufferMapAccess::ReadOnly) {
-		glFlushMappedBufferRange(object->target, op.offset, size);
+		glFlushMappedBufferRange(target, op.offset, size);
 	}
-	glUnmapBuffer(object->target);
-	glBindBuffer(object->target, 0);
+	glUnmapBuffer(target);
+	glBindBuffer(target, 0);
 	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
