@@ -62,6 +62,30 @@ public:
 	{
 		return "";
 	}
+
+	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.6). */
+	virtual void setUploadBudget(StagingUploadBudget budget) noexcept
+	{
+		(void)budget;
+	}
+
+	/** @brief Returns the active time-sliced staging upload budget (HAL 1.6). */
+	virtual StagingUploadBudget uploadBudget() const noexcept
+	{
+		return StagingUploadBudget {};
+	}
+
+	/** @brief Drains queued async staging uploads up to the configured budget (HAL 1.6). */
+	virtual HalStatus flushAsyncUploads()
+	{
+		return HalOk;
+	}
+
+	/** @brief Returns telemetry for the backend's staging upload scheduler (HAL 1.6). */
+	virtual StagingUploadStats stagingUploadStats() const noexcept
+	{
+		return StagingUploadStats {};
+	}
 };
 
 }

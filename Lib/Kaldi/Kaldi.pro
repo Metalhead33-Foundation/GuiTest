@@ -16,6 +16,8 @@ HEADERS += \
     KldDispatch.hpp \
     KldHal.hpp \
     KldNativeWindow.hpp \
+    KldRenderPassPlan.hpp \
+    KldUploadScheduler.hpp \
     KldVertexFormat.hpp
 
 DISTFILES += \

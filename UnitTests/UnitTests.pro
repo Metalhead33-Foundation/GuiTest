@@ -632,6 +632,7 @@ SOURCES += \
     tests/euphemy/NeuronProgramTests.cpp \
     tests/euphemy/NoiseTests.cpp \
     tests/euphemy/PackageArchiveTests.cpp \
+    tests/euphemy/Batch8ETests.cpp \
     tests/euphemy/SaveStorageTests.cpp \
     tests/euphemy/WaveMetadataTests.cpp \
     tests/graphics/OcclusionTests.cpp \
@@ -716,3 +717,9 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so
 
     shaders/provenance/rust/src/lib.rs
+
+system(pkg-config --exists vpx opus) {
+    CONFIG += link_pkgconfig
+    PKGCONFIG += vpx opus
+    DEFINES += MH_EUPH_HAS_WEBM_CODECS
+}

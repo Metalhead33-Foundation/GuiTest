@@ -17,6 +17,13 @@ system(pkg-config --exists liburing) {
     DEFINES += MH_HAS_IO_URING
 }
 
+# Royalty-free WebM streaming codecs (VP8/VP9 + Opus) are enabled when host
+# libvpx and libopus are available.
+system(pkg-config --exists vpx opus) {
+    PKGCONFIG += vpx opus
+    DEFINES += MH_EUPH_HAS_WEBM_CODECS
+}
+
 INCLUDEPATH += $$PWD/..
 
 # Link to sibling library
@@ -45,6 +52,7 @@ SOURCES += \
  Io/EuphZlib.cpp \
  Io/EuphPackageArchive.cpp \
  Io/EuphPackageArchivePhysFs.cpp \
+ Io/EuphPackageVariant.cpp \
  Io/EuphZstd.cpp \
  Io/PhysFS.cpp \
  Localization/EuphLocalization.cpp \
@@ -72,6 +80,7 @@ SOURCES += \
  Media/Image/EuphStandardColour.cpp \
  Media/Image/EuphTGA.cpp \
  Media/Image/EuphWEBP.cpp \
+ Media/Video/EuphWebmStream.cpp \
  Memory/EuphMemory.cpp \
  Memory/EuphVirtualMemory.cpp \
  Net/EuphHttpClient.cpp \
@@ -117,6 +126,7 @@ HEADERS += \
  Io/EuphZlib.hpp \
  Io/EuphPackageArchive.hpp \
  Io/EuphPackageArchivePhysFs.hpp \
+ Io/EuphPackageVariant.hpp \
  Io/EuphZstd.hpp \
  Io/PhysFS.hpp \
  Localization/EuphLocalization.hpp \
@@ -147,6 +157,7 @@ HEADERS += \
  Media/Image/EuphStandardColour.hpp \
  Media/Image/EuphTGA.hpp \
  Media/Image/EuphWEBP.hpp \
+ Media/Video/EuphWebmStream.hpp \
  Memory/EuphMemory.hpp \
  Memory/EuphVirtualMemory.hpp \
  Net/EuphHttpClient.hpp \

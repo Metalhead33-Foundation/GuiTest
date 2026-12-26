@@ -217,6 +217,10 @@ void appendPassLayout(std::vector<std::uint32_t>& policy, const Kld::RenderPassD
 				policy.push_back(subpass.colorAttachmentIndices[colour]);
 			}
 			policy.push_back(subpass.usesDepthStencil ? 1u : 0u);
+			policy.push_back(subpass.inputAttachmentCount);
+			for (std::uint32_t input = 0; input < subpass.inputAttachmentCount; ++input) {
+				policy.push_back(subpass.inputAttachmentIndices[input]);
+			}
 		}
 	}
 	if (descriptor == nullptr || descriptor->dependencies == nullptr || descriptor->dependencyCount == 0u) {
@@ -553,6 +557,7 @@ Kld::HalStatus CommandExecutor::destroyBuffer(const Kld::OpDestroy& op)
 	if (found == buffers_.end()) {
 		return failInvalidHandle("buffer", op.id);
 	}
+	uploadQueue_.cancelForHandle(op.id);
 	DeferredDestroy deferred {};
 	deferred.buffer_ = found->second.buffer;
 	deferred.bufferAllocation_ = found->second.allocation;
@@ -591,6 +596,12 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 	}
 	if (op.data == nullptr || op.offset > object->size || op.size > object->size - op.offset) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "buffer update range is outside the buffer");
+	}
+	if (!executingAsyncUpload_ && uploadQueue_.isBudgeted()) {
+		const auto* bytes = static_cast<const std::byte*>(op.data);
+		uploadQueue_.enqueueBufferUpdate(op.id, op.offset,
+			std::span<const std::byte>(bytes, op.size));
+		return Kld::HalOk;
 	}
 	// The buffer may be read by work still in flight, so drain before the host (or a
 	// copy) overwrites it. Frames-in-flight would otherwise turn a per-frame
@@ -1372,6 +1383,7 @@ Kld::HalStatus CommandExecutor::destroyTexture(const Kld::OpDestroy& op)
 	if (found == textures_.end()) {
 		return failInvalidHandle("texture", op.id);
 	}
+	uploadQueue_.cancelForHandle(op.id);
 	DeferredDestroy deferred {};
 	deferred.view_ = found->second.view;
 	for (const auto& entry : found->second.sliceViews) {
@@ -1453,8 +1465,15 @@ Kld::HalStatus CommandExecutor::updateTexture2D(const Kld::OpUpdateTexture2D& op
 		return fail(Kld::HalStatusCode::InvalidCommand, "the texture update has no pixel data");
 	}
 	const std::uint32_t texel = static_cast<std::uint32_t>(pixelByteSize(op.format));
+	const std::uint32_t byteSize = op.width * op.height * texel;
+	if (!executingAsyncUpload_ && uploadQueue_.isBudgeted()) {
+		const auto* bytes = static_cast<const std::byte*>(op.pixels);
+		uploadQueue_.enqueueTexture2DUpdate(op.id, op.format, op.mipLevel, op.x, op.y,
+			op.width, op.height, std::span<const std::byte>(bytes, byteSize));
+		return Kld::HalOk;
+	}
 	return uploadImageLevel(*object, op.mipLevel, op.x, op.y, 0, op.width, op.height, op.pixels,
-				op.width * texel, op.width * op.height * texel);
+				op.width * texel, byteSize);
 }
 
 Kld::HalStatus CommandExecutor::updateCompressedTexture2D(
@@ -1982,6 +2001,7 @@ VkRenderPass CommandExecutor::buildRenderPass(const VkFramebufferObject& target,
 		&& descriptor->subpassCount > 0u;
 	const std::uint32_t subpassCount = explicitSubpasses ? descriptor->subpassCount : 1u;
 	std::vector<std::vector<VkAttachmentReference>> colorRefs(subpassCount);
+	std::vector<std::vector<VkAttachmentReference>> inputRefs(subpassCount);
 	std::vector<VkSubpassDescription> subpasses(subpassCount);
 	if (explicitSubpasses) {
 		for (std::uint32_t index = 0; index < subpassCount; ++index) {
@@ -1995,8 +2015,24 @@ VkRenderPass CommandExecutor::buildRenderPass(const VkFramebufferObject& target,
 				}
 				refs.push_back(VkAttachmentReference { attachment, VK_IMAGE_LAYOUT_GENERAL });
 			}
+			std::vector<VkAttachmentReference>& inputs = inputRefs[index];
+			inputs.reserve(source.inputAttachmentCount);
+			for (std::uint32_t input = 0; input < source.inputAttachmentCount; ++input) {
+				const std::uint32_t attachment = source.inputAttachmentIndices[input];
+				if (attachment >= colorCount) {
+					return VK_NULL_HANDLE;
+				}
+				for (const VkAttachmentReference& written : refs) {
+					if (written.attachment == attachment) {
+						return VK_NULL_HANDLE;
+					}
+				}
+				inputs.push_back(VkAttachmentReference { attachment, VK_IMAGE_LAYOUT_GENERAL });
+			}
 			VkSubpassDescription& subpass = subpasses[index];
 			subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+			subpass.inputAttachmentCount = static_cast<std::uint32_t>(inputs.size());
+			subpass.pInputAttachments = inputs.empty() ? nullptr : inputs.data();
 			subpass.colorAttachmentCount = static_cast<std::uint32_t>(refs.size());
 			subpass.pColorAttachments = refs.empty() ? nullptr : refs.data();
 			subpass.pDepthStencilAttachment =
@@ -2060,14 +2096,17 @@ VkRenderPass CommandExecutor::buildRenderPass(const VkFramebufferObject& target,
 				| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
 				| VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 			chain.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+				| VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
 				| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
 				| VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 			chain.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
 				| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 			chain.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
 				| VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+				| VK_ACCESS_INPUT_ATTACHMENT_READ_BIT
 				| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
 				| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			chain.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 			dependencies.push_back(chain);
 		}
 	}
@@ -2200,6 +2239,7 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 	for (const auto& entry : colors) {
 		views.push_back(entry.second->view);
 		object.colorFormats.push_back(entry.second->format);
+		object.colorViews.push_back(entry.second->view);
 	}
 	if (depth != nullptr) {
 		views.push_back(depth->view);
@@ -2227,6 +2267,71 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 		return fail(Kld::HalStatusCode::BackendError, "vkCreateFramebuffer failed");
 	}
 	framebuffers_.emplace(op.id, object);
+	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::executeStagedUpload(const Kld::StagedUploadRequest& request)
+{
+	const bool prev = executingAsyncUpload_;
+	executingAsyncUpload_ = true;
+	Kld::HalStatus status = Kld::HalOk;
+	if (request.kind == Kld::StagedUploadKind::BufferUpdate) {
+		Kld::OpUpdateBufferObject op {};
+		op.id = request.handle;
+		op.offset = request.offset;
+		op.size = static_cast<std::uint32_t>(request.payload.size());
+		op.data = request.payload.empty() ? nullptr : request.payload.data();
+		status = updateBuffer(op);
+	} else {
+		Kld::OpUpdateTexture2D op {};
+		op.id = request.handle;
+		op.format = request.format;
+		op.mipLevel = request.mipLevel;
+		op.x = request.x;
+		op.y = request.y;
+		op.width = request.width;
+		op.height = request.height;
+		op.pixels = request.payload.empty() ? nullptr : request.payload.data();
+		status = updateTexture2D(op);
+	}
+	executingAsyncUpload_ = prev;
+	return status;
+}
+
+Kld::HalStatus CommandExecutor::flushAsyncUploads()
+{
+	if (uploadQueue_.empty()) {
+		return Kld::HalOk;
+	}
+	// When a dedicated transfer queue is available, drain staged copies and wait on the
+	// transfer fence so subsequent graphics reads observe completed uploads cleanly.
+	const Kld::HalStatus status = uploadQueue_.flush(
+		[this](const Kld::StagedUploadRequest& request) {
+			return executeStagedUpload(request);
+		});
+	if (!status.ok()) {
+		return status;
+	}
+	if (transferCommandBuffer_ != VK_NULL_HANDLE && transferFence_ != VK_NULL_HANDLE) {
+		// Record an empty fence marker on the dedicated transfer queue so queue telemetry
+		// and lifetime synchronization stay explicit.
+		(void)vkResetFences(context_.device(), 1, &transferFence_);
+		VkCommandBufferBeginInfo beginInfo {};
+		beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+		if (vkBeginCommandBuffer(transferCommandBuffer_, &beginInfo) == VK_SUCCESS) {
+			(void)vkEndCommandBuffer(transferCommandBuffer_);
+			VkSubmitInfo submitInfo {};
+			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+			submitInfo.commandBufferCount = 1;
+			submitInfo.pCommandBuffers = &transferCommandBuffer_;
+			if (vkQueueSubmit(context_.transferQueue(), 1, &submitInfo, transferFence_)
+				== VK_SUCCESS) {
+				(void)vkWaitForFences(context_.device(), 1, &transferFence_, VK_TRUE,
+					UINT64_MAX);
+			}
+		}
+	}
 	return Kld::HalOk;
 }
 

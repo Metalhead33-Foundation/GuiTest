@@ -423,6 +423,7 @@ failure this section exists to catch.
 | [`EuphNullDevice.hpp`](../Lib/Euphemy/Io/EuphNullDevice.hpp) | `NullDevice` | how do I discard writes or read zeroes on purpose? |
 | [`EuphPackageArchive.hpp`](../Lib/Euphemy/Io/EuphPackageArchive.hpp) | `PackageArchiveWriter`, `PackageArchiveReader`, `PackageArchiveEntryDevice`, `PackageArchiveSource`, `PackageArchiveDeviceSource`, `PackageArchiveEntry`, `PackageArchiveStatus` | how do I write or read an `.epak` container (Zstd chunks, `VersionedArchive` manifest, TOC)? |
 | [`EuphPackageArchivePhysFs.hpp`](../Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp) | `registerPackageArchiveArchiver`, `unregisterPackageArchiveArchiver`, `setPackageArchiveKeyProvider`, `PackageArchiveKeyProvider` | how do I mount an `.epak` through PhysicsFS? |
+| [`EuphPackageVariant.hpp`](../Lib/Euphemy/Io/EuphPackageVariant.hpp) | `PackageVariantResolver`, `TextureTargetProfile`, `PackageVariantProfile`, `describePackageVariant` | how do I resolve platform/API/texture-variant `.epak` archives and entries? |
 | [`EuphPlatformDependentFileBase.hpp`](../Lib/Euphemy/Io/EuphPlatformDependentFileBase.hpp) | `PlatformDependentFileBase`, `PlatformDependentFileHandleBase`, `TemporaryFileCreationMode` | where is the shared POSIX/Win32 file-handle plumbing? |
 | [`EuphPmrMemoryDevice.hpp`](../Lib/Euphemy/Io/EuphPmrMemoryDevice.hpp) | `PmrMemoryDevice` | how do I back a memory device with a `pmr` resource? |
 | [`EuphRandomDevice.hpp`](../Lib/Euphemy/Io/EuphRandomDevice.hpp) | `RandomDevice`, `RandomSource` | where do I read cryptographically random bytes? |
@@ -448,6 +449,7 @@ failure this section exists to catch.
 | [`EuphImageConvert.hpp`](../Lib/Euphemy/Media/Image/EuphImageConvert.hpp) | `toRgba8`, `isRgba8Convertible` | how do I turn any decoded image into packed `RGBA8U`? |
 | [`EuphImageDecodeTarget.hpp`](../Lib/Euphemy/Media/Image/EuphImageDecodeTarget.hpp) | `DecodeTarget`, `Frame`, `Palette` | what does an image decoder hand back? |
 | [`EuphImageType.hpp`](../Lib/Euphemy/Media/Image/EuphImageType.hpp) | `Format`, `ImageView`, `BlockCompressionLayout`, `TextureFiltering`, `AlphaBlending`, `Wrap` | what are the format ids, views and sampling enums? |
+| [`EuphWebmStream.hpp`](../Lib/Euphemy/Media/Video/EuphWebmStream.hpp) | `WebmDemuxer`, `VideoStreamDecoder`, `VideoFrame`, `AudioPcmPacket`, `VideoSyncClock`, `writeWebmStream` | how do I demux and decode royalty-free WebM VP8/VP9 video + Opus audio streams? |
 | [`EuphJPEG.hpp`](../Lib/Euphemy/Media/Image/EuphJPEG.hpp) | `SubsamplingMethod` | how do I encode/decode JPEG, and choose subsampling? |
 | [`EuphKTX2.hpp`](../Lib/Euphemy/Media/Image/EuphKTX2.hpp) | `KTX2::inspect`, `KTX2::decode`, `KTX2::formatFromVkFormat`, `KTX2::ImageInfo` | how do I read a KTX 2.0 container, and which schemes/formats are refused? |
 | [`EuphPKM.hpp`](../Lib/Euphemy/Media/Image/EuphPKM.hpp) | `read` | how do I read a PKM (ETC1/ETC2/EAC) container? |

@@ -114,6 +114,39 @@ const char* Device::lastDiagnosticBreadcrumb() const noexcept
 	return executor_->lastBreadcrumb();
 }
 
+void Device::setUploadBudget(Kld::StagingUploadBudget budget) noexcept
+{
+	if (executor_ != nullptr) {
+		executor_->setUploadBudget(budget);
+	}
+}
+
+Kld::StagingUploadBudget Device::uploadBudget() const noexcept
+{
+	if (executor_ == nullptr) {
+		return Kld::StagingUploadBudget {};
+	}
+	return executor_->uploadBudget();
+}
+
+Kld::HalStatus Device::flushAsyncUploads()
+{
+	if (executor_ == nullptr) {
+		return Kld::HalOk;
+	}
+	const Kld::HalStatus status = executor_->flushAsyncUploads();
+	recordFailure(status);
+	return status;
+}
+
+Kld::StagingUploadStats Device::stagingUploadStats() const noexcept
+{
+	if (executor_ == nullptr) {
+		return Kld::StagingUploadStats {};
+	}
+	return executor_->stagingUploadStats();
+}
+
 const char* Device::apiName() const noexcept
 {
 	return context_ != nullptr ? context_->apiName().data() : "none";

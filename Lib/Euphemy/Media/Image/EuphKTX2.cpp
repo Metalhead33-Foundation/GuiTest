@@ -7,6 +7,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -18,6 +19,24 @@ namespace KTX2 {
 namespace {
 
 using Stream = Elv::Io::DataStream<Elv::Util::Endian::Little>;
+
+std::mutex& transcoderMutex()
+{
+	static std::mutex mutex;
+	return mutex;
+}
+
+BasisTranscoder& transcoderSlot()
+{
+	static BasisTranscoder transcoder;
+	return transcoder;
+}
+
+BasisTranscoder currentTranscoder()
+{
+	std::lock_guard<std::mutex> lock(transcoderMutex());
+	return transcoderSlot();
+}
 
 constexpr std::array<std::uint8_t, 12> ktxIdentifier {
 	0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB,
@@ -99,8 +118,8 @@ std::string trimTerminator(std::string value)
 	return value;
 }
 
-void validateMetadata(const ImageInfo& info, const std::vector<std::byte>& dfd,
-					  const std::vector<std::byte>& kvd)
+void validateMetadata(ImageInfo& info, const std::vector<std::byte>& dfd,
+					  const std::vector<std::byte>& kvd, bool allowBasisModels)
 {
 	if (dfd.size() < 4)
 		throw std::runtime_error("KTX2: DFD is shorter than its size field");
@@ -131,13 +150,22 @@ void validateMetadata(const ImageInfo& info, const std::vector<std::byte>& dfd,
 	}
 	if (!sawBasic)
 		throw std::runtime_error("KTX2: DFD has no basic descriptor block");
-	if (colorModel == 163)
-		throw std::runtime_error("KTX2: ETC1S/BasisLZ textures require a Basis Universal transcoder");
-	if (colorModel == 166)
-		throw std::runtime_error("KTX2: UASTC/Basis textures require a Basis Universal transcoder");
-	if (info.vkFormat == 0)
+	if (colorModel == 163) {
+		info.basisFormat = BasisFormat::Etc1s;
+		if (!allowBasisModels)
+			throw std::runtime_error("KTX2: ETC1S/BasisLZ textures require a Basis Universal transcoder");
+	} else if (colorModel == 166) {
+		info.basisFormat = BasisFormat::Uastc;
+		if (!allowBasisModels)
+			throw std::runtime_error("KTX2: UASTC/Basis textures require a Basis Universal transcoder");
+	} else if (info.supercompressionScheme == 1) {
+		info.basisFormat = BasisFormat::Etc1s;
+		if (!allowBasisModels)
+			throw std::runtime_error("KTX2: BasisLZ supercompression requires a Basis Universal transcoder");
+	} else if (info.vkFormat == 0) {
 		throw std::runtime_error("KTX2: undefined vkFormat with unsupported DFD model " +
 								 std::to_string(colorModel));
+	}
 	for (const std::string& pair : parseKeyValues(kvd)) {
 		const std::size_t equals = pair.find('=');
 		const std::string key = pair.substr(0, equals);
@@ -274,7 +302,7 @@ std::size_t expectedLevelBytes(const ImageInfo& info, unsigned width, unsigned h
 	return checkedMul(pixels, bytesPerPixel, "level byte size");
 }
 
-ParsedFile parseFile(Elv::Io::Device& iodev)
+ParsedFile parseFile(Elv::Io::Device& iodev, bool allowBasisModels)
 {
 	const std::size_t fileSize = iodev.size();
 	if (fileSize < 80)
@@ -295,9 +323,9 @@ ParsedFile parseFile(Elv::Io::Device& iodev)
 	if (iodev.tell() != 80)
 		throw std::runtime_error("KTX2: truncated header");
 
-	if (scheme == 1)
+	if (scheme == 1 && !allowBasisModels)
 		throw std::runtime_error("KTX2: BasisLZ supercompression requires a Basis Universal transcoder");
-	if (scheme != 0 && scheme != 2 && scheme != 3)
+	if (scheme != 0 && scheme != 1 && scheme != 2 && scheme != 3)
 		throw std::runtime_error("KTX2: unsupported supercompression scheme " +
 								 std::to_string(scheme));
 	validateRange(dfdOffset, dfdLength, fileSize, "DFD");
@@ -305,7 +333,8 @@ ParsedFile parseFile(Elv::Io::Device& iodev)
 	if (sgdLength != 0) {
 		if (sgdOffset > fileSize || sgdLength > fileSize - sgdOffset)
 			throw std::runtime_error("KTX2: SGD lies outside the file");
-		throw std::runtime_error("KTX2: supercompression global data is only valid for BasisLZ");
+		if (!allowBasisModels || scheme != 1)
+			throw std::runtime_error("KTX2: supercompression global data is only valid for BasisLZ");
 	}
 	if (dfdLength < 4)
 		throw std::runtime_error("KTX2: missing DFD");
@@ -339,17 +368,22 @@ ParsedFile parseFile(Elv::Io::Device& iodev)
 	info.dfdByteLength = dfdLength;
 	info.kvdByteOffset = kvdOffset;
 	info.kvdByteLength = kvdLength;
+	info.sgdByteOffset = static_cast<std::size_t>(sgdOffset);
+	info.sgdByteLength = static_cast<std::size_t>(sgdLength);
 
 	const std::vector<std::byte> dfd = readRange(iodev, dfdOffset, dfdLength);
 	const std::vector<std::byte> kvd = readRange(iodev, kvdOffset, kvdLength);
-	validateMetadata(info, dfd, kvd);
-	info.format = formatFromVkFormat(vkFormat);
-	if (info.format == Format::INVALID)
-		throw std::runtime_error("KTX2: unsupported vkFormat " + std::to_string(vkFormat));
-	if (typeSize == 0)
-		throw std::runtime_error("KTX2: typeSize is zero");
-	if (isBlockCompressed(info.format) && typeSize != 1)
-		throw std::runtime_error("KTX2: block-compressed textures require typeSize 1");
+	validateMetadata(info, dfd, kvd, allowBasisModels);
+	const bool isBasis = info.basisFormat != BasisFormat::None;
+	if (!isBasis) {
+		info.format = formatFromVkFormat(vkFormat);
+		if (info.format == Format::INVALID)
+			throw std::runtime_error("KTX2: unsupported vkFormat " + std::to_string(vkFormat));
+		if (typeSize == 0)
+			throw std::runtime_error("KTX2: typeSize is zero");
+		if (isBlockCompressed(info.format) && typeSize != 1)
+			throw std::runtime_error("KTX2: block-compressed textures require typeSize 1");
+	}
 
 	const unsigned declaredLevels = levelCount == 0 ? 1u : levelCount;
 	const unsigned largest = std::max(width, std::max(height, depth));
@@ -373,18 +407,22 @@ ParsedFile parseFile(Elv::Io::Device& iodev)
 			throw std::runtime_error("KTX2: truncated level index");
 		if (entry.byteOffset > fileSize || entry.byteLength > fileSize - entry.byteOffset)
 			throw std::runtime_error("KTX2: mip level lies outside the file");
-		const unsigned levelWidth = mipExtent(width, mip);
-		const unsigned levelHeight = mipExtent(height, mip);
-		const unsigned levelDepth = mipExtent(depth, mip);
-		const std::size_t expected =
-			expectedLevelBytes(info, levelWidth, levelHeight, levelDepth);
-		if (scheme == 0) {
-			if (entry.uncompressedByteLength != entry.byteLength)
-				throw std::runtime_error("KTX2: uncompressed level lengths disagree");
-			if (entry.byteLength != expected)
-				throw std::runtime_error("KTX2: level byte length does not match the format");
-		} else if (entry.uncompressedByteLength != expected) {
-			throw std::runtime_error("KTX2: uncompressed level length does not match the format");
+		if (!isBasis) {
+			const unsigned levelWidth = mipExtent(width, mip);
+			const unsigned levelHeight = mipExtent(height, mip);
+			const unsigned levelDepth = mipExtent(depth, mip);
+			const std::size_t expected =
+				expectedLevelBytes(info, levelWidth, levelHeight, levelDepth);
+			if (scheme == 0) {
+				if (entry.uncompressedByteLength != entry.byteLength)
+					throw std::runtime_error("KTX2: uncompressed level lengths disagree");
+				if (entry.byteLength != expected)
+					throw std::runtime_error("KTX2: level byte length does not match the format");
+			} else if (entry.uncompressedByteLength != expected) {
+				throw std::runtime_error("KTX2: uncompressed level length does not match the format");
+			}
+		} else if (scheme == 0 && entry.uncompressedByteLength != entry.byteLength) {
+			throw std::runtime_error("KTX2: uncompressed level lengths disagree");
 		}
 		parsed.levels.push_back(entry);
 	}
@@ -393,9 +431,26 @@ ParsedFile parseFile(Elv::Io::Device& iodev)
 
 } // namespace
 
+void registerBasisTranscoder(BasisTranscoder transcoder)
+{
+	std::lock_guard<std::mutex> lock(transcoderMutex());
+	transcoderSlot() = std::move(transcoder);
+}
+
+bool hasBasisTranscoder() noexcept
+{
+	std::lock_guard<std::mutex> lock(transcoderMutex());
+	return static_cast<bool>(transcoderSlot());
+}
+
+ImageInfo inspectContainer(Elv::Io::Device& iodev)
+{
+	return parseFile(iodev, true).info;
+}
+
 ImageInfo inspect(Elv::Io::Device& iodev)
 {
-	return parseFile(iodev).info;
+	return parseFile(iodev, hasBasisTranscoder()).info;
 }
 
 namespace {
@@ -452,6 +507,7 @@ std::vector<std::byte> readLevelPayload(Elv::Io::Device& iodev, const ParsedFile
 		readRange(iodev, static_cast<std::size_t>(entry.byteOffset), compressedLength);
 	switch (parsed.info.supercompressionScheme) {
 		case 0:
+		case 1:
 			return compressed;
 		case 2:
 			return decompressZstd(compressed, expected);
@@ -496,8 +552,38 @@ void copySlice(const std::vector<std::byte>& level, std::size_t offset, unsigned
 
 void decode(Elv::Io::Device& iodev, DecodeTarget& destination)
 {
-	const ParsedFile parsed = parseFile(iodev);
+	decode(iodev, destination, Format::RGBA8U);
+}
+
+void decode(Elv::Io::Device& iodev, DecodeTarget& destination, Format preferredTargetFormat)
+{
+	const BasisTranscoder transcoder = currentTranscoder();
+	const ParsedFile parsed = parseFile(iodev, static_cast<bool>(transcoder));
 	const ImageInfo& info = parsed.info;
+	if (info.basisFormat != BasisFormat::None) {
+		if (!transcoder) {
+			throw std::runtime_error(
+				info.basisFormat == BasisFormat::Etc1s
+					? "KTX2: ETC1S/BasisLZ textures require a Basis Universal transcoder"
+					: "KTX2: UASTC/Basis textures require a Basis Universal transcoder");
+		}
+		const std::vector<std::byte> sgd =
+			readRange(iodev, info.sgdByteOffset, info.sgdByteLength);
+		BasisTranscodeRequest request;
+		request.info = info;
+		request.targetFormat = preferredTargetFormat;
+		request.sgdBytes = sgd;
+		request.levelData.reserve(parsed.levels.size());
+		for (std::size_t index = 0; index < parsed.levels.size(); ++index)
+			request.levelData.push_back(readLevelPayload(iodev, parsed, index));
+		std::string errorMessage;
+		if (!transcoder(request, destination, errorMessage)) {
+			throw std::runtime_error("KTX2: Basis transcoder failed: "
+				+ (errorMessage.empty() ? std::string("unknown error") : errorMessage));
+		}
+		return;
+	}
+
 	std::vector<std::vector<std::byte>> levels;
 	levels.reserve(parsed.levels.size());
 	for (std::size_t index = 0; index < parsed.levels.size(); ++index)

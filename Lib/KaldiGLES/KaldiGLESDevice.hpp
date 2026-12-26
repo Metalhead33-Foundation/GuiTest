@@ -68,6 +68,15 @@ public:
 	/** @brief Returns the last debug-label/opcode breadcrumb captured on failure. */
 	const char* lastDiagnosticBreadcrumb() const noexcept override;
 
+	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.6). */
+	void setUploadBudget(Kld::StagingUploadBudget budget) noexcept override;
+	/** @brief Returns the active time-sliced staging upload budget (HAL 1.6). */
+	Kld::StagingUploadBudget uploadBudget() const noexcept override;
+	/** @brief Drains queued async staging uploads up to budget (HAL 1.6). */
+	Kld::HalStatus flushAsyncUploads() override;
+	/** @brief Returns staging upload scheduler telemetry (HAL 1.6). */
+	Kld::StagingUploadStats stagingUploadStats() const noexcept override;
+
 	/** @brief The owned context, or @c nullptr for a detached device. */
 	Context* context() noexcept { return context_.get(); }
 	/** @brief The owned context, or @c nullptr for a detached device. */

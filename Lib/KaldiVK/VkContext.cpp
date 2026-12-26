@@ -102,10 +102,12 @@ bool deviceExtensionAvailable(VkPhysicalDevice device, const char* name)
 struct QueueSelection {
 	uint32_t graphics = 0;
 	uint32_t present = 0;
+	uint32_t transfer = 0;
+	bool dedicatedTransfer = false;
 	bool valid = false;
 };
 
-/** @brief Finds graphics and present queue families on @p device. */
+/** @brief Finds graphics, present and optional dedicated transfer queue families on @p device. */
 QueueSelection selectQueues(VkPhysicalDevice device, VkSurfaceKHR surface)
 {
 	uint32_t familyCount = 0;
@@ -119,6 +121,12 @@ QueueSelection selectQueues(VkPhysicalDevice device, VkSurfaceKHR surface)
 	QueueSelection selection;
 	bool haveGraphics = false;
 	for (uint32_t index = 0; index < familyCount; ++index) {
+		if ((families[index].queueFlags & VK_QUEUE_TRANSFER_BIT) != 0
+			&& (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0
+			&& !selection.dedicatedTransfer) {
+			selection.transfer = index;
+			selection.dedicatedTransfer = true;
+		}
 		if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) {
 			continue;
 		}
@@ -133,12 +141,14 @@ QueueSelection selectQueues(VkPhysicalDevice device, VkSurfaceKHR surface)
 		if (supportsPresent == VK_TRUE) {
 			selection.present = index;
 			selection.valid = true;
-			// A family that can do both is the common case and keeps the device
-			// creation down to a single queue.
-			if (selection.graphics == index) {
+			// Keep scanning if we haven't checked for a dedicated transfer family yet.
+			if (selection.graphics == index && selection.dedicatedTransfer) {
 				return selection;
 			}
 		}
+	}
+	if (!selection.dedicatedTransfer) {
+		selection.transfer = selection.graphics;
 	}
 	if (!selection.valid && haveGraphics) {
 		// Graphics works, presentation does not: the surface is not usable.
@@ -275,6 +285,8 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 		}
 		graphicsQueueFamily_ = bestQueues.graphics;
 		presentQueueFamily_ = bestQueues.present;
+		transferQueueFamily_ = bestQueues.transfer;
+		dedicatedTransferQueue_ = bestQueues.dedicatedTransfer;
 
 		// ── Logical device ────────────────────────────────────────────────────
 		const float priority = 1.0f;
@@ -289,6 +301,12 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 			VkDeviceQueueCreateInfo presentQueueInfo = graphicsQueueInfo;
 			presentQueueInfo.queueFamilyIndex = presentQueueFamily_;
 			queueInfos.push_back(presentQueueInfo);
+		}
+		if (transferQueueFamily_ != graphicsQueueFamily_
+			&& transferQueueFamily_ != presentQueueFamily_) {
+			VkDeviceQueueCreateInfo transferQueueInfo = graphicsQueueInfo;
+			transferQueueInfo.queueFamilyIndex = transferQueueFamily_;
+			queueInfos.push_back(transferQueueInfo);
 		}
 
 		std::vector<const char*> deviceExtensions;
@@ -485,6 +503,7 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 
 		vkGetDeviceQueue(device_, graphicsQueueFamily_, 0, &graphicsQueue_);
 		vkGetDeviceQueue(device_, presentQueueFamily_, 0, &presentQueue_);
+		vkGetDeviceQueue(device_, transferQueueFamily_, 0, &transferQueue_);
 	} catch (...) {
 		destroy();
 		throw;

@@ -97,6 +97,8 @@
 #include "VkMemory.hpp"
 #include "VkUtil.hpp"
 #include <Kaldi/KldHal.hpp>
+#include <Kaldi/KldRenderPassPlan.hpp>
+#include <Kaldi/KldUploadScheduler.hpp>
 #include <Kaldi/KaldiOperation.hpp>
 #include <array>
 #include <cstdint>
@@ -187,6 +189,7 @@ struct VkFramebufferObject {
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
 	std::vector<VkFormat> colorFormats;
+	std::vector<VkImageView> colorViews;
 	VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 	bool hasDepth = false;
 	bool hasStencil = false;
@@ -249,6 +252,8 @@ struct VkDescriptorSlot {
 	VkDescriptorType type = VK_DESCRIPTOR_TYPE_MAX_ENUM;
 	std::uint32_t count = 1;
 	VkShaderStageFlags stages = 0;
+	/** @brief Subpass input-attachment index (used by set 5 / `INPUT_ATTACHMENT`). */
+	std::uint32_t inputAttachmentIndex = 0;
 };
 
 /** @brief Everything that affects a baked graphics pipeline. */
@@ -338,7 +343,7 @@ struct VkPipelineState {
  */
 struct VkPipelineObject {
 	VkPipelineLayout layout = VK_NULL_HANDLE;
-	std::array<VkDescriptorSetLayout, 5> setLayouts {};
+	std::array<VkDescriptorSetLayout, 6> setLayouts {};
 	/**
 	 * @brief Descriptor types/counts this pipeline needs from a pool.
 	 *
@@ -348,7 +353,7 @@ struct VkPipelineObject {
 	 * to be, so the first allocation for a pipeline can size one correctly.
 	 */
 	std::vector<VkDescriptorPoolSize> poolSizes;
-	std::array<std::vector<VkDescriptorSlot>, 5> slotsByKind;
+	std::array<std::vector<VkDescriptorSlot>, 6> slotsByKind;
 	std::vector<std::vector<std::uint32_t>> spirv;
 	std::vector<VkShaderStageFlagBits> stages;
 	std::vector<Kld::AttributeDescriptor> attributes;
@@ -397,6 +402,7 @@ struct VkQueryPoolObject {
  */
 struct VkPassInfo {
 	std::vector<VkFormat> colorFormats;
+	std::vector<VkImageView> colorViews;
 	VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 	bool hasDepth = false;
 	bool hasStencil = false;
@@ -434,6 +440,15 @@ public:
 
 	/** @brief Returns the last debug-label/opcode breadcrumb captured on failure. */
 	const char* lastBreadcrumb() const noexcept { return lastBreadcrumb_.c_str(); }
+
+	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.6). */
+	void setUploadBudget(Kld::StagingUploadBudget budget) noexcept { uploadQueue_.setBudget(budget); }
+	/** @brief Returns the active time-sliced staging upload budget (HAL 1.6). */
+	Kld::StagingUploadBudget uploadBudget() const noexcept { return uploadQueue_.budget(); }
+	/** @brief Drains queued async staging uploads up to budget (HAL 1.6). */
+	Kld::HalStatus flushAsyncUploads();
+	/** @brief Returns staging upload scheduler telemetry (HAL 1.6). */
+	Kld::StagingUploadStats stagingUploadStats() const noexcept { return uploadQueue_.stats(); }
 
 	/** @brief Releases every resource and swapchain object. Requires an idle device. */
 	void releaseAll() noexcept;
@@ -1036,6 +1051,16 @@ private:
 	Kld::Opcode lastOpcode_ = Kld::Opcode::CreateBufferObject;
 	/** @brief Formats the active label stack, marker, and opcode into a breadcrumb string. */
 	std::string formatBreadcrumb() const;
+	/** @brief Active render-pass subpass plan (for set-5 input attachment resolution). */
+	Kld::RenderPassPlan passPlan_;
+	/** @brief Time-sliced staging upload queue (HAL 1.6). */
+	Kld::TimeSlicedUploadQueue uploadQueue_;
+	/** @brief Optional dedicated transfer-queue command resources (created when available). */
+	VkCommandPool transferPool_ = VK_NULL_HANDLE;
+	VkCommandBuffer transferCommandBuffer_ = VK_NULL_HANDLE;
+	VkFence transferFence_ = VK_NULL_HANDLE;
+	bool executingAsyncUpload_ = false;
+	Kld::HalStatus executeStagedUpload(const Kld::StagedUploadRequest& request);
 };
 
 }

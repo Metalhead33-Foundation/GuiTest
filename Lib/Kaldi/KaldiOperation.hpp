@@ -646,7 +646,8 @@ enum ImageUsage : uint32_t {
 	IMAGE_USAGE_TRANSFER_DST = 0x10,
 	IMAGE_USAGE_STORAGE = 0x20,
 	IMAGE_USAGE_RESOLVE_SRC = 0x40,
-	IMAGE_USAGE_RESOLVE_DST = 0x80
+	IMAGE_USAGE_RESOLVE_DST = 0x80,
+	IMAGE_USAGE_INPUT_ATTACHMENT = 0x100
 };
 
 /** @brief Creates a 2D image resource for renderable or transfer storage. */
@@ -1053,11 +1054,15 @@ struct RenderPassDepthStencilAttachment {
  */
 struct RenderPassSubpass {
 	/** @brief Colour attachments this subpass writes (indices into the pass's colour list). */
-	const uint32_t* colorAttachmentIndices;
+	const uint32_t* colorAttachmentIndices = nullptr;
 	/** @brief Number of entries in @ref colorAttachmentIndices. */
-	uint32_t colorAttachmentCount;
+	uint32_t colorAttachmentCount = 0;
 	/** @brief True when the subpass uses the pass's depth/stencil attachment. */
-	bool usesDepthStencil;
+	bool usesDepthStencil = true;
+	/** @brief Colour attachment indices read tile-locally as input attachments in this subpass. */
+	const uint32_t* inputAttachmentIndices = nullptr;
+	/** @brief Number of entries in @ref inputAttachmentIndices. */
+	uint32_t inputAttachmentCount = 0;
 };
 
 /** @brief One ordering edge between two subpasses, or between the outside and a subpass. */
@@ -1267,6 +1272,16 @@ struct StorageImageBindingLayout {
 	uint32_t count = 1;
 };
 
+/** @brief Shader-visible tile-local input attachment binding contract for a pipeline. */
+struct InputAttachmentBindingLayout {
+	/** @brief Descriptor binding slot within the input-attachment set (set 5 on Vulkan). */
+	uint32_t slot;
+	/** @brief Index into the active subpass's `inputAttachmentIndices` list. */
+	uint32_t inputAttachmentIndex;
+	/** @brief Shader stage that reads the input attachment (typically Fragment). */
+	ShaderStage stages;
+};
+
 /**
  * @brief Optional externally owned shader resource layout metadata.
  *
@@ -1296,6 +1311,10 @@ struct PipelineBindingLayout {
 	const StorageImageBindingLayout* storageImages;
 	/** @brief Documents the storageImageCount declaration. */
 	uint32_t storageImageCount;
+	/** @brief Optional tile-local input attachments read by the pipeline inside a subpass. */
+	const struct InputAttachmentBindingLayout* inputAttachments = nullptr;
+	/** @brief Number of entries in @ref inputAttachments. */
+	uint32_t inputAttachmentCount = 0;
 };
 
 /**
@@ -2038,7 +2057,8 @@ enum AccessFlags : uint32_t {
 	ACCESS_DEPTH_STENCIL_READ = 0x00000200,
 	ACCESS_DEPTH_STENCIL_WRITE = 0x00000400,
 	ACCESS_HOST_READ = 0x00000800,
-	ACCESS_HOST_WRITE = 0x00001000
+	ACCESS_HOST_WRITE = 0x00001000,
+	ACCESS_INPUT_ATTACHMENT_READ = 0x00002000
 };
 
 /** @brief Transitions a whole resource between coarse states. */

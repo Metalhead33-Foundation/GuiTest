@@ -203,7 +203,10 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 	// Vulkan reports nanoseconds per timestamp tick directly in device limits.
 	capabilities.timestampPeriodNs =
 		(limits.timestampPeriod > 0.0f) ? limits.timestampPeriod : 0.0f;
-	capabilities.version = Kld::KaldiHalVersion1_5;
+	capabilities.maxInputAttachments = limits.maxPerStageDescriptorInputAttachments;
+	capabilities.supportsInputAttachments = capabilities.maxInputAttachments > 0;
+	capabilities.supportsAsyncTransferQueue = context.hasDedicatedTransferQueue();
+	capabilities.version = Kld::KaldiHalVersion1_6;
 
 	return capabilities;
 }

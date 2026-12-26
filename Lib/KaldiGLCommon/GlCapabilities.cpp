@@ -252,7 +252,10 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	// OpenGL timer queries (GL_TIMESTAMP) already report results in nanoseconds.
 	capabilities.timestampPeriodNs = capabilities.supportsQueries ? 1.0f : 0.0f;
 	capabilities.supportedPresentModes = Kld::PresentModeFlagFifo | Kld::PresentModeFlagImmediate;
-	capabilities.version = Kld::KaldiHalVersion1_5;
+	capabilities.maxInputAttachments = capabilities.maxColorAttachments;
+	capabilities.supportsInputAttachments = capabilities.maxColorAttachments > 0;
+	capabilities.supportsAsyncTransferQueue = false;
+	capabilities.version = Kld::KaldiHalVersion1_6;
 
 	return capabilities;
 }

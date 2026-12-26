@@ -85,6 +85,16 @@ inline constexpr HalVersion KaldiHalVersion1_4 { 1, 4, 0 };
 inline constexpr HalVersion KaldiHalVersion1_5 { 1, 5, 0 };
 
 /**
+ * @brief Version tag for the sixth additive extension of the HAL contract.
+ *
+ * 1.6 adds tile-local input attachment metadata (`RenderPassSubpass::inputAttachmentIndices`,
+ * `InputAttachmentBindingLayout`, `HalCapabilities::supportsInputAttachments`,
+ * `HalCapabilities::maxInputAttachments`) and time-sliced/transfer-queue staging upload controls
+ * (`StagingUploadBudget`, `StagingUploadStats`, `HalCapabilities::supportsAsyncTransferQueue`).
+ */
+inline constexpr HalVersion KaldiHalVersion1_6 { 1, 6, 0 };
+
+/**
  * @brief Direction of the positive y axis in normalized device coordinates.
  *
  * `OpSetViewport` uses the OpenGL convention for the viewport *rectangle*: `y` is
@@ -290,6 +300,36 @@ struct HalCapabilities {
 	 * Defaults to `0` (`PresentModeFlagNone`) on detached capability snapshots.
 	 */
 	uint32_t supportedPresentModes = 0;
+	/** @brief Maximum per-stage tile-local input attachment bindings (HAL 1.6). */
+	uint32_t maxInputAttachments = 0;
+	/** @brief True when tile-local input attachments inside subpasses are supported (HAL 1.6). */
+	bool supportsInputAttachments = false;
+	/** @brief True when the backend exposes a dedicated async transfer queue (HAL 1.6). */
+	bool supportsAsyncTransferQueue = false;
+};
+
+/** @brief Per-flush budget for time-sliced staging uploads (HAL 1.6). Zero means unlimited. */
+struct StagingUploadBudget {
+	/** @brief Maximum bytes drained per `flushAsyncUploads()` call (`0` = unlimited). */
+	uint64_t maxBytesPerFlush = 0;
+	/** @brief Maximum upload requests drained per `flushAsyncUploads()` call (`0` = unlimited). */
+	uint32_t maxUploadsPerFlush = 0;
+};
+
+/** @brief Telemetry snapshot for time-sliced / transfer-queue staging uploads (HAL 1.6). */
+struct StagingUploadStats {
+	/** @brief Bytes still queued waiting for a future flush. */
+	uint64_t pendingBytes = 0;
+	/** @brief Bytes uploaded during the most recent `flushAsyncUploads()` call. */
+	uint64_t uploadedBytesThisFlush = 0;
+	/** @brief Cumulative bytes uploaded through the staging scheduler. */
+	uint64_t totalUploadedBytes = 0;
+	/** @brief Requests still queued waiting for a future flush. */
+	uint32_t pendingUploads = 0;
+	/** @brief Cumulative requests completed through the staging scheduler. */
+	uint32_t completedUploads = 0;
+	/** @brief True when the backend submits staged transfers on a dedicated transfer queue. */
+	bool usedDedicatedTransferQueue = false;
 };
 
 /**

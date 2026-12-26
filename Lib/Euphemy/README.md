@@ -290,11 +290,14 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
 - [ ] **[Deferred]** The UDP transport's automated coverage is a Linux localhost smoke test
       (`UnitTests` tag `[net][socket]`). The WinSock branch, IPv6-specific paths and platform
       socket-option behaviour remain deferred until non-Linux CI runs (\ref doc_sdk_roadmap §8).
-- [ ] `EuphKTX2` decodes the container only: the BasisLZ/ETC1S/UASTC payloads are refused by name
-      and no KTX2 or Basis encoder exists. Either a Basis Universal transcoder
-      (`docs/ASSET_PIPELINE.md` §6) or platform-variant `.epak` resolution is needed so one cooked
-      asset pipeline cleanly serves both desktop (`BC1`–`BC7` DDS) and GLES 3.2 (`ETC2`/`ASTC`)
-      (\ref doc_sdk_roadmap §4).
+- [x] **Variant `.epak` resolution and KTX2 Basis Universal transcoder seam (`Io/`, `Media/Image/`).**
+      Added `EuphPackageVariant.hpp` / `.cpp` (`PackageVariantResolver`,
+      `describePackageVariant`, `TextureTargetProfile`) resolving platform/API/texture-family
+      variants via `variant.*` manifest fields and subpath fallbacks without changing the `.epak`
+      wire format, and extended `EuphKTX2.hpp` / `.cpp` with `BasisFormat` (`Etc1s`/`Uastc`),
+      `inspectContainer()`, `registerBasisTranscoder()`, `hasBasisTranscoder()`, and
+      `decode(..., preferredTargetFormat)` (retaining explicit refusal when no transcoder is
+      registered; `[epak][variant]`, `[ktx2][basis]`, \ref doc_sdk_roadmap §4).
 - [x] RIFF loop metadata: `EuphWaveMetadata.hpp` (`parseWaveMetadata` over byte spans and
       `Elv::Io::Device`) reads `smpl`, `cue `, and `LIST`/`adtl` (`labl`/`note`/`ltxt`) chunks,
       `SoundFile::readWaveMetadata()` exposes them, and `Hrk::parseWaveLoopInfo` delegates to the
@@ -313,10 +316,12 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
       `kqueue` on BSD/macOS, `ReadDirectoryChangesW` on Windows) and `AssetHotReloader`
       (`EuphFileWatcher.hpp`, `[euphemy][platform][watcher]`) integrate with `EventPoller` and
       map modified files back to `AssetCatalog` IDs (\ref doc_sdk_roadmap §4).
-- [ ] Royalty-free streaming video demux and decode (`Media/`): streaming container/codec path
-      (for example WebM VP9/AV1 + Opus, or a lightweight MPEG-1/QOI stream fallback) producing YUV
-      planes for Lotte surfaces/textures and synchronised PCM audio frames for Haruka streamers
-      (\ref doc_sdk_roadmap §4).
+- [x] **Royalty-free streaming video demux and decode (`Media/Video/`).** Added
+      `EuphWebmStream.hpp` / `.cpp` (`WebmDemuxer`, `VideoStreamDecoder`, `VideoFrame` with
+      I420 → `RGBA8U` `DecodeTarget` conversion, `AudioPcmPacket` float PCM output for Haruka,
+      `VideoSyncClock`, and `writeWebmStream`) over conditional `pkg-config vpx opus`
+      (`MH_EUPH_HAS_WEBM_CODECS`) and `Elv::Io::DataStream` (`[video][webm]`,
+      \ref doc_sdk_roadmap §4).
 - [x] Atomic user-data and save-slot persistence seam (`Io/`): `resolveUserDataDirectory` and
       `SaveStorage` (`EuphSaveStorage.hpp`, `[euphemy][save]`) provide OS user/profile directory
       resolution, atomic temp-file + `fsync` + rename commit, `ESAV` CRC-32C corruption checks,

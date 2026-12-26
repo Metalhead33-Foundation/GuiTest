@@ -240,7 +240,15 @@ The strongest next move is probably not to add every modern GPU concept. It is t
       and `oop_detail` static helpers.
 - [x] Add tests for `KldCommandBuffer` (handle allocation, shared handle storage, RAII destruction, merge order, deferred destruction) in `KaldiCommandBufferTests.cpp` and `KaldiParallelRecordingTests.cpp`.
 - [x] Define portable fallback values for `HalCapabilities` (default member initializers plus `halCapabilitiesNone()`) so backends that cannot probe a limit never report uninitialized data.
-- [ ] **Tile-local reuse for a tile-based GPU (input attachments) is the one render-pass piece still missing.** Load/store intent *is* acted on (`AttachmentLoadOp`/`AttachmentStoreOp` reach `VkExecutorResources`' `encodeLoadPolicy`/`encodeStorePolicy`, `RenderTarget` exposes store-policy toggles in `LteRenderTarget.hpp`), and the subpass/dependency vocabulary (`RenderPassSubpass`, `RenderPassDependency`, `OpNextSubpass`) is implemented. What no backend has is an *input attachment* / tile-local read of an attachment that stays on chip - the layered WBOIT emit and the multi-pass shadow reuse are where that cost would show first.
+- [x] **Tile-local input attachments within `RenderPassSubpass` (HAL 1.6).** Added
+      `IMAGE_USAGE_INPUT_ATTACHMENT`, `ACCESS_INPUT_ATTACHMENT_READ`,
+      `RenderPassSubpass::inputAttachmentIndices`/`inputAttachmentCount`,
+      `InputAttachmentBindingLayout`, `PipelineBindingLayout::inputAttachments`,
+      `HalCapabilities::{supportsInputAttachments, maxInputAttachments}`, and
+      `RenderPassPlan::inputAttachmentIndices()`. Wired through `KaldiVK` (subpass
+      `pInputAttachments`, by-region dependency, set-5 `VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT`),
+      `KaldiGL`/`KaldiGLES` (`glMemoryBarrier` coherence), and `Lotte::Gfx::RenderTarget`
+      (`RenderSubpassDescription::inputAttachments`, `[kaldi][subpass]`, \ref doc_sdk_roadmap §6).
 - [ ] Shader-side atomics exist, but only 32-bit ones and no group-wide ballot or prefix operation. `InterlockedAdd` already compiles to SPIR-V and runs (`Lib/Lotte/Shaders/grass_compact.comp.hlsl`, `exposure_histogram.comp.hlsl`) over storage buffers and images; GLES 3.2 stops at 32-bit image atomics, and the portable subset has no `WaveActiveBallot`-style intrinsic (the grass compaction writes its prefix scan by hand in groupshared memory). Anything that needs an index and a count in one word has to pack them.
 - [ ] **[Deferred]** **Vulkan and Direct3D PSO / shader-binary disk caching (Direct3D deferred).**
       Vulkan `VkPipelineCache` persistence is implemented (`VkPipelineCache.hpp`,
@@ -257,11 +265,14 @@ The strongest next move is probably not to add every modern GPU concept. It is t
       are wired across `KaldiVK` (VMA `vmaGetHeapBudgets` + `limits.timestampPeriod`), `KaldiGL` /
       `KaldiGLES` (`GL_NVX_gpu_memory_info` + `1.0f` ns queries), and `KaldiD3D11`/`KaldiD3D12`
       capabilities probes (`[kaldi][capabilities]`; \ref doc_sdk_roadmap §6).
-- [ ] **Device-lost diagnostics, async upload staging and native Windows validation (breadcrumbs landed).**
+- [ ] **Device-lost diagnostics, async upload staging and native Windows validation (breadcrumbs and staging landed).**
       `HalStatusCode::DeviceLost`, `VK_ERROR_DEVICE_LOST` mapping, and CPU debug-label/opcode
       breadcrumbs via `Device::lastDiagnosticBreadcrumb()` are implemented across `KaldiVK`,
-      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). Active on Linux: time-sliced /
-      transfer-queue async staging uploads. **Deferred**: DXGI DRED / `GetDeviceRemovedReason` and
+      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). HAL 1.6 time-sliced staging uploads
+      (`KldUploadScheduler.hpp`, `StagingUploadBudget`, `StagingUploadStats`,
+      `Device::{setUploadBudget, uploadBudget, flushAsyncUploads, stagingUploadStats}`) and
+      `KaldiVK` dedicated transfer-queue selection/submission (`supportsAsyncTransferQueue`) are
+      implemented (`[kaldi][upload]`). **Deferred**: DXGI DRED / `GetDeviceRemovedReason` and
       native Windows SDK validation of `KaldiD3D11` and `KaldiD3D12` (\ref doc_sdk_roadmap §6, §8).
 
 ## Capability reporting, and what is deliberately not here
