@@ -177,8 +177,9 @@ are documented options, not the linked library today.
 The native side is already isolated for it: `Sandbox/JS/Wrappers/` talks to the narrow
 `ScriptHost` facade, not to `GameSystem`, so an engine swap touches the wrappers and the
 loader, not the menu modules. WasmJIT is imported as the top-level
-[`WasmJIT/`](../WasmJIT/README.md) module; wiring it into the Sandbox in place of the QuickJS
-host remains future work. The broader asset-tooling, canonical-format and Qt form-editor
+[`WasmJIT/`](../WasmJIT/README.md) module; extracting the reusable scripting runtime and
+building automated glue-code generation for both QuickJS and WasmJIT is tracked in the
+[`Plugins/Scripting/`](../Plugins/Scripting/README.md) stub plugin (\ref mod_scripting). The broader asset-tooling, canonical-format and Qt form-editor
 direction is recorded in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; those plans are
 directional and explicitly speculative.
 
