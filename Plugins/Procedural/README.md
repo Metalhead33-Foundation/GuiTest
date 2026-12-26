@@ -41,7 +41,7 @@ the engine stays, the recipe library moves.
 | `LteMaterialLibrary.hpp` / `.cpp` | The world-material recipes: wood (five species), marble and granite (four families each), brushed metal with edge corrosion, running-bond brick, sand, snow, dirt, water, clouds, galaxy; `SurfaceMaterial` per recipe, `MaterialSample` without light |
 | `LteProceduralMaterialEval.hpp` / `.cpp` | The recipe half of the packed block: `proceduralParams` per style, `withExtent`, `makeProceduralMaterial`, `evaluateProceduralMaterial`, `packProceduralSample`/`unpackProceduralSample`, `generateProceduralSamples`, `bakeSurfaceMaterial`, `evaluateTerrainPixel`/`generateTerrainSamples` |
 | `LteProceduralMaterial.hpp` / `.cpp` | The 2D-to-3D bridge: `glossToRoughness`, `applyProceduralSample`, `materialDescriptionFromProcedural`, `proceduralDetailSettings` |
-| `LteProceduralMaterialTextures.hpp` / `.cpp` | `ProceduralMaterialTextures`: packs the compute sample buffer through `procedural_material_pack.comp.hlsl` into five `RGBA16F` storage images and hands them to `MaterialTextureHandles` |
+| `LteProceduralMaterialTextures.hpp` / `.cpp` | `ProceduralMaterialTextures` and `ProceduralMaterialCache`: packs the compute sample buffer through `procedural_material_pack.comp.hlsl` into five `RGBA16F` storage images (cached by key) and hands them to `MaterialTextureHandles` |
 
 The compute dispatch itself (`ProceduralMaterialPass`, `procedural_material.comp`) is Lotte's:
 the pass uploads the block, the recipe is this plugin's. The shaders are looked up through

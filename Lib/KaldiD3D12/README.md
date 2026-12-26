@@ -41,8 +41,8 @@ compiled without Position-Independent Code (`-fPIC`)
 |---|---|
 | qmake target | `KaldiD3D12` (`TEMPLATE = lib`, shared, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
-| Files | `KaldiD3D12Device.*`, `KldImplLib.h`, `D3D12Util.*`, `D3D12Capabilities.*` (win32; also the Linux vkd3d-proton build), plus the shared sources from `KaldiD3DCommon` |
-| Depends on | Kaldi headers via `include(../Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency). The previous `-lspirv-cross-glsl` link was wrong: this backend emits HLSL. |
+| Files | `KaldiD3D12Device.*`, `KldImplLib.h`, `D3D12Context.*`, `D3D12Util.*`, `D3D12Capabilities.*`, `D3D12CommandExecutor.*`, `D3D12ExecutorResources.cpp`, `D3D12ExecutorPipelines.cpp`, `D3D12AbiShim.hpp`, `D3D12Modern.hpp` (win32; also the Linux vkd3d-proton build), plus the shared sources from `KaldiD3DCommon` |
+| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency). The previous `-lspirv-cross-glsl` link was wrong: this backend emits HLSL. |
 | Platform | Windows (Direct3D 12); the portable `.so` stub target is still generated on other hosts |
 
 ## What exists today
@@ -50,8 +50,7 @@ compiled without Position-Independent Code (`-fPIC`)
 | File | State |
 |---|---|
 | `KldImplLib.h` | Declares the backend C ABI: `kld_create_rendering_device`, `kld_destroy_rendering_device`, `kld_get_renderer_name`, `kld_get_version`, `kld_get_last_error_message` |
-| `KaldiD3D12Device.hpp` / `.cpp` | `D3D12::Device : Kld::Device`; owns a `D3D12::Context` and `CommandExecutor` (Windows only, forward-declared in the header), probes `capabilities()` from the owned device, runs the queue through the executor and releases it before the context, and implements the C ABI with a thread-local error message |
-| `KaldiD3D12Device.cpp` | C ABI: create builds a real device/context/executor, destroy releases it, renderer name is `"Direct3D12 Renderer"`, version is `"0.0.1"`, last error is the thread-local creation/command failure |
+| `KaldiD3D12Device.hpp` / `.cpp` | `D3D12::Device : Kld::Device`; owns a `D3D12::Context` and `CommandExecutor` (Windows only, forward-declared in the header), probes `capabilities()` from the owned device (reporting re-baselined `KaldiHalVersion1_0`), runs the queue through the executor and releases it before the context, and implements the C ABI (renderer name `"Direct3D12 Renderer"`, version `"0.0.1"`, thread-local creation/command error message) |
 | `D3D12Context.hpp` / `.cpp` | `D3D12::Context`: factory, adapter pick, device, direct queue, flip-model swap chain, RTV heap, fence-based `waitForGpu()`, `present()` and `resize()`; **Windows only, validated headless through vkd3d-proton** |
 | `D3D12Util.hpp` / `D3D12Util.cpp` | `Kld::VertexDescriptor` -> owning `D3D12_INPUT_ELEMENT_DESC` layout, `DecodeTarget` -> `D3D12_SUBRESOURCE_DATA`; **Windows only** |
 | `D3D12CommandExecutor.hpp` / `.cpp` | The executor core: handle registries, the `KLD_DISPATCH_*` opcode table, the four-range root signature, per-frame descriptor heaps and upload ring, tracked resource states, frames, clears, swapchain views, fences, query pools and the transfer/readback handlers |
@@ -94,9 +93,6 @@ Done:
 - [x] Array textures with `IMAGE_USAGE_STORAGE` (`textureDesc(..., storage)`, `TEXTURE2D_ARRAY` UAV/SRV
       descriptions) and layered/per-slice storage binding (`OpBindStorageImage::layered`); syntax-checked
       on Linux against `extern/directx-headers` (`docs/graphics/DIRECT3D_NATIVE.md` §9).
-
-Open, each refused with its reason at run time until it lands:
-
 - [x] Stream-out capture: the PSO carries `D3D12_STREAM_OUTPUT_DESC` built from
       `OpCreatePipeline::streamOutputVaryings` (one component range per semantic) and
       `streamOutputStride`, and the two commands call `SOSetTargets` around the session.
@@ -111,5 +107,8 @@ Open, each refused with its reason at run time until it lands:
       `OPTIONS6::VariableShadingRateTier`, `OPTIONS::TiledResourcesTier`).
 - [x] Tiled (`OpBindTile`) resources: reserved resources, `GetResourceTiling`,
       per-tile heaps with `UpdateTileMappings`, and `CopyTiles` from the source buffer.
+
+Open:
+
 - [ ] Get the backend to compile against a real Windows toolchain and run on real hardware - the
       ABI shim exists precisely because a Linux harness speaks Wine's convention, not the SDK's.

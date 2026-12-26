@@ -56,7 +56,7 @@ one of five statuses:
 `BackendPending` is what keeps `Supported` truthful while an executor lacks a command: both
 Direct3D backends now have real capability probes, devices and executors, so the rows they
 translate report `Supported`, while commands that still have no handler (for example D3D11 tile
-mapping or D3D12 mip generation/mesh shaders) stay `BackendPending` instead of claiming support.
+mapping, mesh shaders, VRS, or sampler feedback) stay `BackendPending` instead of claiming support.
 The level and device checks come first, because "your hardware is too old" is a more useful answer
 than "my translator is missing".
 

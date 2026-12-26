@@ -7,7 +7,7 @@
 **Status: Implemented.**
 
 `Plugins/Daggerfall` is the seventh plugin ([`docs/PLUGINS.md`](../../docs/PLUGINS.md)). Completing
-the spatial-partitioning triad alongside [`Plugins/Bsp`](../Bsp/README.md) (BSP + PVS),
+the spatial-partitioning quartet alongside [`Plugins/Bsp`](../Bsp/README.md) (BSP + PVS),
 [`Plugins/Jkl`](../Jkl/README.md) (true 3D sectors/portals) and [`Plugins/Build`](../Build/README.md)
 (2.5D sectors/portals), `Plugins/Daggerfall` demonstrates a **streaming 2D cell-grid open world**:
 the 1000x500 Iliac Bay heightmap continent in `WOODS.WLD` is streamed cell by cell from disk around

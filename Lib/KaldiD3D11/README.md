@@ -38,8 +38,8 @@ compiled without Position-Independent Code (`-fPIC`)
 |---|---|
 | qmake target | `KaldiD3D11` (`TEMPLATE = lib`, shared, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
-| Files | `KaldiD3D11Device.*`, `KldImplLib.h`, `D3D11Util.*`, `D3D11Capabilities.*` (win32; also the Linux DXVK Native build), plus the shared sources from `KaldiD3DCommon` |
-| Depends on | Kaldi headers via `include(../Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
+| Files | `KaldiD3D11Device.*`, `KldImplLib.h`, `D3D11Context.*`, `D3D11Util.*`, `D3D11Capabilities.*`, `D3D11CommandExecutor.*`, `D3D11ExecutorResources.cpp`, `D3D11ExecutorPipelines.cpp` (win32; also the Linux DXVK Native build), plus the shared sources from `KaldiD3DCommon` |
+| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
 | Platform | Windows (Direct3D 11); the portable `.so` stub target is still generated on other hosts |
 
 ## What exists today
@@ -47,16 +47,17 @@ compiled without Position-Independent Code (`-fPIC`)
 | File | State |
 |---|---|
 | `KldImplLib.h` | Declares the backend C ABI: `kld_create_rendering_device`, `kld_destroy_rendering_device`, `kld_get_renderer_name`, `kld_get_version`, `kld_get_last_error_message` |
-| `KaldiD3D11Device.hpp` / `.cpp` | `D3D11::Device : Kld::Device`; owns a `D3D11::Context` **and** a `D3D11::CommandExecutor` (both Windows only, forward-declared in the header), probes `capabilities()` from the owned device, runs the queue through the executor, and implements the C ABI with a thread-local error message |
+| `KaldiD3D11Device.hpp` / `.cpp` | `D3D11::Device : Kld::Device`; owns a `D3D11::Context` **and** a `D3D11::CommandExecutor` (both Windows only, forward-declared in the header), probes `capabilities()` from the owned device (reporting re-baselined `KaldiHalVersion1_0`), runs the queue through the executor, and implements the C ABI (renderer name `"Direct3D11 Renderer"`, version `"0.0.1"`, thread-local creation/command error message) |
 | `D3D11CommandExecutor.hpp` / `.cpp` | The executor core: handle registries, the `KLD_DISPATCH_*` opcode table, the cached blend/depth-stencil/rasterizer state objects, frames, clears, swapchain views, fences, query pools and the transfer/readback handlers |
 | `D3D11ExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, compressed and decode-target uploads, blits and mip generation, samplers, images (RTV/DSV/UAV), framebuffers |
 | `D3D11ExecutorPipelines.cpp` | SPIR-V → HLSL → DXBC per stage, input layouts, resource bindings (SRVs, samplers, constant buffers incl. 11.1 offsetting, UAVs), every draw form, patch draws, compute dispatch |
-| `KaldiD3D11Device.cpp` | C ABI: create builds a real device/context/executor, destroy releases it, renderer name is `"Direct3D11 Renderer"`, version is `"0.0.1"`, last error is the thread-local creation/command failure |
 | `D3D11Context.hpp` / `.cpp` | `D3D11::Context`: `D3D11CreateDeviceAndSwapChain`, the RTV/DSV pair, `present()` and `resize()`; **Windows only, validated through DXVK Native on Linux** |
 | `D3D11Util.hpp` / `D3D11Util.cpp` | `Kld::VertexDescriptor` -> owning `D3D11_INPUT_ELEMENT_DESC` layout, `Kld::BufferMapAccess` -> `D3D11_MAP`, `DecodeTarget` -> `D3D11_SUBRESOURCE_DATA`; **Windows only** |
-| `D3D11Capabilities.hpp` / `.cpp` | `D3D11::probeCapabilities(ID3D11Device*)`: `D3D11_REQ_*` extents, MSAA sample-count query, feature-level 11_0 gates for compute/indirect/UAV, BC1/BC3 format support; `D3D11::probeFeatureReport(ID3D11Device*)` answers the per-feature `D3D::FeatureStatus` table, with executed rows reporting `Supported` and unhandled rows `BackendPending`; **Windows only, validated through DXVK Native on Linux** |
+| `D3D11Capabilities.hpp` / `.cpp` | `D3D11::probeCapabilities(ID3D11Device*)`: `D3D11_REQ_*` extents, MSAA sample-count query, feature-level 11_0 gates for compute/indirect/UAV, BC1/BC3 format support, `supportedPresentModes`, re-baselined `KaldiHalVersion1_0`; `D3D11::probeFeatureReport(ID3D11Device*)` answers the per-feature `D3D::FeatureStatus` table, with executed rows reporting `Supported` and unhandled rows `BackendPending`; **Windows only, validated through DXVK Native on Linux** |
 | `../KaldiD3DCommon/D3DUtil.*` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, alignment helpers; Windows only |
 | `../KaldiD3DCommon/D3DSPirvShader.*` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source (Shader Model 5.0 default); portable, no D3D headers needed |
+| `../KaldiD3DCommon/D3DShaderCompiler.*`, `D3DShaderCompilerDxc.hpp` | Runtime HLSL → DXBC/DXIL compiler bridge (`d3dcompiler_47`/`dxcompiler`) |
+| `../KaldiD3DCommon/D3DFeatureLevel.hpp`, `NativeWin32Shim.hpp` | Direct3D feature-level table/reduction and the Linux DXVK Native Win32 shim |
 
 ## Header provenance and validity
 

@@ -13,7 +13,7 @@ images, samplers, framebuffers, SPIR-V graphics/compute pipelines, bindings, eve
 draw and indirect form, render state, barriers, transfers/readbacks, queries, debug
 labels and the `BeginFrame`/`Present` path. Destroy commands delete GL names
 immediately, which is the HAL's deferred retirement for OpenGL ES. Explicit swapchain
-objects (HAL 1.1) are a validated view of that drawable: `AcquireSwapchainImage`
+objects (HAL 1.0 baseline) are a validated view of that drawable: `AcquireSwapchainImage`
 reports `DefaultFramebuffer` with image index 0, `PresentSwapchain` swaps the window,
 and a non-null native surface or mailbox pacing answers `UnsupportedBaseline`. The executor has been
 validated with an offscreen triangle plus per-pixel readback on an ES 3.2 context
@@ -33,7 +33,7 @@ compiled without Position-Independent Code (`-fPIC`)
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
 | Dialect macro | `GLES_IMPLEMENTATION` (selects namespace `GLES`, `<glad/gles2.h>`) |
 | Files | `KaldiGLESDevice.hpp` / `KaldiGLESDevice.cpp` / `KldImplLib.h`, plus the shared sources from `KaldiGLCommon` |
-| Depends on | Kaldi headers via `include(../Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-glsl` for SPIR-V to GLSL ES cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
+| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; links `Elvavena`, `spirv-cross-core` and `spirv-cross-glsl` for SPIR-V to GLSL ES cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
 
 ## What exists today
 
@@ -44,12 +44,16 @@ compiled without Position-Independent Code (`-fPIC`)
 | `KaldiGLESDevice.cpp` | EGL context creation/make-current/GL loading, the capability probe, executor construction and teardown; the C ABI creates/destroys a real device and keeps a thread-local error message |
 | `../KaldiGLCommon/GlContext.*`, `EglDisplay.*`, `EglContext.*` | Shared context contract (`Context`, `ContextConfig`, `createContext()`), EGL display refcounting and the EGL implementation |
 | `../KaldiGLCommon/GlContextConfig.*` | `Kld::ConfigProvider` for `ContextConfig` (GLES defaults: 3.2, no profile bits) |
+| `../KaldiGLCommon/GlUtil.*` | Euphemy `Format` -> GLES format translation, `DecodeTarget`/`ImageView` uploads, vertex attribute state, `GL_MAP_*` |
+| `../KaldiGLCommon/GlSpirvShader.*` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> GLSL ES 3.20 text, with optional external shader-cache hooks |
+| `../KaldiGLCommon/GlProgramCache.*` | On-disk driver program binary cache (`<root>/gles/<key>.bin`) via `Elv::Io::System` |
+| `../KaldiGLCommon/GlVendorFormats.hpp` | Vendor-specific GL/GLES format/extension enum declarations shared across `KaldiGL`/`KaldiGLES` |
 | `../KaldiGLCommon/GlCapabilities.*` | `GLES::probeCapabilities()`: `GL_MAX_*` limits, ES version gates for compute/indirect draws/storage resources, and `GL_KHR_debug`/S3TC extension detection |
 | `../KaldiGLCommon/GlDeviceConfig.*` | `DeviceConfig` + `DeviceConfigProvider`: context fields composed with the executor policy keys |
 | `../KaldiGLCommon/GlCommandExecutor.*` | The `processCommandQueue()` implementation shared with `KaldiGL`, including the ES-specific `UnsupportedBaseline` answers (1D textures, base-instance draws, polygon mode, depth clamp, sampler LOD bias, timestamp queries without `EXT_disjoint_timer_query`) |
 | `../KaldiGLCommon/GlExecutorResources.*` / `GlExecutorPipelines.*` / `GlExecutorTransfer.*` | Resource creation/update, SPIR-V pipelines + bindings + draws, and copies/readbacks/queries/fences |
 | `../KaldiGLCommon/GlExecutorMapping.*` | Pure Kaldi -> GL enum tables used by the executor |
-| `../Kaldi/KldDispatch.hpp` | Backend-side dispatch layer the command queue will use: `KLD_OPCODE_LIST`, `opcodeName()` diagnostics, and the structure-shifting macros (computed goto on GCC/Clang, `switch` fallback) that keep one handler body per opcode |
+| `../Kaldi/KldDispatch.hpp` | Backend-side dispatch layer used by the command queue: `KLD_OPCODE_LIST`, `opcodeName()` diagnostics, and the structure-shifting macros (computed goto on GCC/Clang, `switch` fallback) that keep one handler body per opcode |
 
 ## ES-specific limitations
 
@@ -68,7 +72,7 @@ A CPU-side conversion in Euphemy is the intended fix.
 
 ## TODO
 
-- [x] Implement `Device::capabilities()` and report `KaldiHalVersion1_6` with probed limits, `timestampPeriodNs`, `supportedPresentModes`, `supportsInputAttachments`/`maxInputAttachments` (`glMemoryBarrier` subpass coherence), `TimeSlicedUploadQueue` staging (`flushAsyncUploads`), `queryMemoryTelemetry()` (`GL_NVX_gpu_memory_info` when present), and `lastDiagnosticBreadcrumb()`.
+- [x] Implement `Device::capabilities()` and report `KaldiHalVersion1_1` with probed limits, `timestampPeriodNs`, `supportedPresentModes`, `supportsInputAttachments`/`maxInputAttachments` (`glMemoryBarrier` subpass coherence), `TimeSlicedUploadQueue` staging (`flushAsyncUploads`), `queryMemoryTelemetry()` (`GL_NVX_gpu_memory_info` when present), and `lastDiagnosticBreadcrumb()`.
 - [x] Implement `Device::processCommandQueue(std::span<const GfxOp>)` for the Kaldi opcode set, including explicit swapchain objects (a validated view of the default drawable).
 - [x] Create and own an OpenGL ES 3.2 context from the native window handle (EGL, via `GLES::createContext`).
 - [x] Implement the backend-owned `DefaultFramebuffer` and the `BeginFrame`/`EndFrame`/`Present` path, plus explicit swapchain objects. (A GL swapchain is a validated view of the context drawable: one backend-owned image at index 0, and `PresentSwapchain` swaps the window buffers.)

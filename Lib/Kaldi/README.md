@@ -14,10 +14,12 @@ it. The rendering backends are separate shared libraries: [KaldiGL](../KaldiGL/R
 the raw tagged-union API and the object-oriented facade side by side, with a complete
 textured triangle, and explains the retirement, lifetime and threading contracts.
 
-**Status: all five backends implement the command queue.** The command vocabulary (103
-opcodes), the HAL 1.0/1.1/1.2/1.3/1.4 contract, and the header-only recording facade are usable
+**Status: all five backends implement the command queue.** The command vocabulary (104
+opcodes), the re-baselined HAL 1.0/1.1 contract, and the header-only recording facade are usable
 today. `KaldiGL`, `KaldiGLES`, `KaldiVK`, `KaldiD3D11` and `KaldiD3D12` implement
-`processCommandQueue()` and probe `HalCapabilities` (all report HAL 1.4; the GL family and
+`processCommandQueue()` and probe `HalCapabilities`: all five satisfy the unified **HAL 1.0**
+baseline, and `KaldiGL`, `KaldiGLES` and `KaldiVK` additionally report **HAL 1.1** (tile-local
+subpass input attachments and time-sliced/transfer-queue async staging uploads). The GL family and
 Vulkan backends are validated on this host, and the Direct3D 11/12 executors are compiled and
 exercised on Linux through DXVK Native / vkd3d-proton as documented in
 [`docs/graphics/DIRECT3D_NATIVE.md`](../../docs/graphics/DIRECT3D_NATIVE.md)). The Direct3D
@@ -28,9 +30,12 @@ SDK/hardware run.
 
 | File | Contents |
 |---|---|
-| `KaldiOperation.hpp` | The command vocabulary: 103 `Opcode` values, their POD payload structs, and the `GfxOp` tagged union |
-| `KldHal.hpp` | `HalVersion`/`KaldiHalVersion1_0`, `HalCapabilities`, `HalStatusCode`, `HalStatus` |
-| `KldDevice.hpp` | The abstract backend submission interface `Device` |
+| `KaldiOperation.hpp` | The command vocabulary: 104 `Opcode` values (ending with `Opcode::NextSubpass`), their POD payload structs, and the `GfxOp` tagged union |
+| `KldHal.hpp` | `HalVersion`/`KaldiHalVersion1_0`/`KaldiHalVersion1_1`, `HalCapabilities`, `StagingUploadBudget`, `StagingUploadStats`, `GpuMemoryTelemetry`, `HalStatusCode`, `HalStatus` |
+| `KldDevice.hpp` | The abstract backend submission interface `Device` (command queue submission, `queryMemoryTelemetry()`, `lastDiagnosticBreadcrumb()`, and HAL 1.1 async upload controls) |
+| `KldDispatch.hpp` | Backend-side dispatch layer: `KLD_OPCODE_LIST` X-macro (`kOpcodeCount == 104`), `opcodeName()`/`isKnownOpcode()`, and computed-goto/`switch` `KLD_DISPATCH_*` macros |
+| `KldRenderPassPlan.hpp` | Multi-subpass / tile-local input-attachment render-pass plan (`RenderPassPlan`, `inputAttachmentIndices()`; HAL 1.1) |
+| `KldUploadScheduler.hpp` | Time-sliced staging upload queue (`TimeSlicedUploadQueue`, `StagedUploadRequest`; HAL 1.1) |
 | `KldCommandBuffer.hpp` | Header-only recording facade: `HandleStorage` (one id pool for every kind), `CommandDispatcher`, `OopFacade` proxies, `mergeCommandBuffers`, `DeferredDestroyQueue`; documented in [docs/graphics/KALDI_TUTORIAL.md](../../docs/graphics/KALDI_TUTORIAL.md) |
 | `KldVertexFormat.hpp` | `PrimitiveType`, `VertexStepMode`, `AttributeDescriptor`, `VertexDescriptor` (two streams: per-vertex binding 0 with `stride`, per-instance binding 1 with `instanceStride`) |
 | `KldNativeWindow.hpp` | `WindowSystem` (X11, Xcb, Wayland, Win32, Android, Cocoa), `SystemWindowInfo` - the backend-neutral window descriptor a *host* fills and every backend (EGL/GLX/WGL/D3D/Vulkan) reads. Kaldi links no windowing library of any kind |
@@ -97,7 +102,7 @@ Command payloads may reference externally owned data by pointer. As with the exi
 
 Readback commands use POD callbacks plus `void* userData`, matching the buffer mapping command style. Backend-provided callback data is valid only for the duration of the callback; callers must copy anything they need after the callback returns. The callback pointer and `userData` must remain valid until the backend has processed the command queue.
 
-Pipeline shader binaries are SPIR-V word arrays. `ShaderBinaryDescriptor` stores the shader stage, a `const uint32_t*` pointer, and a word count; the pointed-to words must outlive command processing. `VertexDescriptor` remains the vertex input contract. `PipelineBindingLayout` can optionally describe sampled texture, sampler, uniform buffer, storage buffer, and storage image slots when a backend needs explicit shader resource layout metadata. There are still no built-in pipelines; engines provide their own shader binaries, vertex input, and binding layout declarations. A graphics pipeline may also carry fixed-function state from creation: `OpCreatePipeline::state` points at a `GraphicsPipelineState` (the `OpSetBlendState`, `OpSetDepthStencilState` and `OpSetRasterizerState` blocks), and a backend applies it as if those three operations had been recorded right before the bind; a null pointer keeps the dynamic state. The field is additive and carries no `HalVersion` tag - the HAL stays at 1.4.0 - and a stream that leaves it zero behaves exactly as before.
+Pipeline shader binaries are SPIR-V word arrays. `ShaderBinaryDescriptor` stores the shader stage, a `const uint32_t*` pointer, and a word count; the pointed-to words must outlive command processing. `VertexDescriptor` remains the vertex input contract. `PipelineBindingLayout` can optionally describe sampled texture, sampler, uniform buffer, storage buffer, and storage image slots when a backend needs explicit shader resource layout metadata. There are still no built-in pipelines; engines provide their own shader binaries, vertex input, and binding layout declarations. A graphics pipeline may also carry fixed-function state from creation: `OpCreatePipeline::state` points at a `GraphicsPipelineState` (the `OpSetBlendState`, `OpSetDepthStencilState` and `OpSetRasterizerState` blocks), and a backend applies it as if those three operations had been recorded right before the bind; a null pointer keeps the dynamic state. The field is additive and carries no `HalVersion` tag - a stream that leaves it zero behaves exactly as before.
 
 Compressed texture commands treat payload bytes as opaque backend-facing block-compressed data. The command includes explicit block width, block height, and bytes-per-block metadata so DDS-style mip payloads can be passed through without CPU decompression.
 
@@ -105,45 +110,63 @@ Texture creation from `const Euph::Media::Image::DecodeTarget*` treats frames as
 
 Frame lifecycle is recorded as ordinary commands: the `oop_detail::beginFrame(dispatcher, framebuffer)` helper pushes `Opcode::BeginFrame` (defaulting to `DefaultFramebuffer`), and `oop_detail::endFrame`/`oop_detail::present` push the matching end/present commands. The device remains the submission boundary through `Device::processCommandQueue(std::span<const GfxOp>)`, which returns `HalStatus`; `CommandDispatcher::submit(Device&)` is the convenience path that hands the current read buffer to a backend. The earlier `ResourceFactory` design and the misspelled `processCommandQeue` wrapper no longer exist in the tree.
 
-## Kaldi HAL 1.0 contract
+## Kaldi HAL 1.0 contract (re-baselined baseline)
 
-Kaldi HAL 1.0 is identified by `KaldiHalVersion1_0`. A conforming backend reports a `HalCapabilities` snapshot after its private initialization/probing step. The baseline is the command vocabulary already present in `KaldiOperation.hpp`: buffers, sampled textures, images, framebuffers, samplers, graphics and compute pipelines, render state, synchronization, transfer/readback, cube maps, texture arrays, multisample resolves, storage resources, indirect work, queries, debug labels, and instanced draws. Capability limits tell higher layers how much of that vocabulary can be used portably on a specific backend instance.
+Kaldi HAL 1.0 is identified by `KaldiHalVersion1_0` (`{ 1, 0, 0 }`). It is the unified baseline
+supported by all five backends (`KaldiGL`, `KaldiGLES`, `KaldiVK`, `KaldiD3D11`, `KaldiD3D12`),
+consolidating what were previously incremental 1.0–1.5 tags:
+
+- **Core command vocabulary** (`KaldiOperation.hpp`): buffers, sampled textures, images,
+  framebuffers, samplers, graphics and compute pipelines, render state, synchronization,
+  transfer/readback, cube maps, texture arrays, multisample resolves, storage resources,
+  indirect work, queries, debug labels, and instanced draws.
+- **Explicit swapchains and backend-reserved handles**: `DefaultSwapchain` (`0`),
+  `SwapchainDescriptor`, `AcquireSwapchainImage`, `PresentSwapchain`, `BackendHandleBase`
+  (`0x80000000`), and `HalCapabilities::supportsExplicitSwapchains`.
+- **Render-pass metadata**: `RenderPassDescriptor`, `RenderPassColorAttachment`,
+  `RenderPassDepthStencilAttachment`, `BeginRenderPass`, and `EndRenderPass`.
+- **Clip-space y direction**: `HalCapabilities::clipSpaceYAxis` (`Up` on GL/GLES/D3D11/D3D12,
+  `Down` on Vulkan; zero-initialized to `Up`).
+- **Tessellation query**: `HalCapabilities::supportsTessellation` for `OpDrawPatches`.
+- **Ten-bit output**: `HalCapabilities::presentationFormat`,
+  `HalCapabilities::supportsTenBitStorageImage`, and `DeviceConfig::tenBitOutput`
+  (Vulkan selects `VK_FORMAT_A2B10G10R10_UNORM_PACK32` when offered; GL/D3D degrade cleanly to 8-bit).
+- **Calibrated timestamps, memory telemetry, pacing & resilience**:
+  `HalCapabilities::timestampPeriodNs` (`Kld::timestampTicksToNanoseconds()`),
+  `Kld::GpuMemoryTelemetry` via `Device::queryMemoryTelemetry()`,
+  `HalCapabilities::supportedPresentModes`, `HalStatusCode::DeviceLost`, and
+  `Device::lastDiagnosticBreadcrumb()`.
+
+**Versioning policy.** Do not bump the HAL minor version for every new feature while there are
+no third-party consumers or whenever all backends receive the new functionality together; bump
+minor only when an additive capability splits currently-shipped backends.
 
 Occlusion queries use the common denominator shared by OpenGL 4.x, Direct3D 11, Vulkan, Direct3D 12, and WebGPU: portable callers may depend only on binary zero/nonzero visibility. A readback value of `0` means no samples passed the active per-fragment tests; any nonzero value means at least one sample passed. Backends that naturally produce exact sample counts may return those counts through the existing `uint64_t` query result path, but portable engine code must treat `QueryType::Occlusion` as binary unless a future precise query type or explicit capability says otherwise.
 
-Backend failures are reported through `HalStatus`. Initialization can fail because the baseline is unsupported. Submission can report invalid commands, invalid handles, invalid resource states, allocation failure, swapchain loss, shader creation failure, pipeline creation failure, or a generic backend error. Optional status messages are backend-owned text; callers copy the message if they need it later.
+Backend failures are reported through `HalStatus`. Initialization can fail because the baseline is unsupported. Submission can report invalid commands, invalid handles, invalid resource states, allocation failure, swapchain loss, device loss, shader creation failure, pipeline creation failure, or a generic backend error. Optional status messages are backend-owned text; callers copy the message if they need it later.
 
-The default framebuffer is backend-owned and addressed as `DefaultFramebuffer`. Version 1.0 keeps swapchain creation, resize, default color/depth formats, and present mode inside the backend. `BeginFrame`, `EndFrame`, and `Present` report failures through submission status, with `SwapchainLost` covering resize/recreation cases until a future explicit swapchain API exists. Default framebuffer images are not directly referenced as ordinary `Image` handles in v1.0.
+The default framebuffer is backend-owned and addressed as `DefaultFramebuffer`. `BeginFrame`, `EndFrame`, and `Present` remain the simple default-framebuffer path and report failures through submission status, with `SwapchainLost` covering resize/recreation and zero-area minimized cases.
 
 Destroy commands are logical retirement requests. Backends must delay physical deletion until all previously submitted work that can reference the resource has completed. RAII proxy destruction records the destroy command; it does not imply immediate backend deletion. This is especially important when multiple frames are in flight.
 
-`CommandBuffer` remains the single-threaded v1.0 recording primitive. Append order is execution order. Per-thread merge helpers, shared handle allocators, deferred destruction queues, and opt-in thread-safe facades remain higher-level or future additions.
+`CommandBuffer` remains the single-threaded recording primitive. Append order is execution order. Parallel recording uses a shared `HandleAllocator`, per-thread command buffers concatenated via `CommandBuffer::append`/`mergeCommandBuffers`, and cross-thread `release()` plus a coordinator-owned `DeferredDestroyQueue`.
 
 ## Kaldi HAL 1.1 contract additions
 
-Explicit swapchains are optional caller-visible presentation objects addressed by `HandleId`, with `DefaultSwapchain` reserved as `0` for the backend-owned default target. `SwapchainDescriptor` carries an opaque backend-facing native surface pointer, dimensions, color/depth formats, present mode, image count, and optional `SwapchainImageBinding` entries that associate swapchain image indices with predeclared image/framebuffer handles. `AcquireSwapchainImage` reports `SwapchainStatus` plus the active image through a POD callback, and `PresentSwapchain` presents an image by index. Existing `BeginFrame`, `EndFrame`, and `Present` remain the simple default-framebuffer path. Swapchain loss is still reported through `HalStatusCode::SwapchainLost`.
+HAL 1.1 (`KaldiHalVersion1_1`, `{ 1, 1, 0 }`) adds two optional capabilities currently
+implemented in `KaldiVK`, `KaldiGL`, and `KaldiGLES` ahead of `KaldiD3D11`/`KaldiD3D12`:
 
-Backends that own their presentable images report a *usable* framebuffer handle instead of the caller's: IDs from `BackendHandleBase` (`0x80000000`) upwards belong to the backend, so an acquire callback can hand back something the caller may bind but must not destroy. `HalCapabilities::supportsExplicitSwapchains` says whether a backend honours the whole group, and a 1.1 backend reports `KaldiHalVersion1_1`.
-
-Render-pass metadata is available through `RenderPassDescriptor`, `RenderPassColorAttachment`, and `RenderPassDepthStencilAttachment`. `BeginRenderPass` implicitly establishes its framebuffer for following draw commands and describes each attachment's load, clear, store, or don't-care policy. `EndRenderPass` closes that scope. The older `BindFramebuffer` plus explicit clear commands remain valid for immediate-style backends and simple command streams.
-
-Parallel recording support is deliberately conservative. A shared `HandleAllocator` gives worker command buffers disjoint handle IDs, but it does not make a single `CommandBuffer` thread-safe. `CommandBuffer::append` and `mergeCommandBuffers` concatenate already-recorded command spans in caller-specified order, which is the execution order. Cross-thread resource ownership uses `release()` plus a coordinator-owned `DeferredDestroyQueue`; flushing that queue records typed destroy commands into the coordinator command buffer.
-
-## Kaldi HAL 1.2 contract additions
-
-`HalCapabilities::clipSpaceYAxis` names the direction of the positive y axis in normalized device coordinates, and `KaldiHalVersion1_2` tags a backend that reports it. `OpSetViewport` already uses the OpenGL convention for the viewport *rectangle* (origin bottom-left) and every backend translates that to its own window-space origin; the clip-space **direction** is a separate question that the APIs answer differently:
-
-| API | NDC `y = +1` is | `clipSpaceYAxis` |
-|---|---|---|
-| OpenGL / OpenGL ES | the top of the framebuffer | `ClipSpaceYAxis::Up` |
-| Direct3D 11 / 12 | the top of the framebuffer | `ClipSpaceYAxis::Up` |
-| Vulkan | the bottom of the framebuffer | `ClipSpaceYAxis::Down` |
-
-Any renderer that builds clip-space positions itself - a 2D UI whose vertices are pixels, or a 3D projection matrix - must consult this value. Assuming one convention makes the same vertex data render vertically flipped on the other backend; that is exactly what happened to Lotte's first cursor draw on Vulkan while the OpenGL path was already correct. The field is zero-initialised to `Up`, so a consumer that never sees a probed device keeps the pre-1.2 assumption.
-
-HAL 1.4 (`KaldiHalVersion1_4`) adds the two facts a ten-bit output needs: `HalCapabilities::presentationFormat` (the default framebuffer's texel format - `INVALID` means "not reported", treat it as `RGBA8U`; `RGB10A2U` is ten bits per channel) and `HalCapabilities::supportsTenBitStorageImage` (whether `RGB10A2U` can be bound as a storage image, which the compute post chain needs). The request side is `DeviceConfig::tenBitOutput` / `MhRenderingDeviceCreationInfo::tenBitOutput`. Only the Vulkan backend selects a ten-bit swapchain (`Vk::chooseSurfaceFormat`: `VK_FORMAT_A2B10G10R10_UNORM_PACK32` with `SRGB_NONLINEAR`); the GL family and both Direct3D backends translate the format (`GlUtil`, `D3DUtil`) but report an 8-bit presentation, so the flag degrades cleanly.
-
-HAL 1.5 (`KaldiHalVersion1_5`) adds `HalCapabilities::timestampPeriodNs` (nanoseconds per GPU timestamp tick, with `Kld::timestampTicksToNanoseconds()`), plus `Kld::GpuMemoryTelemetry` returned by `Kld::Device::queryMemoryTelemetry()`. Vulkan reports `VkPhysicalDeviceLimits::timestampPeriod` and device-local VMA heap budgets; OpenGL/GLES report `1.0f` when timer queries are supported and read `GL_NVX_gpu_memory_info` when exposed.
+- **Tile-local subpass input attachments**: `IMAGE_USAGE_INPUT_ATTACHMENT`,
+  `ACCESS_INPUT_ATTACHMENT_READ`, `RenderPassSubpass::inputAttachmentIndices`,
+  `Opcode::NextSubpass`, `InputAttachmentBindingLayout`, `KldRenderPassPlan.hpp`, and
+  `HalCapabilities::{supportsInputAttachments, maxInputAttachments}`. Vulkan maps these to
+  subpass `pInputAttachments`, by-region dependencies, and set-5
+  `VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT`; OpenGL/GLES enforce coherence with `glMemoryBarrier`.
+- **Time-sliced and async transfer-queue staging uploads**: `StagingUploadBudget`,
+  `StagingUploadStats`, `HalCapabilities::supportsAsyncTransferQueue`,
+  `KldUploadScheduler.hpp` (`TimeSlicedUploadQueue`), and
+  `Device::{setUploadBudget, uploadBudget, flushAsyncUploads, stagingUploadStats}`. Vulkan
+  uses a dedicated transfer-only queue when the physical device exposes one.
 
 ## Facade model
 
@@ -225,22 +248,22 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [x] Implement the Vulkan command executor (`Lib/KaldiVK/VkCommandExecutor.*` and the `VkExecutor*` translation units): synchronous submit-and-wait, every resource kind, SPIR-V graphics/compute pipelines, all draws/dispatches/copies/queries and the default swapchain path, with documented `UnsupportedBaseline` answers for the remaining Vulkan 1.0 limitations.
 - [x] Replace the Vulkan backend's synchronous submit-and-wait with frames in flight and a fence-driven retirement queue.
 - [x] Give the Direct3D 11/12 backends their own command executors (registries, cached state/PSOs, SPIR-V -> HLSL -> DXBC/DXIL pipelines, every draw/state/transfer/query handler, default frames and explicit swapchains). Both are compiled and exercised on Linux through DXVK Native / vkd3d-proton; D3D12 destroy commands retire COM objects after the frame fences that may still reference them.
-- [x] Implement explicit swapchain objects in the Vulkan backend (HAL 1.1) and as a validated drawable view in the GL family.
+- [x] Implement explicit swapchain objects in the Vulkan backend (HAL 1.0 baseline) and as a validated drawable view in the GL family.
 - [x] Validate the swapchain contract against real OpenGL, OpenGL ES and Vulkan devices (create, acquire, draw, resize, present, destroy; validation-layer clean on NVIDIA).
 - [x] Validate the Vulkan device/buffer/frame path on NVIDIA and lavapipe with a live smoke test (buffer map + BeginFrame/EndFrame/Present).
 - [x] Replace the Direct3D 11/12 provisional `UnsupportedBaseline` device stub with the owned context + executor path; the C ABI, capability probe and `processCommandQueue()` now run real commands.
 
 ## Future graphics HAL TODOs
 
-- [x] Implement the remaining backend work: the Direct3D 11/12 backends have their command translation (registries, pipelines, SPIR-V -> HLSL, retirement) on top of the device ownership they already own. GL/GLES, Vulkan and the Direct3D swapchain contract are validated; Vulkan's remaining work is device-local buffer memory and depth/stencil readback, and the Direct3D module-level gap (D3D11 tile mapping) remains documented in its module README.
+- [x] Implement the remaining backend work: the Direct3D 11/12 backends have their command translation (registries, pipelines, SPIR-V -> HLSL, retirement) on top of the device ownership they already own. GL/GLES, Vulkan and the Direct3D swapchain contract are validated; the remaining Direct3D module-level gap (D3D11 tile mapping) is documented in its module README.
 - [x] Validate the swapchain contract against Direct3D 11 and Direct3D 12 backends (OpenGL, OpenGL ES and Vulkan are validated; D3D11 exercised on a real DXVK/XCB DXGI swap chain and D3D12 headless under vkd3d-proton).
-- [x] Validate render-pass/load-store metadata against the GLES/GL mapping contract and the explicit Direct3D 12 path (clear/load/dont-care preserve semantics, stores are honoured by the implementations). No subpass or dependency metadata was added: every current backend maps the single-pass descriptor directly and no backend requires a multi-pass dependency graph yet.
+- [x] Validate render-pass/load-store metadata against the GLES/GL mapping contract and the explicit Direct3D 12 path (clear/load/dont-care preserve semantics, stores are honoured by the implementations). Subpass and tile-local input-attachment metadata landed in HAL 1.1 (`RenderPassSubpass`, `Opcode::NextSubpass`, `KldRenderPassPlan.hpp`).
 - [x] Build a renderer-shaped parallel recording example: `UnitTests/tests/kaldi/KaldiParallelRecordingTests.cpp` runs four worker dispatchers over one shared `HandleStorage`, merges their passes in explicit order, and flushes coordinator-owned deferred destroys.
 - [x] RAII facade proxies now cover explicit swapchains and render-pass brackets: `Swapchain` records its destroy, `RenderPass` records `EndRenderPass` on scope exit, and `createSwapchainRaw` is the opt-out. The raw opcode vocabulary remains available.
       and `oop_detail` static helpers.
 - [x] Add tests for `KldCommandBuffer` (handle allocation, shared handle storage, RAII destruction, merge order, deferred destruction) in `KaldiCommandBufferTests.cpp` and `KaldiParallelRecordingTests.cpp`.
 - [x] Define portable fallback values for `HalCapabilities` (default member initializers plus `halCapabilitiesNone()`) so backends that cannot probe a limit never report uninitialized data.
-- [x] **Tile-local input attachments within `RenderPassSubpass` (HAL 1.6).** Added
+- [x] **Tile-local input attachments within `RenderPassSubpass` (HAL 1.1).** Added
       `IMAGE_USAGE_INPUT_ATTACHMENT`, `ACCESS_INPUT_ATTACHMENT_READ`,
       `RenderPassSubpass::inputAttachmentIndices`/`inputAttachmentCount`,
       `InputAttachmentBindingLayout`, `PipelineBindingLayout::inputAttachments`,
@@ -260,7 +283,7 @@ The strongest next move is probably not to add every modern GPU concept. It is t
       `maxFramesInFlight`, Vulkan surface present-mode selection and frame-slot clamping, and
       zero-area minimized swapchain `SwapchainLost` handling across `KaldiVK` and `KaldiGL`/`GLES`
       (`[kaldi][capabilities]`; \ref doc_sdk_roadmap §6).
-- [x] **GPU memory telemetry and calibrated timestamps (HAL 1.5).** `HalCapabilities::timestampPeriodNs`
+- [x] **GPU memory telemetry and calibrated timestamps (HAL 1.0).** `HalCapabilities::timestampPeriodNs`
       (`timestampTicksToNanoseconds()`) and `Device::queryMemoryTelemetry()` (`GpuMemoryTelemetry`)
       are wired across `KaldiVK` (VMA `vmaGetHeapBudgets` + `limits.timestampPeriod`), `KaldiGL` /
       `KaldiGLES` (`GL_NVX_gpu_memory_info` + `1.0f` ns queries), and `KaldiD3D11`/`KaldiD3D12`
@@ -268,7 +291,7 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [ ] **Device-lost diagnostics, async upload staging and native Windows validation (breadcrumbs and staging landed).**
       `HalStatusCode::DeviceLost`, `VK_ERROR_DEVICE_LOST` mapping, and CPU debug-label/opcode
       breadcrumbs via `Device::lastDiagnosticBreadcrumb()` are implemented across `KaldiVK`,
-      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). HAL 1.6 time-sliced staging uploads
+      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). HAL 1.1 time-sliced staging uploads
       (`KldUploadScheduler.hpp`, `StagingUploadBudget`, `StagingUploadStats`,
       `Device::{setUploadBudget, uploadBudget, flushAsyncUploads, stagingUploadStats}`) and
       `KaldiVK` dedicated transfer-queue selection/submission (`supportsAsyncTransferQueue`) are
@@ -278,9 +301,7 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 ## Capability reporting, and what is deliberately not here
 
 `Kld::HalCapabilities` (`KldHal.hpp`) is **backend-agnostic**: limits, the headline booleans, the
-clip-space convention and the HAL version. HAL **1.3** adds `supportsTessellation`: patch-list
-draws were recordable but not askable, and a renderer should not have to try the draw to find out
-whether the device has the hull and domain stages. Nothing in this module numbers a feature level, because
+clip-space convention and the HAL version. `HalCapabilities::supportsTessellation` answers whether patch-list draws have hull and domain stages on the device without trying the draw first. Nothing in this module numbers a feature level, because
 no API except Direct3D has them - a Vulkan or OpenGL device would have to invent a mapping, and an
 invented number is worse than no number.
 

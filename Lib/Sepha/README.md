@@ -23,9 +23,9 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 |---|---|
 | qmake target | `Sepha` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_SEPHA_EXPORT` while building, `MH_SEPHA_API` for consumers |
-| Consumer hook | `include(Lib/Sepha/Sepha.pri)` adds the include path and `-lSepha` |
+| Consumer hook | `include(Lib/Sepha/Sepha.pri)` adds the include path and links `-lSepha`, `-lEuphemy` and `-lElvavena` |
 | Dependency | **Kaldi - headers only**: `Lib/Kaldi/KldNativeWindow.hpp` defines the `Kld::SystemWindowInfo` descriptor this module produces, and Sepha links no Kaldi library. **Elvavena and Euphemy** provide shared string, file and memory helpers (`ElvStringUtil`, `Euph::Io::File`, etc.). A backend adds its own windowing library (`xcb`, `X11`, `user32`, `Cocoa`, `android`) |
-| Optional dependencies | One per backend, each gated by `MH_SEPHA_HAS_<SYSTEM>`, the same shape Euphemy uses for io_uring and Haruka for PortAudio: `xcb` + `xcb-keysyms` + `x11` (XCB), `x11` (Xlib), `win32` scope (Win32), `macx` scope + `-framework Cocoa` (Cocoa), `android` scope + `-landroid` (Android). Input-scale helpers are optional too: `xkbcommon` (`xkbcommon-compose`), `xrandr`, `xi`, `xcb-randr`, `xcb-xinput` and the Wayland fractional-scale XML. A build with no backend at all is supported: `createWindow()` then hands back the null window and the application still runs |
+| Optional dependencies | One per backend, each gated by `MH_SEPHA_HAS_<SYSTEM>`, the same shape Euphemy uses for io_uring and Haruka for PortAudio: `xcb` + `xcb-keysyms` (XCB — no Xlib link), `x11` (Xlib), `win32` scope (Win32, linking `-limm32 -lshell32 -lole32 -luuid -lcomdlg32`), `macx` scope + `-framework Cocoa` (Cocoa), `android` scope + `-landroid` (Android). Additional optional helpers: `xkbcommon` (`xkbcommon-compose`), `xrandr`, `xi`, `xcursor`, `xscrnsaver`, `xcb-randr`, `xcb-xinput`, `xcb-cursor`, `xcb-render`, `xcb-xkb`, `xcb-imdkit`, `dbus-1`, and `wayland-client`/`wayland-egl`/`wayland-protocols` (incl. `text-input-unstable-v3` and fractional-scale XML). A build with no backend at all is supported: `createWindow()` then hands back the null window and the application still runs |
 
 ## Implemented
 
@@ -39,7 +39,17 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 | `Platform/SphTextCompose.hpp` | Header-only `xkbcommon-compose` wrapper that turns dead-key sequences into `TextEditingEvent` pre-edits and `TextEvent` commits |
 | `Platform/SphX11Keysyms.hpp` | The X11 keysym table, the modifier masks, the chord-versus-text rule and the UTF-8 encoder, shared by the two X11 backends |
 | `Platform/SphX11Window.hpp` / `.cpp` | `X11Window` - Xlib: `Display*` plus `Window`, `XkbSetDetectableAutoRepeat`, ICCCM/EWMH requests, inferred multi-click, buttons 4-7 as the wheel |
-| `Platform/SphXcbWindow.hpp` / `.cpp` | `XcbWindow` - XCB: the same protocol through cookies and replies, `xcb_key_symbols` for keysyms, and an Xlib connection opened **only** to hand a renderer its `Display*` |
+| `SphInputScript.hpp` / `.cpp` | Deterministic text-script grammar (`key`, `text`, `textediting`, `move`, `rawmove`, `click`, `wheel`, `drag*`, `language`, `touch`, `gamepad`, `gesture`, `resize`, `wait`, `close`) replayed through `Window::injectEvent()` |
+| `Platform/SphXcbWindow.hpp` / `.cpp` | `XcbWindow` - XCB: the same protocol through cookies and replies, `xcb_key_symbols` for keysyms, returning `Kld::WindowSystem::Xcb` with `xcb_connection_t*` + `xcb_window_t` directly (opens no Xlib connection) |
+| `Platform/SphXcbXim.hpp` / `.cpp` | Optional `xcb-imdkit` XIM adapter for `XcbWindow` (pre-edit, commit, spot-location anchor) |
+| `Platform/SphGamepad.hpp` / `.cpp` | Linux `evdev` `GamepadManager` (`inotify` hotplug, `EventKind::GamepadDevice`, `FF_RUMBLE`), `GamepadTranslator`, radial/trigger deadzones and `ABS_HAT0X`/`ABS_HAT0Y` D-pad mapping |
+| `Platform/SphClipboard.hpp` / `.cpp` | Format-to-bytes `ClipboardPayload`, `Clipboard` adapter contract and `NullClipboard` recorder |
+| `Platform/SphX11Clipboard.*`, `SphXcbClipboard.*`, `SphWin32Clipboard.*`, `SphCocoaClipboard.hpp`/`.mm`, `SphAndroidClipboard.*` | Per-platform clipboard adapters (X11/XCB selection serving, Win32 `CF_UNICODETEXT`/`CF_HDROP`, Cocoa `NSPasteboard`, Android JNI bridge; Wayland clipboard lives in `SphWaylandWindow`) |
+| `Platform/SphWin32Drag.hpp` / `.cpp`, `Platform/SphWin32Text.hpp` | Win32 OLE `DoDragDrop` / `WM_DROPFILES` drag-and-drop and Win32 IME/UTF-16 helpers |
+| `Platform/SphPlatformServices.hpp` / `.cpp`, `SphPlatformServicesFactory.cpp` | `PlatformServices` contract (monitors/work areas, display modes, power status, tray items, native dialogs, idle inhibition), `NullPlatformServices`, placement helpers and `createPlatformServices()` factory |
+| `Platform/SphLinuxPlatformServices.*`, `SphWin32PlatformServices.*`, `SphCocoaPlatformServices.hpp`/`.mm`, `SphAndroidPlatformServices.*` | Per-platform `PlatformServices` implementations (Linux XRandR/sysfs/zenity/D-Bus ScreenSaver/XScreenSaver, Win32, Cocoa, Android host bridge) |
+| `Platform/SphPlatformAdapters.hpp` / `.cpp` | Pure platform helpers (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list codecs, `RelativePointerAccumulator`, `premultiplyCursorArgb32`, `clampedCursorHotspot`, `computeRefreshMillihertz`, `bcp47FromXkbGroupName`) |
+| `Access/SphAtSpi.hpp` / `.cpp`, `Access/SphAtSpiDbus.hpp` / `.cpp` | Transport-neutral AT-SPI roles/states/tree (`AtSpiTree`, `AtSpiServer`, `RecordingAtSpiTransport`) and optional libdbus `DbusAtSpiTransport` |
 | `Platform/SphWin32Window.hpp` / `.cpp` | `Win32Window` - a `WNDPROC`, `WM_CHAR` for text, `WM_SETCURSOR` for the pointer, `MsgWaitForMultipleObjects` for the wait |
 | `Platform/SphCocoaWindow.hpp` / `.mm` | `CocoaWindow` - `NSWindow` plus one local event monitor, `NSEvent.characters` for composed text, points-to-pixels conversion for the descriptor |
 | `Platform/SphAndroidWindow.hpp` / `.cpp` | `AndroidWindow` - a borrowed `ANativeWindow` and `handleInputEvent()` for the `AInputEvent`s the activity forwards |
@@ -196,33 +206,24 @@ Three input facilities landed together, because each one needs the other two to 
   pre-edit ends the composition without a commit, and a following `TextEvent` commits it (a host
   adapter maps that pair to `Lotte::Gui::TextInput::setCompositionText()` and
   `commitComposition()`). `Window::setTextInputCursor()` is the best-effort candidate-window
-  anchor (recorded by the null window), and `WindowEventKind::InputLanguageChanged` with a
-  `LanguageEvent` BCP-47 tag reports keyboard language changes, with `Window::inputLanguage()`
-  answering the current tag. The OS hooks behind the anchor (XIM spot location, Win32 IME, Wayland
-  `set_cursor_rectangle`) and behind the language event are still adapters to write.
+  anchor (implemented via XIM `XNSpotLocation` on X11/XCB, `zwp_text_input_v3` on Wayland, and
+  Win32 IME), and `WindowEventKind::InputLanguageChanged` with a `LanguageEvent` BCP-47 tag
+  reports keyboard language changes, with `Window::inputLanguage()` answering the current tag.
+  Non-Linux and Wayland live validation remains deferred (\ref doc_sdk_roadmap §8).
 - **Owner and modality flags.** `Window::setOwner`/`owner()` and `Window::setModal`/`isModal()`
   are best-effort virtuals: the defaults do nothing / answer false, the null window records them
-  in `WindowState`. The OS adapters (Win32 `EnableWindow`/`GWLP_HWNDPARENT`, X11
-  `WM_TRANSIENT_FOR` plus grab, Cocoa sheets/modal sessions) are deferred.
+  in `WindowState`, and the platform backends implement them (X11/XCB `WM_TRANSIENT_FOR` +
+  `_NET_WM_STATE_MODAL`, Wayland `xdg_toplevel.set_parent`, Win32 `GWLP_HWNDPARENT` +
+  `EnableWindow`, Cocoa child window/sheet, Android bookkeeping).
 
-## Platform service additions
+## Platform notes
 
-- `Platform/SphPlatformServices.hpp` / `.cpp`: `PlatformServices` contract (monitors/work areas, power status, tray items, native dialog requests/results), `NullPlatformServices` recording implementation, placement helpers `monitorForPoint`, `fitsInWorkArea`, `placeInWorkArea`, and `createPlatformServices()` (`Platform/SphPlatformServicesFactory.cpp`) picking the platform adapter from the build defines; `[sepha][platform]`, `[sepha][platform][factory]`.
-
-## Adapter and accessibility additions
-
-- `Access/SphAtSpi.*`: transport-neutral AT-SPI roles/states/object paths, flat `AtSpiTree` validation, `AtSpiTransport` + `RecordingAtSpiTransport`, and `AtSpiServer` (children, roles, interfaces, actions/events); `[sepha][atspi]`.
-- `Platform/SphClipboard.*`: format-to-bytes `ClipboardPayload`, `Clipboard` adapter contract and `NullClipboard` recorder; `[gui][richtext][a3]`.
-
-- Platform adapters: `Platform/SphPlatformAdapters.*` (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list path codecs), `Window::clipboard()` / `Window::beginNativeDrag` seams with `NullWindow` recording implementations, `ClipboardFormatFileList`; `[sepha][platform][adapter]`.
-
-- Native modal/owner adapters on the Linux backends: `X11Window` (`XSetTransientForHint`, `_NET_WM_STATE_MODAL`) and `XcbWindow` (`WM_TRANSIENT_FOR`, `_NET_WM_STATE_MODAL`) implement `setOwner`/`owner`/`setModal`/`isModal`.
-
-- Clipboard adapters: `SphX11Clipboard` and `SphXcbClipboard` (own connection, format<->atom, TARGETS listing, `pump()` serving SelectionRequest), `SphWin32Clipboard` (CF_UNICODETEXT/PNG/registered formats, CF_HDROP paths), `SphCocoaClipboard` (NSPasteboard), and `SphAndroidClipboard` (host JNI bridge callbacks).
-- Drag/drop: X11/XCB XDND targets and sources (`XdndSelection` ownership, pointer target tracking, `XdndStatus`/`Finished`, SelectionRequest serving); Win32 `WM_DROPFILES` target plus OLE `DoDragDrop` source (`SphWin32Drag.*`); Cocoa `NSDraggingSession` source; Wayland `wl_data_device.start_drag` source; Android host hook.
-- IME: X11 XIM (pre-edit callbacks + `Xutf8LookupString`), XCB XIM through `SphXcbXim` (`xcb-imdkit`), Wayland `zwp_text_input_v3` (`preedit_string`/`commit_string`/`done`, cursor rectangle), Cocoa `NSTextInputClient` (`SephaInputView`), Win32 `WM_IME_COMPOSITION`/`Imm*` composition and result strings.
-- Clipboard: `SphWaylandWindow::clipboard()` (`WaylandClipboard`: `wl_data_device.set_selection` + `wl_data_source` to write, the selection `wl_data_offer` received through a pipe to read).
-- Platform services: `SphLinuxPlatformServices` (XRandR monitors, sysfs power, tray bookkeeping, zenity dialog fallback with override handler), `SphWin32PlatformServices` (`EnumDisplayMonitors`, `GetSystemPowerStatus`, comdlg32/user32 dialogs), `SphCocoaPlatformServices` (`NSScreen`, `NSProcessInfo`, `NSOpenPanel`/`NSSavePanel`/`NSAlert`), `SphAndroidPlatformServices` (host-bridge providers with headless defaults; compiles on every host), `createPlatformServices()` factory.
-- Modal/owner: Wayland `xdg_toplevel.set_parent`; Win32 `GWLP_HWNDPARENT` + `EnableWindow`; Cocoa child window/sheet; Android bookkeeping. X11/XCB use `WM_TRANSIENT_FOR` and `_NET_WM_STATE_MODAL`.
-- Accessibility transport: `SphAtSpiDbus` (`DbusAtSpiTransport`, libdbus; safe stub when libdbus is absent) publishes per-node object paths and answers Accessible/Action calls.
-- Remaining native gaps: Win32/Cocoa gamepad polling; the Win32/Cocoa/Android adapters are compile-guarded and review-verified only on the Linux host. X11/XCB composition falls back to `xkbcommon-compose` when no XIM server is present.
+- **Linux (X11/XCB):** validated live for window creation, events, clipboard, XDND, XIM/`xcb-imdkit`
+  (plus `xkbcommon-compose` fallback), XRandR monitors/display modes, `evdev` gamepads/haptics,
+  relative pointer lock, hardware/custom cursors, idle inhibition, and modal/owner hints.
+- **Wayland:** built on Linux with `xdg-shell`, `zwp_text_input_v3`, `wp_fractional_scale_v1`,
+  `wl_data_device` clipboard/drag-drop, and `xdg_toplevel.set_parent`; live compositor testing is
+  deferred.
+- **Win32, Cocoa, Android:** compile-guarded adapters exist for clipboard, drag-and-drop, IME,
+  platform services, and modal/owner flags; native builds/live validation and Win32/Cocoa gamepad
+  polling are deferred (\ref doc_sdk_roadmap §8).

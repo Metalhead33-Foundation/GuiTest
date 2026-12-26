@@ -15,7 +15,9 @@ only target one GLSL dialect at a time.
 | `EglDisplay.hpp` / `EglDisplay.cpp` | Reference-counted `EGLDisplay` owner shared by every EGL context, plus `eglErrorName()` |
 | `EglContext.hpp` / `EglContext.cpp` | EGL implementation of `Context`: window surface, `ContextConfig`-driven config/context attributes, error reporting |
 | `GlUtil.hpp` / `GlUtil.cpp` | Euphemy `Format` -> GL format translation, `DecodeTarget`/`ImageView` uploads, `Kld::VertexDescriptor` -> vertex attribute state (classic and explicit-binding overloads; `VertexStepMode::Instance` attributes set `glVertexAttribDivisor(index, 1)` or attach to binding + 1), `Kld::BufferMapAccess` -> `GL_MAP_*` bits |
-| `GlSpirvShader.hpp` / `GlSpirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> GLSL / GLSL ES text through SPIRV-Cross, with optional external cache hooks, plus `spirvSamplerUnits` (sampler binding -> merged GL texture unit map for `glBindSampler`); the input is the Vulkan SPIR-V 1.0 Lotte emits from WGSL (see [`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md)). This is the only shader path for both dialects: loading the module directly through `GL_ARB_gl_spirv` was tried and rendered black (see the TODO list below) |
+| `GlSpirvShader.hpp` / `GlSpirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> GLSL / GLSL ES text through SPIRV-Cross, with optional external cache hooks, plus `spirvSamplerUnits` (sampler binding -> merged GL texture unit map for `glBindSampler`); the input is the Vulkan SPIR-V 1.0 Lotte compiles offline from HLSL/WGSL via `ShaderGen` (see [`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md)). This is the only shader path for both dialects: loading the module directly through `GL_ARB_gl_spirv` was tried and rendered black (see the TODO list below) |
+| `GlCapabilities.hpp` / `GlCapabilities.cpp` | `GL::probeCapabilities()` / `GLES::probeCapabilities()`: `GL_MAX_*` limits, actual-context version gates, extension checks, `timestampPeriodNs`, `supportedPresentModes`, and HAL 1.1 `supportsInputAttachments`/`maxInputAttachments` |
+| `GlVendorFormats.hpp` | Vendor-specific GL/GLES format and extension enum declarations shared by both dialects |
 | `GlDeviceConfig.hpp` / `GlDeviceConfig.cpp` | `DeviceConfig` (context + executor policy) and its `Kld::ConfigProvider`: UT-inspired keys (`bGlDebugLabels`, `bGlForceNearestFiltering`, `bGlForceTrilinear`, `fGlTextureLodBias`, `fGlMaxAnisotropy`, `iGlMaxTextureSize`) composed with the context fields |
 | `GlCommandExecutor.hpp` / `GlCommandExecutor.cpp` | The `Kld::Device::processCommandQueue()` implementation and its dispatch stream, handle registries, tracked state, frame/present path, clears, render passes and debug labels |
 | `GlExecutorResources.cpp` / `GlExecutorPipelines.cpp` / `GlExecutorTransfer.cpp` | Resource creation/updates, SPIR-V pipelines + binding + draw handlers, and copies/readbacks/queries/fences |
@@ -97,48 +99,6 @@ context API:
 | `Windows` | `HINSTANCE` (unused here) | `HWND` | `EGL` (WGL is the desktop path) |
 | `Android` | - | `ANativeWindow*` | `EGL` |
 | anything else | - | - | `unsupportedReason` is set and `createContext()` throws |
-
-## Planned: backend configuration callbacks
-
-`ContextConfig` is intentionally a plain aggregate, because it is meant to become
-the persisted surface of a two-way conversation:
-
-1. the **engine** asks a backend what it would like to use for a purpose
-   ("main window", "offscreen", "debug view");
-2. the **backend** answers with the defaults and the accepted range per field;
-3. the host stores the merged result as an `.ini` file through
-   `Euph::Conf::Configuration` (`[graphics]` section, typed `key=value` lines such
-   as `iGlVersionMajor=4`);
-4. on the next start the file is read back, clamped to the ranges the backend
-   reported, and passed to `createContext()`.
-
-The proposed shape - matching Kaldi's POD/function-pointer style rather than
-`std::function` - is:
-
-```cpp
-// Not implemented yet; sketched here so the ContextConfig fields stay stable.
-enum class ContextPurpose : uint8_t { MainWindow, Offscreen, DebugView };
-
-struct ContextFieldDescriptor {
-    const char* key;      // "iGlVersionMajor" -> Euphemy's typed key
-    int minimum;
-    int maximum;
-    const char* help;
-};
-
-class ContextConfigProvider {
-public:
-    virtual ~ContextConfigProvider() = default;
-    // Defaults the backend recommends for this purpose, already clamped.
-    virtual ContextConfig describe(ContextPurpose purpose) const = 0;
-    // The fields the backend exposes for editing, with their valid ranges.
-    virtual std::span<const ContextFieldDescriptor> fields() const = 0;
-};
-```
-
-Until that exists, callers construct `ContextConfig` directly - the struct is
-already the exact shape a `.ini` round-trip needs.
-
 
 ## Configuration
 
@@ -292,7 +252,7 @@ of the six bitwise operations have no ES enum.
   dialect rather than temporary.
 - **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded
   command stream, not pixels; the three-backend visual check is the recipe in
-  [`../Sandbox/README.md`](../../Sandbox/README.md).
+  [`Sandbox/README.md`](../../Sandbox/README.md).
 
 ## Dialect differences that are handled here
 

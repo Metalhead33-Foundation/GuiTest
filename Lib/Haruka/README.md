@@ -155,5 +155,6 @@ costs RAM too. `HrAudioBudget.hpp` bridges all Haruka PMR allocations to Euphemy
       vocal morpher; each is optional and none is scheduled.
 - [ ] `PortAudioDevice` reports no stream latency and exposes no buffer-count hint, so a host
       cannot read the device's reported latency to compensate its own scheduling.
-- [ ] `GeometricAcoustics` returns one `AcousticResponse` per query; a multi-band response or a
-      list of acoustic paths for a multi-band material solver is not modelled.
+- [ ] `GeometricAcoustics` returns one `AcousticResponse` per query with a fixed-size array of up
+      to `maxAcousticPaths` (8) `AcousticPath` entries; multi-band frequency-dependent material
+      responses or dynamically sized path lists are not modelled.

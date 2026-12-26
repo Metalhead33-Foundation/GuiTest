@@ -38,7 +38,7 @@ file directly, the way they compile `ThemeJson.cpp` and `LocalizationYaml.cpp`.
 
 ```sh
 cd build/Desktop-Debug && env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/SpirvAsm ./UnitTests/UnitTests "[spirv]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests "[spirv]"
 ```
 
 The suite is the only consumer: `libSpirvAsm.a` is linked into `UnitTests` and into

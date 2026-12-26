@@ -42,6 +42,6 @@ parser changes one translation unit. Nothing downstream sees JSON.
 - [ ] **glTF 1.0 is rejected, not up-converted.** `GltfImportStatus::UnsupportedVersion` names
       it; the up-conversion table is [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §6.
 - [ ] Skin data is read hard-skin only; the plan for the rest is MATERIALS.md §7.
-- [ ] No `KHR_texture_basisu` handling ([`docs/graphics/TEXTURE_COMPRESSION.md`](../../docs/graphics/TEXTURE_COMPRESSION.md)).
+- [ ] No Basis Universal decoding for `KHR_texture_basisu` (detected and rejected when required or without a core PNG/JPEG fallback; `EuphKTX2` now exposes a pluggable transcoder seam) ([`docs/graphics/TEXTURE_COMPRESSION.md`](../../docs/graphics/TEXTURE_COMPRESSION.md)).
 - [ ] The tests are in `UnitTests` (`[gltf]`), not in the plugin: a plugin has no test binary of
       its own yet.
