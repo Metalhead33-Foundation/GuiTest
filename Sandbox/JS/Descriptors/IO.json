@@ -29,6 +29,8 @@
         { "name": "readString", "cppName": "readString", "params": [], "returns": "string" },
         { "name": "read", "cppName": "read", "params": [{ "name": "count", "type": "i32" }], "returns": "string" },
         { "name": "writeString", "cppName": "writeString", "params": [{ "name": "text", "type": "string" }], "returns": "f64" },
+        { "name": "readBytes", "cppName": "readBytes", "params": [{ "name": "count", "type": "i32" }], "returns": "bytes" },
+        { "name": "writeBytes", "cppName": "writeBytes", "params": [{ "name": "data", "type": "bytes" }], "returns": "f64" },
         { "name": "seek", "cppName": "seek", "params": [{ "name": "offset", "type": "f64" }, { "name": "origin", "type": "string", "default": "set" }], "returns": "f64" },
         { "name": "flush", "cppName": "flush", "params": [], "returns": "bool" }
       ]

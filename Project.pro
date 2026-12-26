@@ -55,7 +55,7 @@ Bsp.depends = Lotte
 Jkl.depends = Lotte
 Build.depends = Lotte
 Daggerfall.depends = Lotte
-Scripting.depends = Elvavena
+Scripting.depends = Elvavena Euphemy WasmJIT
 # The converter links the built Lotte plus the two importer plugins: it converts glTF and
 # Assimp-readable files, so it is the tool that needs `Plugins/Gltf` and `Plugins/Assimp`.
 AssetConverter.depends = Lotte Gltf Assimp

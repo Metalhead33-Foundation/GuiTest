@@ -53,6 +53,7 @@
 #include "ThemeJson.hpp"
 #include "GuiAtlasJson.hpp"
 #include <Scripting/QuickJS/JsCore.hpp>
+#include <Scripting/Binary/BinaryQuickJs.hpp>
 #include "AudioQuickJs.hpp"
 #include "IOQuickJs.hpp"
 #include "LocalizationQuickJs.hpp"
@@ -900,6 +901,9 @@ void GameSystem::startScript()
 	jsCore->insertRawModule("IO", [this](JSContext* ctx, JSValueConst obj) {
 		Sandbox::JsIo::setHost(*scriptHost);
 		Mh::Scripting::Generated::IO::registerIOQuickJsModule(ctx, obj);
+	});
+	jsCore->insertRawModule("Binary", [](JSContext* ctx, JSValueConst obj) {
+		Mh::Scripting::Binary::registerBinaryQuickJsModule(ctx, obj);
 	});
 	jsCore->insertRawModule("Localization", [this](JSContext* ctx, JSValueConst obj) {
 		Sandbox::JsLoc::setHost(*scriptHost);

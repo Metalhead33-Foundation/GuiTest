@@ -5,13 +5,14 @@
  * @brief Native host bridge backing the generated `IO` QuickJS module.
  */
 #include <ScriptHost.hpp>
-#include <Euphemy/Io/PhysFS.hpp>
+#include <Scripting/Binary/SandboxIoGuard.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Sandbox::JsIo {
 
@@ -20,29 +21,7 @@ namespace Sandbox::JsIo {
 /// @throws std::invalid_argument When @p path is empty, contains NUL, `\`, `:`, or a `..` segment.
 inline void validateSandboxPath(std::string_view path)
 {
-	if (path.empty()) {
-		throw std::invalid_argument("IO: path must not be empty");
-	}
-	if (path.find('\0') != std::string_view::npos) {
-		throw std::invalid_argument("IO: path must not contain NUL bytes");
-	}
-	if (path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos) {
-		throw std::invalid_argument("IO: path must use virtual POSIX-style separators without drive or scheme prefixes");
-	}
-	std::size_t pos = 0;
-	while (pos <= path.size()) {
-		const std::size_t slash = path.find('/', pos);
-		const std::string_view segment = slash == std::string_view::npos
-			? path.substr(pos)
-			: path.substr(pos, slash - pos);
-		if (segment == "..") {
-			throw std::invalid_argument("IO: path traversal ('..') is forbidden");
-		}
-		if (slash == std::string_view::npos) {
-			break;
-		}
-		pos = slash + 1;
-	}
+	Mh::Scripting::Binary::validateSandboxPath(path);
 }
 
 /// @brief Returns the active `PhysFS::System` or throws if non-PhysFS I/O is attached.
@@ -51,14 +30,7 @@ inline void validateSandboxPath(std::string_view path)
 /// @throws std::runtime_error When @p host is null or its filesystem is not backed by PhysFS.
 inline PhysFS::System* requirePhysFs(Sandbox::ScriptHost* host)
 {
-	if (host == nullptr) {
-		throw std::runtime_error("IO: the filesystem is not available");
-	}
-	auto* physfs = dynamic_cast<PhysFS::System*>(&host->io);
-	if (physfs == nullptr) {
-		throw std::runtime_error("IO: only PhysFS-backed virtual filesystems are exposed to scripts");
-	}
-	return physfs;
+	return Mh::Scripting::Binary::requirePhysFs(host != nullptr ? &host->io : nullptr);
 }
 
 /// @brief Returns or sets the active script host pointer for `IO`.
@@ -194,6 +166,29 @@ public:
 		Elv::Io::Device* device = requireDevice();
 		if (text.empty()) return 0.0;
 		return static_cast<double>(device->write(text.data(), 1, text.size()));
+	}
+
+	/// @brief Reads up to @p wanted raw bytes from the current position.
+	/// @param wanted Maximum byte count.
+	/// @return Byte buffer suitable for `Binary.Buffer` / `Binary.Schema`.
+	std::vector<std::byte> readBytes(std::int32_t wanted)
+	{
+		Elv::Io::Device* device = requireDevice();
+		if (wanted <= 0) return {};
+		std::vector<std::byte> bytes(static_cast<std::size_t>(wanted));
+		const std::size_t count = device->read(bytes.data(), 1, bytes.size());
+		bytes.resize(count);
+		return bytes;
+	}
+
+	/// @brief Writes raw @p bytes to the device.
+	/// @param bytes Byte buffer to write.
+	/// @return Number of bytes written as `double`.
+	double writeBytes(std::vector<std::byte> bytes)
+	{
+		Elv::Io::Device* device = requireDevice();
+		if (bytes.empty()) return 0.0;
+		return static_cast<double>(device->write(bytes.data(), 1, bytes.size()));
 	}
 
 	/// @brief Seeks the device cursor.

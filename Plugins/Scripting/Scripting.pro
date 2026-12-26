@@ -4,31 +4,48 @@ CONFIG += shared c++2a
 CONFIG -= qt
 
 # Canonical scripting middleware plugin (`Plugins/Scripting/README.md`, `docs/PLUGINS.md`).
-# Phase 1 compiles the extracted QuickJS embedding core when `QuickJs.pri` detects
-# `quickjs-ng` (shared `libqjs.so`) or a Bellard QuickJS prefix via `QUICKJS_PREFIX`.
+# Compiles the direct-QuickJS embedding core when `QuickJs.pri` detects `quickjs-ng`
+# or `QUICKJS_PREFIX`, plus the shared endian-aware Binary/Schema I/O layer and all
+# WasmJIT embedder seams (`Plugins/Scripting/Wasm/`).
 DEFINES += MH_SCRIPTING_EXPORT
 INCLUDEPATH += $$PWD/..
 include($$PWD/../../Lib/Elvavena/Elvavena.pri)
 include($$PWD/QuickJs.pri)
+include($$PWD/WasmJit.pri)
 
 SOURCES += \
-    ScriptingStub.cpp
+    ScriptingStub.cpp \
+    Binary/BinaryIo.cpp \
+    Wasm/WasmDiagnosticsBridge.cpp \
+    Wasm/WasmHostObjectRegistry.cpp \
+    Wasm/WasmPhysFsIo.cpp \
+    Wasm/WasmRuntimeHostConfig.cpp
 
 HEADERS += \
     ScriptingLib.hpp \
-    QuickJS/JsBindingCommon.hpp
+    Binary/BinaryIo.hpp \
+    Binary/SandboxIoGuard.hpp \
+    QuickJS/JsBindingCommon.hpp \
+    Wasm/WasmDiagnosticsBridge.hpp \
+    Wasm/WasmHostObjectRegistry.hpp \
+    Wasm/WasmPhysFsIo.hpp \
+    Wasm/WasmRuntimeHostConfig.hpp
 
 !isEmpty(MH_SCRIPTING_QUICKJS_FOUND) {
     SOURCES += \
+        Binary/BinaryQuickJs.cpp \
         QuickJS/JsBindingRuntime.cpp \
         QuickJS/JsCore.cpp \
-        QuickJS/JsException.cpp
+        QuickJS/JsException.cpp \
+        Wasm/WasmQuickJsBridge.cpp
 
     HEADERS += \
+        Binary/BinaryQuickJs.hpp \
         QuickJS/JsBindingRuntime.hpp \
         QuickJS/JsCore.hpp \
         QuickJS/JsDelegate.hpp \
-        QuickJS/JsException.hpp
+        QuickJS/JsException.hpp \
+        Wasm/WasmQuickJsBridge.hpp
 } else {
     message("QuickJS not detected: building MhScripting without QuickJS core (override with QUICKJS_PREFIX=...)")
 }
@@ -36,4 +53,5 @@ HEADERS += \
 DISTFILES += \
     README.md \
     Scripting.pri \
-    QuickJs.pri
+    QuickJs.pri \
+    WasmJit.pri

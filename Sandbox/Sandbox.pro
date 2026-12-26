@@ -272,4 +272,5 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
     $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so \
     $$OUT_PWD/../Plugins/Scripting/libMhScripting.so \
+    $$OUT_PWD/../WasmJIT/WasmBase/libWasmBase.so \
     $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen

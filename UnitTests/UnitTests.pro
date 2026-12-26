@@ -509,6 +509,7 @@ SOURCES += \
     tests/scripting/ScriptingQuickJsTests.cpp \
     tests/scripting/ScriptingBindingRuntimeTests.cpp \
     tests/scripting/ScriptingGenTests.cpp \
+    tests/scripting/ScriptingBinaryAndWasm5ATests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
