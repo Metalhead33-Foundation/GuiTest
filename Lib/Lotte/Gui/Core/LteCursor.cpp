@@ -1,9 +1,12 @@
 #include "Lotte/Gui/Core/LteCursor.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
+#include <Kaldi/KaldiOperation.hpp>
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace Lotte {
 namespace Gui {
@@ -34,6 +37,49 @@ const char* cursorCrawlModeName(CursorCrawlMode mode) noexcept
 		case CursorCrawlMode::Radial: return "Radial";
 	}
 	return "NoCrawl";
+}
+
+namespace {
+
+std::string normalizeToken(std::string_view text)
+{
+	std::string out;
+	out.reserve(text.size());
+	for (char ch : text) {
+		if (ch == '_' || ch == '-' || ch == ' ') {
+			continue;
+		}
+		out.push_back(Elv::Util::asciiLowerChar(ch));
+	}
+	return out;
+}
+
+} // namespace
+
+bool parseCursorAnchor(std::string_view text, CursorAnchor& out) noexcept
+{
+	const std::string key = normalizeToken(text);
+	if (key == "topleft") { out = CursorAnchor::TopLeft; return true; }
+	if (key == "top") { out = CursorAnchor::Top; return true; }
+	if (key == "topright") { out = CursorAnchor::TopRight; return true; }
+	if (key == "left") { out = CursorAnchor::Left; return true; }
+	if (key == "center" || key == "centre") { out = CursorAnchor::Center; return true; }
+	if (key == "right") { out = CursorAnchor::Right; return true; }
+	if (key == "bottomleft") { out = CursorAnchor::BottomLeft; return true; }
+	if (key == "bottom") { out = CursorAnchor::Bottom; return true; }
+	if (key == "bottomright") { out = CursorAnchor::BottomRight; return true; }
+	return false;
+}
+
+bool parseCursorCrawlMode(std::string_view text, CursorCrawlMode& out) noexcept
+{
+	const std::string key = normalizeToken(text);
+	if (key == "nocrawl" || key == "none") { out = CursorCrawlMode::NoCrawl; return true; }
+	if (key == "diagonal") { out = CursorCrawlMode::Diagonal; return true; }
+	if (key == "vertical") { out = CursorCrawlMode::Vertical; return true; }
+	if (key == "horizontal") { out = CursorCrawlMode::Horizontal; return true; }
+	if (key == "radial") { out = CursorCrawlMode::Radial; return true; }
+	return false;
 }
 
 glm::fvec2 cursorAnchorFraction(CursorAnchor anchor) noexcept
@@ -366,6 +412,47 @@ CursorModelPlacement Cursor::modelPlacement(glm::fvec2 position, float depth) co
 	transform = glm::translate(transform, -visual->originInModel);
 	placement.transform = transform;
 	return placement;
+}
+
+std::optional<CursorModelDraw> Cursor::buildModelDraw(
+	glm::fvec2 position, glm::fvec2 viewportSize, float depth,
+	float nearPlane, float farPlane) const noexcept
+{
+	if (!metadata_.visible || viewportSize.x <= 0.0f || viewportSize.y <= 0.0f) {
+		return std::nullopt;
+	}
+	const CursorModelVisual* visual = model();
+	if (visual == nullptr || visual->mesh == 0) {
+		return std::nullopt;
+	}
+	CursorModelDraw draw;
+	draw.mesh = visual->mesh;
+	draw.pipeline = visual->pipeline;
+	draw.screenOrigin = position;
+	draw.model = modelPlacement(position, depth).transform;
+	draw.projection = glm::ortho(0.0f, viewportSize.x, viewportSize.y, 0.0f,
+								 nearPlane, farPlane);
+	draw.modelViewProjection = draw.projection * draw.model;
+	return draw;
+}
+
+bool Cursor::recordModelDraw(
+	CommandBuffer& commands, glm::fvec2 position, glm::fvec2 viewportSize,
+	const std::function<void(CommandBuffer&, const CursorModelDraw&)>& drawMesh,
+	float depth, float nearPlane, float farPlane) const
+{
+	const std::optional<CursorModelDraw> draw = buildModelDraw(
+		position, viewportSize, depth, nearPlane, farPlane);
+	if (!draw.has_value()) {
+		return false;
+	}
+	if (draw->pipeline != 0) {
+		commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { draw->pipeline } } });
+	}
+	if (drawMesh) {
+		drawMesh(commands, *draw);
+	}
+	return true;
 }
 
 } // namespace Gui

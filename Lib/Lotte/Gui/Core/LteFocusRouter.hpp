@@ -41,12 +41,45 @@
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
+#include <cstdint>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
 namespace Lotte {
 namespace Gui {
+
+/** @brief Spatial direction used by gamepad/D-pad focus navigation. */
+enum class FocusDirection : std::uint8_t {
+	Left,  /**< Towards smaller X. */
+	Right, /**< Towards larger X. */
+	Up,    /**< Towards smaller Y (UI top-left origin). */
+	Down   /**< Towards larger Y (UI top-left origin). */
+};
+
+/** @brief High-level gamepad navigation action routed by @ref FocusRouter. */
+enum class GamepadNavAction : std::uint8_t {
+	Up,       /**< Move focus up. */
+	Down,     /**< Move focus down. */
+	Left,     /**< Move focus left. */
+	Right,    /**< Move focus right. */
+	Confirm,  /**< Activate the focused widget (or focus the first widget when none is focused). */
+	Cancel,   /**< Offer Escape to the focused widget, then emit @ref FocusRouter::cancelRequested. */
+	NextPage, /**< Move forward along the tab chain. */
+	PrevPage  /**< Move backward along the tab chain. */
+};
+
+/**
+ * @brief Converts a 2D analog stick vector into a cardinal @ref FocusDirection.
+ *
+ * Uses UI/screen coordinates where negative Y is `Up` and positive Y is `Down`.
+ * @param stick Analog stick input vector in `[-1, 1]`.
+ * @param deadzone Radial deadzone threshold; vectors shorter than this return `std::nullopt`.
+ * @return Dominant cardinal direction outside the deadzone, or `std::nullopt`.
+ */
+MH_LOTTE_API std::optional<FocusDirection> directionFromAxis(
+	glm::fvec2 stick, float deadzone = 0.5f) noexcept;
 
 /**
  * @brief Turns the focus ring on or off for the whole process.
@@ -134,6 +167,25 @@ public:
 	 * is what a form does when it first takes the keyboard.
 	 */
 	bool focusNext(bool forward = true, bool wrap = true);
+	/**
+	 * @brief Moves focus spatially to the nearest reachable widget in @p direction.
+	 *
+	 * Candidates on the target side are scored by primary distance along @p direction
+	 * plus weighted perpendicular offset (overlapping orthogonal bands are strongly
+	 * preferred). With @p wrap enabled and no forward candidate, wraps to the opposite
+	 * edge of the same band.
+	 * @param direction Cardinal direction in UI pixel space.
+	 * @param wrap True to wrap around when reaching the edge in @p direction.
+	 * @return True when focus moved or a focus guard vetoed the move.
+	 */
+	bool focusDirection(FocusDirection direction, bool wrap = false);
+	/**
+	 * @brief Routes a high-level gamepad navigation action through this router.
+	 * @param action Directional, confirm, cancel or page action.
+	 * @param wrap True to wrap directional navigation at edges.
+	 * @return True when the action was consumed.
+	 */
+	bool gamepadAction(GamepadNavAction action, bool wrap = false);
 	/** @brief The selectable widgets in tab order; rebuilt from the roots on every call. */
 	Roots chain() const;
 	///@}
@@ -165,6 +217,8 @@ public:
 
 	/** @brief Emitted with the previous and the new widget, either of which may be null. */
 	Elv::Util::Signal<Widget*, Widget*> focusChanged;
+	/** @brief Emitted when @ref gamepadAction receives `Cancel` and the focused widget does not consume Escape. */
+	Elv::Util::Signal<> cancelRequested;
 
 private:
 	/** @brief What a focus request did. */

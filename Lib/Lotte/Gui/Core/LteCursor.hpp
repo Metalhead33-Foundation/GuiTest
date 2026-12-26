@@ -43,7 +43,9 @@
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -83,14 +85,28 @@ enum class CursorCrawlMode : std::uint8_t {
 };
 
 /** @brief Stable name of @p anchor, for logs and future descriptor text. */
-const char* cursorAnchorName(CursorAnchor anchor) noexcept;
+MH_LOTTE_API const char* cursorAnchorName(CursorAnchor anchor) noexcept;
 /** @brief Stable name of @p mode, for logs and future descriptor text. */
-const char* cursorCrawlModeName(CursorCrawlMode mode) noexcept;
+MH_LOTTE_API const char* cursorCrawlModeName(CursorCrawlMode mode) noexcept;
+/**
+ * @brief Parses a @ref CursorAnchor name (case-insensitive, underscores ignored).
+ * @param text Anchor name such as `"TopLeft"`, `"top_left"` or `"center"`.
+ * @param out Receives the parsed anchor on success.
+ * @return `true` when @p text matched a known anchor.
+ */
+MH_LOTTE_API bool parseCursorAnchor(std::string_view text, CursorAnchor& out) noexcept;
+/**
+ * @brief Parses a @ref CursorCrawlMode name (case-insensitive, underscores ignored).
+ * @param text Mode name such as `"NoCrawl"`, `"no_crawl"`, `"none"`, `"diagonal"`, `"radial"`.
+ * @param out Receives the parsed mode on success.
+ * @return `true` when @p text matched a known mode.
+ */
+MH_LOTTE_API bool parseCursorCrawlMode(std::string_view text, CursorCrawlMode& out) noexcept;
 
 /** @brief The anchor position as a fraction of the image extent, in `[0, 1]`. */
-glm::fvec2 cursorAnchorFraction(CursorAnchor anchor) noexcept;
+MH_LOTTE_API glm::fvec2 cursorAnchorFraction(CursorAnchor anchor) noexcept;
 /** @brief The crawl mode that fits @p anchor (the default when none is configured). */
-CursorCrawlMode defaultCrawlFor(CursorAnchor anchor) noexcept;
+MH_LOTTE_API CursorCrawlMode defaultCrawlFor(CursorAnchor anchor) noexcept;
 
 /**
  * @brief Alpha-only coverage mask of a cursor image.
@@ -226,6 +242,22 @@ struct CursorModelPlacement {
 	glm::mat4 transform = glm::mat4(1.0f);
 };
 
+/** @brief Complete draw packet handed to a 3D cursor mesh pass. */
+struct CursorModelDraw {
+	/** @brief Mesh handle from @ref CursorModelVisual::mesh. */
+	Kld::HandleId mesh = 0;
+	/** @brief Optional pipeline handle from @ref CursorModelVisual::pipeline. */
+	Kld::HandleId pipeline = 0;
+	/** @brief Screen position of the cursor origin, in pixels. */
+	glm::fvec2 screenOrigin = glm::fvec2(0.0f);
+	/** @brief Model matrix in pixel/screen space. */
+	glm::mat4 model = glm::mat4(1.0f);
+	/** @brief Orthographic projection mapping `[0, width] x [0, height]` to clip space. */
+	glm::mat4 projection = glm::mat4(1.0f);
+	/** @brief Combined `projection * model` transform. */
+	glm::mat4 modelViewProjection = glm::mat4(1.0f);
+};
+
 /**
  * @brief An anchored cursor with a 2D or 3D presentation.
  *
@@ -320,6 +352,36 @@ public:
 	 * @return The placement; `transform` is identity for a 2D cursor.
 	 */
 	CursorModelPlacement modelPlacement(glm::fvec2 position, float depth = 0.0f) const;
+	/**
+	 * @brief Builds a complete 3D cursor draw packet for an orthographic screen-space pass.
+	 * @param position Screen position of the cursor origin, in pixels.
+	 * @param viewportSize Target viewport size in pixels.
+	 * @param depth Z depth of the model origin.
+	 * @param nearPlane Near clip plane of the orthographic projection.
+	 * @param farPlane Far clip plane of the orthographic projection.
+	 * @return Draw packet, or `std::nullopt` when hidden, not a model cursor, missing a mesh,
+	 *         or given an empty viewport.
+	 */
+	std::optional<CursorModelDraw> buildModelDraw(
+		glm::fvec2 position, glm::fvec2 viewportSize, float depth = 0.0f,
+		float nearPlane = -100.0f, float farPlane = 100.0f) const noexcept;
+	/**
+	 * @brief Records a 3D cursor draw into @p commands through a host mesh callback.
+	 *
+	 * Binds @ref CursorModelDraw::pipeline when non-zero before invoking @p drawMesh.
+	 * @param commands Destination command buffer.
+	 * @param position Screen position of the cursor origin, in pixels.
+	 * @param viewportSize Target viewport size in pixels.
+	 * @param drawMesh Host callback that uploads uniforms and issues the mesh draw.
+	 * @param depth Z depth of the model origin.
+	 * @param nearPlane Near clip plane of the orthographic projection.
+	 * @param farPlane Far clip plane of the orthographic projection.
+	 * @return `true` when a draw packet was built and dispatched.
+	 */
+	bool recordModelDraw(
+		CommandBuffer& commands, glm::fvec2 position, glm::fvec2 viewportSize,
+		const std::function<void(CommandBuffer&, const CursorModelDraw&)>& drawMesh,
+		float depth = 0.0f, float nearPlane = -100.0f, float farPlane = 100.0f) const;
 
 private:
 	/** @brief Recomputes @ref hotspot_ from the metadata and coverage. */

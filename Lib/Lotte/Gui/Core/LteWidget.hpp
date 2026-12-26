@@ -114,8 +114,11 @@ enum class PointerCursor : std::uint8_t {
 	Arrow,            /**< The normal arrow. */
 	Text,             /**< An I-beam over editable text. */
 	Hand,             /**< A link/action hand. */
-	ResizeHorizontal, /**< A horizontal splitter. */
-	ResizeVertical,   /**< A vertical splitter. */
+	ResizeHorizontal, /**< A horizontal splitter or left/right window edge. */
+	ResizeVertical,   /**< A vertical splitter or top/bottom window edge. */
+	ResizeNwSe,       /**< A top-left or bottom-right diagonal resize corner. */
+	ResizeNeSw,       /**< A top-right or bottom-left diagonal resize corner. */
+	ResizeAll,        /**< A move/drag cursor. */
 	NotAllowed        /**< The action is unavailable. */
 };
 

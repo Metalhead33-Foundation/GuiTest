@@ -93,6 +93,7 @@ PKGCONFIG += nlohmann_json yaml-0.1
 INCLUDEPATH += $$PWD/../Sandbox
 SOURCES += ../Sandbox/ThemeJson.cpp
 SOURCES += ../Sandbox/GuiAtlasJson.cpp
+SOURCES += ../Sandbox/CursorJson.cpp
 # The localization loader is the one YAML consumer in the tree, and it lives in the
 # Sandbox for the same reason: no library may depend on a parser.
 SOURCES += ../Sandbox/LocalizationYaml.cpp
@@ -547,6 +548,7 @@ SOURCES += \
     tests/gui/widgets/GuiTabberTests.cpp \
     tests/gui/input/GuiDialogTests.cpp \
     tests/gui/input/GuiFocusTests.cpp \
+    tests/gui/GuiBatch8Tests.cpp \
     tests/gui/widgets/GuiListSelectionTests.cpp \
     tests/gui/widgets/GuiListViewTests.cpp \
     tests/gui/widgets/GuiGridTests.cpp \

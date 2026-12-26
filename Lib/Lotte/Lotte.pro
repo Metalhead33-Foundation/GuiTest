@@ -145,6 +145,7 @@ SOURCES += \
     Gui/Core/LteCursor.cpp \
     Gui/Core/LteFocusRouter.cpp \
     Gui/Core/LteGuiRenderable.cpp \
+    Gui/Core/LteGuiLayoutFormat.cpp \
     Gui/Core/LteGuiRootNode.cpp \
     Gui/Core/LteTexturedWidget.cpp \
     Gui/Core/LteWidget.cpp \
@@ -170,6 +171,7 @@ SOURCES += \
     Gui/Controls/LteLabel.cpp \
     Gui/Controls/LteLabelAnimation.cpp \
     Gui/Controls/LteWidgetAnimation.cpp \
+    Gui/Controls/LteWindowFrame.cpp \
     Gui/Controls/LteButton.cpp \
     Gui/Controls/LteCheckBox.cpp \
     Gui/Controls/LteScrollBar.cpp \
@@ -212,6 +214,7 @@ SOURCES += \
     Gui/Controls/LteProgressBar.cpp \
     Gui/Controls/LteLoadingScreen.cpp \
     Gui/Controls/LteGroupBox.cpp \
+    Gui/Controls/LteTextArea.cpp \
     Gui/Controls/LteTextInput.cpp \
     Gui/Controls/LteSpinBox.cpp \
     Material/LteAtmosphere.cpp \
@@ -356,6 +359,7 @@ HEADERS += \
     Gui/Core/LteControlPaint.hpp \
     Gui/Core/LteCursor.hpp \
     Gui/Core/LteGuiRenderable.hpp \
+    Gui/Core/LteGuiLayoutFormat.hpp \
     Gui/Core/LteGuiRootNode.hpp \
     Gui/Core/LteDpiScale.hpp \
     Gui/Access/LteAccessible.hpp \
@@ -387,6 +391,7 @@ HEADERS += \
     Gui/Controls/LteLabel.hpp \
     Gui/Controls/LteLabelAnimation.hpp \
     Gui/Controls/LteWidgetAnimation.hpp \
+    Gui/Controls/LteWindowFrame.hpp \
     Gui/Controls/LteButton.hpp \
     Gui/Controls/LteCheckBox.hpp \
     Gui/Core/LteRangeValue.hpp \
@@ -431,6 +436,7 @@ HEADERS += \
     Gui/Controls/LteProgressBar.hpp \
     Gui/Controls/LteLoadingScreen.hpp \
     Gui/Controls/LteGroupBox.hpp \
+    Gui/Controls/LteTextArea.hpp \
     Gui/Controls/LteTextInput.hpp \
     Gui/Controls/LteSpinBox.hpp \
     Material/LteMaterialModel.hpp \
