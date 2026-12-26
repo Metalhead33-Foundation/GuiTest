@@ -163,3 +163,5 @@ water.vert          hlsl      vertex     main   water.vert.hlsl
 water.frag          hlsl      fragment   main   water.frag.hlsl
 water_surface.frag  hlsl      fragment   main   water_surface.frag.hlsl
 depth_hierarchy.comp hlsl     compute    main   depth_hierarchy.comp.hlsl
+debug_line.vert     hlsl      vertex     main   debug_line.vert.hlsl
+debug_line.frag     hlsl      fragment   main   debug_line.frag.hlsl

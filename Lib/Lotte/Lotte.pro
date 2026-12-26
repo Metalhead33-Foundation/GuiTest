@@ -66,6 +66,7 @@ SOURCES += \
     Scene/LteSceneSkin.cpp \
     GFX/LteMorphUpload.cpp \
     GFX/LteDecalMeshPass.cpp \
+    GFX/LteDebugDraw.cpp \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
     GFX/LteHiZTrace.cpp \
@@ -268,6 +269,7 @@ HEADERS += \
     Scene/LteSceneSkin.hpp \
     GFX/LteMorphUpload.hpp \
     GFX/LteDecalMeshPass.hpp \
+    GFX/LteDebugDraw.hpp \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \
     GFX/LteHiZTrace.hpp \

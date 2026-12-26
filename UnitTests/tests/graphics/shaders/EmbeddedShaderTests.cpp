@@ -51,6 +51,8 @@ struct RequiredModule {
 constexpr RequiredModule requiredModules[] = {
 	{ "gui.colour.vert", Kld::ShaderStage::Vertex },
 	{ "gui.colour.frag", Kld::ShaderStage::Fragment },
+	{ "debug_line.vert", Kld::ShaderStage::Vertex },
+	{ "debug_line.frag", Kld::ShaderStage::Fragment },
 	{ "gui.textured.vert", Kld::ShaderStage::Vertex },
 	{ "gui.textured.frag", Kld::ShaderStage::Fragment },
 	{ "text.vert", Kld::ShaderStage::Vertex },

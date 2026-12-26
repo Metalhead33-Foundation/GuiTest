@@ -531,6 +531,7 @@ SOURCES += \
     tests/elvavena/ProfilerTests.cpp \
     tests/elvavena/SpatialMathTests.cpp \
     tests/text/FontRoundTripTests.cpp \
+    tests/graphics/Batch7Tests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \
     tests/graphics/SceneSeamsTests.cpp \
