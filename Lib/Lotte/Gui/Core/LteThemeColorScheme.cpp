@@ -233,6 +233,11 @@ ThemeMetrics AppearanceTheme::metrics(ThemeElement element) const
 	return answer;
 }
 
+std::string_view AppearanceTheme::soundCue(ThemeSoundRole role) const
+{
+	return base.soundCue(role);
+}
+
 } // namespace Gui
 } // namespace Lotte
 

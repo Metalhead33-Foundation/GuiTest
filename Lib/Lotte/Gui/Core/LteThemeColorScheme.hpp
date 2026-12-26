@@ -208,6 +208,8 @@ public:
 		WidgetState state) const override;
 	/** @brief The base metrics, with the border raised to the high-contrast token if needed. */
 	ThemeMetrics metrics(ThemeElement element) const override;
+	/** @brief Delegates sound cue lookup to the base theme. */
+	std::string_view soundCue(ThemeSoundRole role) const override;
 	///@}
 
 	/** @brief The resolved appearance this wrapper applies. */

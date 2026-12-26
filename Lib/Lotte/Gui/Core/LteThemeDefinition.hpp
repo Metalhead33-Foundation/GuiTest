@@ -61,6 +61,8 @@ namespace Gui {
 inline constexpr std::size_t ThemeElementCount = static_cast<std::size_t>(ThemeElement::Count);
 /** @brief Number of @ref ThemeTextRole values that name a real role. */
 inline constexpr std::size_t ThemeTextRoleCount = static_cast<std::size_t>(ThemeTextRole::Count);
+/** @brief Number of @ref ThemeSoundRole values that name a real role. */
+inline constexpr std::size_t ThemeSoundRoleCount = static_cast<std::size_t>(ThemeSoundRole::Count);
 
 /** @brief Stable file/JSON name of a theme element. */
 MH_LOTTE_API const char* themeElementName(ThemeElement element) noexcept;
@@ -70,6 +72,10 @@ MH_LOTTE_API bool parseThemeElement(std::string_view name, ThemeElement& element
 MH_LOTTE_API const char* themeTextRoleName(ThemeTextRole role) noexcept;
 /** @brief Resolves a text role from its stable name. */
 MH_LOTTE_API bool parseThemeTextRole(std::string_view name, ThemeTextRole& role) noexcept;
+/** @brief Stable file/JSON name of a sound role. */
+MH_LOTTE_API const char* themeSoundRoleName(ThemeSoundRole role) noexcept;
+/** @brief Resolves a sound role from its stable name. */
+MH_LOTTE_API bool parseThemeSoundRole(std::string_view name, ThemeSoundRole& role) noexcept;
 
 /** @brief Where an atlas's pixels come from. */
 enum class ThemeAtlasSource : std::uint8_t {
@@ -230,6 +236,8 @@ std::vector<ThemeAtlasDefinition> atlases;
 std::array<std::optional<ThemeElementDefinition>, ThemeElementCount> elements;
 /** @brief Per-role text styles; empty optional keeps the caller's default. */
 	std::array<std::optional<ThemeTextStyleDefinition>, ThemeTextRoleCount> roles;
+/** @brief Per-role sound cue identifiers (empty string means silent/unset). */
+	std::array<std::string, ThemeSoundRoleCount> sounds;
 
 	/**
 	 * @brief Finds an atlas by alias.
@@ -249,6 +257,10 @@ std::array<std::optional<ThemeElementDefinition>, ThemeElementCount> elements;
 	 * @return The style, or null when the theme has no opinion about it.
 	 */
 	const ThemeTextStyleDefinition* findRole(ThemeTextRole role) const noexcept;
+	/**
+	 * @brief Accesses the sound cue identifier for @p role, or empty when unset.
+	 */
+	std::string_view findSound(ThemeSoundRole role) const noexcept;
 };
 
 /**
@@ -342,6 +354,10 @@ DefinitionTheme(ThemeDefinition definition, ThemeTextureResolver resolver = {});
 	 * @param element Part whose metrics are requested.
 	 */
 	ThemeMetrics metrics(ThemeElement element) const override;
+	/**
+	 * @brief Resolves the sound cue identifier for @p role.
+	 */
+	std::string_view soundCue(ThemeSoundRole role) const override;
 	///@}
 
 	/** @brief The definition this theme was built from. */

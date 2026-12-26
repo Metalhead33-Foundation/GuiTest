@@ -632,6 +632,7 @@ SOURCES += \
     tests/gui/core/GuiLayoutTransactionTests.cpp \
     tests/gui/core/GuiTextMeasureCacheTests.cpp \
     tests/gui/core/GuiWidgetTests.cpp \
+    tests/gui/core/GuiMotionAndSoundTests.cpp \
     tests/gui/core/GuiFormHostTests.cpp \
     tests/gui/core/GuiTextureViewTests.cpp \
     tests/gui/core/GuiRenderSurfaceViewTests.cpp \

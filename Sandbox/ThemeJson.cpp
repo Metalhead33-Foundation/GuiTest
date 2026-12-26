@@ -386,15 +386,32 @@ parsedRecipe.roles[static_cast<std::size_t>(role)] = style;
 }
 }
 
+if (document.contains("sounds") && document["sounds"].is_object()) {
+	for (const auto& [name, value] : document["sounds"].items()) {
+		Lotte::Gui::ThemeSoundRole role = Lotte::Gui::ThemeSoundRole::Click;
+		if (!Lotte::Gui::parseThemeSoundRole(name, role)) {
+			result.problems.push_back("theme: unknown sound role '" + name + "'");
+			continue;
+		}
+		if (!value.is_string()) {
+			result.problems.push_back("theme: sound role '" + name + "' must be a string");
+			continue;
+		}
+		result.definition.sounds[static_cast<std::size_t>(role)] = value.get<std::string>();
+	}
+}
+
 const bool hasRecipeElements = std::any_of(parsedRecipe.elements.begin(), parsedRecipe.elements.end(),
 [](const auto& entry) { return entry.has_value(); });
 if (hasRecipeElements) {
+const auto preservedSounds = result.definition.sounds;
 parsedRecipe.name = result.definition.name;
 result.recipe = Lotte::Gui::mergeGuiThemeRecipes(defaults, parsedRecipe);
 result.hasRecipe = true;
 std::vector<std::string> materialProblems;
 result.definition = Lotte::Gui::materializeGuiThemeRecipe(result.recipe,
 result.definition.atlases, &materialProblems);
+result.definition.sounds = preservedSounds;
 result.problems.insert(result.problems.end(), materialProblems.begin(), materialProblems.end());
 }
 

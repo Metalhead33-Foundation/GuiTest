@@ -28,6 +28,12 @@ constexpr std::array<const char*, ThemeTextRoleCount> RoleNames = {
 	"body", "label", "heading", "window_title", "placeholder", "tool_tip"
 };
 
+/// @brief Names in the same order as the @ref ThemeSoundRole enumerators.
+constexpr std::array<const char*, ThemeSoundRoleCount> SoundRoleNames = {
+	"hover", "click", "confirm", "cancel", "toggle", "slider_tick",
+	"tab_switch", "window_open", "window_close", "error", "item_pickup", "item_drop"
+};
+
 /// @brief Names in the same order as the @ref ThemeAtlasSource enumerators.
 constexpr std::array<const char*, 2> AtlasSourceNames = {"file", "procedural"};
 
@@ -110,6 +116,23 @@ bool parseThemeTextRole(std::string_view name, ThemeTextRole& role) noexcept
 	return false;
 }
 
+const char* themeSoundRoleName(ThemeSoundRole role) noexcept
+{
+	const auto index = static_cast<std::size_t>(role);
+	return index < SoundRoleNames.size() ? SoundRoleNames[index] : "";
+}
+
+bool parseThemeSoundRole(std::string_view name, ThemeSoundRole& role) noexcept
+{
+	for (std::size_t index = 0; index < SoundRoleNames.size(); ++index) {
+		if (name == SoundRoleNames[index]) {
+			role = static_cast<ThemeSoundRole>(index);
+			return true;
+		}
+	}
+	return false;
+}
+
 const char* themeAtlasSourceName(ThemeAtlasSource source) noexcept
 {
 	const auto index = static_cast<std::size_t>(source);
@@ -178,6 +201,12 @@ const ThemeTextStyleDefinition* ThemeDefinition::findRole(ThemeTextRole role) co
 	const auto index = static_cast<std::size_t>(role);
 	if (index >= roles.size()) return nullptr;
 	return roles[index].has_value() ? &*roles[index] : nullptr;
+}
+
+std::string_view ThemeDefinition::findSound(ThemeSoundRole role) const noexcept
+{
+	const auto index = static_cast<std::size_t>(role);
+	return index < sounds.size() ? std::string_view(sounds[index]) : std::string_view{};
 }
 
 DefinitionTheme::DefinitionTheme(ThemeDefinition definition, ThemeTextureResolver resolver)
@@ -252,6 +281,11 @@ ThemeMetrics DefinitionTheme::metrics(ThemeElement element) const
 {
 	const ThemeElementDefinition* definition = data.findElement(element);
 	return definition != nullptr ? definition->metrics : ThemeMetrics{};
+}
+
+std::string_view DefinitionTheme::soundCue(ThemeSoundRole role) const
+{
+	return data.findSound(role);
 }
 
 std::optional<Text::TextAttributes> DefinitionTheme::elementTextStyle(ThemeElement element,

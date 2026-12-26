@@ -368,6 +368,7 @@ void GuiScene::setTheme(const Lotte::Gui::Theme* theme) noexcept
 	if (toolTipWidget) {
 		toolTipWidget->setTheme(theme);
 	}
+	soundRouter.setTheme(theme);
 	applyScaledStyles();
 }
 
@@ -380,6 +381,7 @@ void GuiScene::addButton(ButtonPtr button)
 	if (std::find(buttons.begin(), buttons.end(), button) == buttons.end()) {
 		buttons.push_back(button);
 		root.addChild(button);
+		soundRouter.attach(*button);
 	}
 }
 
@@ -389,6 +391,7 @@ void GuiScene::addSlider(SliderPtr slider)
 	if (std::find(buttons.begin(), buttons.end(), slider) == buttons.end()) {
 		buttons.push_back(slider);
 		root.addChild(slider);
+		soundRouter.attach(*slider);
 	}
 }
 
@@ -402,6 +405,10 @@ void GuiScene::addLabel(LabelPtr label)
 
 bool GuiScene::removeWidget(const Lotte::Gui::Widget* widget)
 {
+	if (widget != nullptr) {
+		soundRouter.detach(widget);
+		tweenManager.cancelTarget(widget);
+	}
 	return widget != nullptr && root.removeChild(widget);
 }
 
@@ -471,6 +478,8 @@ void GuiScene::setLoadingOverlay(Lotte::Gui::Widget* overlay, bool active)
 
 void GuiScene::clear()
 {
+	soundRouter.clear();
+	tweenManager.clear();
 	root.clearChildren();
 	labels.clear();
 	baseListBoxStyles.clear();
@@ -975,6 +984,7 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 	captureBaseStyles(*widget);
 	buttons.push_back(widget);
 	root.addChild(widget);
+	soundRouter.attach(*widget);
 	applyScaledStyles();
 }
 
@@ -984,6 +994,7 @@ void GuiScene::refreshWidgetServices(Lotte::Gui::Widget& widget)
 	applyTextPainter(widget, textPainter());
 	applyPopupHost(widget, popupWidget.get());
 	captureBaseStyles(widget);
+	soundRouter.attach(widget);
 	applyScaledStyles();
 }
 
@@ -1227,6 +1238,8 @@ bool GuiScene::handleTextInput(std::string_view text)
 
 void GuiScene::update(float deltaSeconds)
 {
+	tweenManager.advance(deltaSeconds);
+	soundRouter.advance(deltaSeconds);
 	Lotte::Gui::layoutTree(root);
 	if (toolTipWidget) {
 		toolTipWidget->tick(deltaSeconds);

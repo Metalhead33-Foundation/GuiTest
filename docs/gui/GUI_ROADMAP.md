@@ -142,19 +142,22 @@ Capabilities that artists and procedural texture atlases cannot fake on their ow
 additive beveled frame, a skewed tinted bar, a circular masked portrait, a radial cooldown
 sweep, and a translucent blurred panel across Vulkan and GL backends.
 
-### Tier 2 — Motion, feedback and game feel
+### Tier 2 — Motion, feedback and game feel *(implemented)*
 
 Turns static widgets into responsive game interfaces.
 
-- **Continuous property tweening and springs:** alongside the existing discrete sprite-frame
-  `WidgetAnimationGraph` / `LabelAnimationGraph` (`LteWidgetAnimation.hpp`,
-  `LteLabelAnimation.hpp`), add time-driven eased interpolators (`Linear`, `CubicInOut`,
-  `ExpoOut`, `BackOut`, damped spring) targeting widget opacity, offset, scale, colour tint,
-  and scalar gauge values (including trailing damage-delta drain).
-- **Theme audio hooks (`ThemeSoundRole`):** define semantic sound roles (`Hover`, `Click`,
-  `Confirm`, `Cancel`, `Toggle`, `SliderTick`, `TabSwitch`, `WindowOpen`, `WindowClose`,
-  `Error`, `ItemPickup`, `ItemDrop`) dispatched through an optional host callback. `Sandbox`
-  and games wire that sink to `Haruka`; `Lib/Lotte` keeps zero audio-library dependency.
+- **Continuous property tweening and springs:** *(done)* `LteTween.{hpp,cpp}` provides
+  `evaluateEasing()` (13 curves), substepped damped springs (`SpringParams`, `SpringState`),
+  `TrailingDeltaValue` damage/heal lag bars, and `TweenManager` (retargeting per
+  `(targetKey, property)`, delays, `Loop`/`PingPong`, safe completion callbacks, and
+  `Widget` convenience helpers wired into `GuiScene::update()`). Reuses
+  `Elv::Util::Interpolation::lerp`.
+- **Theme audio hooks (`ThemeSoundRole`):** *(done)* `ThemeSoundRole` (12 semantic roles)
+  is resolved via `Theme::soundCue()`, `ThemeDefinition::sounds` / JSON `"sounds"`, and
+  forwarded through `AppearanceTheme`. `LteUiSound.{hpp,cpp}` (`UiSoundRouter`) attaches to
+  widget signals with per-role debouncing and mute/detach support; `Sandbox/GameSystem.cpp`
+  wires the sink to `Haruka` (`prepareSound` + `SoundPlayer`) while keeping `Lib/Lotte`
+  audio-dependency-free.
 
 *Exit criteria:* hover/press/open/close transitions animate smoothly with configurable
 easing, and UI widgets emit semantic sound events verified with a recording test sink.

@@ -165,6 +165,8 @@ SOURCES += \
     Gui/Core/LteDpiScale.cpp \
     Gui/Core/LteThemeContrast.cpp \
     Gui/Core/LteThemeColorScheme.cpp \
+    Gui/Core/LteTween.cpp \
+    Gui/Core/LteUiSound.cpp \
     Gui/Core/LteValidation.cpp \
     Gui/Core/LteDataObject.cpp \
     Gui/Core/LteDragDrop.cpp \
@@ -392,6 +394,8 @@ HEADERS += \
     Gui/Core/LteGuiRenderCache.hpp \
     Gui/Core/LteGuiRenderer.hpp \
     Gui/Core/LteGuiTransform.hpp \
+    Gui/Core/LteTween.hpp \
+    Gui/Core/LteUiSound.hpp \
     Gui/Controls/LteTextureView.hpp \
     Gui/Core/LteGuiVertex.hpp \
     Gui/Core/LteKaldiGuiRenderer.hpp \

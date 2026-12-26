@@ -44,6 +44,8 @@
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
+#include <Lotte/Gui/Core/LteTween.hpp>
+#include <Lotte/Gui/Core/LteUiSound.hpp>
 #include <Lotte/Gui/Core/LteTextMeasureCache.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
@@ -608,11 +610,16 @@ public:
 	 * @return True when a field consumed it.
 	 */
 	bool handleTextInput(std::string_view text);
-	/**
-	 * @brief Advances per-control animation: a text field's caret blink.
-	 * @param deltaSeconds Elapsed time since the previous call.
-	 */
+	/** @brief Advances per-control animation: a text field's caret blink, tweens and sound cooldowns. */
 	void update(float deltaSeconds);
+	/** @brief Continuous property tween and spring scheduler owned by this scene. */
+	Lotte::Gui::TweenManager& tweens() noexcept { return tweenManager; }
+	/** @brief Const accessor to the tween scheduler. */
+	const Lotte::Gui::TweenManager& tweens() const noexcept { return tweenManager; }
+	/** @brief Theme-driven UI sound cue router owned by this scene. */
+	Lotte::Gui::UiSoundRouter& sounds() noexcept { return soundRouter; }
+	/** @brief Const accessor to the UI sound router. */
+	const Lotte::Gui::UiSoundRouter& sounds() const noexcept { return soundRouter; }
 	///@}
 	/**
 	 * @brief Registers a label so it is laid out and drawn.
@@ -753,6 +760,10 @@ private:
 	std::shared_ptr<Lotte::Gui::ToolTip> toolTipWidget;
 	/** @brief Who has the keyboard and in what order Tab visits them. */
 	Lotte::Gui::FocusRouter focusRouter;
+	/** @brief Continuous property tween and spring scheduler. */
+	Lotte::Gui::TweenManager tweenManager;
+	/** @brief Semantic UI audio event router. */
+	Lotte::Gui::UiSoundRouter soundRouter;
 	/** @brief Rebuilds the router's roots from the registered widgets. */
 	void syncFocusRoots();
 	/** @brief Re-applies viewport/DPI-scaled pixel metrics to registered controls and tooltip. */

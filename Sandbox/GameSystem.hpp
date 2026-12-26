@@ -67,6 +67,8 @@ private:
 	 * outlive the mixer that pulls it.
 	 */
 	Hrk::sSoundPlayer soundPlayer;
+	/** @brief Cached decoded UI sound cues keyed by theme cue path. */
+	std::unordered_map<std::string, Hrk::SoundBufferHandle> uiSoundCache;
 	/**
 	 * @brief The loaded captions, in the language the configuration asked for.
 	 *

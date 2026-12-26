@@ -98,6 +98,23 @@ enum class ThemeTextRole : std::uint8_t {
 	Count        /**< Number of roles; not a valid role. */
 };
 
+/** @brief Semantic UI audio cue role a theme can map to a sound identifier. */
+enum class ThemeSoundRole : std::uint8_t {
+	Hover,       /**< Pointer entered an enabled control. */
+	Click,       /**< Standard button or choice click. */
+	Confirm,     /**< Dialog accept or list item activation. */
+	Cancel,      /**< Dialog cancel / back action. */
+	Toggle,      /**< Checkable button, checkbox or radio toggle. */
+	SliderTick,  /**< Slider, dial or scrollbar value change. */
+	TabSwitch,   /**< Tab selection changed. */
+	WindowOpen,  /**< Window or modal opened. */
+	WindowClose, /**< Window close requested. */
+	Error,       /**< Validation error raised. */
+	ItemPickup,  /**< Inventory/slot item picked up. */
+	ItemDrop,    /**< Inventory/slot item dropped or equipped. */
+	Count        /**< Number of sound roles; not a valid role. */
+};
+
 /**
  * @brief Nine-slice source margins, in source pixels.
  *
@@ -279,6 +296,16 @@ public:
 	 * @param element Part whose metrics are requested.
 	 */
 	virtual ThemeMetrics metrics(ThemeElement element) const = 0;
+
+	/**
+	 * @brief Returns the authored sound cue identifier for @p role, or empty when unset.
+	 * @param role Semantic UI sound role.
+	 */
+	virtual std::string_view soundCue(ThemeSoundRole role) const
+	{
+		(void)role;
+		return {};
+	}
 };
 
 } // namespace Gui

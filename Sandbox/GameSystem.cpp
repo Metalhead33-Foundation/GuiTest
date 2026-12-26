@@ -816,6 +816,23 @@ void GameSystem::startScript()
 	scriptHost->viewport = glm::uvec2(std::uint32_t(width), std::uint32_t(height));
 	scriptHost->localization = &localization;
 	scriptHost->soundPlayer = soundPlayer.get();
+	if (guiScene) {
+		guiScene->sounds().setSink([this](const Lotte::Gui::UiSoundEvent& event) {
+			if (event.cueId.empty() || !soundPlayer || !mixer) {
+				return;
+			}
+			auto it = uiSoundCache.find(event.cueId);
+			if (it == uiSoundCache.end()) {
+				Hrk::SoundBufferHandle buffer =
+					Sandbox::prepareSound(iosys, mixer.get(), event.cueId);
+				it = uiSoundCache.emplace(event.cueId, std::move(buffer)).first;
+			}
+			if (it->second.valid()) {
+				Sandbox::AudioLock lock(audioDevice.get());
+				soundPlayer->play(it->second, 1.0f);
+			}
+		});
+	}
 	scriptHost->config = &config;
 	scriptHost->requestQuit = [this] { requestQuit(); };
 	// The demonstration level: the menu asks, the application loads and presents.
