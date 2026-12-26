@@ -4,11 +4,13 @@
 
 *Empty stub for the canonical `WasmJIT + QuickJS` scripting middleware plugin and design ruminations for automated binding generation*
 
-**Status: Stub.** This plugin builds a minimal shared library (`libMhScripting`) exporting
-only `Mh::Scripting::scriptingPluginVersion()` (`"0.0.0-stub"`). It deliberately links no
-QuickJS, WasmJIT, Lotte, Haruka or Sepha dependencies yet so every build remains unaffected
-while the automated glue-code generator and runtime-migration architecture are planned and
-agreed upon.
+**Status: Stub (Phase 0 design complete).** This plugin builds a minimal shared library
+(`libMhScripting`) exporting only `Mh::Scripting::scriptingPluginVersion()` (`"0.0.0-stub"`).
+It deliberately links no QuickJS, WasmJIT, Lotte, Haruka or Sepha dependencies yet so every
+build remains unaffected while Phase 1 extracts the QuickJS runtime and Phase 3 implements
+the binding generator. Phase 0 — the full WasmJIT embedder-seam matrix (§5), settled
+architectural decisions (§6), and the `mh.scripting/1` descriptor specification (§7) — is
+complete below.
 
 ## Build and consumption
 
@@ -18,7 +20,7 @@ agreed upon.
 | Export macro | `MH_SCRIPTING_EXPORT` while building, `MH_SCRIPTING_API` for consumers |
 | Consumer hook | `include(Plugins/Scripting/Scripting.pri)` adds `Plugins/` to the include path and links `-lMhScripting` + `Elvavena.pri` |
 | Current link dependencies | `Elvavena` only (stub) |
-| Planned middleware dependencies | `QuickJS` (TypeScript/ES-module UI & orchestration), `WasmJIT` (sandboxed compiled gameplay/mod logic), plus optional binding adapters for `Euphemy`, `Haruka`, `Sepha` and `Lotte` |
+| Planned middleware dependencies | `QuickJS` (TypeScript/ES-module UI & orchestration), `WasmJIT` (sandboxed compiled gameplay/mod logic and all embedder seams in §5), `Elvavena` (`LogBus`, `Profiler`, `ThreadPool`, `PollingEventLoop`), `Euphemy` (`Configuration`, `FileWatcher`), plus optional binding adapters for `Haruka`, `Sepha` and `Lotte` |
 | Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `README.md` |
 | `Project.pro` subdir | `Scripting`, `.subdir = Plugins/Scripting`, `depends = Elvavena` |
 
@@ -40,7 +42,7 @@ one canonical, opt-in middleware stack without forcing a script VM onto C++-only
 | Currently in `Sandbox/` | Planned destination | Rationale |
 |---|---|---|
 | `Sandbox/JS/JsCore.{hpp,cpp}` | `Plugins/Scripting/QuickJS/` | Reusable ES-module/CommonJS QuickJS loader, `import.meta.url`, module registry and `releaseNativeObjects()` teardown |
-| `Sandbox/JS/JsCompat.{hpp,cpp}` | `Plugins/Scripting/QuickJS/` (or retired) | SpiderMonkey-shaped shim; decide whether to keep or target QuickJS C API directly (§5) |
+| `Sandbox/JS/JsCompat.{hpp,cpp}` | `Plugins/Scripting/QuickJS/Compat/` (deprecated) | SpiderMonkey-shaped shim retained only while migrating legacy `Sandbox/JS/Wrappers/`, then retired (§6) |
 | `Sandbox/JS/JsUtil.{hpp,cpp}` | `Plugins/Scripting/QuickJS/` | Typed `ReturnValueWrapper<T>`, `getNativeArguments`, `setReturnValue`, `jsFunctionWrapper`, `invokeMemberMethod`, `ClassCreator`, `connectSignalToJS` |
 | `Sandbox/JS/JsDelegate.hpp` | `Plugins/Scripting/QuickJS/` | Rooted JS implementation object bridging C++ abstract interfaces |
 | `Sandbox/JS/JsException.{hpp,cpp}` | `Plugins/Scripting/QuickJS/` | Native C++ exception carrier for QuickJS pending exceptions |
@@ -221,56 +223,397 @@ objects/functions already cover the Wasm ABI; an MhLib-facing descriptor layer a
 high-level C++ concepts (ownership, options bags, signals, delegates, enums, lock policies)
 and lowers cleanly into both QuickJS bindings and `wasmjit.binding/2` + `HostClass` glue.
 
-## 5. Open design questions & ruminations
+## 5. Full WasmJIT embedder-seam implementations (`Plugins/Scripting/Wasm/`)
 
-| # | Question | Options / current leaning |
+`Plugins/Scripting/` commits to implementing **every embedder-owned WasmJIT hook** inside
+`Plugins/Scripting/Wasm/` without modifying `WasmBase/` or any JIT backend (`LibJit/`,
+`Sljit/`, `Asmjit/`). This strictly honors the `ENG` vs. `EMB` ownership boundary of
+[`EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md) §15 while giving MhLib
+applications a batteries-included QuickJS + WasmJIT host.
+
+| WasmJIT seam / header | Spec reference | Planned `Mh::Scripting` implementation | MhLib integration |
+|---|---|---|---|
+| `WASM::HostBridge` (`WasmHostBridge.hpp`) | [`JS_INTEGRATION.md`](../../WasmJIT/docs/proposals/JS_INTEGRATION.md) §4.3, §6.8 | `QuickJsHostBridge` | QuickJS handle arena, `JS_DupValue`/`JS_FreeValue`, `SameValue`, per-instance lifecycle |
+| `WASM::HostContinuationScheduler::Hooks` + `WASM::HostContinuation` (`WasmContinuation.hpp`) | [`STACK_SWITCHING.md`](../../WasmJIT/docs/proposals/STACK_SWITCHING.md) §4.1; [`JS_INTEGRATION.md`](../../WasmJIT/docs/proposals/JS_INTEGRATION.md) §2.3.1, §4.2.2 | `ContinuationPromiseBridge` | QuickJS `Promise`s, `Elv::Io::PollingEventLoop`, `Lotte::Gui::UiDispatcher` |
+| JS-embedding builtins & prototypes | [`JS_INTEGRATION.md`](../../WasmJIT/docs/proposals/JS_INTEGRATION.md) §2.1–§2.4, §4.2.3, §6.6 | `JsWasmBuiltins` | `JS-BigInt`, `wasm:js-string`, `wasm:text-encoder`/`decoder`, `wasm:js-prototypes.configureAll`, JS Types reflection |
+| `WASM::HostAgentScheduler` + `WASM::Agent` / `AgentScope` + `ConcurrencyModel::Agents` (`WasmConcurrency.hpp`, `WasmAgent.hpp`) | [`THREADS.md`](../../WasmJIT/docs/proposals/THREADS.md) §4.3, §4.6; [`THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md) §9–§10 | `ThreadPoolAgentScheduler` | `Elv::Util::ThreadPool`, per-worker `AgentScope`, quiescent `safepoint()` barrier |
+| `WASM::ComponentExecutor` (`WasmComponentExecutor.hpp`) | [`THREADS.md`](../../WasmJIT/docs/proposals/THREADS.md) §5.1; [`COMPONENT_MODEL.md`](../../WasmJIT/docs/proposals/COMPONENT_MODEL.md) §4.3 | `MhComponentExecutor` | Multi-agent async streams/futures/tasks over `Elv::Util::ThreadPool` + native-stack continuation parking |
+| `WASM::HostType` / `HostObject` / `HostHandleTable` + `ComponentInstanceValue::resourceDrops` (`WasmHostType.hpp`, `WasmHostObject.hpp`) | [`SYNTHETIC_OBJECTS.md`](../../WasmJIT/docs/proposals/SYNTHETIC_OBJECTS.md) §4, Appendix A.14; [`EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md) §12–§16 | `HostObjectRegistry` | Synthetic GC objects, `NativeTable` `i64` handles, `externref` JS objects, Component resources, `Elv::Util::Signal` dispatch |
+| `WASM::DiagnosticSink` + guest log imports (`WasmDiagnostics.hpp`) | [`DIAGNOSTICS.md`](../../WasmJIT/docs/DIAGNOSTICS.md) §4–§5 | `LogBusDiagnosticBridge` | `Elv::Util::LogBus`, `Elv::Util::Console`, `Elv::Util::CrashReporter`, `env.{info,warn,error,panic,log*}` |
+| `WASM::TraceCallback`, `[WasmJit]` config & memory policy (`WasmTracing.hpp`, `WasmRuntime.hpp`, `WasmMemory.hpp`) | [`CONFIGURATION.md`](../../WasmJIT/docs/proposals/CONFIGURATION.md); [`MEMORY_PROVIDER.md`](../../WasmJIT/docs/proposals/MEMORY_PROVIDER.md); [`INSTRUMENT_TRACING.md`](../../WasmJIT/docs/proposals/INSTRUMENT_TRACING.md) | `RuntimeHostConfig` | `Elv::Util::Profiler`, `Euph::Conf::Configuration`, `MemoryAllocationPolicy::Reserved`, `Euph::Platform::FileWatcher` |
+
+### Seam contracts and invariants
+
+1. **`QuickJsHostBridge` (`WASM::HostBridge`):**
+   - `ReferenceHooks::isHostReference`: checks membership in the instance's QuickJS handle arena
+     so QuickJS `JSValue`/`JSObject*` handles are cleanly distinguished from Wasm GC heap
+     pointers, `StringStore` objects and registered `Callable`s.
+   - `ReferenceHooks::retain` / `release`: installed as a balanced pair backed by
+     `JS_DupValue` / `JS_FreeValue`, sharing **one single ownership count** between QuickJS
+     and WasmJIT. Both callbacks are `noexcept`, never trap or throw, and read state through
+     `bridge.userData` so global initializers and segments running before `instanceCreated`
+     are safe.
+   - `ReferenceHooks::equals`: delegates to JS `SameValue` semantics for
+     `ModuleInstance::hostReferenceEquals` (leaving Wasm `ref.eq` on `eqref` untouched).
+   - `instanceCreated` publishes the per-instance realm and handle arena into
+     `VMContext::hostData` before `start`; `instanceDestroying` drops all per-instance roots
+     before GC region teardown without re-entering Wasm.
+
+2. **`ContinuationPromiseBridge` (`WASM::HostContinuationScheduler::Hooks` + `WASM::HostContinuation`):**
+   - Installs the wide hooks (`onSuspendedEx`, `onCompletedEx`, `onRejected`) plus the legacy
+     scalar callbacks (`onSuspended`, `onCompleted`) as fallback.
+   - Bridges `HostContinuation::suspendCurrent` and Wasm `suspend` into QuickJS `Promise`
+     capabilities (`JS_NewPromiseCapability`), marshalling `ContinuationValue` (`i32`,
+     `i64` ↔ `BigInt`, `f32`/`f64`, `externref`/`GcRef`, `v128`).
+   - Queues fulfilled results back through `submitEx` and rejected Promises / errors through
+     `submitThrow`; copies borrowed callback buffers immediately when retaining past the hook.
+   - Drives `scheduler.step()` interleaved with QuickJS microtasks (`JS_ExecutePendingJob`)
+     from the host frame/event loop (`Elv::Io::PollingEventLoop` / `Lotte::Gui::UiDispatcher`),
+     keeping strict single-thread realm affinity and never resuming one continuation
+     concurrently.
+
+3. **`JsWasmBuiltins` (JS-embedding proposals):**
+   - **JS-BigInt:** bidirectional `i64` ↔ QuickJS `BigInt` conversions at `Callable`, export
+     and global boundaries.
+   - **`wasm:js-string` & Encoding:** implements `cast`, `test`, `fromCharCodeArray`,
+     `intoCharCodeArray`, `fromCharCode`, `fromCodePoint`, `charCodeAt`, `codePointAt`,
+     `length`, `concat`, `substring`, `equals`, `compare` (matching spec null/type traps:
+     `equals` accepts `null`, `test` returns `0`, `compare`/`cast` trap on `null`/non-string)
+     plus `wasm:text-encoder` / `wasm:text-decoder`.
+   - **Custom Descriptors (`JS5` JS half):** implements `wasm:js-prototypes.configureAll`
+     using `ModuleInstance::descriptorPrototype(ref)` to wire prototype chains and
+     `[[GetPrototypeOf]]`.
+   - **JS Types reflection:** builds JS type/signature views from
+     `Module::importDescriptors()`, `Module::exportDescriptors()` and `typeView()`.
+
+4. **`ThreadPoolAgentScheduler` (`WASM::HostAgentScheduler` + `WASM::Agent`/`AgentScope`):**
+   - Implements `spawn`, `park`, `wake`, `join`, `step` over `Elv::Util::ThreadPool`,
+     creating one `WASM::Agent` per worker via `Runtime::createAgent()` and installing it with
+     `WASM::AgentScope` before entering any export.
+   - Enforces [`THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md) §9–§10: single
+     `ModuleInstance` per `Module`, serialized `load*`/`instantiate` compilation, quiescent
+     `Runtime::safepoint()` barriers only after workers join/drain, explicit instance-poisoning
+     policy after a trap in a concurrent critical section (§10.1), and strict isolation
+     between multi-agent Wasm execution and single-threaded QuickJS realm entry.
+
+5. **`MhComponentExecutor` (`WASM::ComponentExecutor`):**
+   - Replaces `SingleAgentExecutor` for multi-agent Component Model async workloads:
+     implements `threadIndex()`, `availableParallelism()`, `singleAgent() == false`,
+     `push()`, `runUntilIdle()`, `pending()`, `waitForWork()` / `wake()`, and `spawnAgent()`
+     (over `Elv::Util::ThreadPool` + `AgentScope`).
+   - Overrides `suspendCurrent(resume)` to park onto native-stack continuations rather than
+     blocking an OS worker thread or throwing, enabling Component Model `canon thread.suspend`,
+     streams, futures and tasks.
+
+6. **`HostObjectRegistry` (`HostType` / `HostObject` / `HostHandleTable` + `resourceDrops`):**
+   - Supports both Wasm-expressible synthetic GC objects (`HostType::intern`,
+     `HostObject::createStruct`/`createArray`, single-count `HostHandleTable` `i64` slots)
+     and opaque C++ host objects (`NativeTable` generation-tagged `i64` handles for non-GC
+     guests, `externref` + `QuickJsHostBridge` for GC/JS guests, and
+     `ComponentInstanceValue::resourceDrops` for Component Model `own`/`borrow` resources).
+   - Strictly forbids registering `sizeof(T)` or mirroring C++ object bytes into linear memory
+     (`EN-8`/`EN-9`).
+   - Bridges `Elv::Util::Signal` events via the `subscribe`/`unsubscribe` + queued/call-safe
+     host dispatcher pattern from
+     [`SYNTHETIC_OBJECTS.md`](../../WasmJIT/docs/proposals/SYNTHETIC_OBJECTS.md) §4.7–§4.8
+     (respecting `SO19`).
+
+7. **`LogBusDiagnosticBridge` (`WASM::DiagnosticSink` + guest log imports):**
+   - Installs a `noexcept` `DiagnosticSink` into `RuntimeConfig::sink` (inherited by every
+     `Runtime::createAgent()`), mapping `DiagnosticSeverity::{Note,Warning,Error,Fatal}` to
+     `Elv::Util::LogBus` with `id`, `phase`, `location` and `continuation` metadata.
+   - Feeds `WASM::diagnosticsToJson()` snapshots into `Elv::Util::Console` commands and
+     `Elv::Util::CrashReporter` dumps, and optionally registers
+     `WASM::registerDiagnosticImports` (`env.info`/`warn`/`error`/`panic`/`log`/`log_str`/
+     `log_as`).
+
+8. **`RuntimeHostConfig` (`TraceCallback`, `[WasmJit]` config, memory policy, hot-reload):**
+   - Routes `WASM::setTraceCallback` immediates into `Elv::Util::Profiler`.
+   - Loads the `[WasmJit]` section via `WASM::RuntimeConfig::fromConfiguration(Euph::Conf::Configuration&)`.
+   - Enables `MemoryAllocationPolicy::Reserved` for bounded memories that benefit from stable
+     base pointers.
+   - Connects `Euph::Platform::FileWatcher` for development-mode module/script hot-reload.
+
+## 6. Phase 0 settled architectural decisions
+
+| # | Decision | Rationale and enforcement |
 |---|---|---|
-| 1 | Keep `JsCompat` (SpiderMonkey-shaped shim) or target QuickJS C API directly? | **Leaning:** target QuickJS directly inside newly generated code (simpler rooting, explicit `JS_FreeValue`, fewer indirections) while keeping `JsCompat` only during gradual migration of `Sandbox/JS/`. |
-| 2 | How to prevent `std::shared_ptr` ↔ GC-root cycles across both runtimes? | **Leaning:** keep `Core::releaseNativeObjects()` for hard shutdown, add weak/token signal handles (`ScopedConnection` owned by the wrapper or an explicit `dispose()`), and forbid capturing strong `PersistentRootedObject` inside C++ objects whose lifetime outlives the realm. |
-| 3 | How should `UiDispatcher` / async operations map to JS Promises and Wasm tasks? | **Leaning:** keep Phase 1–3 synchronous; add a small host-owned promise/task queue seam matching `EMBEDDING_SURFACE.md` §11.5 item 6 only once a concrete async API (e.g., streaming load, HTTPS) needs it. |
-| 4 | How should errors cross C++ ↔ QuickJS ↔ Wasm? | **Leaning:** typed C++ exceptions caught at the single trampoline boundary (`JS_ReportError` / `JS_Throw*` on QuickJS; `WASM::Trap` or `Result<T, E>` status codes on WasmJIT). |
-| 5 | Value types (`vec3`, `rect`, `colour`) vs. opaque handles? | **Leaning:** pass small POD value structs by value (JS plain object/array or flat Wasm scalar/record args); never heap-allocate a `HostHandle` for a `vec2`. |
-| 6 | How to handle `Sandbox` migration safely? | **Leaning:** migrate one vertical slice at a time (first `Util`/`Localization`, then `Audio`, then a single `GUI` widget such as `CheckBox`) and diff headless `state`/`frame` outputs byte-for-byte before deleting legacy hand-written wrappers. |
+| 1 | **QuickJS C API directly for generated code** | Generated wrappers target QuickJS directly (`JSContext*`, `JSValue`, explicit `JS_FreeValue`, `JS_SetOpaque`/`JS_GetOpaque2`, foreground finalizers) for fewer indirections and clearer ownership. `JsCompat` moves to `Plugins/Scripting/QuickJS/Compat/` strictly as a deprecation bridge for unmigrated legacy `Sandbox/JS/Wrappers/` and is deleted after Phase 4. |
+| 2 | **Cycle-safe ownership via `ScopedConnection` + `dispose()`** | Every generated wrapper owns a `std::vector<Elv::Util::ScopedConnection>` disconnected immediately in `.dispose()` AND during `Core::releaseNativeObjects()` before `JS_FreeContext()`. Signal callbacks hold a weak/realm-checked token rather than a strong `PersistentRootedObject` that outlives the realm. Foreground finalization is mandatory for engine-mutating classes. |
+| 3 | **Sync by default; `Promise` / continuations for async seams** | Simple getters, setters and mutators remain synchronous. Async host APIs (`Elv::Io::Async`, `Lotte::Gui::UiDispatcher`, `Euph::Net` HTTP/STUN, streaming loads) return QuickJS `Promise`s on the JS side and suspend/resume through `ContinuationPromiseBridge` (`HostContinuationScheduler::Hooks`) or `MhComponentExecutor` (`ComponentExecutor`) on the WasmJIT side. |
+| 4 | **Single boundary error and trap translation** | Generated trampolines catch `std::exception` at the boundary: QuickJS translates to `JS_Throw*` / `JS_EXCEPTION`; WasmJIT translates to `WASM::trap(TrapKind::Internal, msg)` (or explicit `Result<T, E>` status codes when declared `failable: true`). No C++ exception or `longjmp` may cross a JIT frame or QuickJS C boundary. |
+| 5 | **Value types by value; engine objects as handles** | Small POD structs (`glm::vec2/3/4`, `glm::quat`, `CanvasRect`, `Colour`, `Margins`) are declared `"kind": "value"` and marshalled by value (JS plain object/typed array; flat scalar/record fields in Wasm) — never heap-allocated as handles. Engine objects (`CheckBox`, `Sound`, `SceneNode`, `AudioPlayer`) use `"kind": "object"` with explicit ownership (`unique` \| `shared` \| `borrowed`). |
+| 6 | **Incremental vertical-slice `Sandbox` migration** | Migrate one slice at a time (`Localization`/`Util` → `Io` → `Audio` → `GUI` controls → `Models`/`Delegate`). Before deleting each legacy wrapper, diff headless `Sandbox` `state` JSON and `frame` PNG outputs against the baseline. |
+| 7 | **All WasmJIT embedder seams live in `Plugins/Scripting/Wasm/`** | `Plugins/Scripting/` owns every hook listed in §5 so MhLib games receive a cohesive QuickJS + WasmJIT runtime without each game re-implementing `HostBridge`, JSPI, multi-agent `ComponentExecutor`, `HostHandleTable` or `DiagnosticSink`. |
 
-## 6. Phased TODO checklist
+## 7. Formal descriptor specification (`mh.scripting/1`)
 
-- [ ] **Phase 0 — Design sign-off & descriptor spec:** agree on the open questions in §5 and
-      specify the descriptor format extending `wasmjit.binding/2` (ownership, options bags,
-      properties, signals + projectors, delegates, enums/flags, lock policy).
+The `mh.scripting/1` JSON descriptor is the **canonical authoring format** for MhLib
+bindings. It sits one level above `wasmjit.binding/2`, adding C++ ownership, options bags,
+signals, delegates, enums/flags and lock policies, and lowers deterministically into QuickJS
+C++, TypeScript `.d.ts`, WasmJIT `HostClass`/`HostHandleTable` glue, and `wasmjit.binding/2`
+JSON.
+
+### 7.1 Envelope fields
+
+| Field | Type | Required | Purpose |
+|---|---|---|---|
+| `schema` | string | yes | Must be `"mh.scripting/1"` |
+| `module` | string | yes | Script/import module name (e.g., `"GUI"`, `"Audio"`) |
+| `cppNamespace` | string | yes | Enclosing C++ namespace for unqualified symbols |
+| `headers` | string[] | yes | Headers included by generated C++ wrappers |
+| `enums` | object[] | no | Closed string/integer enums (`name`, `cppType`, `values[]`) |
+| `flags` | object[] | no | Bitmask enums (`name`, `cppType`, `bits[]`) |
+| `values` | object[] | no | By-value POD structs (`name`, `cppType`, `fields[]`) |
+| `objects` | object[] | no | Handle/reference-backed classes (see §7.2) |
+| `delegates` | object[] | no | Reverse C++ → script abstract interfaces (see §7.3) |
+| `functions` | object[] | no | Free module functions (`name`, `cppName`, `params[]`, `returns`, `lockPolicy?`, `async?`, `failable?`) |
+
+### 7.2 Type vocabulary
+
+| Spelling | QuickJS | TypeScript `.d.ts` | WasmJIT / `wasmjit.binding/2` |
+|---|---|---|---|
+| `bool` | `bool` | `boolean` | `i32` (0/1) |
+| `i8`..`i64`, `u8`..`u64` | integer (`BigInt` for 64-bit) | `number` (`bigint` for 64-bit) | `i32` / `i64` |
+| `f32`, `f64` | `double` / `float` | `number` | `f32` / `f64` |
+| `string` | UTF-8 `std::string` | `string` | `string` (Canonical ABI) / `ptr+len` |
+| `bytes` | `ArrayBuffer` / `Uint8Array` | `Uint8Array` | `list<u8>` / `ptr+len` |
+| `optional<T>` | `null` \| `T` | `T \| null` | `option<T>` / flag+value |
+| `array<T, N>` | fixed-length JS array | `readonly [T, ...]` | `tuple` / `N` flat slots |
+| `vector<T>` | JS `Array` | `T[]` | `list<T>` |
+| `map<K, V>` | JS `Map` | `Map<K, V>` | `list<tuple<K, V>>` |
+| `set<T>` | JS `Set` | `Set<T>` | `list<T>` (unique) |
+| `enum:<Name>` | string literal or int | string union / `enum` | `i32` / WIT `enum` |
+| `flags:<Name>` | bitmask int | `number` | `u32` / WIT `flags` |
+| `value:<Name>` | plain object / typed array | `interface Name` | flattened scalar/record fields |
+| `object:<Name>` | wrapped object (opaque slot) | `class Name` | `i64` handle or `externref` |
+| `delegate:<Name>` | JS callback object | `interface Name` | imported callback table / resource |
+| `promise<T>` | QuickJS `Promise<T>` | `Promise<T>` | `HostContinuationScheduler` / async task |
+
+### 7.3 Object and delegate contracts
+
+**`objects[]` entry fields:**
+- `name` (string), `version` (u32, default `1`), `cppType` (string), `base` (optional parent object name).
+- `ownership`: `"unique"` \| `"shared"` \| `"borrowed"`.
+- `wasmSelf`: `"handle"` \| `"externref"` \| `"both"`.
+- `finalize`: `"foreground"` \| `"none"` (must be `"foreground"` for engine-mutating classes).
+- `lockPolicy` (optional string, e.g., `"AudioLock"` — emits RAII guard around mutating calls).
+- `constructors[]`: either positional `params[]` or `"optionsBag": { "fields": [{ "name", "type", "default", "cppSetter?" }] }` plus optional `postInit` hook tag.
+- `properties[]`: `{ "name", "type", "get", "set?", "cppGet", "cppSet?" }` (computed or accessor-backed; zero storage offset).
+- `methods[]`: `{ "name", "cppName", "const", "params": [{ "name", "type", "default?" }], "returns", "async?", "failable?", "lockPolicy?" }`.
+- `signals[]`: `{ "name", "cppMember", "cppArgs": [...], "project": { "dropArgs"?: number[], "args"?: [...] }, "jsEventName" }`.
+
+**`delegates[]` entry fields:**
+- `name` (string), `cppInterface` (string), `methods[]`: `{ "name", "params", "returns", "optional"?: bool, "defaultReturn"?: literal }`.
+
+### 7.4 Load-time validation rules
+
+| Rule | Failure condition |
+|---|---|
+| Schema version | `schema` is not `"mh.scripting/1"` |
+| Duplicate names | Two top-level types, or two members (`properties`/`methods`/`signals`/`constructors`) in one object share a name |
+| Type resolution | Any type reference (`enum:`, `flags:`, `value:`, `object:`, `delegate:`) is undeclared |
+| Ownership vs. handle | `ownership: "shared"` with `wasmSelf: "handle"` without an explicit handle-table policy, or `finalize: "background"` |
+| Getter/setter parity | A property's `get` or `set` method is missing or disagrees with the declared property `type` |
+| Reserved member names | A member is named `dispose`, `release`, `handle`, or `valid` (owned by wrapper lifetime/ABI) |
+| Options-bag defaults | An `optionsBag` field's `default` literal does not match its declared `type` |
+| Forbidden layout fields | Any `sizeof`, raw C++ byte offset, or memory-image directive appears in an object descriptor (`EN-8`/`EN-9`) |
+
+### 7.5 Deterministic lowering (`mh.scripting/1` → targets)
+
+| Construct | QuickJS C++ output | TypeScript `.d.ts` | WasmJIT host glue | `wasmjit.binding/2` |
+|---|---|---|---|---|
+| `objects[]` (`unique`/`shared`) | `JSClassDef` + foreground finalizer + `ScopedConnection` vector + `.dispose()` | `export class Name { dispose(): void; ... }` | `HostClass` + `HostHandleTable` (or `externref` via `QuickJsHostBridge`) | `objects[]` with `self`, `constructors`, `properties`, `methods`, `destructor` |
+| `constructors[]` (`optionsBag`) | Typed options reader struct + default fallback | `constructor(options?: NameOptions)` | Factory import taking flattened fields / struct record | `constructors[]` with `argNames` |
+| `properties[]` | `JS_CGETSET_DEF` trampolines calling `cppGet`/`cppSet` | `get prop(): T; set prop(v: T);` | Getter/setter `nativeImport` thunks | `properties[]` referencing accessor `methods[]` |
+| `signals[]` | `connectSignal` / `connectProjectedSignal` storing `ScopedConnection` | `onEvent?: (...) => void;` | `subscribe`/`unsubscribe` pair + `HostObjectRegistry` dispatcher | `methods[]` (`subscribe_<name>`, `unsubscribe_<name>`) |
+| `delegates[]` | `JS::Delegate` adapter subclass of `cppInterface` | `export interface Name { ... }` | Guest callback import table wrapped in C++ adapter | `imports[]` (H2G callbacks) |
+| `lockPolicy` | RAII guard (`AudioLock lock(host.audio)`) inside trampoline | *(transparent)* | Same RAII guard inside `nativeImport` thunk | *(host-side only)* |
+| `async: true` / `promise<T>` | Returns QuickJS `Promise<T>` settled via `UiDispatcher`/event loop | `Promise<T>` | `HostContinuationScheduler` / `MhComponentExecutor` task | Async annotation / `abi` metadata |
+
+### 7.6 Worked examples
+
+**`GUI.CheckBox` (`shared`, `optionsBag`, projected signal):**
+```json
+{
+  "schema": "mh.scripting/1",
+  "module": "GUI",
+  "cppNamespace": "Lotte::Gui",
+  "headers": ["Lotte/Gui/Controls/LteCheckBox.hpp"],
+  "objects": [
+    {
+      "name": "CheckBox",
+      "version": 1,
+      "cppType": "Lotte::Gui::CheckBox",
+      "base": "Widget",
+      "ownership": "shared",
+      "wasmSelf": "both",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "text", "type": "string", "default": "", "cppSetter": "setCaptionText" },
+              { "name": "checked", "type": "bool", "default": false, "cppSetter": "setChecked" },
+              { "name": "enabled", "type": "bool", "default": true },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setHidden" },
+              { "name": "attach", "type": "bool", "default": true }
+            ]
+          }
+        }
+      ],
+      "properties": [
+        { "name": "checked", "type": "bool", "cppGet": "isChecked", "cppSet": "setChecked" },
+        { "name": "text", "type": "string", "cppGet": "captionText", "cppSet": "setCaptionText" }
+      ],
+      "signals": [
+        {
+          "name": "toggled",
+          "cppMember": "toggled",
+          "cppArgs": ["object:Widget", "bool"],
+          "project": { "dropArgs": [0] },
+          "jsEventName": "onChange"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**`Audio.Sound` (`unique`, `lockPolicy: AudioLock`):**
+```json
+{
+  "schema": "mh.scripting/1",
+  "module": "Audio",
+  "cppNamespace": "Mh::Scripting::Audio",
+  "headers": ["Haruka/Core/HrkSoundPlayer.hpp"],
+  "objects": [
+    {
+      "name": "Sound",
+      "version": 1,
+      "cppType": "SoundHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "lockPolicy": "AudioLock",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }],
+          "optionsBag": {
+            "fields": [{ "name": "volume", "type": "f32", "default": 1.0 }]
+          }
+        }
+      ],
+      "properties": [
+        { "name": "isValid", "type": "bool", "cppGet": "bufferValid" },
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" },
+        { "name": "duration", "type": "f64", "cppGet": "seconds" }
+      ],
+      "methods": [
+        { "name": "play", "cppName": "play", "const": false, "params": [], "returns": "bool", "lockPolicy": "AudioLock" }
+      ]
+    }
+  ]
+}
+```
+
+**`GUI.ItemModelDelegate` (reverse C++ → script delegate):**
+```json
+{
+  "schema": "mh.scripting/1",
+  "module": "GUI",
+  "cppNamespace": "Lotte::Gui",
+  "headers": ["Lotte/Gui/Models/LteItemModel.hpp"],
+  "delegates": [
+    {
+      "name": "ItemModelDelegate",
+      "cppInterface": "Lotte::Gui::AbstractItemModel",
+      "methods": [
+        { "name": "rowCount", "params": [], "returns": "i32", "optional": false },
+        { "name": "columnCount", "params": [], "returns": "i32", "optional": true, "defaultReturn": 1 },
+        { "name": "data", "params": [{ "name": "row", "type": "i32" }, { "name": "col", "type": "i32" }, { "name": "role", "type": "i32" }], "returns": "optional<string>", "optional": true, "defaultReturn": null }
+      ]
+    }
+  ]
+}
+```
+
+## 8. Phased TODO checklist
+
+- [x] **Phase 0 — Design sign-off, WasmJIT embedder-seam matrix & `mh.scripting/1` spec:**
+      locked down all open decisions (§6), committed to implementing all WasmJIT embedder seams
+      in `Plugins/Scripting/Wasm/` (§5), and formalized the `mh.scripting/1` descriptor format
+      extending `wasmjit.binding/2` (§7).
 - [ ] **Phase 1 — Extract reusable QuickJS core from `Sandbox/JS/`:** move `JsCore`,
-      `JsCompat` (if retained), `JsUtil`, `JsDelegate`, `JsException` into
+      `JsCompat` (deprecated under `Compat/`), `JsUtil`, `JsDelegate`, `JsException` into
       `Plugins/Scripting/QuickJS/` behind optional qmake QuickJS detection, keeping
       `Sandbox/` building identically.
 - [ ] **Phase 2 — Upgrade `JsUtil.hpp` trampolines:** add `std::shared_ptr<T>` receiver
       unwrapping, getter/setter property wrappers, options-bag readers, enum/bitflag and
-      `glm::vec*` `ReturnValueWrapper` specializations, lock-policy hooks, and unified
-      exception translation.
-- [ ] **Phase 3 — Build the descriptor-driven generator tool (under `Tools/` or
-      `WasmJIT/Tools/Bindings/`):** parse/validate the extended descriptor schema (and
-      optionally cross-check against `libclang` or SWIG/Glue candidates), emitting:
-  - [ ] QuickJS C++ wrapper `.hpp`/`.cpp` calling the Phase 2 `JsUtil` templates;
+      `glm::vec*` `ReturnValueWrapper` specializations, lock-policy hooks,
+      `ScopedConnection`-backed `.dispose()`, and unified exception translation.
+- [ ] **Phase 3 — Build the `mh.scripting/1` descriptor-driven generator tool (under `Tools/` or
+      `WasmJIT/Tools/Bindings/`):** parse/validate `mh.scripting/1` (and optionally cross-check
+      against `libclang` or SWIG/Glue candidates), emitting:
+  - [ ] QuickJS C++ wrapper `.hpp`/`.cpp` targeting QuickJS C API directly;
   - [ ] TypeScript `.d.ts` declarations replacing manual `Sandbox/scripts/types/*.d.ts`;
   - [ ] WasmJIT `HostClass`/`HostHandleTable`/`RegistryImportResolver` host glue and
         lowered `wasmjit.binding/2` schemas for guest SDK emitters (C, C++, Rust,
         AssemblyScript, WIT).
 - [ ] **Phase 4 — Migrate `Sandbox` wrappers slice by slice:** regenerate `Localization`,
       `Io`, `Audio` (`Sound`, `AudioPlayer`), `GUI` widgets (`CheckBox` → `Slider` → `Dial`
-      → `Models`/`Delegate`), and verify headless `focus.json` / `settings.json` parity.
-- [ ] **Phase 5 — Add WasmJIT guest plugin hosting:** wire `WASM::Runtime`,
-      `HostHandleTable` and a sample guest module (e.g., AssemblyScript or Rust) exercising
-      generated host imports, guest exports, stale-handle rejection and traps.
+      → `Models`/`Delegate`), verify headless `focus.json` / `settings.json` parity, and
+      delete `JsCompat` once all legacy wrappers are retired.
+- [ ] **Phase 5 — Implement all WasmJIT embedder seams (`Plugins/Scripting/Wasm/`):**
+  - [ ] `QuickJsHostBridge` (`WASM::HostBridge`: `isHostReference`, `retain`/`release`, `equals`, lifecycle callbacks);
+  - [ ] `ContinuationPromiseBridge` (`WASM::HostContinuationScheduler::Hooks` + `HostContinuation` ↔ QuickJS `Promise`s);
+  - [ ] `JsWasmBuiltins` (`JS-BigInt`, `wasm:js-string`, `wasm:text-encoder`/`decoder`, `wasm:js-prototypes.configureAll`, JS Types);
+  - [ ] `ThreadPoolAgentScheduler` (`WASM::HostAgentScheduler`, `Agent`/`AgentScope`, `ConcurrencyModel::Agents` over `Elv::Util::ThreadPool`);
+  - [ ] `MhComponentExecutor` (`WASM::ComponentExecutor` multi-agent async + native-stack `suspendCurrent`);
+  - [ ] `HostObjectRegistry` (`HostType`/`HostObject`/`HostHandleTable`, `NativeTable`, `ComponentInstanceValue::resourceDrops`, `Elv::Util::Signal` dispatch);
+  - [ ] `LogBusDiagnosticBridge` (`WASM::DiagnosticSink` → `LogBus`/`Console`/`CrashReporter` + `registerDiagnosticImports`);
+  - [ ] `RuntimeHostConfig` (`TraceCallback` → `Profiler`, `[WasmJit]` `Configuration`, `MemoryAllocationPolicy::Reserved`, `FileWatcher` hot-reload).
 - [ ] **Phase 6 — Conformance test generation:** emit Catch2 tests verifying signature
-      parity, ownership/finalizer teardown, cycle release, stale handles, signal projection
-      and error propagation across both runtimes.
+      parity, ownership/finalizer teardown, cycle release, stale handles, signal projection,
+      continuation suspension/rejection, multi-agent isolation and error propagation across
+      both runtimes.
 
-## 7. References
+## 9. References
 
+### MhLib & Sandbox
 - [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md) — current TypeScript/QuickJS ES-module loader guide.
 - [`docs/PLUGINS.md`](../../docs/PLUGINS.md) — plugin layout, `.pro`/`.pri` rules and docs registration.
 - [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md) — settled game-vs-engine boundary (§2.1).
-- [`WasmJIT/docs/EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md) — §11–§16 host bindings, SWIG/Glue, GC boundary, `GuestFunction`/`HostClass` and ownership register.
-- [`WasmJIT/Tools/Bindings/BindingModel.hpp`](../../WasmJIT/Tools/Bindings/BindingModel.hpp) — typed `wasmjit.binding/1` and `/2` object schema model.
-- [`WasmJIT/Tools/Bindings/frontend/cpp/CppFrontend.hpp`](../../WasmJIT/Tools/Bindings/frontend/cpp/CppFrontend.hpp) — SWIG and Glue candidate discovery front-ends.
 - [`Sandbox/JS/JsCore.hpp`](../../Sandbox/JS/JsCore.hpp) — QuickJS ES-module/CommonJS runtime and teardown.
 - [`Sandbox/JS/JsUtil.hpp`](../../Sandbox/JS/JsUtil.hpp) — `ReturnValueWrapper`, `invokeMemberMethod`, `jsFunctionWrapper`, `ClassCreator` and signal connectors.
 - [`Sandbox/JS/JsDelegate.hpp`](../../Sandbox/JS/JsDelegate.hpp) — rooted script-side delegate bridge for C++ abstract classes.
+
+### WasmJIT design & proposal documents
+- [`WasmJIT/docs/EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md) — §11–§16 host bindings, SWIG/Glue, GC boundary, `GuestFunction`/`HostClass` and ownership register.
+- [`WasmJIT/docs/THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md) — agent/instance cardinality, minimum embedder protocol (§9) and `ConcurrencyModel::Agents` contract (§10).
+- [`WasmJIT/docs/DIAGNOSTICS.md`](../../WasmJIT/docs/DIAGNOSTICS.md) — structured diagnostic records, ids, sinks and guest log imports (§4–§5).
+- [`WasmJIT/docs/ABI.md`](../../WasmJIT/docs/ABI.md) — calling convention, `Callable` ABI, GC heap layout and metadata descriptors.
+- [`WasmJIT/docs/SAFETY.md`](../../WasmJIT/docs/SAFETY.md) — trap-versus-exception rules, bounds and untrusted-module safety.
+- [`WasmJIT/docs/proposals/JS_INTEGRATION.md`](../../WasmJIT/docs/proposals/JS_INTEGRATION.md) — `JS-BigInt`, `wasm:js-string`, JSPI hooks (§2.3.1, §4.2.2), `js-prototypes` (§4.2.3), `HostBridge` (§4.3) and host-adapter skeleton (§6.8).
+- [`WasmJIT/docs/proposals/THREADS.md`](../../WasmJIT/docs/proposals/THREADS.md) — shared memories, atomics, `ConcurrencyModel::Agents` (§4.3, §4.6) and Component Model async executor (§5.1).
+- [`WasmJIT/docs/proposals/STACK_SWITCHING.md`](../../WasmJIT/docs/proposals/STACK_SWITCHING.md) — native-stack/host-thread continuation providers and `HostContinuationScheduler` usage (§4.1).
+- [`WasmJIT/docs/proposals/SYNTHETIC_OBJECTS.md`](../../WasmJIT/docs/proposals/SYNTHETIC_OBJECTS.md) — host-registered Wasm GC types, `HostHandleTable`, properties/signals (§4.7–§4.9) and Appendix A.14.
+- [`WasmJIT/docs/proposals/COMPONENT_MODEL.md`](../../WasmJIT/docs/proposals/COMPONENT_MODEL.md) — Component Model resources (`own`/`borrow`, `resourceDrops`) and async executor seam (§4.3).
+- [`WasmJIT/docs/proposals/MEMORY_PROVIDER.md`](../../WasmJIT/docs/proposals/MEMORY_PROVIDER.md) — `MemoryAllocationPolicy::Reserved` and stable base pointers.
+- [`WasmJIT/docs/proposals/CONFIGURATION.md`](../../WasmJIT/docs/proposals/CONFIGURATION.md) — `[WasmJit]` `Configuration` keys, budgets and execution limits.
+- [`WasmJIT/docs/proposals/INSTRUMENT_TRACING.md`](../../WasmJIT/docs/proposals/INSTRUMENT_TRACING.md) — provisional `instr.trace` callback contract.
+
+### WasmJIT headers & binding tools
+- [`WasmJIT/WasmBase/WasmHostBridge.hpp`](../../WasmJIT/WasmBase/WasmHostBridge.hpp) — `WASM::HostBridge` and `ReferenceHooks`.
+- [`WasmJIT/WasmBase/WasmContinuation.hpp`](../../WasmJIT/WasmBase/WasmContinuation.hpp) — `WASM::HostContinuation` and `WASM::HostContinuationScheduler::Hooks`.
+- [`WasmJIT/WasmBase/WasmComponentExecutor.hpp`](../../WasmJIT/WasmBase/WasmComponentExecutor.hpp) — `WASM::ComponentExecutor` and `SingleAgentExecutor`.
+- [`WasmJIT/WasmBase/WasmConcurrency.hpp`](../../WasmJIT/WasmBase/WasmConcurrency.hpp) — `ConcurrencyModel` and `WASM::HostAgentScheduler`.
+- [`WasmJIT/WasmBase/WasmHostType.hpp`](../../WasmJIT/WasmBase/WasmHostType.hpp) — `HostTypeDefinition`, `internHostType` and GC allocation helpers.
+- [`WasmJIT/WasmBase/WasmHostObject.hpp`](../../WasmJIT/WasmBase/WasmHostObject.hpp) — `HostType`, `HostObject`, `HostHandle` and `HostHandleTable`.
+- [`WasmJIT/WasmBase/WasmDiagnostics.hpp`](../../WasmJIT/WasmBase/WasmDiagnostics.hpp) — `DiagnosticSink`, `DiagnosticState` and `registerDiagnosticImports`.
+- [`WasmJIT/WasmBase/WasmRuntime.hpp`](../../WasmJIT/WasmBase/WasmRuntime.hpp) — `RuntimeConfig::fromConfiguration`, `Runtime::createAgent` and `safepoint()`.
+- [`WasmJIT/WasmBase/WasmTracing.hpp`](../../WasmJIT/WasmBase/WasmTracing.hpp) — `TraceCallback` and `setTraceCallback`.
+- [`WasmJIT/Tools/Bindings/BindingModel.hpp`](../../WasmJIT/Tools/Bindings/BindingModel.hpp) — typed `wasmjit.binding/1` and `/2` object schema model.
+- [`WasmJIT/Tools/Bindings/frontend/cpp/CppFrontend.hpp`](../../WasmJIT/Tools/Bindings/frontend/cpp/CppFrontend.hpp) — SWIG and Glue candidate discovery front-ends.
