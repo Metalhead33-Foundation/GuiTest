@@ -298,7 +298,7 @@ failure this section exists to catch.
 | [`ElvHttp.hpp`](../Lib/Elvavena/Net/ElvHttp.hpp) | `HttpParser`, `HttpRequest`, `HttpResponse`, `HttpLimits`, `HttpError`, `HttpBodyCodec` | how do I parse and serialise HTTP/1.1 without a library, and plug in a custom body codec? |
 | [`ElvLoopbackTransport.hpp`](../Lib/Elvavena/Net/ElvLoopbackTransport.hpp) | `LoopbackNetwork`, `LoopbackTransport` | how do I test networking deterministically, in-process? |
 | [`ElvNetClockSync.hpp`](../Lib/Elvavena/Net/ElvNetClockSync.hpp) | `ClockEstimator`, `TickClock`, `ClockSample` | how do I estimate RTT/offset and convert ticks to time? |
-| [`ElvNetCongestion.hpp`](../Lib/Elvavena/Net/ElvNetCongestion.hpp) | `CongestionController`, `NullCongestion`, `FixedRateCongestion` | how is the send rate and retransmission timer decided? |
+| [`ElvNetCongestion.hpp`](../Lib/Elvavena/Net/ElvNetCongestion.hpp) | `CongestionController`, `NullCongestion`, `FixedRateCongestion`, `AdaptiveCongestion`, `AdaptiveCongestionConfig` | how is the send rate and retransmission timer decided? |
 | [`ElvNetFieldDelta.hpp`](../Lib/Elvavena/Net/ElvNetFieldDelta.hpp) | `schemaFieldDeltaOps`, `schemaFieldChanged` | how is a schema-described field delta-encoded? |
 | [`ElvNetFragment.hpp`](../Lib/Elvavena/Net/ElvNetFragment.hpp) | `FragmentReassembler`, `FragmentStatus` | how do I reassemble one fragmented datagram sequence? |
 | [`ElvNetId.hpp`](../Lib/Elvavena/Net/ElvNetId.hpp) | `NetId`, `NetIdAllocator`, `NetIdHash` | how is an entity id generation-checked and recycled? |
@@ -315,7 +315,7 @@ failure this section exists to catch.
 | [`ElvNetRpc.hpp`](../Lib/Elvavena/Net/ElvNetRpc.hpp) | `RpcRegistry`, `RpcDispatcher`, `RpcEncoder`, `RpcCodec`, `RpcPolicy` | how do I send a typed call and dispatch it? |
 | [`ElvNetSecurity.hpp`](../Lib/Elvavena/Net/ElvNetSecurity.hpp) | `SessionSecurity` | how do I authenticate a handshake and seal/open session datagrams? |
 | [`ElvNetSequence.hpp`](../Lib/Elvavena/Net/ElvNetSequence.hpp) | `AckBitfield` | how do wrap-around sequence numbers compare, and how are acks packed? |
-| [`ElvNetSession.hpp`](../Lib/Elvavena/Net/ElvNetSession.hpp) | `Session`, `SessionConfig`, `SessionEvents`, `PeerInfo` | what is the poll-driven reliable datagram session? |
+| [`ElvNetSession.hpp`](../Lib/Elvavena/Net/ElvNetSession.hpp) | `Session`, `SessionConfig`, `SessionEvents`, `PeerInfo`, `PeerTelemetry`, `ChannelTelemetry` | what is the poll-driven reliable datagram session? |
 | [`ElvNetSnapshot.hpp`](../Lib/Elvavena/Net/ElvNetSnapshot.hpp) | `SnapshotWriter`, `SnapshotReader`, `SnapshotRecord`, `SnapshotComponentView` | how is a snapshot framed, delta-encoded and acked? |
 | [`ElvNetTypes.hpp`](../Lib/Elvavena/Net/ElvNetTypes.hpp) | `PeerId`, `ChannelId`, `Tick`, `NetClock`, `Endpoint`, `NetError`, `SendOptions` | what is the shared vocabulary of `Elv::Net`? |
 

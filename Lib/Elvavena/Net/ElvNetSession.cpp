@@ -88,6 +88,10 @@ struct PeerState {
 	TimePoint lastHeartbeat {};          ///< Last datagram sent (data or ping).
 	std::uint64_t clientNonce = 0;       ///< Handshake nonce, for repeat requests.
 	std::array<ChannelState, MaxNetChannels> channels; ///< Per-channel state.
+	PeerTelemetry telemetry {};          ///< Per-peer traffic and RTT telemetry.
+	bool hasRttSample = false;           ///< Whether `telemetry.smoothedRtt` is seeded.
+	bool pingInFlight = false;           ///< Whether an unanswered Ping is pending.
+	TimePoint lastPingSent {};           ///< Send timestamp of the pending Ping.
 };
 
 } // namespace
@@ -179,6 +183,7 @@ struct Session::Impl {
 		peer.state = state;
 		peer.lastReceived = now;
 		peer.lastHeartbeat = now;
+		peer.telemetry.id = id;
 		for (std::size_t index = 0; index < config.channelCount; ++index) {
 			peer.channels[index].reliability = config.channels[index];
 		}
@@ -224,6 +229,31 @@ struct Session::Impl {
 		return std::vector<std::byte>(buffer.begin(), buffer.begin() + writer.byteSize());
 	}
 
+	static void recordRttSample(PeerState& peer, NetDuration sample) noexcept {
+		if (sample <= NetDuration::zero()) return;
+		peer.telemetry.lastRtt = sample;
+		const double sampleNs = static_cast<double>(
+			std::chrono::duration_cast<std::chrono::nanoseconds>(sample).count());
+		if (!peer.hasRttSample) {
+			peer.telemetry.smoothedRtt = sample;
+			peer.telemetry.rttJitter = NetDuration::zero();
+			peer.hasRttSample = true;
+			return;
+		}
+		const double prevSmoothedNs = static_cast<double>(
+			std::chrono::duration_cast<std::chrono::nanoseconds>(peer.telemetry.smoothedRtt).count());
+		const double prevJitterNs = static_cast<double>(
+			std::chrono::duration_cast<std::chrono::nanoseconds>(peer.telemetry.rttJitter).count());
+		const double diffNs = sampleNs >= prevSmoothedNs
+			? (sampleNs - prevSmoothedNs) : (prevSmoothedNs - sampleNs);
+		const double nextSmoothedNs = 0.875 * prevSmoothedNs + 0.125 * sampleNs;
+		const double nextJitterNs = 0.75 * prevJitterNs + 0.25 * diffNs;
+		peer.telemetry.smoothedRtt = std::chrono::duration_cast<NetDuration>(
+			std::chrono::duration<double, std::nano>(nextSmoothedNs));
+		peer.telemetry.rttJitter = std::chrono::duration_cast<NetDuration>(
+			std::chrono::duration<double, std::nano>(nextJitterNs));
+	}
+
 	/**
 	 * @brief Sends an encoded datagram and retains it when reliable.
 	 * @param peer Destination peer.
@@ -238,7 +268,7 @@ struct Session::Impl {
 	 */
 	bool sendPacket(PeerState& peer, ChannelState& channel, std::vector<std::byte> packet,
 		std::size_t payloadSize, bool reliable, NetSequence sequence,
-		std::uint64_t userTag, TimePoint now) {
+		std::uint64_t userTag, TimePoint now, ChannelId telemetryChannel = MaxNetChannels) {
 		if (packet.empty()) {
 			lastError = NetError::ProtocolError;
 			return false;
@@ -269,6 +299,12 @@ struct Session::Impl {
 		}
 		congestion->onSent(peer.id, wire.size(), now);
 		peer.lastHeartbeat = now;
+		++peer.telemetry.packetsSent;
+		peer.telemetry.bytesSent += wire.size();
+		if (telemetryChannel < MaxNetChannels) {
+			++peer.telemetry.channels[telemetryChannel].packetsSent;
+			peer.telemetry.channels[telemetryChannel].bytesSent += wire.size();
+		}
 		if (reliable) {
 			// Retransmissions replay the exact bytes that went on the wire: resealing a nonce
 			// or re-encrypting could produce a different datagram than the one being acked.
@@ -390,7 +426,7 @@ struct Session::Impl {
 		header.ackBits = channel.incoming.bits();
 		std::vector<std::byte> packet = encodePacket(header, nullptr, {});
 		if (packet.empty()) return;
-		sendPacket(peer, channel, std::move(packet), 0, false, 0, 0, now);
+		sendPacket(peer, channel, std::move(packet), 0, false, 0, 0, now, channelId);
 	}
 
 	/**
@@ -405,7 +441,11 @@ struct Session::Impl {
 		header.token = peer.token;
 		std::vector<std::byte> packet = encodePacket(header, nullptr, {});
 		if (packet.empty()) return;
-		sendPacket(peer, peer.channels[0], std::move(packet), 0, false, 0, 0, now);
+		if (sendPacket(peer, peer.channels[0], std::move(packet), 0, false, 0, 0, now)
+			&& type == PacketType::Ping) {
+			peer.pingInFlight = true;
+			peer.lastPingSent = now;
+		}
 	}
 
 	/**
@@ -439,6 +479,8 @@ struct Session::Impl {
 			}
 			const NetDuration rtt = now > iterator->lastSent
 				? now - iterator->lastSent : NetDuration::zero();
+			++peer.telemetry.packetsAcked;
+			recordRttSample(peer, rtt);
 			if (events != nullptr) {
 				events->onPacketAcknowledged(peer.id, iterator->userTag);
 			}
@@ -775,7 +817,7 @@ struct Session::Impl {
 			PacketHeader header = makeHeader(peer, channel, channelId, PacketType::Data, sequence);
 			std::vector<std::byte> packet = encodePacket(header, nullptr, payload);
 			if (!sendPacket(peer, channel, std::move(packet), payload.size(),
-				reliable, sequence, userTag, now)) {
+				reliable, sequence, userTag, now, channelId)) {
 				return lastError;
 			}
 			return NetError::None;
@@ -802,7 +844,7 @@ struct Session::Impl {
 			std::vector<std::byte> packet = encodePacket(header, &fragment,
 				payload.subspan(offset, length));
 			if (!sendPacket(peer, channel, std::move(packet), length,
-				reliable, sequence, userTag, now)) {
+				reliable, sequence, userTag, now, channelId)) {
 				return lastError;
 			}
 		}
@@ -841,6 +883,8 @@ struct Session::Impl {
 		PeerState* peer = findByToken(header.token, source);
 		if (peer == nullptr) return;
 		peer->lastReceived = now;
+		++peer->telemetry.packetsReceived;
+		peer->telemetry.bytesReceived += datagram.size();
 		if (header.channel >= config.channelCount) {
 			lastError = NetError::ProtocolError;
 			return;
@@ -849,18 +893,28 @@ struct Session::Impl {
 
 		switch (header.type) {
 		case PacketType::Data:
+			++peer->telemetry.channels[header.channel].packetsReceived;
+			peer->telemetry.channels[header.channel].bytesReceived += datagram.size();
 			handleData(*peer, channel, header.channel, header, body, now);
 			break;
 		case PacketType::Fragment:
+			++peer->telemetry.channels[header.channel].packetsReceived;
+			peer->telemetry.channels[header.channel].bytesReceived += datagram.size();
 			handleFragment(*peer, channel, header.channel, header, body, now);
 			break;
 		case PacketType::Ack:
+			++peer->telemetry.channels[header.channel].packetsReceived;
+			peer->telemetry.channels[header.channel].bytesReceived += datagram.size();
 			handleAck(*peer, channel, header, now);
 			break;
 		case PacketType::Ping:
 			sendHeartbeat(*peer, PacketType::Pong, now);
 			break;
 		case PacketType::Pong:
+			if (peer->pingInFlight && now >= peer->lastPingSent) {
+				recordRttSample(*peer, now - peer->lastPingSent);
+				peer->pingInFlight = false;
+			}
 			break;
 		case PacketType::Disconnect:
 			removePeer(peer->id, NetError::None);
@@ -894,6 +948,8 @@ struct Session::Impl {
 						continue;
 					}
 					if (iterator->retransmits >= config.maxRetransmits) {
+						++peer.telemetry.packetsLost;
+						++peer.telemetry.channels[index].packetsLost;
 						if (events != nullptr) {
 							events->onPacketLost(peer.id, iterator->userTag);
 						}
@@ -909,6 +965,12 @@ struct Session::Impl {
 					}
 					congestion->onSent(peer.id, iterator->packet.size(), now);
 					peer.lastHeartbeat = now;
+					++peer.telemetry.packetsSent;
+					peer.telemetry.bytesSent += iterator->packet.size();
+					++peer.telemetry.packetsRetransmitted;
+					++peer.telemetry.channels[index].packetsSent;
+					peer.telemetry.channels[index].bytesSent += iterator->packet.size();
+					++peer.telemetry.channels[index].packetsRetransmitted;
 					iterator->lastSent = now;
 					++iterator->retransmits;
 					++iterator;
@@ -1067,6 +1129,29 @@ std::optional<PeerInfo> Session::peer(PeerId peer) const {
 	const auto iterator = impl->peers.find(peer);
 	if (iterator == impl->peers.end()) return std::nullopt;
 	return PeerInfo { iterator->second.id, iterator->second.endpoint, iterator->second.state };
+}
+
+std::optional<PeerTelemetry> Session::peerTelemetry(PeerId peer) const {
+	const auto iterator = impl->peers.find(peer);
+	if (iterator == impl->peers.end()) return std::nullopt;
+	PeerTelemetry snapshot = iterator->second.telemetry;
+	const std::uint64_t denom =
+		snapshot.packetsAcked + snapshot.packetsLost + snapshot.packetsRetransmitted;
+	snapshot.packetLossRate = denom > 0
+		? static_cast<double>(snapshot.packetsLost + snapshot.packetsRetransmitted) /
+			static_cast<double>(denom)
+		: 0.0;
+	return snapshot;
+}
+
+void Session::resetTelemetry() {
+	for (auto& entry : impl->peers) {
+		entry.second.telemetry = PeerTelemetry {};
+		entry.second.telemetry.id = entry.first;
+		entry.second.hasRttSample = false;
+		entry.second.pingInFlight = false;
+		entry.second.lastPingSent = {};
+	}
 }
 
 std::size_t Session::peerCount() const { return impl->peers.size(); }

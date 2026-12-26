@@ -19,7 +19,7 @@ sockets live in Euphemy.
 | Wire primitives | `Lib/Elvavena/Io/ElvBitStream.hpp`, `Lib/Elvavena/Util/Serialization/ElvChecksum.hpp`, `Lib/Elvavena/Util/Containers/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
 | Packet protocol | `Lib/Elvavena/Net/ElvNetProtocol.hpp`, `ElvNetSequence.hpp`, `ElvNetFragment.hpp` | Header/handshake/fragment layouts, wrap-safe ack window, bounded reassembly |
 | Transport seam | `Lib/Elvavena/Net/ElvDatagramTransport.hpp` | Non-blocking datagram send/receive over opaque endpoints |
-| Session | `Lib/Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp`, `ElvNetSecurity.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, pacing seam, per-peer security seam |
+| Session | `Lib/Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp`, `ElvNetSecurity.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, fixed/adaptive pacing seam (`AdaptiveCongestion`), per-peer telemetry (`PeerTelemetry`/`ChannelTelemetry`), per-peer security seam |
 | Clock sync | `Lib/Elvavena/Net/ElvNetClockSync.hpp` | Lowest-RTT offset estimate, EWMA smoothing, tick/time conversion |
 | RPC | `Lib/Elvavena/Net/ElvNetRpc.hpp` | Typed argument codecs, registry, encoder, dispatcher, policy, target enum |
 | Replication core | `Lib/Elvavena/Net/ElvNetId.hpp`, `ElvNetReplicationSchema.*`, `ElvNetReplicationRegistry.hpp`, `ElvNetInterest.hpp` | Generation-checked ids, validated component/entity-kind descriptors, non-owning entity/component slots, batch interest hook |
@@ -104,8 +104,10 @@ and per-entity paths should not.
   `Elv::Util::EventLoop` if a dedicated network thread is wanted.
 - No game-state ownership. The future replication registry stores non-owning
   component pointers; the game owns its ECS storage.
-- No RTT-driven congestion control yet. `FixedRateCongestion` is a simple token
-  bucket; the interface is the place for a better controller.
+- `AdaptiveCongestion` provides AIMD pacing and RFC 6298 RTT/RTO estimation per peer
+  (`ElvNetCongestion.hpp`), while `FixedRateCongestion` and `NullCongestion` stay available
+  as simpler policies. `Session::peerTelemetry()` exposes per-peer RTT, jitter, loss rate,
+  retransmits and per-channel packet/byte counts.
 - No strict ordering *across* fragmented messages. Fragments are reassembled
   and delivered as a complete payload; ordering relative to other fragmented
   messages is a later refinement.

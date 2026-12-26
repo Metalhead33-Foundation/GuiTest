@@ -616,6 +616,7 @@ SOURCES += \
     tests/net/NetReplicationTests.cpp \
     tests/net/NetSessionTests.cpp \
     tests/net/NetSnapshotTests.cpp \
+    tests/net/NetTelemetryCongestionTests.cpp \
     tests/net/NetTransportTests.cpp \
     tests/euphemy/NeuronProgramTests.cpp \
     tests/euphemy/NoiseTests.cpp \

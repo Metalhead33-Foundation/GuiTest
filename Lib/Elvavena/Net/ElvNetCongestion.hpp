@@ -201,6 +201,244 @@ private:
 	std::unordered_map<PeerId, Bucket> buckets;  ///< Per-peer state.
 };
 
+/**
+ * @struct AdaptiveCongestionConfig
+ * @brief Tuning bounds for @ref AdaptiveCongestion.
+ */
+struct AdaptiveCongestionConfig {
+	/// @brief Floor send rate per peer in bytes per second.
+	std::size_t minBytesPerSecond = 8 * 1024;
+	/// @brief Ceiling send rate per peer in bytes per second.
+	std::size_t maxBytesPerSecond = 2 * 1024 * 1024;
+	/// @brief Starting send rate per peer in bytes per second.
+	std::size_t initialBytesPerSecond = 64 * 1024;
+	/// @brief Rate step added per acknowledgement when RTT is below @ref rttThreshold.
+	std::size_t additiveIncreaseBytesPerSecond = 8 * 1024;
+	/// @brief Multiplier applied to the rate on packet loss, clamped to `(0, 1)`.
+	double multiplicativeDecrease = 0.7;
+	/// @brief RTT threshold below which acknowledgements ramp the send rate upward.
+	NetDuration rttThreshold = std::chrono::milliseconds(150);
+	/// @brief Minimum computed retransmission timeout.
+	NetDuration minRto = std::chrono::milliseconds(50);
+	/// @brief Maximum computed retransmission timeout.
+	NetDuration maxRto = std::chrono::milliseconds(2000);
+	/// @brief Starting retransmission timeout before the first RTT sample arrives.
+	NetDuration initialRto = std::chrono::milliseconds(200);
+};
+
+/**
+ * @class AdaptiveCongestion
+ * @brief AIMD send-rate controller with RFC 6298 RTT/RTO estimation per peer.
+ *
+ * Each peer maintains an independent token bucket whose refill rate grows additively on
+ * low-RTT acknowledgements and backs off multiplicatively on packet loss or severe RTT
+ * inflation. Retransmission timeouts follow the RFC 6298 `srtt + 4 * rttvar` estimator
+ * clamped to `[minRto, maxRto]`, with `1.5x` backoff on loss.
+ */
+class AdaptiveCongestion final : public CongestionController {
+public:
+	/**
+	 * @brief Creates an adaptive controller using sanitized @p config bounds.
+	 * @param config Tuning parameters.
+	 */
+	explicit AdaptiveCongestion(AdaptiveCongestionConfig config = {})
+		: config_(sanitize(config)) {}
+
+	/**
+	 * @brief Checks whether the peer's token bucket holds at least @p bytes.
+	 * @param peer Destination peer.
+	 * @param bytes Datagram size including headers.
+	 * @param now Current session time.
+	 * @return True when the send is allowed.
+	 */
+	[[nodiscard]] bool canSend(PeerId peer, std::size_t bytes, TimePoint now) override {
+		PeerBucket& state = stateFor(peer, now);
+		refill(state, now);
+		return state.tokens >= static_cast<double>(bytes);
+	}
+
+	/**
+	 * @brief Consumes tokens for a transmitted datagram.
+	 * @param peer Destination peer.
+	 * @param bytes Datagram size including headers.
+	 * @param now Current session time.
+	 */
+	void onSent(PeerId peer, std::size_t bytes, TimePoint now) override {
+		PeerBucket& state = stateFor(peer, now);
+		refill(state, now);
+		state.tokens = std::max(0.0, state.tokens - static_cast<double>(bytes));
+	}
+
+	/**
+	 * @brief Updates the RFC 6298 RTT/RTO estimator and adjusts the send rate.
+	 * @param peer Peer that acknowledged.
+	 * @param bytes Acknowledged payload size.
+	 * @param rtt Measured round-trip time.
+	 */
+	void onAcked(PeerId peer, std::size_t bytes, NetDuration rtt) override {
+		(void)bytes;
+		PeerBucket& state = stateForUnstamped(peer);
+		if (rtt > NetDuration::zero()) {
+			const double sampleNs = static_cast<double>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(rtt).count());
+			if (!state.hasRtt) {
+				state.srttNs = sampleNs;
+				state.rttvarNs = sampleNs * 0.5;
+				state.hasRtt = true;
+			} else {
+				const double err = sampleNs >= state.srttNs
+					? (sampleNs - state.srttNs) : (state.srttNs - sampleNs);
+				state.rttvarNs = 0.75 * state.rttvarNs + 0.25 * err;
+				state.srttNs = 0.875 * state.srttNs + 0.125 * sampleNs;
+			}
+			const auto rawRto = std::chrono::duration_cast<NetDuration>(
+				std::chrono::duration<double, std::nano>(state.srttNs + 4.0 * state.rttvarNs));
+			state.rto = std::clamp(rawRto, config_.minRto, config_.maxRto);
+		}
+
+		if (rtt <= config_.rttThreshold) {
+			const std::size_t next = state.rateBytesPerSecond + config_.additiveIncreaseBytesPerSecond;
+			state.rateBytesPerSecond = std::min(config_.maxBytesPerSecond, next);
+		} else if (rtt > config_.rttThreshold * 2) {
+			const auto reduced = static_cast<std::size_t>(
+				static_cast<double>(state.rateBytesPerSecond) * 0.9);
+			state.rateBytesPerSecond = std::max(config_.minBytesPerSecond, reduced);
+		}
+	}
+
+	/**
+	 * @brief Reduces the peer's send rate multiplicatively and backs off its RTO.
+	 * @param peer Affected peer.
+	 * @param bytes Lost payload size.
+	 */
+	void onLost(PeerId peer, std::size_t bytes) override {
+		(void)bytes;
+		PeerBucket& state = stateForUnstamped(peer);
+		const auto reduced = static_cast<std::size_t>(
+			static_cast<double>(state.rateBytesPerSecond) * config_.multiplicativeDecrease);
+		state.rateBytesPerSecond = std::max(config_.minBytesPerSecond, reduced);
+		const auto backedOff = std::chrono::duration_cast<NetDuration>(
+			std::chrono::duration<double, std::nano>(
+				static_cast<double>(
+					std::chrono::duration_cast<std::chrono::nanoseconds>(state.rto).count()) * 1.5));
+		state.rto = std::clamp(backedOff, config_.minRto, config_.maxRto);
+	}
+
+	/**
+	 * @brief Returns the current adaptive retransmission timeout for @p peer.
+	 * @param peer Peer to query.
+	 * @return Clamped RTO; @ref AdaptiveCongestionConfig::initialRto for unseen peers.
+	 */
+	[[nodiscard]] NetDuration retransmissionTimeout(PeerId peer) const override {
+		const auto it = peers_.find(peer);
+		return it != peers_.end() ? it->second.rto : config_.initialRto;
+	}
+
+	/** @brief Clears all per-peer state. */
+	void reset() override { peers_.clear(); }
+
+	/**
+	 * @brief Current target send rate for @p peer in bytes per second.
+	 * @param peer Peer to query.
+	 * @return Rate in bytes per second; @ref AdaptiveCongestionConfig::initialBytesPerSecond for unseen peers.
+	 */
+	[[nodiscard]] std::size_t currentRate(PeerId peer) const noexcept {
+		const auto it = peers_.find(peer);
+		return it != peers_.end() ? it->second.rateBytesPerSecond : config_.initialBytesPerSecond;
+	}
+
+	/**
+	 * @brief Current smoothed RTT estimate for @p peer.
+	 * @param peer Peer to query.
+	 * @return Smoothed RTT, or zero when no sample has been recorded.
+	 */
+	[[nodiscard]] NetDuration smoothedRtt(PeerId peer) const noexcept {
+		const auto it = peers_.find(peer);
+		if (it == peers_.end() || !it->second.hasRtt) return NetDuration::zero();
+		return std::chrono::duration_cast<NetDuration>(
+			std::chrono::duration<double, std::nano>(it->second.srttNs));
+	}
+
+	/**
+	 * @brief Current RTT variance estimate for @p peer.
+	 * @param peer Peer to query.
+	 * @return RTT variance, or zero when no sample has been recorded.
+	 */
+	[[nodiscard]] NetDuration rttVariance(PeerId peer) const noexcept {
+		const auto it = peers_.find(peer);
+		if (it == peers_.end() || !it->second.hasRtt) return NetDuration::zero();
+		return std::chrono::duration_cast<NetDuration>(
+			std::chrono::duration<double, std::nano>(it->second.rttvarNs));
+	}
+
+	/** @brief Returns the active sanitized configuration. */
+	[[nodiscard]] const AdaptiveCongestionConfig& config() const noexcept { return config_; }
+
+private:
+	struct PeerBucket {
+		double tokens = 0.0;
+		TimePoint updated {};
+		bool initialized = false;
+		std::size_t rateBytesPerSecond = 0;
+		bool hasRtt = false;
+		double srttNs = 0.0;
+		double rttvarNs = 0.0;
+		NetDuration rto {};
+	};
+
+	static AdaptiveCongestionConfig sanitize(AdaptiveCongestionConfig c) noexcept {
+		c.minBytesPerSecond = std::max<std::size_t>(c.minBytesPerSecond, 1);
+		c.maxBytesPerSecond = std::max(c.maxBytesPerSecond, c.minBytesPerSecond);
+		c.initialBytesPerSecond = std::clamp(c.initialBytesPerSecond, c.minBytesPerSecond, c.maxBytesPerSecond);
+		c.additiveIncreaseBytesPerSecond = std::max<std::size_t>(c.additiveIncreaseBytesPerSecond, 1);
+		c.multiplicativeDecrease = std::clamp(c.multiplicativeDecrease, 0.1, 0.99);
+		if (c.rttThreshold <= NetDuration::zero()) c.rttThreshold = std::chrono::milliseconds(150);
+		if (c.minRto <= NetDuration::zero()) c.minRto = std::chrono::milliseconds(50);
+		if (c.maxRto < c.minRto) c.maxRto = c.minRto;
+		c.initialRto = std::clamp(c.initialRto, c.minRto, c.maxRto);
+		return c;
+	}
+
+	static std::size_t burstFor(std::size_t rate) noexcept {
+		return std::max<std::size_t>(rate / 4, 1500);
+	}
+
+	PeerBucket& stateForUnstamped(PeerId peer) {
+		auto [it, inserted] = peers_.try_emplace(peer);
+		if (inserted) {
+			it->second.rateBytesPerSecond = config_.initialBytesPerSecond;
+			it->second.tokens = static_cast<double>(burstFor(config_.initialBytesPerSecond));
+			it->second.rto = config_.initialRto;
+		}
+		return it->second;
+	}
+
+	PeerBucket& stateFor(PeerId peer, TimePoint now) {
+		PeerBucket& state = stateForUnstamped(peer);
+		if (!state.initialized) {
+			state.updated = now;
+			state.initialized = true;
+		}
+		return state;
+	}
+
+	void refill(PeerBucket& state, TimePoint now) const noexcept {
+		if (!state.initialized) {
+			state.updated = now;
+			state.initialized = true;
+			return;
+		}
+		if (now <= state.updated) return;
+		const double seconds = std::chrono::duration<double>(now - state.updated).count();
+		const double cap = static_cast<double>(burstFor(state.rateBytesPerSecond));
+		state.tokens = std::min(cap, state.tokens + seconds * static_cast<double>(state.rateBytesPerSecond));
+		state.updated = now;
+	}
+
+	AdaptiveCongestionConfig config_;
+	std::unordered_map<PeerId, PeerBucket> peers_;
+};
+
 } // namespace Net
 } // namespace Elv
 

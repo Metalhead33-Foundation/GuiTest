@@ -67,8 +67,8 @@ protocol and the interfaces; the OS socket implementation lives in Euphemy.
 | `ElvLoopbackTransport.hpp` | Deterministic virtual wire with configurable latency, jitter, loss and duplication; seeded RNG for replayable tests |
 | `ElvNetProtocol.hpp` | Packet header, handshake and fragment layouts; magic/version validation; bit-level encoding helpers |
 | `ElvNetFragment.hpp` | Bounded reassembly of one fragmented message |
-| `ElvNetCongestion.hpp` | `CongestionController` seam, `NullCongestion`, and a per-peer `FixedRateCongestion` token bucket |
-| `ElvNetSession.hpp` / `.cpp` | Poll-driven session: handshake with retry, per-channel reliability, ack windows, fragmentation, heartbeat/timeout, ack/loss tags, event sink, and an optional `SessionSecurity*` seam for handshake authorization and datagram sealing. Owns no thread and no tick loop |
+| `ElvNetCongestion.hpp` | `CongestionController` seam, `NullCongestion`, per-peer `FixedRateCongestion` token bucket, and `AdaptiveCongestion` (`AdaptiveCongestionConfig`: AIMD rate control + RFC 6298 RTT/RTO estimation) |
+| `ElvNetSession.hpp` / `.cpp` | Poll-driven session: handshake with retry, per-channel reliability, ack windows, fragmentation, heartbeat/timeout, ack/loss tags, event sink, `PeerTelemetry`/`ChannelTelemetry` metrics (`peerTelemetry`, `resetTelemetry`), and an optional `SessionSecurity*` seam for handshake authorization and datagram sealing. Owns no thread and no tick loop |
 | `ElvNetSecurity.hpp` | Abstract `SessionSecurity` seam (`authenticate`, `seal`, `open`, `onPeerRemoved`) for per-peer encryption/authentication without changing the session; concrete ciphers/key agreement live in Euphemy or the embedder |
 | `ElvNetNatTraversal.hpp` | Abstract `NatTraversal` seam (`discoverReflexive`, `allocateRelay`, `probeCandidate`) plus `NullNatTraversal`; concrete STUN/TURN/ICE services belong to Euphemy or the application |
 | `ElvNetClockSync.hpp` | `ClockSample`, EWMA `ClockEstimator` (lowest-RTT sample wins) and `TickClock` time/tick conversion |
@@ -179,12 +179,14 @@ remaining limits of the current implementation:
 - [ ] Fragmented messages are delivered when reassembly completes, not in message-ordered
       position relative to other fragmented messages. Strict ordering across fragmented
       messages remains a refinement.
-- [ ] Congestion control is a fixed-rate token bucket: `CongestionController` has `NullCongestion`
-      and a per-peer `FixedRateCongestion` (`Net/ElvNetCongestion.hpp`). There is no
-      RTT- or window-driven controller and the `ClockEstimator`'s lowest-RTT sample is not fed
-      back into a rate, so loss recovery stays coarse.
-- [ ] Structured per-peer network telemetry (`Net/`): expose RTT, jitter, packet loss rate and
-      per-channel/RPC/component byte rates to `LogBus` and `Console` (\ref doc_sdk_roadmap §3).
+- [x] Adaptive congestion control: `AdaptiveCongestion` (`Net/ElvNetCongestion.hpp`,
+      `AdaptiveCongestionConfig`) adds per-peer AIMD send-rate adaptation and RFC 6298 RTT/RTO
+      estimation (`[net][congestion][telemetry]`), alongside `NullCongestion` and
+      `FixedRateCongestion`.
+- [x] Structured per-peer network telemetry (`Net/`): `Session::peerTelemetry()` and
+      `Session::resetTelemetry()` expose packets/bytes sent & received, per-channel breakdowns,
+      acks, retransmits, losses, Ping/Pong + Ack RTT/jitter and loss rate
+      (`[net][congestion][telemetry]`; \ref doc_sdk_roadmap §3).
 - [x] Lightweight CPU/frame zone profiler and telemetry bus (`Util/Runtime/`): `ElvProfiler.hpp`
       provides scoped CPU zone macros (`ELV_PROFILE_ZONE`/`ELV_PROFILE_ZONE_CAT`), bounded
       per-frame `RingBuffer` history, numeric counter/gauge tracking, `ProfileSink` listeners and

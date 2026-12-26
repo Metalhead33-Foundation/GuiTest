@@ -135,6 +135,39 @@ struct PeerInfo {
 };
 
 /**
+ * @struct ChannelTelemetry
+ * @brief Per-channel packet and byte counters for one peer.
+ */
+struct ChannelTelemetry {
+	std::uint64_t packetsSent = 0;          ///< Datagrams transmitted on this channel.
+	std::uint64_t packetsReceived = 0;      ///< Datagrams received on this channel.
+	std::uint64_t bytesSent = 0;            ///< On-wire bytes transmitted on this channel.
+	std::uint64_t bytesReceived = 0;        ///< On-wire bytes received on this channel.
+	std::uint64_t packetsRetransmitted = 0; ///< Reliable retransmissions sent on this channel.
+	std::uint64_t packetsLost = 0;          ///< Reliable packets dropped after max retries.
+};
+
+/**
+ * @struct PeerTelemetry
+ * @brief Structured transport and reliability metrics snapshot for one peer.
+ */
+struct PeerTelemetry {
+	PeerId id = InvalidPeer;                ///< Peer identity.
+	std::uint64_t packetsSent = 0;          ///< Total datagrams sent (including retransmits and control).
+	std::uint64_t packetsReceived = 0;      ///< Total authenticated datagrams received.
+	std::uint64_t bytesSent = 0;            ///< Total on-wire bytes sent.
+	std::uint64_t bytesReceived = 0;        ///< Total on-wire bytes received.
+	std::uint64_t packetsAcked = 0;         ///< Total reliable datagrams acknowledged.
+	std::uint64_t packetsRetransmitted = 0; ///< Total reliable retransmissions sent.
+	std::uint64_t packetsLost = 0;          ///< Total reliable datagrams exhausted after max retries.
+	NetDuration lastRtt {};                 ///< Most recent RTT sample (from Ack or Ping/Pong).
+	NetDuration smoothedRtt {};             ///< EWMA smoothed round-trip time.
+	NetDuration rttJitter {};               ///< EWMA mean deviation of RTT samples.
+	double packetLossRate = 0.0;            ///< `(lost + retransmitted) / (acked + lost + retransmitted)`.
+	std::array<ChannelTelemetry, MaxNetChannels> channels {}; ///< Per-channel traffic breakdown.
+};
+
+/**
  * @class Session
  * @brief Reliable UDP-style session over a @ref DatagramTransport.
  *
@@ -235,6 +268,16 @@ public:
 	 * @return Snapshot when the peer exists.
 	 */
 	[[nodiscard]] std::optional<PeerInfo> peer(PeerId peer) const;
+
+	/**
+	 * @brief Reads the current telemetry snapshot for @p peer.
+	 * @param peer Peer identity.
+	 * @return Telemetry snapshot when the peer exists, or `std::nullopt` otherwise.
+	 */
+	[[nodiscard]] std::optional<PeerTelemetry> peerTelemetry(PeerId peer) const;
+
+	/** @brief Zeros telemetry counters and RTT estimates on all active peers. */
+	void resetTelemetry();
 
 	/** @brief Returns the number of known peers. */
 	[[nodiscard]] std::size_t peerCount() const;
