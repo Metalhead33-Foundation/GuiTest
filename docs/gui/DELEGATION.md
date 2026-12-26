@@ -31,11 +31,12 @@ runtimes in `Plugins/Scripting/`:
 
 In `JS::Delegate`:
 
-- the constructor takes the `JSContext` and the implementation object and keeps the object
-  **rooted** (`JS::PersistentRootedObject`), so the garbage collector cannot reclaim it while
-  the native object lives;
-- `call(name, args, result)` enters the object's realm, looks the method up, and reports
-  `found = false` when it is absent. A missing method is a default answer, not an error;
+- the constructor takes the `JSContext*` and implementation object and keeps the object
+  **rooted** via `JS_DupValue` (released via `JS_FreeValueRT`), so the garbage collector
+  cannot reclaim it while the native object lives;
+- `call(name, argc, argv, result, found)` looks the method up on the target object and
+  reports `found = false` when it is absent. A missing method is a default answer, not an
+  error;
 - a JavaScript exception is rethrown as `JS::Exception`; the model bridge catches it,
   logs `GUI model: ...`, and returns the default (zero rows, invalid data) instead of
   taking the frame down.
@@ -53,16 +54,16 @@ linear memory:
   an optional `onError` callback, and returns a safe default.
 
 Both delegates **must not outlive their runtime/context**. For QuickJS,
-`GameSystem::stopScript` destroys `guiScene` *before* `jsCore`, so every model and widget
-the scene owns releases its root while the context is still usable. For Wasm, call
-`release()` (or `releaseDelegate()` on the model adapters) before unloading or destroying
-the `WASM::ModuleInstance`. A new delegate must be owned by the scene (or by a wrapper
-object the scene keeps alive) to inherit that rule.
+`GameSystem::stopScript` destroys `guiScene` *before* calling `jsCore->releaseNativeObjects()`
+and tearing down `jsCore`, so every `NativeHolder` attached via `JS_SetOpaque` and every
+model or composite child releases its `JS_DupValue` root while the context is still usable.
+For Wasm, call `release()` (or `releaseDelegate()` on the model adapters) before unloading
+or destroying the `WASM::ModuleInstance`. A new delegate must be owned by the scene (or by a
+wrapper object the scene keeps alive) to inherit that rule.
 
-The loader gives every module the *same* realm (see [`../SCRIPTING.md`](../SCRIPTING.md) §1),
-so a wrapper object made in one module is an ordinary object in another. A model or a
-composite child is therefore never a cross-compartment wrapper, and its reserved slots stay
-readable.
+The QuickJS loader gives every module the same `JSContext` (see [`../SCRIPTING.md`](../SCRIPTING.md) §1),
+so a wrapper object created in one module is an ordinary object in another, with its
+`JSClassID` and `JS_SetOpaque` `NativeHolder` intact.
 
 ## 3. Item models
 
@@ -98,8 +99,9 @@ model.dataChanged(0, 0, 3, 1, [GUI.ItemRole.Display]);
 scrolling and key handling are the same as any other list; the model is only the row source.
 Its `overflow` policy decides what happens when the rows are taller than the box: `scroll`
 (the default) clips to the content rectangle and lets the wheel/keys move the viewport (the
-partially visible last row keeps its clipped highlight, but its text is withheld because the
-text pass has no scissor), `truncate` clips and draws only the rows that fit without moving,
+partially visible last row keeps its clipped highlight, but its text is withheld because
+`ListBox`/`GuiScene` have not yet wired `TextRenderer::pushClip()` for per-block text
+clipping), `truncate` clips and draws only the rows that fit without moving,
 and `expand` is the legacy unclipped mode. The demo's "Truncate to the viewport" check box switches between the first
 two, and the `02a-scrolled` / `02b-truncated` captures show the difference. The
 **Help > Models** screen in `ui/models.ts` is the worked example.
@@ -142,12 +144,14 @@ The original limits are now closed:
   controls, so the render list, theme, focus and hit-testing stay native. For control-level
   UI the available surface is enough: `GUI.Button` with `colours`, or `texture` + `uv`, is
   a solid fill or an image, `GUI.Label` is text, and any control can be a child. It is not a
-  complete primitive set: there is no gradient/line/clip or script arbitrary-quad primitive
-  yet. (The C++ renderer has `ColouredTexturedQuadCorners` for internal sprites such as the
-  dial needle; it is not part of the script API.) A composite that needs custom geometry still
-  gets a small native primitive widget rather than a `render` hook. A live image is the same
-  rule: `Gfx::RenderSurface` + `Gui::TextureView` present a produced texture as a native
-  widget, not as a script paint callback; see [`RENDER_SURFACES.md`](RENDER_SURFACES.md).
+  complete primitive set: C++ `Lotte::Gui::GuiRenderer` supports gradients (`GradientQuad`,
+  `GradientTriangle`), lines (`ColouredLine`, `GradientLine`), clip stacks
+  (`pushClip`/`popClip`) and `ColouredTexturedQuadCorners` (used for sprites such as the dial
+  needle), but those primitives are not exposed in the script API. A composite that needs
+  custom geometry still gets a small native primitive widget rather than a `render` hook. A
+  live image is the same rule: `Gfx::RenderSurface` + `Gui::TextureView` present a produced
+  texture as a native widget, not as a script paint callback; see
+  [`RENDER_SURFACES.md`](RENDER_SURFACES.md).
 
 ## 5. Adding another delegated class
 
@@ -157,8 +161,10 @@ The original limits are now closed:
    `Mh::Scripting::Wasm::Delegate` member.
 2. Implement each virtual as a `Delegate::call` with natives converted both ways; catch
    `std::exception`, log, and return a safe default.
-3. Register a `ClassCreator` wrapper in the same translation unit and add its `Register…`
-   function to `GameSystem::startScript()`'s `GUI` module registration.
+3. Register a `JSClassID`, `Mh::Scripting::Qjs::NativeHolder`, and `JS_SetOpaque` wrapper in
+   the same translation unit (so `jsCore->releaseNativeObjects()` cleans it up before runtime
+   teardown) and add its `Register…` function to `GameSystem::startScript()`'s `GUI` module
+   registration.
 4. Declare the constructor and its properties in `Sandbox/scripts/types/gui.d.ts`; that file
    is the handwritten contract the TypeScript sources compile against.
 5. Add a line to this note's §1 table and a headless capture that exercises it.

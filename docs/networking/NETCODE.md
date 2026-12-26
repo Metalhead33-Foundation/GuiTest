@@ -4,15 +4,15 @@ This note records the layer boundaries and the current state of the networking
 foundation. The headers are the API reference; this page explains where the
 pieces live and what is deliberately not implemented.
 
-**Status: M0 through M4 and the M5 reference pipeline implemented and tested.** The
-remaining M5 gap is broader WinSock/IPv6 socket-path coverage; the protocol,
-snapshot/delta, interpolation/jitter, prediction and lockstep helpers are in place.
+**Status: M0 through M5 protocol, security, NAT traversal, replication policy and
+reference pipeline implemented.** The remaining gap is broader WinSock/IPv6 socket-path
+coverage in CI.
 
 ## Layer split
 
 The networking layer follows the same dependency rule as the device layer:
 platform-independent contracts and protocol logic live in Elvavena, concrete OS
-sockets live in Euphemy.
+sockets and cryptographic/STUN backends live in Euphemy.
 
 | Layer | Module | Contents |
 |---|---|---|
@@ -23,13 +23,16 @@ sockets live in Euphemy.
 | Clock sync | `Lib/Elvavena/Net/ElvNetClockSync.hpp` | Lowest-RTT offset estimate, EWMA smoothing, tick/time conversion |
 | RPC | `Lib/Elvavena/Net/ElvNetRpc.hpp` | Typed argument codecs, registry, encoder, dispatcher, policy, target enum |
 | Replication core | `Lib/Elvavena/Net/ElvNetId.hpp`, `ElvNetReplicationSchema.*`, `ElvNetReplicationRegistry.hpp`, `ElvNetInterest.hpp` | Generation-checked ids, validated component/entity-kind descriptors, non-owning entity/component slots, batch interest hook |
+| Replication policy | `Lib/Elvavena/Net/ElvNetReplicationPolicy.hpp/.cpp` | `ReplicationRole`/`RoleTable`, priority-budgeted `ReplicationScheduler`, `BunchCoalescer` |
 | Snapshot/delta | `Lib/Elvavena/Net/ElvNetSnapshot.hpp`, `ElvNetFieldDelta.hpp` | Spawn/update/despawn framing, full or field-delta component payloads, acknowledged-baseline delta, ack-tag promotion/rejection, filtered per-interest writes, schema fixed-field delta codec |
 | Interpolation/jitter | `Lib/Elvavena/Net/ElvNetInterpolation.hpp` | `InterpolationOps`, arithmetic and schema-field interpolation, generic tick `JitterBuffer`, snapshot payload jitter buffer |
 | Prediction | `Lib/Elvavena/Net/ElvNetPrediction.hpp` | Ordered input queues, delay buffer, checksum history, `PredictionSession` mismatch detection, `replayInputs` |
 | Lockstep | `Lib/Elvavena/Net/ElvNetLockstep.hpp` | All-peers-ready input collector, per-peer checksum exchange, first-divergence lookup |
 | Replication pipeline | `Lib/Elvavena/Net/ElvNetReplicationPipeline.hpp` | Per-peer snapshot writers driven by `InterestManager`, ack/loss routing, client receive/jitter buffer |
 | Test wire | `Lib/Elvavena/Net/ElvLoopbackTransport.hpp` | Deterministic latency/jitter/loss/duplication; seeded RNG |
-| NAT traversal seam | `Lib/Elvavena/Net/ElvNetNatTraversal.hpp` | Reflexive/relay discovery and candidate probing; concrete STUN/TURN/ICE lives in Euphemy or the application |
+| NAT traversal seam | `Lib/Elvavena/Net/ElvNetNatTraversal.hpp` | Reflexive/relay discovery and candidate probing |
+| Security backend | `Lib/Euphemy/Net/EuphNetSecurity.hpp/.cpp` | Concrete `AeadSessionSecurity`: AEAD ciphers, X25519 key agreement, HKDF directional key derivation, `ReplayWindow` |
+| STUN NAT traversal | `Lib/Euphemy/Net/EuphStunNatTraversal.hpp/.cpp` | Concrete RFC 5389 STUN `StunNatTraversal` over UDP |
 | OS transport | `Lib/Euphemy/Net/EuphUdpTransport.hpp` | UDP socket adapter over `Euph::Io::Socket`, with optional `UdpSecurityPolicy` callback seam |
 | Socket hardening | `Lib/Euphemy/Io/EuphSocket.hpp/.cpp` | Endpoint conversion, datagram methods, non-blocking mode, `addrinfo` ownership, state fixes |
 
@@ -79,9 +82,9 @@ There are two deliberate mechanisms:
 - **Abstract interfaces** for services selected at runtime:
   `DatagramTransport`, `CongestionController`, `InterestManager`, `RpcPolicy`,
   `SessionSecurity` (handshake authorization plus datagram seal/open, wired through
-  `SessionConfig::security` or `Session::setSecurity`) and `NatTraversal`
-  (reflexive/relay discovery and candidate probing). Concrete cipher/key-agreement and
-  STUN/TURN/ICE implementations belong to Euphemy or the application.
+  `SessionConfig::security` or `Session::setSecurity`; concrete `AeadSessionSecurity` lives
+  in `EuphNetSecurity.hpp`) and `NatTraversal` (reflexive/relay discovery and candidate
+  probing; concrete RFC 5389 `StunNatTraversal` lives in `EuphStunNatTraversal.hpp`).
 - **Function-pointer ops tables** for per-type/per-schema hot paths, following
   the existing `Elv::Io::CompositeOps` precedent. `ComponentOps` drives snapshot
   payloads; `InterpolationOps` drives jitter-buffer sampling and schema field
@@ -96,16 +99,15 @@ and per-entity paths should not.
 
 ## What is intentionally not here
 
-- No concrete encryption, authentication or NAT-traversal implementation in Elvavena.
-  The handshake token prevents casual spoofing and cross-address injection; it is not a
-  security mechanism. `SessionSecurity` is the per-peer seam on the session boundary and
-  `NatTraversal` is the discovery/relay seam; Euphemy's `UdpSecurityPolicy` is the
-  transport-level callback seam. DTLS, key agreement, STUN/TURN/ICE, matchmaking and
-  relay infrastructure belong to Euphemy or the application.
+- No concrete encryption, authentication or NAT-traversal implementation inside Elvavena
+  (they live in Euphemy's `EuphNetSecurity` and `EuphStunNatTraversal`). The handshake
+  token prevents casual spoofing and cross-address injection; it is not a security
+  mechanism on its own. Matchmaking, TURN relay infrastructure and full ICE belong to the
+  application.
 - No internal network thread and no tick loop. Wrap the session in
   `Elv::Util::EventLoop` if a dedicated network thread is wanted.
-- No game-state ownership. The future replication registry stores non-owning
-  component pointers; the game owns its ECS storage.
+- No game-state ownership. The replication registry stores non-owning component pointers;
+  the game owns its ECS storage.
 - `AdaptiveCongestion` provides AIMD pacing and RFC 6298 RTT/RTO estimation per peer
   (`ElvNetCongestion.hpp`), while `FixedRateCongestion` and `NullCongestion` stay available
   as simpler policies. `Session::peerTelemetry()` exposes per-peer RTT, jitter, loss rate,
@@ -119,9 +121,10 @@ and per-entity paths should not.
 
 | Milestone | Surface | State |
 |---|---|---|
-| M3b | `ElvNetSnapshot.hpp`: snapshot writer/reader, spawn/despawn framing, per-component delta against an acknowledged baseline, ack-tag integration | Implemented |
-| M4 | `ElvNetInterpolation.hpp`, `ElvNetPrediction.hpp`, `ElvNetLockstep.hpp`: interpolation/jitter, input queues/delay, rollback mismatch detection, lockstep input/checksum exchange | Implemented |
-| M5 | Reference replication pipeline (`ElvNetReplicationPipeline.hpp`), Sandbox loopback demo, broader WinSock/IPv6 socket coverage | Pipeline/demo implemented; WinSock/IPv6 CI remains |
+| M0-M2 | Wire primitives, packet protocol, UDP/loopback transports, `Session` (channels, acks, fragmentation, handshake, heartbeats), clock sync | Implemented |
+| M3 | RPC, replication core, `ElvNetSnapshot.hpp`, `ElvNetFieldDelta.hpp`, `ElvNetReplicationPolicy.hpp` (`RoleTable`, `ReplicationScheduler`, `BunchCoalescer`) | Implemented |
+| M4 | `ElvNetInterpolation.hpp`, `ElvNetPrediction.hpp`, `ElvNetLockstep.hpp` | Implemented |
+| M5 | `ElvNetReplicationPipeline.hpp`, `EuphNetSecurity.hpp`, `EuphStunNatTraversal.hpp`, Sandbox loopback demo, WinSock/IPv6 socket CI | Implemented; WinSock/IPv6 CI remains |
 
 The snapshot writer owns the acknowledged baseline and keeps candidate baselines
 pending by the `SendOptions::userTag` of the in-flight snapshot. `acknowledge(tag)`
@@ -155,21 +158,19 @@ loopback delivery/loss/duplication, handshake retry, reliable delivery over a
 35% loss link, fragmentation, heartbeat timeout, disconnect, channel
 validation, clock estimation/tick conversion, typed RPC dispatch, NetId reuse,
 component schema validation, the object-schema codec, entity registry/component
-masks, interest filtering, snapshot spawn/delta/removal/despawn/ack baselines,
+masks, interest filtering, replication policy (`RoleTable`, `ReplicationScheduler`,
+`BunchCoalescer`), snapshot spawn/delta/removal/despawn/ack baselines,
 interpolation/jitter buffers, prediction input/checksum rollback, lockstep
-input/checksum exchange, the per-peer replication pipeline, and the
-`SessionSecurity`/`NatTraversal` seams. The current suite has 69 cases and 818
-assertions; `[net][socket]` adds the localhost UDP path and `[http][socket]` adds
-the HTTP TCP/UDP path.
+input/checksum exchange, the per-peer replication pipeline, `AeadSessionSecurity`
+(AEAD/X25519/HKDF/replay window), `StunNatTraversal` (RFC 5389) and the
+`SessionSecurity`/`NatTraversal` seams. `[net][socket]` adds the localhost UDP
+path and `[http][socket]` adds the HTTP TCP/UDP path.
 
 ## References
 
-- [`../index.md`](../index.md) — the networking folder this note belongs to.
-- [`../../Elvavena/Net`](../../Lib/Elvavena/Net) — the protocol headers this note
-  describes.
-- [`../../Euphemy/Net/EuphUdpTransport.hpp`](../../Lib/Euphemy/Net/EuphUdpTransport.hpp)
-  — the concrete transport the session layer is driven by.
-- [`../../UnitTests/tests/net/NetSessionTests.cpp`](../../UnitTests/tests/net/NetSessionTests.cpp)
-  and its siblings — the executable contract for every milestone row above.
+- [`index.md`](index.md) — the networking folder this note belongs to.
+- [`Lib/Elvavena/Net`](../../Lib/Elvavena/Net) — the protocol headers this note describes.
+- [`Lib/Euphemy/Net/EuphUdpTransport.hpp`](../../Lib/Euphemy/Net/EuphUdpTransport.hpp) — the concrete UDP transport.
+- [`Lib/Euphemy/Net/EuphNetSecurity.hpp`](../../Lib/Euphemy/Net/EuphNetSecurity.hpp) and [`Lib/Euphemy/Net/EuphStunNatTraversal.hpp`](../../Lib/Euphemy/Net/EuphStunNatTraversal.hpp) — concrete AEAD security and RFC 5389 STUN backends.
+- [`UnitTests/tests/net/NetSessionTests.cpp`](../../UnitTests/tests/net/NetSessionTests.cpp) and its siblings — the executable contract for every milestone row above.
 - \ref mod_elvavena and \ref mod_euphemy — the module pages that own the two halves.
-

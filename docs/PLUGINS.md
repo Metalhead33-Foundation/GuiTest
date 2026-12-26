@@ -1,66 +1,69 @@
 # Plugins {#doc_plugins}
 
-*Optional modules that plug into Lotte's types through the shared headers - the layout, the build wiring and the first four*
+*Optional shared libraries under `Plugins/` — Lotte plugins and non-Lotte middleware*
 
-Status: note - A plugin is a shared library under `Plugins/` that
-Lotte does **not** link: it links Lotte, converges on Lotte's own types and is linked by
-whoever wants it (a harness, a tool, a game). The first four are the glTF importer, the
-Assimp bridge, the procedural-material recipe library and the BSP level reader. The first three
-moved out of `Lib/Lotte` to make the library leaner; the fourth was a Sandbox demonstration that
-became a plugin because it is a format the engine deliberately does not own.
+Status: note - A plugin is an optional shared library under `Plugins/` that no core
+library links. Seven plugins link `Lotte` and converge on its types (`Gltf`, `Assimp`,
+`Procedural`, `Bsp`, `Jkl`, `Build`, `Daggerfall`); one (`Scripting`) is non-Lotte
+middleware linking `Elvavena`, `Euphemy`, `WasmJIT/WasmBase` and optional QuickJS.
 
 ## 1. What a plugin is, and what it is not
 
 | Rule | Why |
 |---|---|
-| A plugin links Lotte; Lotte never links a plugin | one direction keeps the dependency graph acyclic and lets Lotte build without any plugin present |
-| A plugin keeps its own export macro (`MH_<NAME>_API`) and its own `*Lib.hpp` | `LotteLib.hpp` guards Lotte's symbols; a plugin's symbols need the same treatment for a Windows build |
-| A plugin's types are Lotte's types (`Gfx::MeshData`, `Material::MaterialDescription`, the `Scene` types) | a plugin is a loader on the existing asset substrate, not a second streaming runtime or a second mesh/material model ([`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §3) |
-| The plugin lives under `Plugins/<Name>/`, headers as `<Name>/...` | `Plugins/` is the include root, the same way `Lib/` is for the engine libraries |
-| A plugin has a `README.md` with `\page mod_<lowercase>` | module pages are registered in [`modules/index.md`](modules/index.md) and checked by `UnitTests "[docs]"` |
+| Core libraries never link a plugin | One-way dependencies keep the graph acyclic and let `Elvavena`, `Euphemy` and `Lotte` build without any plugin |
+| Each plugin owns its export macro (`MH_<NAME>_API`) and `*Lib.hpp` | Mirrors `LotteLib.hpp` for Windows symbol visibility |
+| Lotte plugins reuse Lotte types (`Gfx::MeshData`, `Material::MaterialDescription`, `Scene`) | Plugins are loaders/recipes on the existing substrate, not second runtimes ([`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §3) |
+| Lives under `Plugins/<Name>/`, included as `<Name>/...` | `Plugins/` is the include root, mirroring `Lib/` for engine libraries |
+| Carries `README.md` with `\page mod_<lowercase>` | Registered in [`modules/index.md`](modules/index.md) and checked by `UnitTests "[docs]"` |
 
-A plugin is **not** a dynamic loader plug-in: nothing `dlopen`s it, nothing discovers it at
-run time, and no manifest names it. It is a shared library with a small, documented surface
-and a build order in `Project.pro`, exactly like `Haruka` or `Sepha` - the word "plugin" says
-*optional for Lotte*, not *loaded at run time*.
+A plugin is **not** a `dlopen` runtime plug-in: no manifest or discovery scan loads it. It
+is an ordinary shared library built in `Project.pro` order — the word "plugin" means
+*optional for core*, not *loaded dynamically*.
 
-## 2. The first four
+## 2. The eight plugins
 
-| Plugin | Library | Was | Linked by |
+| Plugin | Target | Dependencies | Role and consumers |
 |---|---|---|---|
-| [`Plugins/Gltf`](../Plugins/Gltf/README.md) (`mod_gltf`) | `LotteGltf` | `Lib/Lotte/Asset/LteGltfIO.*`, `LteGltfMesh.*`; the fastgltf/simdjson/simdutf link on `Lotte.pro` | `Sandbox` (runtime import), `Tools/AssetConverter`, `UnitTests` |
-| [`Plugins/Assimp`](../Plugins/Assimp/README.md) (`mod_assimp`) | `LotteAssimp` | `Lib/Lotte/Asset/LteAssimpIO.*`, `LteAssimpMaterial.*`, `LteAssimpMesh.*`; `-lassimp` on `Lotte.pro` | `Tools/AssetConverter`, `UnitTests`, `Sandbox` |
-| [`Plugins/Procedural`](../Plugins/Procedural/README.md) (`mod_procedural`) | `LotteProcedural` | `Lib/Lotte/Procedural/LteMaterialLibrary.*`, `Material/LteProceduralMaterial.*`, `GFX/LteProceduralMaterialTextures.*`, and the recipe half of `Procedural/LteMaterialGpu.cpp` | `Sandbox`, `UnitTests` |
-| [`Plugins/Bsp`](../Plugins/Bsp/README.md) (`mod_bsp`) | `LotteBsp` | the demonstration reader that lived in `Sandbox/BspLevel.*`; no library was ever linked for it | `UnitTests` (`[bsp]`); `Sandbox` links it for the level archive it will mount |
+| \ref mod_gltf (`Plugins/Gltf`) | `LotteGltf` | `Lotte` (+ fastgltf/simdjson/simdutf) | glTF 2.0 / GLB importer (`LteGltfIO`, `LteGltfMesh`). Linked by `AssetConverter`, `Sandbox`, `UnitTests` |
+| \ref mod_assimp (`Plugins/Assimp`) | `LotteAssimp` | `Lotte` (+ `-lassimp`) | Assimp `IOSystem`, material and mesh bridge. Linked by `AssetConverter`, `Sandbox`, `UnitTests` |
+| \ref mod_procedural (`Plugins/Procedural`) | `LotteProcedural` | `Lotte` | World procedural-material recipes, CPU eval, `MaterialDescription` bridge, GPU pack pass. Linked by `Sandbox`, `UnitTests` |
+| \ref mod_bsp (`Plugins/Bsp`) | `LotteBsp` | `Lotte` | Clean-room IBSP 46/47 level reader, Bezier patches, brush submodels and `BspCuller`. Linked by `Sandbox` (live level scenes) and `UnitTests` (`[bsp]`) |
+| \ref mod_jkl (`Plugins/Jkl`) | `LotteJkl` | `Lotte` | Clean-room Sith `.gob`/`.cmp`/`.mat`/`.jkl` 3D sector-portal reader and `JklCuller`. Linked by `Sandbox` and `UnitTests` |
+| \ref mod_build (`Plugins/Build`) | `LotteBuild` | `Lotte` | Clean-room Build Engine `.MAP` v7/`.ART`/`.GRP` 2.5D sector-portal reader and `BuildCuller`. Linked by `Sandbox` and `UnitTests` |
+| \ref mod_daggerfall (`Plugins/Daggerfall`) | `LotteDaggerfall` | `Lotte` | Clean-room Daggerfall `WOODS.WLD`/`PAL.PAL`/`TEXTURE.XXX` streaming 2D cell-grid plugin. Linked by `Sandbox` and `UnitTests` |
+| \ref mod_scripting (`Plugins/Scripting`) | `MhScripting` | `Elvavena`, `Euphemy`, `WasmJIT/WasmBase` (optional QuickJS) | Non-Lotte scripting middleware: direct-QuickJS runtime, `Binary` I/O and all WasmJIT embedder seams (`WasmItemModel.hpp` is header-only to keep `Lotte` out of `libMhScripting`). Linked by `Sandbox`, `UnitTests` |
 
-What **stayed** in Lotte is what the engine shares: the atlas helpers (`LteRectPacking`,
-`LteShelfPack`, `LteAtlasAllocator`, `LteGuiAtlas`), the SDF and the surface canvas
-(`LteSdf`, `LteSurfaceCanvas`), the GUI theme palette (`LteGuiMaterials`), the icon pipeline,
-and the packed GPU block with its passes (`LteMaterialGpu`: `ProceduralMaterialParams`,
-`ProceduralMaterialPass`, `TerrainMaterialPass`). The procedural plugin's README has the
-reason per row.
+Notice the naming convention: Lotte plugins are targeted as **`Lotte<Name>`**, while
+non-Lotte middleware uses **`Mh<Name>`** (`MhScripting`).
+
+What **stayed** in `Lotte` for procedural graphics: atlas helpers (`LteRectPacking`,
+`LteShelfPack`, `LteAtlasAllocator`, `LteGuiAtlas`), SDF/surface canvas (`LteSdf`,
+`LteSurfaceCanvas`), GUI palette (`LteGuiMaterials`), icon pipeline, and the packed GPU
+block with its passes (`LteMaterialGpu`).
 
 ## 3. Build wiring
 
-`Project.pro` builds a plugin as an ordinary subdir, after Lotte:
+`Project.pro` builds each plugin as a subdir after its dependencies:
 
 ```qmake
-SUBDIRS = ... Lotte Gltf Assimp Procedural ...
+SUBDIRS = ... Lotte Gltf Assimp Procedural Bsp Jkl Build Daggerfall Scripting ...
 Gltf.subdir = Plugins/Gltf
 Gltf.depends = Lotte
+Scripting.subdir = Plugins/Scripting
+Scripting.depends = Elvavena Euphemy WasmJIT
 ```
 
-A consumer opts in with the plugin's `.pri`, which does three things: puts `Plugins/` on the
-include path (so `<Gltf/LteGltfIO.hpp>` resolves), adds `-L<build dir> -lLotteGltf`, and
-includes `Lotte.pri` so Lotte and its dependencies come with it:
+A consumer opts in with the plugin's `.pri`, which adds `Plugins/` to `INCLUDEPATH`, links
+the shared library, and pulls in its dependency `.pri` files:
 
 ```qmake
 include($$PWD/../Plugins/Gltf/Gltf.pri)
 ```
 
-Because no binary carries an rpath in this tree, a harness that links a plugin needs the
-plugin's build directory on `LD_LIBRARY_PATH` as well - the root `README.md` lists the full
-lines.
+Because binaries carry no rpath to sibling plugin build directories, `LD_LIBRARY_PATH` must
+include every linked `Plugins/<Name>` directory (plus `WasmJIT/WasmBase` for `Scripting`);
+see the root `README.md` for the full command lines.
 
 ## 4. The shader question, recorded
 
@@ -69,27 +72,25 @@ A plugin does **not** get its own shader table today: `Tools/ShaderGen` writes a
 plugin's shaders therefore stay in `Lib/Lotte/Shaders/shaders.manifest`; `procedural_noise.hlsl`
 and `procedural_material_eval.hlsl` are shared with `terrain_material.comp.hlsl`, which is
 Lotte's anyway. Giving a plugin its own manifest means parameterising `ShaderGen`'s output
-name and table symbol - a small, separate change to [`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.md)'s
-tool, not a plugin-layout question.
+name and table symbol ([`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.md)).
 
 ## 5. Adding a plugin
 
-1. `Plugins/<Name>/` with `<Name>Lib.hpp` (`MH_<NAME>_API`), the sources, and `<Name>.pro`
-   (`TEMPLATE = lib`, `TARGET = Lotte<Name>`, `DEFINES += MH_<NAME>_EXPORT`, `include` of
-   `Lotte.pri`).
-2. `<Name>.pri` - the consumer hook of §3.
-3. `README.md` in the shape [`DOCUMENTATION.md`](DOCUMENTATION.md) §3 gives: the `\page
-   mod_<name>` line, the Status line, build facts, the Implemented table, the TODOs.
-4. One row in [`modules/index.md`](modules/index.md) (the `[docs]` test fails until it exists).
-5. `Project.pro`: `.subdir`, `.depends`, and the consumer's `.depends` if a harness or tool
-   links it.
+1. Create `Plugins/<Name>/` with `<Name>Lib.hpp` (`MH_<NAME>_API`), sources, and `<Name>.pro`
+   (`TEMPLATE = lib`, `TARGET = Lotte<Name>` or `Mh<Name>` for non-Lotte middleware,
+   `DEFINES += MH_<NAME>_EXPORT`, and the needed `.pri` includes).
+2. Add `<Name>.pri` as the consumer hook (§3).
+3. Write `README.md` following [`DOCUMENTATION.md`](DOCUMENTATION.md) §3 (`\page mod_<name>`,
+   Status, build facts, Implemented, TODOs).
+4. Add one row in [`modules/index.md`](modules/index.md) (`UnitTests "[docs]"` enforces it).
+5. Wire `.subdir`, `.depends`, and consumer `.depends` in `Project.pro`.
 
 ## References
 
-- [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §3 - tooling first and the runtime importers as
-  plugins: the direction the glTF and Assimp plugins follow.
-- [`DOCUMENTATION.md`](DOCUMENTATION.md) §3 and §11 - the module-page shape and the checks.
-- [`PROCEDURAL.md`](PROCEDURAL.md) - the design of the procedural-material library.
-- [`modules/index.md`](modules/index.md) - the module pages, including the four plugins.
-- `Project.pro`, `Lib/Lotte/Lotte.pro` - the build order and what Lotte links (no glTF, no
-  Assimp, no recipe library).
+- [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §3 — tooling first and runtime importers as plugins.
+- [`LEVEL_FORMATS.md`](LEVEL_FORMATS.md) — post-mortem across the four clean-room level plugins.
+- [`SCRIPTING.md`](SCRIPTING.md) — QuickJS, `Tools/ScriptingGen` and `Plugins/Scripting`.
+- [`DOCUMENTATION.md`](DOCUMENTATION.md) §3 and §11 — module-page shape and checks.
+- [`PROCEDURAL.md`](PROCEDURAL.md) — design of the procedural-material library.
+- [`modules/index.md`](modules/index.md) — all module pages, including the eight plugins.
+- `Project.pro`, `Lib/Lotte/Lotte.pro` — build order and what Lotte links.

@@ -36,6 +36,11 @@ reusing `Elv::Io::Device`, `Elv::Io::DataStream`, `Elv::Util::Aabb`, `Elv::Util:
 | `LteDaggerfallWoods.hpp` / `.cpp` | `WoodsReader`: indexes `WOODS.WLD` once (header + macro elevation map) and streams per-cell `5x5` detail blocks on demand through `Elv::Io::Device` |
 | `LteDaggerfallGrid.hpp` / `.cpp` | `DaggerfallGrid`: streaming 2D cell-grid manager (`update` loads cells within `loadRadius` and evicts beyond `evictRadius`, returning `DaggerfallStreamDelta`) and per-cell frustum culler (`cull`) with crack-free boundary stitching and elevation/slope biome colouring |
 
+`DaggerfallScene` (`Sandbox/DaggerfallScene.{hpp,cpp}`) hosts this plugin behind
+`Sandbox::SceneSurface`: it drives `DaggerfallGrid::update` and `cull` each frame over the
+streaming `WOODS.WLD` terrain, and wires a `Lotte::Scene::SceneGraph` alongside a live
+`Lotte::Gfx::HiZOcclusionConsumer`.
+
 ## TODOs and known gaps
 
 - [ ] **City blocks (`BLOCKS.BSA` `RMB`) and 3D buildings (`ARCH3D.BSA`) are not streamed yet.**

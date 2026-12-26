@@ -76,6 +76,7 @@ const slider = new GUI.Slider({
     height: Layout.ROW_HEIGHT,
     min: 0, max: 1, step: 0.01,
     value: Sound.volumes[row.field],
+    fill: 'wedge',
     look: row.look            // 'gold', 'plain' or 'wedge'
 });
 

@@ -42,9 +42,10 @@ answers that question without a second table.
 
 ## 2. Containers
 
-Three implemented readers produce these formats. None of them decompresses: the block payload is
+Four implemented readers produce these formats. None of them decompresses: the block payload is
 handed to the caller unchanged, because a GPU that supports the format should never be shown RGBA8
-in between. KTX 2.0 is a fourth, much broader container and is documented as a gap in §4.
+in between. KTX 2.0's container half is implemented (`EuphKTX2.hpp`); the missing Basis Universal
+transcoder half is documented in §4.
 
 ### DDS (`EuphDDS.hpp`)
 
@@ -173,9 +174,8 @@ mip level, then the DFD blocks, sorted KVD pairs, optional SGD, and the mip imag
 can therefore carry mip chains, 2D arrays, cubemaps and 3D textures; `levelCount == 0` means one
 level. The DFD is authoritative for format/channel/colour-space interpretation and
 `KTXorientation` / `KTXswizzle` metadata may request flipping or channel swizzling on upload.
-The current backend translators have no entry point for this header or DFD; adding KTX2 means a
-new reader plus a mapping from DFD/vkFormat to the existing `Format` table, not a new GPU format
-for every KTX file.
+`EuphKTX2` handles container parsing, DFD/vkFormat mapping, and Zstd/ZLIB decompression; it
+does not include a bundled Basis Universal transcoder.
 
 `supercompressionScheme` is applied independently to each mip level and has these defined ids:
 
@@ -232,20 +232,20 @@ client can request subparts of a KTX2 resource without downloading the whole fil
 change the offline upload path above; a future HTTP streaming reader would parse those
 parameters into range requests, while the GPU still receives KTX2 payloads through §4.2/§4.3.
 
-### 4.5 What implementation would need
+### 4.5 Remaining work for universal KTX2 textures
 
-Before KTX2 can be claimed as supported, the minimum work is:
+Items 1–4 below are already implemented for direct formats in `EuphKTX2.hpp` (plus the
+pluggable `registerBasisTranscoder()` seam and `KHR_texture_basisu` gating in `LteGltfIO.cpp`).
+What remains before Basis Universal KTX2 textures are supported end-to-end:
 
-1. a strict KTX2 reader for the header, level index, DFD/KVD/SGD validation and bounds checks;
-2. mapping of supported `vkFormat`/DFD values to `Euph::Media::Image::Format` (and rejecting the
-   formats no backend can upload);
-3. decompression for Zstandard/ZLIB and, if universal textures are in scope, BasisLZ global-data
-   parsing plus UASTC/ETC1S block decoding/transcoding to the backend's target formats;
-4. honouring `KTXorientation`, `KTXswizzle`, sRGB/linear DFD transfer and mip presence;
-5. glTF `KHR_texture_basisu` import (including fallback versus `extensionsRequired` failure) and
-   texture-source resolution in `GltfTexture`/`LteGltfIO`;
-6. backend tests, including a KTX2 fixture with mips/arrays/cubemaps and a transcoded
-   non-colour normal/roughness map.
+1. **(Done)** Strict KTX2 reader for header, level index, DFD/KVD validation, and bounds checks.
+2. **(Done)** `vkFormat`/DFD mapping to `Euph::Media::Image::Format`.
+3. **(Partial)** Zstandard/ZLIB decompression landed; BasisLZ/ETC1S/UASTC transcoding awaits a
+   registered transcoder backend.
+4. **(Done)** Validation of `KTXorientation` (`rd`), `KTXswizzle` (`rgba`), and transfer flags.
+5. **(Partial)** `KHR_texture_basisu` fallback/refusal gating landed in `LteGltfIO.cpp`;
+   full decoder wiring into `LteImageDecode.cpp` remains open.
+6. Backend tests with a transcoded non-colour normal/roughness KTX2 fixture.
 
 ## 5. What is deliberately absent
 
@@ -263,12 +263,12 @@ Before KTX2 can be claimed as supported, the minimum work is:
 ## References
 
 - [`index.md`](index.md) - the graphics node this note belongs to.
-- [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) - §5 (asset and texture pipeline), §7 (deferred
+- [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) - §5 (feature families), §8 (refused/deferred
   work).
 - [`MATERIALS.md`](MATERIALS.md) - the samplers that read these textures.
 - `Lib/Euphemy/Media/Image/EuphImageType.hpp` - the format enum, the block table and the family tests.
-- `Lib/Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp` - the three implemented container readers.
-- `Plugins/Gltf/LteGltfIO.cpp` - the glTF MIME table and the current absence of `KHR_texture_basisu` handling.
+- `Lib/Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp`, `EuphKTX2.hpp` - the four implemented container readers.
+- `Plugins/Gltf/LteGltfIO.cpp` - the glTF MIME table and explicit `KHR_texture_basisu` gating.
 - `Lib/KaldiGLCommon/GlVendorFormats.hpp` - the ASTC constants glad does not carry.
 - `UnitTests/tests/graphics/CompressedTextureTests.cpp` and `UnitTests/tests/kaldi/FormatTranslationTests.cpp` - the tables
   and the rejection paths, executable.

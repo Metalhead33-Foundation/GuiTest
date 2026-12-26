@@ -7,11 +7,12 @@ compiler, no shading language, no build step. It is the foundation of the
 node-graph-to-SPIR-V experiment, and it is the one producer in this tree that no
 shading-language compiler touches.
 
-**Status: Implemented (experiment, milestones i-iv).** The branch is
-`spirv-asm-experiment`; [`docs/graphics/SPIRV_ASM.md`](../../docs/graphics/SPIRV_ASM.md)
-records the design, the done criteria and the questions deliberately left open
-(including code generation, which is a stub that refuses). `libSpirvAsm.a` is linked
-by `UnitTests` and by nothing that ships.
+**Status: implemented (experiment, milestones i-iv).** Originated on the
+`spirv-asm-experiment` branch; \ref doc_spirv_asm records the design, the done criteria,
+and the questions deliberately left open (including code generation, which is a stub that
+refuses). `libSpirvAsm.a` is linked by `UnitTests` and by nothing that ships.
+
+## Implemented
 
 | File | What it is |
 |---|---|
@@ -44,6 +45,11 @@ LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:P
 The suite is the only consumer: `libSpirvAsm.a` is linked into `UnitTests` and into
 nothing that ships. `SpirvAsm` depends on SPIRV-Headers (header-only) and on nothing
 else.
+
+## TODOs and known gaps
+
+- [ ] Milestone (v): implement `Graph/CodeGen.cpp` to lower validated node graphs to
+      SPIR-V instead of refusing with a stub error (see \ref doc_spirv_asm).
 
 ## References
 

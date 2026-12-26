@@ -12,22 +12,20 @@ how the files fit together.
 ## 1. What runs, and in which realm
 
 `GameSystem::startScript()` builds a `JS::Core`, registers the native modules (`CONFIG`,
-`System`, `GUI`, `Audio`, `IO`, `Localization`) and calls `Core::run()`. That loads
-`scripts/main.js` as an ES module: tsc compiled `Sandbox/scripts/main.ts` into it, and the
+`System`, `GUI`, `Audio`, `IO`, `Binary`, `Localization`) and calls `Core::run()`. That loads
+`scripts/main.js` as an ES module: `tsc` compiled `Sandbox/scripts/main.ts` into it, and the
 entry point uses the same `import`/`export` path as every other module. The runtime is
-QuickJS; `JS::Core` creates one QuickJS runtime and context, and the wrappers in
-`Sandbox/JS/Wrappers/` use the deprecated compatibility bridge in `Plugins/Scripting/QuickJS/Compat/JsCompat.hpp` rather than
-linking SpiderMonkey.
+direct QuickJS via \ref mod_scripting (`Plugins/Scripting/QuickJS/JsBindingRuntime.hpp`):
+`Audio`, `IO` and `Localization` are generated at build time from `mh.scripting/1` descriptors
+by \ref mod_scriptinggen (`Tools/ScriptingGen`), `Binary` is the shared endian-aware scalar,
+batch and schema module from `Plugins/Scripting/Binary/`, and the remaining UI/system wrappers
+target `JsBindingRuntime.hpp` directly.
 
 There are two kinds of module in the graph:
 
-- **Native modules** are QuickJS C modules assembled from the export objects the C++
-  wrappers populate. `JS::Core::insertModule()` creates one with `JS_NewCModule()`, stores
-  the export object as the module private value, registers each exported name with
-  `JS_AddModuleExport()`, and fills the bindings with `JS_SetModuleExport()` from the C
-  module init callback. A module therefore exposes its own properties as named ES exports
-  (`GUI.Button`, `System.scenes`, `CONFIG.Game`, ...) plus a `default` export naming the
-  whole object.
+- **Native modules** are QuickJS C modules populated through `JS::Core::insertRawModule()`
+  (or `insertModule()`/`insertFunctionModule()`), exposing named ES exports (`GUI.Button`,
+  `System.scenes`, `Binary.Buffer`, `CONFIG.Game`, ...).
 - **Script modules** are ordinary ES modules emitted by `tsc`. QuickJS resolves imports
   through `Core::JsModuleNormalize()` and loads each file through `Core::JsModuleLoader()`;
   `JS::Core` installs the loader on the runtime with `JS_SetModuleLoaderFunc()`.
@@ -114,7 +112,7 @@ left to keep in step. The compiler is an external tool like `dxc`: a local
 ```sh
 cd build/Desktop-Debug && env MAKE=/usr/bin/make /usr/bin/make -j16
 cd Sandbox && env -u DISPLAY \
-  LD_LIBRARY_PATH=$PWD/../Lib/Elvavena:$PWD/../Lib/Euphemy:$PWD/../Lib/Lotte:$PWD/../Lib/Haruka:$PWD/../Lib/Sepha:$PWD/../Lib/Kaldi:$PWD/../Lib/KaldiVK:$PWD/../Lib/KaldiGL:$PWD/../Lib/KaldiGLES \
+  LD_LIBRARY_PATH=$PWD/../Lib/Elvavena:$PWD/../Lib/Euphemy:$PWD/../Lib/Lotte:$PWD/../Plugins/Gltf:$PWD/../Plugins/Assimp:$PWD/../Plugins/Procedural:$PWD/../Plugins/Bsp:$PWD/../Plugins/Jkl:$PWD/../Plugins/Build:$PWD/../Plugins/Daggerfall:$PWD/../Plugins/Scripting:$PWD/../WasmJIT/WasmBase:$PWD/../Lib/Haruka:$PWD/../Lib/Sepha:$PWD/../Lib/KaldiVK \
   ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/out
 ```
 
@@ -124,8 +122,8 @@ window appears there. With it, the program starts its own Xvfb and the run is re
 ## 4. Module names, relative specifiers and module metadata
 
 A *bare* specifier names a native C module (`GUI`, `System`, `Audio`, `CONFIG`,
-`Localization`, `IO`, `random`, plus `print`, `dofile` and `console`) or a root-relative
-script path. `tsconfig.json` maps the bare names to the handwritten `.d.ts` files for type
+`Localization`, `IO`, `Binary`, `random`, plus `print`, `dofile` and `console`) or a root-relative
+script path. `tsconfig.json` maps the bare names to `.d.ts` files for type
 checking, and `tsc` emits the same bare specifier in the module's `import` statement.
 
 A specifier that starts with `./` or `../` is resolved against the canonical name of the
@@ -177,12 +175,23 @@ alternative.
 
 The native side is already isolated for it: `Sandbox/JS/Wrappers/` talks to the narrow
 `ScriptHost` facade, not to `GameSystem`, so an engine swap touches the wrappers and the
-loader, not the menu modules. WasmJIT is imported as the top-level
-[`WasmJIT/`](../WasmJIT/README.md) module; extracting the reusable scripting runtime and
-building automated glue-code generation for both QuickJS and WasmJIT is tracked in the
-[`Plugins/Scripting/`](../Plugins/Scripting/README.md) plugin (\ref mod_scripting). The broader asset-tooling, canonical-format and Qt form-editor
-direction is recorded in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; those plans are
-directional and explicitly speculative.
+loader, not the menu modules. \ref mod_scripting (`Plugins/Scripting/`, `MhScripting`) is now
+**implemented** across three layers:
+
+- **`QuickJS/`**: direct-QuickJS `JsCore`, `JsException`, `JsDelegate`, `JsBindingCommon` and
+  `JsBindingRuntime` (the former transitional compatibility bridge has been retired).
+- **`Binary/`**: `SandboxIoGuard`, endian-aware `BinaryIo` (scalar/batch/schema over
+  `Elv::Io::DataStream`) and `BinaryQuickJs` (`"Binary"` native module).
+- **`Wasm/`**: all WasmJIT embedder seams (`WasmQuickJsBridge`, `WasmContinuationBridge`,
+  `WasmJsBuiltins`, `WasmAgentScheduler`, `WasmComponentExecutorImpl`, `WasmDelegate`,
+  header-only `WasmItemModel`, `WasmHostObjectRegistry`, `WasmDiagnosticsBridge`,
+  `WasmRuntimeHostConfig` and PhysFS-only `WasmPhysFsIo`).
+
+\ref mod_scriptinggen (`Tools/ScriptingGen`) compiles `mh.scripting/1` descriptors (used by
+`Sandbox/JS/Descriptors/{Audio,IO,Localization}.json`) into direct-QuickJS C++ wrappers,
+TypeScript `.d.ts` declarations, lowered `wasmjit.binding/2` JSON schemas and WasmJIT
+host-glue scaffolds. The broader asset-tooling and editor direction is recorded in
+[`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4.
 
 ## 6. Verifying a change
 
@@ -197,10 +206,11 @@ directional and explicitly speculative.
 
 ## 7. References
 
-- [`../Sandbox/README.md`](../Sandbox/README.md) — the sandbox's own manual: build,
-  headless options and the feature walkthrough.
-- [`../Plugins/Scripting/QuickJS/JsCore.cpp`](../Plugins/Scripting/QuickJS/JsCore.cpp) — the loader this note describes.
-- [`../Plugins/Scripting/QuickJS/Compat/JsCompat.hpp`](../Plugins/Scripting/QuickJS/Compat/JsCompat.hpp) — the deprecated QuickJS compatibility bridge used by the legacy wrappers.
+- \ref mod_sandbox — the sandbox's own manual: build, headless options and feature walkthrough.
+- \ref mod_scripting — `Plugins/Scripting` (`QuickJS/`, `Binary/`, `Wasm/`).
+- \ref mod_scriptinggen — `Tools/ScriptingGen` (`mh.scripting/1` binding generator).
+- [`../Plugins/Scripting/QuickJS/JsCore.cpp`](../Plugins/Scripting/QuickJS/JsCore.cpp) — the QuickJS module loader.
+- [`../Plugins/Scripting/QuickJS/JsBindingRuntime.hpp`](../Plugins/Scripting/QuickJS/JsBindingRuntime.hpp) — the direct-QuickJS binding runtime targeted by generated and hand-written wrappers.
 - [`gui/TUTORIAL.md`](gui/TUTORIAL.md) — the control-side walkthrough the examples call.
 - [`gui/CONTROL_MODEL.md`](gui/CONTROL_MODEL.md) — the widget tree, the pop-up surface and
   the theming contract.

@@ -2,10 +2,22 @@
 
 # KaldiGLCommon
 
-Shared implementation details of the [KaldiGL](../KaldiGL/README.md) and
-[KaldiGLES](../KaldiGLES/README.md) backends. **No library is built here** -
+Shared implementation details of the \ref mod_kaldigl and
+\ref mod_kaldigles backends. **No library is built here** -
 the sources are compiled into both backends, because a translation unit can
 only target one GLSL dialect at a time.
+
+**Status: implemented (shared backend sources; no library target).**
+
+## Build and consumption
+
+| Item | Value |
+|---|---|
+| qmake target | None (shared `.pri` source list included by `KaldiGL` and `KaldiGLES`) |
+| Consumer hook | `include(../KaldiGLCommon/KaldiGLCommon.pri)` exposes `$$KALDIGL_COMMON_SOURCES` and `$$KALDIGL_COMMON_HEADERS` |
+| Depends on | Kaldi headers, `Lib/glad/`, `Elvavena`, and SPIRV-Cross (`spirv-cross-core`, `spirv-cross-glsl`) |
+
+## Implemented
 
 | File | Purpose |
 |---|---|
@@ -25,7 +37,7 @@ only target one GLSL dialect at a time.
 | `GlExecutorMapping.hpp` | Inline Kaldi -> GL enum tables (blend, compare, stencil, filters, wrapping, index type, barriers, formats) shared by the executor translation units |
 | `KaldiGLCommon.pri` | Adds the include path and exposes `$$KALDIGL_COMMON_SOURCES` / `$$KALDIGL_COMMON_HEADERS` |
 
-`GlxContext.hpp` / `GlxContext.cpp` live in [KaldiGL](../KaldiGL/README.md)
+`GlxContext.hpp` / `GlxContext.cpp` live in \ref mod_kaldigl
 instead, because GLX is desktop-only.
 
 ## Context layer
@@ -171,7 +183,7 @@ does not exist as far as the backends are concerned, whatever the driver offers.
 ```sh
 cd "$REPO"
 python3 -m glad --api='gl:core=4.3' --extensions='the list from the gl.h banner' \
-    --out-path=glad --reproducible c --alias --loader
+    --out-path=Lib/glad --reproducible c --alias --loader
 ```
 
 What the current lists do and do not contain is worth knowing before planning work
@@ -215,45 +227,6 @@ callable entry point, so the backend cannot even verify it. `logicalOpEnabled` o
 in the same class: `NV_blend_equation_advanced` in this loader carries `GL_XOR_NV` only, so five
 of the six bitwise operations have no ES enum.
 
-## TODOs and known gaps
-
-- **No direct SPIR-V loading, because OpenGL cannot take it.** `GL_ARB_gl_spirv`
-  consumes **OpenGL** SPIR-V, not the Vulkan SPIR-V Lotte embeds: it is a different
-  environment profile of the format, and producing it needs a GLSL front end with the
-  OpenGL target (`glslang`, a build-time host tool). The desktop chain would therefore be
-  Vulkan SPIR-V -> SPIRV-Cross (this file) -> GLSL -> glslang -> OpenGL SPIR-V, so
-  SPIRV-Cross is never skipped. Handing the Vulkan module to `glShaderBinary` was tried:
-  every stage specialized, the program linked, and the window rendered near-black - the
-  driver does not validate the environment. The extension is not in the committed loader
-  and the code was reverted. See [`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md)
-  §5.1 and [`docs/graphics/SHADER_CACHE.md`](../../docs/graphics/SHADER_CACHE.md) §4.
-- **The precache that *is* implemented is the driver's program binary.**
-  `GlProgramCache` stores `glGetProgramBinary` output under `<root>/gl|gles/<key>.bin`
-  and installs it with `glProgramBinary`, which skips SPIRV-Cross, the GLSL compile and
-  the link. A program binary is only valid on the driver that produced it, so the key
-  mixes `GL_VENDOR`/`GL_RENDERER`/`GL_VERSION` in - it is a per-driver namespace, not a
-  per-shader one, and copying the directory to another machine must miss. The measured
-  behaviour and the failure rules are in
-  [`docs/graphics/SHADER_CACHE.md`](../../docs/graphics/SHADER_CACHE.md) §1-§3.
-- **A merged image/sampler keeps the binding its shader declared.** SPIRV-Cross numbers the
-  combined variables of `build_combined_image_samplers()` in the order it discovers them and
-  drops the author's `Binding` decoration, which is invisible for a one-texture shader and wrong
-  for a two-texture one: a pass that binds its textures at units 0 and 1 could find them swapped,
-  and the symptom is a surface drawn with the wrong map (a depth texture sampled as colour reads
-  `(1, 0, 0, 1)`, so the picture comes out red). `GlSpirvShader` copies the image's binding onto
-  the merged variable for that reason - OpenGL has no descriptor sets, so a binding *is* a
-  texture unit. `spirvSamplerUnits` records the set-1 sampler binding -> merged texture unit
-  pairs, and `bindSampler` uses that map so `OpBindSampler(slot)` attaches the sampler object to
-  every unit that samples through that binding (Vulkan and D3D bind the set-1 slot directly).
-`BindStorageImage` on a 3D texture binds the whole volume with `layered = GL_TRUE`; passing
-`GL_FALSE` leaves only slice 0 writable on GL drivers, so the pass uses the layer flag for
-`GL_TEXTURE_3D` regardless of the array-slice flag.
-- **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
-  dialect rather than temporary.
-- **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded
-  command stream, not pixels; the three-backend visual check is the recipe in
-  [`Sandbox/README.md`](../../Sandbox/README.md).
-
 ## Dialect differences that are handled here
 
 | Topic | Desktop OpenGL 4.3 | OpenGL ES 3.2 |
@@ -270,3 +243,45 @@ of the six bitwise operations have no ES enum.
 Anything that reports "unsupported" is expected to be handled by CPU-side
 conversion (for example a BGRA->RGBA swizzle in Euphemy) before it reaches the
 backend.
+
+## By design, not gaps
+
+- **No direct SPIR-V loading, because OpenGL cannot take it.** `GL_ARB_gl_spirv`
+  consumes **OpenGL** SPIR-V, not the Vulkan SPIR-V Lotte embeds: it is a different
+  environment profile of the format, and producing it needs a GLSL front end with the
+  OpenGL target (`glslang`, a build-time host tool). The desktop chain would therefore be
+  Vulkan SPIR-V -> SPIRV-Cross (this file) -> GLSL -> glslang -> OpenGL SPIR-V, so
+  SPIRV-Cross is never skipped. Handing the Vulkan module to `glShaderBinary` was tried:
+  every stage specialized, the program linked, and the window rendered near-black - the
+  driver does not validate the environment. The extension is not in the committed loader
+  and the code was reverted. See [`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md)
+  §5.1 and [`docs/graphics/SHADER_CACHE.md`](../../docs/graphics/SHADER_CACHE.md) §4.
+- **The precache that *is* implemented is the driver's program binary.**
+  `GlProgramCache` stores `glGetProgramBinary` output under `<root>/gl/<key>.bin` or
+  `<root>/gles/<key>.bin` and installs it with `glProgramBinary`, which skips SPIRV-Cross,
+  the GLSL compile and the link. A program binary is only valid on the driver that produced
+  it, so the key mixes `GL_VENDOR`/`GL_RENDERER`/`GL_VERSION` in - it is a per-driver
+  namespace, not a per-shader one, and copying the directory to another machine must miss.
+  The measured behaviour and the failure rules are in
+  [`docs/graphics/SHADER_CACHE.md`](../../docs/graphics/SHADER_CACHE.md) §1-§3.
+- **A merged image/sampler keeps the binding its shader declared.** SPIRV-Cross numbers the
+  combined variables of `build_combined_image_samplers()` in the order it discovers them and
+  drops the author's `Binding` decoration, which is invisible for a one-texture shader and wrong
+  for a two-texture one: a pass that binds its textures at units 0 and 1 could find them swapped,
+  and the symptom is a surface drawn with the wrong map (a depth texture sampled as colour reads
+  `(1, 0, 0, 1)`, so the picture comes out red). `GlSpirvShader` copies the image's binding onto
+  the merged variable for that reason - OpenGL has no descriptor sets, so a binding *is* a
+  texture unit. `spirvSamplerUnits` records the set-1 sampler binding -> merged texture unit
+  pairs, and `bindSampler` uses that map so `OpBindSampler(slot)` attaches the sampler object to
+  every unit that samples through that binding (Vulkan and D3D bind the set-1 slot directly).
+  `BindStorageImage` on a 3D texture binds the whole volume with `layered = GL_TRUE`; passing
+  `GL_FALSE` leaves only slice 0 writable on GL drivers, so the pass uses the layer flag for
+  `GL_TEXTURE_3D` regardless of the array-slice flag.
+- **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
+  dialect rather than temporary.
+
+## TODOs and known gaps
+
+- [ ] Rendering is not covered by the automated suite: `UnitTests` checks the recorded
+      command stream, not pixels; the three-backend visual check is the recipe in
+      [`Sandbox/README.md`](../../Sandbox/README.md).

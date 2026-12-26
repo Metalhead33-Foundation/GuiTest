@@ -249,8 +249,9 @@ options and what they cost; none is a recommendation.
 ### 7.2 Descriptor allocation
 
 - **Fixed slots per kind** (what the HAL does today: one flat `slot` per resource
-  kind, all in set 0): a `Texture2D` port becomes a slot the registry declares. Simple,
-  but two texture ports on one node collide unless the registry carries the slot.
+  kind, mapped to per-kind descriptor sets 0..5 on Vulkan): a `Texture2D` port becomes a slot
+  the registry declares. Simple, but two texture ports on one node collide unless the registry
+  carries the slot.
 - **Generator-assigned slots** in first-use order: no collisions, but the binding a
   material uses then depends on graph topology, and the host must ask for the layout
   instead of naming it.

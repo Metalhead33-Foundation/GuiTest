@@ -11,7 +11,8 @@ framework.
 | Layer | Module | Contents |
 |---|---|---|
 | HTTP types/parser | `Lib/Elvavena/Net/ElvHttp.hpp/.cpp` | Methods, headers, request/response, `Content-Length` framing, limits, serializer, incomplete/error results, `HttpBodyCodec` extension slot |
-| Shared stream I/O | `Lib/Euphemy/Net/EuphHttpConnection.hpp/.cpp` | Blocking read/write loops over any `Elv::Io::Device` (socket or upgraded stream), timeout setup, parser-progress handling |
+| Shared stream I/O | `Lib/Euphemy/Net/EuphHttpConnection.hpp/.cpp` | Blocking read/write loops over any `Elv::Io::Device` (socket or upgraded TLS stream), timeout setup, parser-progress handling |
+| Codecs and TLS adapters | `Lib/Euphemy/Net/EuphHttpCodecs.hpp/.cpp`, `Lib/Euphemy/Io/EuphTlsDevice.hpp/.cpp` | `makeChunkedHttpBodyCodec`, `shouldKeepAlive`/`makeKeepAliveHook`, `makeHttpsClientTransport`/`makeHttpsServerUpgrade` over `TlsDevice` |
 | Client | `Lib/Euphemy/Net/EuphHttpClient.hpp/.cpp` | One socket per request, TCP or connected UDP, sync result, executor-friendly async, failure signal, `transport` and `bodyCodec` seams |
 | Server | `Lib/Euphemy/Net/EuphHttpServer.hpp/.cpp` | Bind/listen, one request per connection/datagram, pure-virtual handler, serialize/close, `HttpServerHooks`, `upgradeConnection` and `bodyCodec` seams |
 
@@ -82,25 +83,26 @@ The default implementation stays minimal. Each omitted feature has a seam an app
 can install without editing `ElvHttp` or the connection classes:
 
 - **TLS, authentication, cookies, redirects and proxies.** The client accepts
-  `HttpClientOptions::transport`, a request-in/response-out function that replaces the socket
-  with a TLS stream, proxy or test shim. The server exposes `onConnection` for per-socket
-  preflight and `upgradeConnection`, which returns an owning `Elv::Io::Device` (for example a
-  TLS wrapper) that replaces the accepted socket for the whole connection; a null or invalid
-  upgrade drops the connection instead of falling back to plaintext. `authorise` rejects a
-  request early with a complete response.
+  `HttpClientOptions::transport` (`makeHttpsClientTransport()` in `EuphHttpCodecs.hpp` wires
+  it over `Euph::Io::TlsDevice`). The server exposes `onConnection` for per-socket preflight
+  and `upgradeConnection` (`makeHttpsServerUpgrade()` wraps accepted sockets in `TlsDevice`);
+  a null or invalid upgrade drops the connection instead of falling back to plaintext.
+  `authorise` rejects a request early with a complete response.
 - **Chunked transfer encoding and compression.** `HttpBodyCodec` has `decode` and `encode`
-  callbacks. `decode` receives the bytes after the header terminator and owns body framing
-  and completion (`Ok`/`Incomplete`/`Error`) for every parsed message, so it should handle
-  ordinary `Content-Length` messages as well; `encode` rewrites headers and body before
-  serialization. Pass the codec to `HttpParser`, `serializeRequest`/`serializeResponse`, or
-  set `HttpClientOptions::bodyCodec` / `HttpServerOptions::bodyCodec` to cover the whole
+  callbacks. `makeChunkedHttpBodyCodec()` in `EuphHttpCodecs.hpp` provides the built-in
+  chunked codec. `decode` receives the bytes after the header terminator and owns body
+  framing and completion (`Ok`/`Incomplete`/`Error`) for every parsed message, so it should
+  handle ordinary `Content-Length` messages as well; `encode` rewrites headers and body
+  before serialization. Pass the codec to `HttpParser`, `serializeRequest`/`serializeResponse`,
+  or set `HttpClientOptions::bodyCodec` / `HttpServerOptions::bodyCodec` to cover the whole
   client/server path. Without a codec the parser still rejects non-identity
   `Transfer-Encoding` instead of pretending to support it.
-- **Keep-alive, pipelining and connection pooling.** `HttpServerHooks::keepAlive` decides
-  whether the server serves another exchange on the same socket; `HttpConnection::readRequest`
-  carries bytes past the parsed request so a pipelined next request is not lost. The client
-  keeps one request per connection by default; a pool or persistent connection is application
-  or transport-override policy.
+- **Keep-alive, pipelining and connection pooling.** `HttpServerHooks::keepAlive`
+  (`shouldKeepAlive()` / `makeKeepAliveHook()` in `EuphHttpCodecs.hpp`) decides whether the
+  server serves another exchange on the same socket; `HttpConnection::readRequest` carries
+  bytes past the parsed request so a pipelined next request is not lost. The client keeps
+  one request per connection by default; a pool or persistent connection is application or
+  transport-override policy.
 - **Routing, middleware and URL decoding.** `HttpRequestHandler` is the pure-virtual request
   policy; `decodeRequest` rewrites/normalises the parsed request (URL decoding, header
   canonicalisation, path rewriting) and `decorateResponse` adjusts the response (CORS,
@@ -127,8 +129,8 @@ conflicting `Content-Length` values are rejected.
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[http]"
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[http][socket]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests "[http]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests "[http][socket]"
 ```
 
 `[http]` covers serialization, incomplete/malformed/oversize parsing and HEAD
@@ -139,13 +141,15 @@ the server connection-upgrade seam.
 
 ## References
 
-- [`../index.md`](../index.md) — the networking folder this note belongs to.
-- [`../../Elvavena/Net/ElvHttp.hpp`](../../Lib/Elvavena/Net/ElvHttp.hpp) — the wire types,
+- [`index.md`](index.md) — the networking folder this note belongs to.
+- [`Lib/Elvavena/Net/ElvHttp.hpp`](../../Lib/Elvavena/Net/ElvHttp.hpp) — the wire types,
   parser and serializer.
-- [`../../Euphemy/Net/EuphHttpClient.hpp`](../../Lib/Euphemy/Net/EuphHttpClient.hpp) and
-  [`../../Euphemy/Net/EuphHttpServer.hpp`](../../Lib/Euphemy/Net/EuphHttpServer.hpp) — the
-  connection halves.
-- [`../../UnitTests/tests/net/HttpTests.cpp`](../../UnitTests/tests/net/HttpTests.cpp) — the
+- [`Lib/Euphemy/Net/EuphHttpClient.hpp`](../../Lib/Euphemy/Net/EuphHttpClient.hpp),
+  [`Lib/Euphemy/Net/EuphHttpServer.hpp`](../../Lib/Euphemy/Net/EuphHttpServer.hpp),
+  [`Lib/Euphemy/Net/EuphHttpCodecs.hpp`](../../Lib/Euphemy/Net/EuphHttpCodecs.hpp) and
+  [`Lib/Euphemy/Io/EuphTlsDevice.hpp`](../../Lib/Euphemy/Io/EuphTlsDevice.hpp) — the
+  connection halves, codecs and TLS adapter.
+- [`UnitTests/tests/net/HttpTests.cpp`](../../UnitTests/tests/net/HttpTests.cpp) — the
   parser and socket paths as executable spec.
 - \ref doc_netcode — the session layer this HTTP scaffold deliberately does not use.
 

@@ -2,26 +2,7 @@
 
 *Where the engine's responsibility for assets ends and a game's world begins*
 
-Status: boundary study - This note answers one design question:
-should a generic engine own a *world-data format*? It records the boundary the tree follows,
-the runtime pieces that already cross it, what a game owns instead, and why the question of
-serialising a scene graph is deliberately deferred.
-
-Revision 5 completes the container. **Encryption** is in as major 2 (`PackageArchiveWriter::setEncryptionKey`/`setEncryptionSalt`, `PackageArchiveReader::open(source, key)`, the `KeyRequired` status, `setPackageArchiveKeyProvider` for PhysicsFS, `AssetPacker --password`/`--key`); **identical files share their chunks** (128-bit FNV-1a plus size, `deduplicatedFiles()`); the packer reads **zip64** and `.tar.gz`/`.tar.zst`; and `[epak]` grew to eleven cases - the encrypted round trip and its refusals, dedupe, a counting source that proves a read touches one chunk, path validation, the big-endian header/footer bytes with a pinned hash of a whole container, a Lotte `.lvis` payload inside an archive, and two threads reading one mounted archive. The nonce uses the chunk-table index rather than the sketched `(fileIndex, chunkIndex)`: a shared chunk has no unique file index.
-
-Revision 4 lands the container §4 described. `Lib/Euphemy/Io/EuphPackageArchive.hpp/.cpp` is
-the reader and writer, `EuphPackageArchivePhysFs.hpp/.cpp` the `epak` `PHYSFS_Archiver` that
-mounts one, and `Tools/AssetPacker` (\ref mod_assetpacker) the packer that turns a directory,
-`.zip` or `.tar` into an `.epak`; `UnitTests '[epak]'` pins the round trip, the raw-chunk
-fallback, determinism, the entry device, every refusal status and a real PhysicsFS mount, and
-a directory, its tar and its zip pack to byte-identical containers.
-
-Revision 3 answered the question §7 carried: a concrete consumer does need a generic chunk
-layer, and §4 fixes its shape - a read-only container, working name **`.epak`**, that is at
-once a PhysFS archive (`PHYSFS_registerArchiver`) and a carrier for an unchanged
-`ElvVersionedArchive` manifest (package name, version, dependencies). (The fuller design
-card, with the byte tables and the rejected alternatives, is kept in the private research tree
-and not part of this reference.)
+Status: boundary study - Records why the engine owns no *world-data format*, the generic streaming substrate that crosses the boundary, and the shipped `.epak` container (`major = 1`, encrypted `major = 2`, chunk deduplication, `EuphPackageArchive` + PhysFS archiver, `Tools/AssetPacker` with directory/`.zip`/zip64/`.tar`/`.tar.gz`/`.tar.zst` inputs, pinned by `UnitTests '[epak]'`). Revision history lives in git.
 
 ## 1. Start from the question
 
@@ -109,7 +90,8 @@ must first say why these do not answer it.
 | [`Lib/Euphemy/Io/EuphPackageArchive.hpp`](../Lib/Euphemy/Io/EuphPackageArchive.hpp), [`EuphPackageArchivePhysFs.hpp`](../Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp) | the `.epak` container of §4: `PackageArchiveWriter`/`Reader`, `PackageArchiveEntryDevice`, chunk table and TOC, and the `epak` `PHYSFS_Archiver` | world semantics, a second manifest format, writing from the game |
 | [`Lib/Elvavena/Io/ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp), [`ElvPackageManifest.hpp`](../Lib/Elvavena/Io/ElvPackageManifest.hpp), [`ElvPackageLinker.hpp`](../Lib/Elvavena/Io/ElvPackageLinker.hpp) | self-describing versioned archive with tagged scalar/string fields; package name, semantic version and dependency ranges; `PackageResolver` load order and `PackageLinker` field lookup | large binary chunk streaming and alignment tables; world semantics |
 | [`Lib/Euphemy/Io/EuphFile.hpp`](../Lib/Euphemy/Io/EuphFile.hpp), [`EuphMemoryMapped.hpp`](../Lib/Euphemy/Io/EuphMemoryMapped.hpp), [`EuphZstd.hpp`](../Lib/Euphemy/Io/EuphZstd.hpp), [`EuphCryptoProxyDevice.hpp`](../Lib/Euphemy/Io/EuphCryptoProxyDevice.hpp), and `Lib/Elvavena/Io/ElvIoAsync.hpp` | file and memory-mapped devices, Zstd streams, transparent encrypt/decrypt device proxies, async device reads/writes with cancellation | game-specific chunk manifests, world formats, key management policy |
-| [`Lib/Lotte/GFX/LteWorldData.hpp`](../Lib/Lotte/GFX/LteWorldData.hpp), [`LteProbeGrid.hpp`](../Lib/Lotte/Material/LteProbeGrid.hpp), `LtePortalConsumer.hpp`, `LteReflection.hpp`, `LteOcclusion.hpp` | renderer runtime data and math: `LightgridField`, `FogVolumeScene`, `SkyShell`, `IrradianceProbeGrid` and trilinear sampling, portal/mirror consumers, occlusion depth structures | any persistent world file, partition policy or gameplay entity model |
+| [`Lib/Lotte/GFX/LteWorldData.hpp`](../Lib/Lotte/GFX/LteWorldData.hpp), [`LteWorldDataFormat.hpp`](../Lib/Lotte/GFX/LteWorldDataFormat.hpp), [`LteProbeGrid.hpp`](../Lib/Lotte/Material/LteProbeGrid.hpp), `LtePortalConsumer.hpp`, `LteReflection.hpp`, `LteOcclusion.hpp` | renderer runtime payloads, versioned binary codecs (`.lprobe`, `.lfog`, `.lsky`) + GPU uploads, trilinear probe sampling, portal/mirror consumers, occlusion depth structures | any persistent world file, partition policy or gameplay entity model |
+| [`Lib/Lotte/Scene/LteSceneStreaming.hpp`](../Lib/Lotte/Scene/LteSceneStreaming.hpp) | async bridge connecting `ScenePager` to `Euph::Asset::StreamingScheduler` and `Lotte::Asset::GpuAssetStreamer` | any world schema, cell-layout format or gameplay streaming policy |
 | [`Plugins/Gltf/LteGltfIO.hpp`](../Plugins/Gltf/LteGltfIO.hpp), `LteMeshFormat.hpp` | scene/mesh interchange and mesh chunk precedent, with runtime node transforms and bounds | a level or world format |
 
 Two consequences follow directly:
@@ -223,12 +205,12 @@ They are **application or tooling policy**, not engine schema:
 
 | Question | State |
 |---|---|
-| Does a concrete consumer need a generic chunk table on the package/archive layer now? | yes: §4 fixes the shape of the generic chunk container (`.epak`: header, chunked data, a chunk-length table, an `ElvVersionedArchive` manifest, a TOC and a footer, mounted through a PhysFS archiver). Implemented: `EuphPackageArchive.hpp/.cpp`, the `epak` archiver of `EuphPackageArchivePhysFs.hpp/.cpp`, `Tools/AssetPacker` and `UnitTests '[epak]'` |
-| Which renderer payloads deserve first-class engine codecs? | start with `IrradianceProbeGrid`; add fog/sky/portal/occluder codecs only when a game needs to ship them |
+| Does a concrete consumer need a generic chunk table on the package/archive layer? | **Resolved (shipped):** `.epak` (`major = 1`, encrypted `major = 2`, chunk deduplication) in `EuphPackageArchive.{hpp,cpp}`, `EuphPackageArchivePhysFs.{hpp,cpp}`, `EuphPackageVariant.hpp` and \ref mod_assetpacker; pinned by `UnitTests '[epak]'` |
+| Which renderer payloads have first-class engine codecs? | **Resolved (shipped):** `.lprobe` (`LPRB`), `.lfog` (`LFOG`) and `.lsky` (`LSKY`) in `Lib/Lotte/GFX/LteWorldDataFormat.hpp` with GPU upload helpers; portal/occluder codecs stay deferred until a game needs to ship them |
 | Where does the reference world model live? | Sandbox or a game module; JSON schema and cell policy are game-owned |
 | How are frames scheduled between `StreamingScheduler` and `GpuAssetStreamer`? | application owns the frame loop and thread pool; render-thread batches only |
 | Should a scene graph be serialisable/deserialisable? | deliberately deferred; no core scene format or save/load API until a concrete consumer establishes layer ownership |
-| Who drives scene paging and residency? | open: the `ScenePagedNode`/`ScenePageProvider` seam is synchronous provider plumbing with no eviction, and the asynchronous half would be an `Euph::Asset::StreamingScheduler` / `Lotte::Gfx::GpuAssetStreamer` consumer (roadmap §10.1); no page table belongs in a file format |
+| Who drives scene paging and residency? | **Resolved (substrate shipped):** `Lib/Lotte/Scene/LteSceneStreaming.hpp` wires `ScenePager` asynchronously to `Euph::Asset::StreamingScheduler` and `Lotte::Asset::GpuAssetStreamer`; games still own cell policy and page tables |
 
 ## 8. Deliberately excluded
 
@@ -266,7 +248,6 @@ They are **application or tooling policy**, not engine schema:
   container calls libzstd directly).
 - `Lib/Euphemy/Io/EuphPackageArchive.hpp`, `EuphPackageArchivePhysFs.hpp` — the container's reader
   and writer and the `epak` PhysicsFS archiver (§4).
-- `Tools/AssetPacker/README.md` — \ref mod_assetpacker, the offline packer (`directory`/`.zip`/
-  `.tar` to `.epak`).
+- \ref mod_assetpacker — the offline packer (`directory`/`.zip`/zip64/`.tar`/`.tar.gz`/`.tar.zst` to `.epak`).
 - `Lib/Lotte/GFX/LteWorldData.hpp`, `Lib/Lotte/Material/LteProbeGrid.hpp` — renderer runtime payloads
   and probe sampling.

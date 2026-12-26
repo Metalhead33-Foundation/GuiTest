@@ -22,10 +22,10 @@ skybox, GPU-prefiltered IBL, 3-cascade directional shadows, and HDR post-process
 
 | Plugin | Format / Game | Spatial Family | Visibility Method | Streaming |
 |---|---|---|---|---|
-| [`Plugins/Bsp`](../Plugins/Bsp/README.md) | IBSP 46/47 (Quake 3 / RTCW) | 3D Binary Space Partition | Frustum + precomputed PVS bit matrix | Static whole-level upload |
-| [`Plugins/Jkl`](../Plugins/Jkl/README.md) | Sith `.jkl`/`.gob`/`.mat`/`.cmp` (Jedi Knight) | True 3D Convex Sectors | Runtime recursive 3D portal-frustum clipping | On-demand `.gob` directory reads |
-| [`Plugins/Build`](../Plugins/Build/README.md) | Build `.MAP` v7 / `.ART` / `.GRP` (Duke 3D) | 2.5D Sectors (concave + holes + slopes) | Runtime recursive portal-frustum clipping | Static per-map upload (`.GRP` via PhysFS) |
-| [`Plugins/Daggerfall`](../Plugins/Daggerfall/README.md) | `WOODS.WLD` / `PAL.PAL` / `TEXTURE.XXX` | 2D Cell Grid (`1000 × 500`) | Per-cell `Elv::Util::Frustum` culling | True disk-backed cell streaming + eviction via `EuphAssetRuntime` & `GpuAssetStreamer` |
+| \ref mod_bsp (`Plugins/Bsp`) | IBSP 46/47 (Quake 3 / RTCW) | 3D Binary Space Partition | Frustum + precomputed PVS bit matrix | Static whole-level upload |
+| \ref mod_jkl (`Plugins/Jkl`) | Sith `.jkl`/`.gob`/`.mat`/`.cmp` (Jedi Knight) | True 3D Convex Sectors | Runtime recursive 3D portal-frustum clipping | On-demand `.gob` directory reads |
+| \ref mod_build (`Plugins/Build`) | Build `.MAP` v7 / `.ART` / `.GRP` (Duke 3D) | 2.5D Sectors (concave + holes + slopes) | Runtime recursive portal-frustum clipping | Static per-map upload (`.GRP` via PhysFS) |
+| \ref mod_daggerfall (`Plugins/Daggerfall`) | `WOODS.WLD` / `PAL.PAL` / `TEXTURE.XXX` | 2D Cell Grid (`1000 × 500`) | Per-cell `Elv::Util::Frustum` culling | True disk-backed cell streaming + eviction via `EuphAssetRuntime` & `GpuAssetStreamer` |
 
 ## 2. What each architecture teaches about rendering
 
@@ -175,6 +175,5 @@ For a **moddable** game, **3D sector-portal** beats BSP inside each cell:
 - [`REUSE.md`](REUSE.md) — reuse-before-invention rules followed by all four plugins.
 - [`graphics/CULLING.md`](graphics/CULLING.md) — `Elv::Util::Frustum`, `Aabb`, and the engine's
   culling conventions.
-- [`Plugins/Bsp/README.md`](../Plugins/Bsp/README.md), [`Plugins/Jkl/README.md`](../Plugins/Jkl/README.md),
-  [`Plugins/Build/README.md`](../Plugins/Build/README.md), [`Plugins/Daggerfall/README.md`](../Plugins/Daggerfall/README.md) —
-  module status pages for the four level plugins.
+- \ref mod_bsp, \ref mod_jkl, \ref mod_build, \ref mod_daggerfall — module status pages for the
+  four level plugins.

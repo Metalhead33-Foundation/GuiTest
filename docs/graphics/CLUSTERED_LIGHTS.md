@@ -59,15 +59,16 @@ is why "off-screen" needs no special case: it is an empty range.
 
 ## 4. Depth is a convention, not a number
 
-OpenGL and Vulkan clip space has `z` in `[-1, 1]`; Direct3D has `[0, 1]`. A cluster
+OpenGL clip space has `z` in `[-1, 1]`; Vulkan and Direct3D have `[0, 1]`. A cluster
 grid is built on top of one of them, so `ClusterGrid::depthRange` states which, and the mapping
 uses it. Getting this wrong does not move lights slightly: it puts every light in the wrong
 half of the volume, which reads as "clustering is broken on this backend".
 
-The grid itself is a regular lattice in normalized device coordinates. Equal cells there are not
-equal cells in world space — a production renderer uses logarithmic depth slices so the near
-slice is thin — but the *assignment* algorithm is identical, so this implementation keeps the
-simple grid and says so instead of implying the slices are uniform.
+`ClusterGrid` supports both uniform NDC slices and **logarithmic depth slices**
+(`ClusterSliceDistribution::Logarithmic`, with `nearPlane`/`farPlane` and
+`clusterSliceCoordinate`, mirrored in `ClusterComputeSettings::logarithmicSlices` and
+`lambert.frag.hlsl`). Logarithmic slices keep near slices thin for view-space precision while
+reusing the same scatter algorithm.
 
 ## 5. The GPU pass, and where it may differ
 
@@ -114,23 +115,23 @@ checked for *compilability* and for the mapping onto GLSL, not for pixels.
 
 ## 7. Deliberately not done
 
-- **No consumer.** No material, no light buffer upload, no `OpDispatch` recording. The pass
-  returns lists; a renderer still has to bind them and shade with them.
-- **No logarithmic depth slices.** The grid is uniform, as §4 says.
 - **No per-cell AABB refinement.** A light that overlaps a cluster's bounding box is added to
   it; testing the light against the cell's *frustum* would cull more but costs the six
   planes per candidate.
 - **No sorting, no light importance metric.** A cluster holds the first `maxLightsPerCluster`
   lights that claimed a slot, and reports the rest as dropped. Selecting the *most important*
   lights is a shading decision this layer does not make.
-- **No test that executes the compute shader.** Recorded above, and in the `Lotte` module page.
+- **No headless compute execution in `UnitTests`.** The CPU pass is the executable reference;
+  live GPU dispatch runs through `Gfx::ClusterPass` in `Sandbox/GltfSceneView` (and the
+  forward shader reads the count/index storage buffers at set 3 slots 2 and 4 in cluster mode 2).
 
 ## References
 
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
 - `Lib/Lotte/GFX/LteLightClusters.hpp` — the CPU contract, documented declaration by declaration.
-- `UnitTests/shaders/light_cluster.comp.wgsl` — the GPU half, compiled offline by the same rule
-  as the other test shaders.
+- `Lib/Lotte/GFX/LteClusterPass.hpp` — the GPU `ClusterPass` compute dispatcher.
+- `Lib/Lotte/Shaders/light_cluster.comp.wgsl` — the shipped compute shader embedded by `ShaderGen`.
+- `UnitTests/shaders/light_cluster.comp.wgsl` — the standalone WGSL test copy compiled with `naga`.
 - `UnitTests/tests/graphics/LightClusterTests.cpp` — the executable specification of the rules.
 - [`SHADERS.md`](SHADERS.md) — why a shader is compiled offline by a host tool rather than at
   run time, which is why the GPU half lives as an asset instead of as a string in the library.

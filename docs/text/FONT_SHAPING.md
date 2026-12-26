@@ -50,11 +50,13 @@ the tree's other non-Qt dependencies.
    runs grouped by face/attributes. A right-to-left run is shaped from its **logical**
    code points with `HB_DIRECTION_RTL`, because HarfBuzz itself emits the visual glyph
    order; a legacy face without tables keeps the old reversed-code-point path.
-   `layoutRun()` maps each shaped glyph index through `PreprocessedFontFace::findGlyph()`
-   - which reaches `glyphCharacters` tiles that have no code point - and records
-   `PlacedGlyph::glyphIndex` alongside the cluster's code point. Faces without stored
-   tables keep the per-code-point path with its `kerning` table and runtime
-   `LigatureRule` substitution.
+   `layoutRun()` (and `layoutRunInContext()` / `shapeTextInContext()` for cross-run
+   shaping context) passes the resolved BCP-47 language tag from `TextAttributes::language`
+   or `TextLayoutOptions::language`, maps each shaped glyph index through
+   `PreprocessedFontFace::findGlyph()` - which reaches `glyphCharacters` tiles that have no
+   code point - and records `PlacedGlyph::glyphIndex` alongside the cluster's code point.
+   Faces without stored tables keep the per-code-point path with its `kerning` table and
+   runtime `LigatureRule` substitution.
 4. **Atlas and renderer** (`LteFontAtlas`, `LteTextRenderer`): a placed glyph with a
    `glyphIndex` is ensured and mapped by glyph index (`ensureGlyphIndex()`,
    `mapGlyphIndex()`, `pageForGlyphIndex()`); the key space keeps code-point glyphs and
@@ -67,10 +69,12 @@ the tree's other non-Qt dependencies.
 
 ## 4. Limits
 
-- A style/face run boundary splits the shaping context: a pair that straddles two runs is
-  not ligated or kerned across them.
-- `shapeText()` accepts an optional language tag from the caller; the layout pipeline does
-  not yet resolve one from the environment or text attributes.
+- Cross-run shaping context is available via `shapeTextInContext()` and
+  `layoutRunInContext()`, though runs with different faces or attributes still emit separate
+  layout runs.
+- `TextAttributes::language` (falling back to `TextLayoutOptions::language`) is forwarded
+  to HarfBuzz; callers still supply the BCP-47 tag rather than resolving it automatically
+  from the OS locale.
 - Shaping applies variation coordinates (`hb_font_set_variations()`), but the SDF tiles a
   `WODF` stores are rasterised at the instance FontPacker recorded, so a coordinate moves
   HarfBuzz's metrics and features (advances, `GSUB` substitutions) rather than the glyph

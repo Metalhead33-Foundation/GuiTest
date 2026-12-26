@@ -37,6 +37,11 @@ published container layouts and the data files themselves, reusing `Elv::Io::Dat
 | `LteJklMap.hpp` / `.cpp` | `JklMap::parse`: clean-room ASCII `.jkl` parser (`MATERIALS`, `GEORESOURCE` colormaps/vertices/texcoords/adjoins/surfaces, `SECTORS`, and `THINGS` `walkplayer` spawn) |
 | `LteJklCull.hpp` / `.cpp` | `JklCuller`: triangulates drawable sector surfaces into one static vertex array (`JklVertex`), builds the directed portal graph from mirrored adjoins, locates the camera's sector (`sectorAt`), and runs recursive 3D portal-frustum clipping to emit `JklDrawList` in material batch order |
 
+`JklScene` (`Sandbox/JklScene.{hpp,cpp}`) hosts this plugin behind `Sandbox::SceneSurface`: it
+converts level vertices to Y-up space, rewrites one dynamic index buffer per frame from
+`JklDrawList`, and populates a `Lotte::Scene::SceneGraph` (one leaf per material slot) paired with
+a live `Lotte::Gfx::HiZOcclusionConsumer`.
+
 ## TODOs and known gaps
 
 - [ ] **3DO prop meshes (`SECTION: THINGS`) are not instantiated yet.** Only static world sector

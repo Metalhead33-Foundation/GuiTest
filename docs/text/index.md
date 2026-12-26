@@ -1,10 +1,10 @@
 # Text {#docs_text_index}
 
-*The MML language specification and its CSS integration study*
+*Font shaping, bidi, line breaking, and the MML/CSS rich-text specification*
 
 Status: index - Lotte owns the rich-text pipeline; this folder
-holds the language-level document it is written against. The parser, layout and renderer
-are described in the [`Lotte`](../modules/index.md) module page and in the headers.
+indexes the shaping/breaking note and the markup/CSS specification. The parser, layout and
+renderer are described in the [`Lotte`](../modules/index.md) module page and in the headers.
 
 | Note | What it covers |
 |---|---|

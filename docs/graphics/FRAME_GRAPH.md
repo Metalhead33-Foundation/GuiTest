@@ -26,11 +26,9 @@ graph** answers "what happens this frame": a list of passes, each declaring the 
 reads and writes, from which a scheduler derives the execution order and a barrier compiler
 derives the synchronisation.
 
-The two are independent on purpose. This tree has no scene graph yet (a genre-agnostic one is a
-design question, not an implementation detail), but the frame graph's model - passes and
-resources - is exactly what a renderer of any genre needs. That is why the graph comes first:
-a pass list is a smaller commitment than a scene model, and every renderer has one whether it
-writes it down or not.
+The two are independent on purpose. The scene graph lives in `Lib/Lotte/Scene/` as an
+application-level spatial tree, while the frame graph's model — passes and resources — is what
+a renderer of any genre needs regardless of how objects are stored.
 
 The concepts, in the vocabulary this file uses:
 
@@ -116,6 +114,8 @@ Still deferred:
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
 - `Lib/Lotte/GFX/LteFrameGraph.hpp` — the interface, the record types and `LinearFrameGraph`,
   documented declaration by declaration.
+- `Lib/Lotte/GFX/LteFrameGraphExecutor.hpp` — records compiled plans into `Kld::GfxOp` streams
+  with barriers and physical transient aliasing.
 - `UnitTests/tests/graphics/FrameGraphTests.cpp` — the executable specification of the scheduler.
 - [`CULLING.md`](CULLING.md) — the pass that fills the depth resource an occlusion pass reads.
-- `Lib/Kaldi/KldCommandBuffer.hpp` — the command stream a graph will eventually record into.
+- `Lib/Kaldi/KldCommandBuffer.hpp` — the command stream `FrameGraphExecutor` records into.

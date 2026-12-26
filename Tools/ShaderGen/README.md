@@ -9,11 +9,18 @@ a shading-language compiler. It reads a five-column manifest
 with `spirv-opt -O`, and writes `LotteShaders.cpp`/`.hpp` into the build tree, where
 Lotte links the modules as `const std::uint32_t` arrays.
 
-**Status: Implemented (experiment).** The branch that introduced it is
-`offline-shaders-experiment`; [`docs/graphics/OFFLINE_SHADERS.md`](../../docs/graphics/OFFLINE_SHADERS.md)
-records why, what it measured and what was deleted with it.
+**Status: Implemented.** [`docs/graphics/OFFLINE_SHADERS.md`](../../docs/graphics/OFFLINE_SHADERS.md)
+records why offline compilation replaced the run-time compilers, what it measured, and what was
+deleted with it.
 
-## 1. What it owns
+## 1. CLI usage
+
+```text
+ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] [--debug-info]
+          [--baseline <stats-file>] [--write-stats <stats-file>]
+```
+
+## 2. What it owns
 
 | File | Role |
 |---|---|
@@ -30,7 +37,7 @@ is for the *report* only: the statistics line measures the GLSL and HLSL text th
 backends will compile, and the resource and interface counts come from the same reflection
 they use. Nothing the tool embeds depends on it.
 
-## 2. What it is not
+## 3. What it is not
 
 - It is not a library: nothing in the runtime links it.
 - It does not own the shader sources. `Lib/Lotte/Shaders/` holds Lotte's own HLSL and the
@@ -39,7 +46,7 @@ they use. Nothing the tool embeds depends on it.
 - It does not embed anything into a Qt resource. The generated file is plain C++ so
   the tree can move to CMake without revisiting the pipeline.
 
-## 3. The generated output
+## 4. The generated output
 
 ```cpp
 // generated, build tree only
@@ -55,7 +62,7 @@ extern const char kEmbeddedShaderToolchainTag[] = "… + spirv-opt v2026.4 -O";
 The intermediate `.spv` files are kept next to it under `spirv/`, so a disassembly of
 what actually shipped is one `spirv-dis` away.
 
-### 3.1 The statistics line
+### 4.1 The statistics line
 
 Bytes are not the scarce resource - the optimizer's own comment says instructions are - so
 every module also prints one review line, analysed from the *optimized* SPIR-V:
@@ -86,7 +93,7 @@ own final mix, so a number here is a signal to look at a diff, not a build condi
 tool fails only on a compiler diagnostic, an invalid module or a refused optimization
 ([`docs/graphics/OFFLINE_SHADERS.md`](../../docs/graphics/OFFLINE_SHADERS.md) §4).
 
-## 4. Build integration
+## 5. Build integration
 
 `Lotte.pro` owns the rule (the generated file is a source of that library):
 
@@ -101,7 +108,7 @@ PRE_TARGETDEPS += $$SHADER_STAMP
 `Project.pro` builds `ShaderGen` before `Lotte` (`Lotte.depends = ShaderGen …`), so the tool
 exists when the rule first runs.
 
-## 5. TODO
+## 6. TODO
 
 - **Windows is unverified.** The tool shells out with `system()`/`popen()`, which is
   POSIX-flavoured; an MSVC port wants `_popen` and a quoting strategy for `cmd.exe`.
@@ -116,13 +123,11 @@ exists when the rule first runs.
 
 ## References
 
-- [`../docs/graphics/OFFLINE_SHADERS.md`](../../docs/graphics/OFFLINE_SHADERS.md) — the
-  experiment: measured output, deleted code, verification.
-- [`../docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md) — the policy this tool
-  implements.
-- [`../Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the list a
+- [`docs/graphics/OFFLINE_SHADERS.md`](../../docs/graphics/OFFLINE_SHADERS.md) — measured output,
+  deleted code, verification.
+- [`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md) — offline shader policy, including
+  rule 4 (host compiler tools are never vendored).
+- [`Lib/Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the list a
   build consumes.
-- [`../Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) — the API
+- [`Lib/Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) — the API
   the generated table feeds.
-- [`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md) §1 — the rule that a
-  shading-language compiler is a host tool, never vendored (rule 4).

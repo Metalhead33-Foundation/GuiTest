@@ -9,7 +9,7 @@
 **MML** - short for **Metalhead33's Markup Language** - is a hybrid of [BBCode](https://en.wikipedia.org/wiki/BBCode) and [HTML](https://en.wikipedia.org/wiki/HTML), or more specifically, a union of a subset of each, with a few unique features.
 
 * Both the HTML/XML-style `<tag>` and BBCode-style `[tag]` are equally valid and accepted, being interchangeable in MML.
-    * In practice, `<tag]` and `[tag>` are also valid, but this usage is discouraged. The adoption of a consistent scheme is encouraged instead. Nevertheless, `<` is interchangeable with `[` and`>` is interchangeable with `]`.
+    * In practice, `<tag]` and `[tag>` are also valid, but this usage is discouraged. The adoption of a consistent scheme is encouraged instead. Nevertheless, `<` is interchangeable with `[` and `>` is interchangeable with `]`.
 * Any and all code within tags - including the name of the tag itself - is case-insensitive, meaning that `tag`, `TAG`, `tAg`, etc. are all equally valid and interchangeable. It is up to the parser to convert all non-lowercase alphabetic characters to their lowercase equivalents before further processing the tag.
     * This also applies to the arguments of tags, e.g. font names and colour names. Thus, care must be taken that all fonts within a font repository are mapped to fully-lowercase names.
 * During the parsing of tags, all whitespace is removed.
@@ -17,7 +17,7 @@
 * [HTML escapes](https://en.wikipedia.org/wiki/List_of_XML_and_HTML_character_entity_references) are both supported and encouraged. In fact, they are mandatory for certain special characters, namely `<`, `>`, `[`, `]` and `&`. They are also encouraged for most non-ASCII characters.
 * [The full palette of both basic and extended web colours](https://en.wikipedia.org/wiki/Web_colors#HTML_color_names) are supported, as well as hexadecimal RGB(A) colour codes and normalized *(0.00 - 1.00)* decimal RGB(A).
     * Due to the case-insensitive nature of the parser, care must be taken in implementations to map the web colours to fully-lowercase names, as well as support the parsing of hexadecimal numbers with lowercase letters.
-    * An example to each usage would be `[color=blue]`, `[color=#00FF0000]` and `[color=1.0, 0.332, 0.75, 1.0]` respecitvely. For the latter two examples, the alpha-component is entirely optional, and defauls to fully opaque, if absent.
+    * An example to each usage would be `[color=blue]`, `[color=#00FF0000]` and `[color=1.0, 0.332, 0.75, 1.0]` respectively. For the latter two examples, the alpha-component is entirely optional, and defaults to fully opaque, if absent.
 
 ### Currently supported tags:
 
@@ -63,45 +63,21 @@ and `<b class=warn>` would collapse into `bclass=warn`:
 ```
 
 Class and id names are lowercased like everything else inside a tag, so write them
-lowercase in the stylesheet too. They have no effect unless a stylesheet is attached
-(see the CSS integration study below); without one they are ignored and
-the built-in tag behaviour applies.
-
-### CSS
-
-CSS support is **optional and partial**; the complete study follows below. In short: a
-stylesheet can set `color`, `font-family`, `font-size`, `font-weight`, `font-style` and
-`text-decoration` using element, class, id and tree selectors; it cannot do layout,
-spacing, backgrounds or floats, because Lotte has no layout engine and MML runs have no
-boxes. `font-weight` retains its numeric value (100-900); `bolder`/`lighter` are resolved
-against the parent weight. When a stylesheet is attached, the tags below keep their
-familiar meaning through a built-in user-agent stylesheet, so `b { font-weight: normal }`
-really does undo `<b>`.
+lowercase in the stylesheet too. They have no effect unless a stylesheet is attached;
+without one they are ignored and the built-in tag behaviour applies.
 
 ## CSS integration study
 
 > Status: **feasible, implemented as an optional module, deliberately narrow.** This
-> section records what NetSurf's `libcss` can and cannot do for MML, what the integration
-> cost, and what we may and may not promise to document authors. The code lives in
-> `Lib/Lotte/Text/LteCssStyle.{hpp,cpp}` and is only compiled when
-> `pkg-config --exists libcss` succeeds.
+> section records what NetSurf's `libcss` can and cannot do for MML and GUI themes, what
+> the integration cost was, and what we may and may not promise. The code lives in
+> `Lib/Lotte/Text/LteCssStyle.{hpp,cpp}` and builds from the vendored `extern/netsurf`
+> stack by default (with `LOTTE_USE_SYSTEM_CSS=1` as the host-library escape hatch).
 
-### The question
+### What libcss provides
 
-MML (this page) styles text with attribute tags: `<b>`, `<i>`, `<u>`,
-`<s>`, `<font=...>`, `<size=...>`, `<color=...>`. That vocabulary maps onto
-`Lotte::Text::TextAttributes` - colour, family, size, bold/weight, italic,
-underline, strikethrough - and nothing else, because Lotte has no layout engine.
-
-Could `libcss` (`dev-libs/libcss`, NetSurf's CSS parser, version 0.9.2 here) give us
-real CSS without over-promising? The short answer: **yes for parsing, the cascade,
-selectors and inheritance; no for layout.** Everything that would make CSS feel like
-CSS - boxes, margins, alignment, backgrounds, floats - is out of reach until a
-layout engine exists. What remains is genuinely useful: a stylesheet can recolour,
-resize and emphasise MML documents, and it can do it with real selectors
-(`.warning`, `#title`, `p b`) instead of per-tag attributes.
-
-### What libcss actually is
+`libcss` (`dev-libs/libcss`, version 0.9.2) is a *style resolver*, not a layout engine:
+give it a node tree and it returns one computed style per node.
 
 | Layer | Provided by libcss? |
 |---|---|
@@ -113,44 +89,49 @@ resize and emphasise MML documents, and it can do it with real selectors
 | DOM, boxes, layout, line breaking, painting | **no** |
 | Font loading (`@font-face` consumption) | **no** - it only parses the descriptors |
 
-So libcss is a *style resolver*: give it a node tree and it gives you one computed
-style per node. Everything else stays ours.
+### Scope and verified capabilities
 
-### Verified capabilities
-
-Measured with a probe program and then locked in by
-`UnitTests/tests/text/CssStyleTests.cpp` (12 test cases):
+Locked in by `UnitTests/tests/text/CssStyleTests.cpp` (14 test cases).
 
 #### Selectors that work
 
 | Selector | Note |
 |---|---|
 | `b`, `p`, `font` | MML tags become element names |
-| `.warning` | needs the provisional `class=` parameter (below) |
+| `.warning` | needs the provisional `class=` parameter (above) |
 | `#title` | needs `id=` |
 | `p b`, `p > b`, `b + i`, `b ~ i` | the element stack provides parents and siblings |
 | `:first-child`, `:nth-child()`, `:not()`, `:root` | tree information is available |
 | `:hover`, `:focus`, `:active`, `:visited`, `:link` | always false - rich text has no interaction or history |
 
-#### Properties that reach the text
+#### Supported properties (the six that reach `TextAttributes`)
 
 | Property | Effect on `TextAttributes` |
 |---|---|
 | `color` | colour, 8-bit precision (libcss stores `css_color`) |
-| `font-weight` | numeric @ref Lotte::Text::FontWeight (100-900); `bold` = 700, `bolder`/`lighter` step relative to the parent, `normal` = 400 |
+| `font-weight` | numeric @ref Lotte::Text::FontWeight (100-900); `bold` = 700, `bolder`/`lighter` step relative to the parent, `normal` = 400 (`bold` flag is true for weights >= 600) |
 | `font-style` | `italic` and `oblique` set `italic`, `normal` clears it |
-| `text-decoration` | underline and line-through **add** to ancestors (see below) |
+| `text-decoration` | underline and line-through **add** along the ancestor chain |
 | `font-size` | size in pixels, after unit conversion |
 | `font-family` | first *named* family, lowercased (MML font repositories use lowercase) |
 
-#### Properties that are parsed and then ignored
+When a stylesheet is attached, built-in tags (`<b>`, `<i>`, `<u>`, `<s>`, `<code>`,
+headings) keep their defaults through a `CSS_ORIGIN_UA` stylesheet (`CssStylesheet::markupDefaults()`),
+so author rules such as `b { font-weight: normal }` outrank and undo them.
 
-`margin`, `padding`, `border`, `background`, `width`, `height`, `position`,
-`display`, `float`, `clear`, `overflow`, `line-height`, `text-align`,
-`text-indent`, `letter-spacing`, `word-spacing`, `white-space`, `text-transform`,
-`vertical-align`, `opacity`, `visibility`, `columns`, `flex`, `grid`, transforms.
-This is the honest boundary: they need layout, MML runs have no boxes, and libcss
-never computes them into anything we could use. **Do not promise them.**
+**Also used by GUI themes:** `CssElementStyle` and `computeElementStyle()` extract box
+metrics and tint hints (`padding`, `border-width`, `background-color`, etc.) alongside
+text attributes so `Lib/Lotte/Gui/Core/LteThemeCss.hpp` can style JSON themes with real
+CSS declaration blocks.
+
+#### Parsed and ignored (do not promise)
+
+Layout, box, and interaction properties have no effect for MML runs: `margin`, `padding`,
+`border`, `background`, `width`, `height`, `position`, `display`, `float`, `clear`,
+`overflow`, `line-height`, `text-align`, `text-indent`, `letter-spacing`, `word-spacing`,
+`white-space`, `text-transform`, `vertical-align`, `opacity`, `visibility`, `columns`,
+`flex`, `grid`, transforms, inline `style="..."` attributes, `@import`, `@font-face`
+loading, and interactive pseudo-classes.
 
 #### Units
 
@@ -164,45 +145,27 @@ never computes them into anything we could use. **Do not promise them.**
 | `rem`, `lh`, `vw`, `vh`, `vmin`, `vmax` | mapped onto the metrics |
 | `xx-small` ... `xx-large`, `larger`, `smaller` | resolved by libcss with *its* table (`large` = 1.125 x `medium`, not 1.2) |
 
-`font-size` is the only property where units matter to us; everything else is
-length-based and ignored.
+`font-size` is the only text property where units matter; everything else is length-based
+and ignored for MML runs.
 
-### What the integration cost
+### Integration design
 
-The plumbing, in the order it was needed:
+1. **Element stream.** `MmlParser` emits `onElementOpen(name, classes, id)` and
+   `onElementClose(name)` through `MmlElementObserver`. With an observer attached, built-in
+   attribute handlers step aside (`ownsElementStyling()`); `br` stays purely structural,
+   and `p` is both an element and a line break.
+2. **Provisional tag grammar.** The compactor preserves one space before `class=`/`id=` so
+   `<b class=warn>`, `<b=class=warn,id=loud>` and `[span class=note]` work without
+   affecting positional arguments (`<font=Arial>`, `<color=1.0,0.332,0.75>`).
+3. **Node tree.** Each open tag becomes a `CssNode` with interned name, class array and
+   id, plus parent/children links for combinator and tree-selector callbacks.
+4. **Inheritance and conversion.** `css_select_style()` returns specified styles;
+   `css_computed_style_compose(parent, child, ...)` resolves inheritance and `em` units.
+   `composeAttributes()` converts the computed style into `TextAttributes`, applied
+   atomically via `RichTextProcessor::setCurrentAttributes()`, with `text-decoration`
+   unioned across ancestors so `<u>a<b>b</b></u>` underlines `b` too.
 
-1. **An element stream from the parser.** `MmlParser` gained an optional
-   `MmlElementObserver` (`onElementOpen(name, classes, id)`, `onElementClose(name)`).
-   With an observer attached, MML's built-in attribute handlers step aside
-   (`ownsElementStyling()`), because a stylesheet must be able to *undo* `<b>`
-   (`b { font-weight: normal }`). `br` stays purely structural; `p` is both an
-   element and a line break.
-2. **A provisional tag grammar.** MML removes all whitespace inside a tag, which
-   would turn `<b class=warn>` into `bclass=warn`. The compactor now keeps one space
-   when the following token starts with `class=`/`id=`, so both spellings work:
-   `<b class=warn>`, `<b=class=warn,id=loud>`, `[span class=note]`. Positional
-   arguments (`<font=Arial>`, `<color=1.0,0.332,0.75>`) are untouched.
-3. **A node tree.** Each open tag becomes a `CssNode` with interned name, class
-   array and id, plus parent/children links so libcss can answer `parent_node`,
-   `sibling_node`, `node_count_siblings`, `node_is_root` and friends.
-4. **The user-agent stylesheet.** `<b>`/`<i>`/`<u>`/`<s>`/`<code>`/headings keep
-   their familiar meaning through a built-in sheet registered as `CSS_ORIGIN_UA`,
-   so author rules outrank them. `CssStylesheet::markupDefaults()` exposes it.
-5. **Inheritance.** `css_select_style()` returns *specified* styles full of
-   `INHERIT` markers; `css_computed_style_compose(parent, child, ...)` turns them
-   into resolved values and is also what makes `em` come out in pixels.
-6. **The conversion.** `composeAttributes()` reads the six properties above and
-   produces a `TextAttributes`; `RichTextProcessor::setCurrentAttributes()` applies
-   it atomically, so one element is one run boundary.
-7. **Decoration propagation.** `text-decoration` is *not* inherited in CSS, but
-   browsers paint an ancestor's line through descendant boxes. The adapter unions
-   the decorations along the ancestor chain, so `<u>a<b>b</b></u>` underlines `b`
-   too.
-
-#### libcss 0.9.2 landmines (all worked around, all worth remembering)
-
-These cost most of the debugging time and are the reason this module is isolated in
-one translation unit:
+#### libcss 0.9.2 landmines (worked around in `LteCssStyle.cpp`)
 
 | Problem | Workaround |
 |---|---|
@@ -215,49 +178,15 @@ one translation unit:
 | Absolute units are not converted; keyword font sizes use libcss's own scale table | convert in the adapter; mirror libcss's table for the unresolved fallback |
 | No `node_data` caching, because we pass null through `set/get_libcss_node_data` | correct but re-selects ancestors for every element; fine for documents |
 
-### What we may promise
+### Next steps
 
-**Do** promise:
-
-> MML documents can be styled with a stylesheet: element, class and id selectors,
-> descendant/child/sibling combinators, `:first-child`-style tree pseudo-classes,
-> `!important`, `@media screen`, and the properties `color`, `font-family`,
-> `font-size`, `font-weight`, `font-style` and `text-decoration`. Inheritance and
-> `em` sizing behave like CSS. `font-weight` remains numeric; the compatibility
-> `bold` flag is true for weights 600 and above.
-
-**Do not** promise:
-
-> Layout, alignment, spacing, backgrounds, borders, floats, inline styles
-> (`style="..."`), `@import` of additional sheets, `@font-face` font loading or
-> interactive pseudo-classes. They parse (or are ignored) and have no effect.
-
-### Recommendation
-
-Keep it **optional and narrow**:
-
-* optional at build time (`pkg-config --exists libcss`), so no host gains a hard
-  dependency and the library still builds on a bare system;
-* narrow in properties, because every additional property needs a `TextAttributes`
-  field *and* a layout stage that consumes it;
-* explicit about the grammar extension, which is the only user-visible MML change.
-
-The natural next steps, in order of value per unit of work:
-
-1. **`text-align` and `line-height` into `TextLayout`.** Both already exist as
-   concepts (`Lotte::Text::TextLayout`), so this is the cheapest way to make CSS
-   feel real for rich text.
-2. **`white-space` and `text-transform`** - cheap, no layout needed; they only
-   affect the text buffer before shaping.
-3. **An inline `style="..."` MML parameter**, using
-   `css_select_style(..., inline_style, ...)`, which libcss already supports.
-4. **`@font-face` into the font registry** - libcss parses the descriptors; loading
-   is ours, and there is no atlas/registry yet.
-5. Revisit `@import` only if documents become multi-file.
-
-If MML ever grows real block layout, this module is the part that survives
-unchanged: the cascade and the selector engine are already there, and only the
-"convert a computed style to attributes" step would need replacing.
+1. **`text-align` and `line-height` into `TextLayout`.** Both already exist as concepts,
+   so this is the cheapest way to broaden CSS support for rich text.
+2. **`white-space` and `text-transform`** - affect only the text buffer before shaping.
+3. **Inline `style="..."` MML parameter** via `css_select_style(..., inline_style, ...)`.
+4. **`@font-face` into `FontRepository`** - descriptors are parsed by libcss; loading
+   and atlas registration remain engine work.
+5. **`@import`** only if documents become multi-file.
 
 ### Trying it
 
@@ -274,32 +203,22 @@ const Lotte::Text::TextRunList runs = Lotte::Text::styleMarkup(
 ```
 
 `styleMarkup()` is the one-call form. For a streaming pipeline, construct a
-`CssStyleResolver` and attach it with `MmlParser::setElementObserver()`; the class
-documentation has the four-line version.
+`CssStyleResolver` and attach it with `MmlParser::setElementObserver()`.
 
 ### Build
 
-`Lotte.pro` enables the module when `pkg-config --exists libcss` succeeds:
-
-```pro
-packagesExist(libcss) {
-    CONFIG += link_pkgconfig
-    PKGCONFIG += libcss
-    DEFINES += LTE_WITH_LIBCSS
-}
-```
-
-Without libcss the header is inert, `LteCssStyle.cpp` compiles to an empty
-translation unit and `UnitTests/tests/text/CssStyleTests.cpp` disappears from the suite -
-verified by configuring with `PKG_CONFIG_LIBDIR=/nonexistent`.
+`Lotte.pro` includes `extern/netsurf/netsurf.pri`, which builds the vendored NetSurf
+stack (`libcss`, `libparserutils`, `libwapcaplet`) statically into the shadow build tree
+and defines `LTE_WITH_LIBCSS`. Set `LOTTE_USE_SYSTEM_CSS=1` at qmake time to link the
+host's system `libcss` via `pkg-config` instead. When `LTE_WITH_LIBCSS` is not defined,
+the header is inert, `LteCssStyle.cpp` compiles to an empty translation unit and
+`UnitTests/tests/text/CssStyleTests.cpp` is excluded from the suite.
 
 ## References
 
-- [`../../Lotte/Text/LteMml.hpp`](../../Lotte/Text/LteMml.hpp) — the parser that
-  implements this grammar, including its tag tables.
-- [`../../Lotte/Text/LteHtmlEntities.hpp`](../../Lotte/Text/LteHtmlEntities.hpp) — the
-  character-reference table.
-- [`../../Lotte/Text/LteMarkupColour.hpp`](../../Lotte/Text/LteMarkupColour.hpp) — the
-  colour grammar.
-- [`LteCssStyle.hpp`](../../Lotte/Text/LteCssStyle.hpp) — the optional libcss integration.
+- [`LteMml.hpp`](LteMml.hpp) — the parser that implements this grammar, including its tag tables.
+- [`LteHtmlEntities.hpp`](LteHtmlEntities.hpp) — the character-reference table.
+- [`LteMarkupColour.hpp`](LteMarkupColour.hpp) — the colour grammar.
+- [`LteCssStyle.hpp`](LteCssStyle.hpp) — the optional libcss integration (`CssStylesheet`, `CssStyleResolver`, `CssElementStyle`, `computeElementStyle`).
+- [`../Gui/Core/LteThemeCss.hpp`](../Gui/Core/LteThemeCss.hpp) — JSON theme CSS declaration resolver built on `computeElementStyle()`.
 - \ref mod_lotte — the module page for the rich-text pipeline as a whole.

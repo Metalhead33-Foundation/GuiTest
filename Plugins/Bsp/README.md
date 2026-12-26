@@ -100,6 +100,12 @@ When a `BspShaderTable` is passed to `BspCuller::build`, `.shader` scripts decla
 `surfaceparm sky`, `skyparms`, `surfaceparm nodraw`, `hint` or `skip` are excluded the same way
 even when the `.bsp` entry carries none of those flag bits.
 
+`BspScene` (`Sandbox/BspScene.{hpp,cpp}`) hosts this plugin behind `Sandbox::SceneSurface`: it
+uploads the level's vertex buffer plus `BspCuller::extraVertices()` (tessellated Bezier patches
+and origin-shifted brush submodels), rewrites one dynamic index buffer per frame from
+`BspDrawList`, and syncs active batches into `Lotte::Scene::SceneGraph` with
+`SceneCullVisitor` and a live `Lotte::Gfx::HiZOcclusionConsumer`.
+
 ## TODOs and known gaps
 
 - [ ] **Flares and foliage are counted, not drawn.** `BspSurfaceKind::Flare` (billboards) and

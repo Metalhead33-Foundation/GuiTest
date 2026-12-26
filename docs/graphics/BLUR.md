@@ -6,8 +6,9 @@ Status: note - It records the reasoning behind the blur family and the
 pieces that are implemented: the **ping-pong buffer** (`Lib/Lotte/GFX/LtePingPong.hpp`), the
 separable **box and Gaussian blur** (`Lib/Lotte/GFX/LteBlur.hpp`), the **bloom chain**
 (`Lib/Lotte/GFX/LtePostChain.hpp`, §7) and the **dual Kawase** blur as a compute pass over
-`Gfx::StorageTarget` (`Lib/Lotte/GFX/LteDualKawase.hpp`, §5). Each ships with its CPU reference; the
-bokeh gather stays a deferred tier (§6).
+`Gfx::StorageTarget` (`Lib/Lotte/GFX/LteDualKawase.hpp`, §5), and the **bokeh depth-of-field
+gather** (`Lib/Lotte/GFX/LteDofPass.hpp`, `Lib/Lotte/GFX/LteBokehDof.hpp`, §6). Each ships with
+its CPU reference.
 Audience: whoever writes the next blur-family pass, and whoever wonders why the tree owns a
 two-buffer helper before it owns a blur.
 
@@ -203,11 +204,11 @@ The order is deliberate: each row stands on something that exists by the time it
 | Step | Uses | Status |
 |---|---|---|
 | Ping-pong buffers | `GFX/LtePingPong` | **implemented**, with `[pingpong]` tests |
-| Box blur, separable, fixed radius | ping-pong, `RenderTarget`, a fullscreen pass | **implemented** (`Gfx::blurImage`, `Gfx::BlurPass`, `[blur]`); reusable pass, no post-chain consumer yet |
+| Box blur, separable, fixed radius | ping-pong, `StorageTarget`, compute pass | **implemented** (`Gfx::blurImage`, `Gfx::BlurPass`, `Shaders/blur.comp.hlsl`, `[blur]`) |
 | Gaussian blur, fixed tap count | the same, plus kernel weights in a uniform block | **implemented** (`Gfx::BlurPass` box/Gaussian modes, `[blur]`) |
-| Kawase downsample/upsample | ping-pong at several sizes; sampled render targets | **implemented** as the compute pass `Gfx::DualKawasePass` (`Shaders/dual_kawase.comp.hlsl`, `[blur][kawase]`) over `Gfx::StorageTarget`; the bloom chain also records the 2x2 area downsample (`Shaders/bloom_downsample.frag.hlsl`, `[bloom]`) |
+| Kawase downsample/upsample | ping-pong at several sizes; sampled render targets | **implemented** as the compute pass `Gfx::DualKawasePass` (`Shaders/dual_kawase.comp.hlsl`, `[blur][kawase]`) over `Gfx::StorageTarget`; the bloom chain also records the 2x2 area downsample (`Shaders/bloom_downsample.comp.hlsl`, `[bloom]`) |
 | Bloom | Kawase plus the grade pass's tonemap chain | **implemented** (`Gfx::BloomPass`, `Gfx::BloomPyramid`, `UnitTests '[bloom]'`) - bright pass, half-res level 0, halving downsamples, 0.5/0.5 combine walk |
-| Bokeh depth of field | depth-aware gather, tiling, temporal resolve | deferred (§6) |
+| Bokeh depth of field | depth-aware gather, tiling, temporal resolve | **implemented** (`Gfx::DofPass`, `Gfx::BokehDofPass`, `bokeh_{coc,fill,gather,composite}.comp.hlsl`, wired into `HdrChain`, `[postchain][dof][bokeh]`) |
 
 Each of them is testable the way the light clusters and the grade are: a **CPU reference** that
 implements the same convolution, and a shader asserted against it at fixed sample points. A blur is

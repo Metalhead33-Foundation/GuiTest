@@ -55,4 +55,7 @@ Lotte's embedded table (`Gfx::embeddedShader("procedural_material.comp")`).
       `LotteShaders.cpp` today).
 - [ ] The tests are in `UnitTests` (`[procedural][materials]`), not in the plugin: a plugin has no
       test binary of its own yet.
-- [ ] A compute read-out for the block is still a plan, not code (`PROCEDURAL.md`).
+- [ ] Compute-side material evaluation and packing (`procedural_material.comp.hlsl` and
+      `procedural_material_pack.comp.hlsl`) are implemented via `ProceduralMaterialPass` and
+      `ProceduralMaterialTextures`; keeping GPU results in sync with the CPU reference remains
+      covered by `[procedural][materials]` tests.

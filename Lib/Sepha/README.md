@@ -44,10 +44,10 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 | `Platform/SphXcbXim.hpp` / `.cpp` | Optional `xcb-imdkit` XIM adapter for `XcbWindow` (pre-edit, commit, spot-location anchor) |
 | `Platform/SphGamepad.hpp` / `.cpp` | Linux `evdev` `GamepadManager` (`inotify` hotplug, `EventKind::GamepadDevice`, `FF_RUMBLE`), `GamepadTranslator`, radial/trigger deadzones and `ABS_HAT0X`/`ABS_HAT0Y` D-pad mapping |
 | `Platform/SphClipboard.hpp` / `.cpp` | Format-to-bytes `ClipboardPayload`, `Clipboard` adapter contract and `NullClipboard` recorder |
-| `Platform/SphX11Clipboard.*`, `SphXcbClipboard.*`, `SphWin32Clipboard.*`, `SphCocoaClipboard.hpp`/`.mm`, `SphAndroidClipboard.*` | Per-platform clipboard adapters (X11/XCB selection serving, Win32 `CF_UNICODETEXT`/`CF_HDROP`, Cocoa `NSPasteboard`, Android JNI bridge; Wayland clipboard lives in `SphWaylandWindow`) |
+| `Platform/SphX11Clipboard.hpp` / `.cpp`, `SphXcbClipboard.hpp` / `.cpp`, `SphWin32Clipboard.hpp` / `.cpp`, `SphCocoaClipboard.hpp` / `.mm`, `SphAndroidClipboard.hpp` / `.cpp` | Per-platform clipboard adapters (X11/XCB selection serving, Win32 `CF_UNICODETEXT`/`CF_HDROP`, Cocoa `NSPasteboard`, Android JNI bridge; Wayland clipboard lives in `SphWaylandWindow`) |
 | `Platform/SphWin32Drag.hpp` / `.cpp`, `Platform/SphWin32Text.hpp` | Win32 OLE `DoDragDrop` / `WM_DROPFILES` drag-and-drop and Win32 IME/UTF-16 helpers |
 | `Platform/SphPlatformServices.hpp` / `.cpp`, `SphPlatformServicesFactory.cpp` | `PlatformServices` contract (monitors/work areas, display modes, power status, tray items, native dialogs, idle inhibition), `NullPlatformServices`, placement helpers and `createPlatformServices()` factory |
-| `Platform/SphLinuxPlatformServices.*`, `SphWin32PlatformServices.*`, `SphCocoaPlatformServices.hpp`/`.mm`, `SphAndroidPlatformServices.*` | Per-platform `PlatformServices` implementations (Linux XRandR/sysfs/zenity/D-Bus ScreenSaver/XScreenSaver, Win32, Cocoa, Android host bridge) |
+| `Platform/SphLinuxPlatformServices.hpp` / `.cpp`, `SphWin32PlatformServices.hpp` / `.cpp`, `SphCocoaPlatformServices.hpp` / `.mm`, `SphAndroidPlatformServices.hpp` / `.cpp` | Per-platform `PlatformServices` implementations (Linux XRandR/sysfs/zenity/D-Bus ScreenSaver/XScreenSaver, Win32, Cocoa, Android host bridge) |
 | `Platform/SphPlatformAdapters.hpp` / `.cpp` | Pure platform helpers (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list codecs, `RelativePointerAccumulator`, `premultiplyCursorArgb32`, `clampedCursorHotspot`, `computeRefreshMillihertz`, `bcp47FromXkbGroupName`) |
 | `Access/SphAtSpi.hpp` / `.cpp`, `Access/SphAtSpiDbus.hpp` / `.cpp` | Transport-neutral AT-SPI roles/states/tree (`AtSpiTree`, `AtSpiServer`, `RecordingAtSpiTransport`) and optional libdbus `DbusAtSpiTransport` |
 | `Platform/SphWin32Window.hpp` / `.cpp` | `Win32Window` - a `WNDPROC`, `WM_CHAR` for text, `WM_SETCURSOR` for the pointer, `MsgWaitForMultipleObjects` for the wait |
@@ -85,92 +85,12 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 - **`isValid()` is a statement about the OS window**, not about the object: the null window is a
   perfectly good object with no window behind it, which is how a host tells "headless on purpose"
   from "the backend could not create one".
-
-## TODOs and known gaps
-
-- [x] **X11 (Xlib) and XCB backends**, validated against a live server: creation, the
-      `Kld::SystemWindowInfo` descriptor, a resize round trip, key/text/motion/click/wheel
-      translation, and a real `libKaldiGL` frame read back through `XGetImage`.
-- [ ] **Verify Win32, Cocoa and Android.** All three are written and reviewed; none has compiled on
-      this host. Each needs a build on its own platform, then the same test case the X11 backends
-      have (`UnitTests` `[sepha][window][native]`).
-- [x] **Wayland backend**, written and built: `xdg-shell`, `wl_seat`, xkbcommon keymaps and the
-      `wl_egl_window` wrapper, with the protocol code generated at build time. **Not exercised** -
-      there is no compositor on this host, so it needs a session before it can be trusted.
-- [ ] **A native cursor on Wayland.** `setCursorVisible()` records the request, but hiding a
-      pointer there means setting a `wl_cursor` of your own through `wl_pointer.set_cursor`, which
-      this backend does not do yet - the compositor keeps drawing its own.
-- [ ] **iOS has no backend, on purpose.** There is no Metal backend in Kaldi, so a `UIWindow` /
-      `CAMetalLayer` drawable would have no consumer - the same reason `Kld::WindowSystem` has no
-      iOS enumerator.
-- [x] **Composition on every backend.** `X11Window` uses XIM when the session offers one;
-      `XcbWindow` speaks XIM through `xcb-imdkit` (`SphXcbXim`, optional); both X11 backends fall
-      back to `xkbcommon-compose` for dead-key sequences. Wayland binds `zwp_text_input_v3` when the
-      compositor offers it, and Cocoa implements `NSTextInputClient` (`SephaInputView`). Pre-edits
-      arrive as `TextEditingEvent` (empty ends a composition) and commits arrive as `TextEvent`;
-      `supportsTextComposition()` reflects the actual IM/compose availability.
-- [x] **Physical key identification.** `KeyEvent::scancode` carries `Sph::Scancode` on X11/XCB,
-      Wayland, Win32, Cocoa and Android; `KeyCode` keeps the layout-independent meaning and
-      `TextEvent` the composed text.
-- [x] **Per-monitor scale changes on X11, fractional scales on Wayland.** X11 and XCB select XRandR
-      `ScreenChangeNotify`, query the monitor under the window on configure/screen changes and emit
-      `ScaleChanged` from the monitor's pixel/physical size (falling back to `Xft.dpi`). Wayland
-      tracks every `wl_output`, follows `wl_surface.enter`/`leave`, and binds
-      `wp_fractional_scale_v1` when the compositor offers fractional scales (125%, 150%, ...).
-      Android relays host-provided scale through `setScale()`.
-- [x] **Scripted input, and rolling the application's headless mode onto it.** Every window accepts
-      `injectEvent()`; `Sph::InputScript` replays a strict text grammar through it and Sandbox's
-      headless steps inject into the same window queue before `drainEvents()`, so a scripted step
-      exercises `pollEvent()` -> dispatch -> handler rather than a parallel path.
-- [x] **Touch, gamepad and gestures.** `TouchEvent`, `GamepadButtonEvent`, `GamepadAxisEvent` and
-      `GestureEvent` are in the event vocabulary and script grammar, and NullWindow replays them.
-      Adapters: Android multi-touch and gamepad key/axis events; Wayland `wl_touch`; X11/XCB
-      XInput2 touch; Win32 `WM_TOUCH` and `WM_GESTURE`; Cocoa magnify/rotate/swipe/smart-magnify
-      gestures. Drag/drop adapters (X11/XCB XDND, Win32 OLE/WM_DROPFILES, Cocoa NSDraggingSession,
-      Wayland data-device) are implemented alongside them; a host can still feed events through
-      `injectEvent()` on backends whose OS does not report a device.
-- [ ] **[Deferred]** **An Android integration example.** The backend takes a borrowed `ANativeWindow`
-      and forwarded input events, which is the only shape a library can have - the activity hookup
-      (`surfaceCreated`/`surfaceDestroyed`/`onInputEvent`) belongs to the host and is not written
-      down anywhere yet. Live Android, iOS, macOS/Cocoa, Win32, and Wayland validation remains
-      **deferred for the time being** (\ref doc_sdk_roadmap §8).
-- [x] **Relative mouse capture and pointer lock ("raw mouse look").** Implemented on X11/XCB and
-      headless: `MouseMoveEvent` carries `raw`/`rawDx`/`rawDy`, `Window::isRelativePointerMode()`
-      tracks capture state, `RelativePointerAccumulator` preserves sub-pixel motion,
-      `SphInputScript` supports `rawmove`, and X11/XCB confine the pointer via `XGrabPointer` /
-      `xcb_grab_pointer` with XInput2 `XI_RawMotion` (warp fallback when XI2 is absent).
-      **Deferred** (\ref doc_sdk_roadmap §8): Wayland `zwp_pointer_constraints_v1` +
-      `zwp_relative_pointer_v1`, Win32 `WM_INPUT` + `ClipCursor`, Cocoa
-      `CGAssociateMouseAndMouseCursorPosition`.
-- [x] **OS hardware cursor shapes and custom bitmaps.** Implemented on X11/XCB and headless:
-      `PointerCursorShape` (renamed to avoid `<X11/X.h>`'s `CursorShape` macro), `CursorBitmap`,
-      `setCursorShape`/`cursorShape`/`setCustomCursor`/`clearCustomCursor`/`hasCustomCursor`,
-      `XcursorLibraryLoadCursor`/`XcursorImageLoadCursor` on X11, `xcb-cursor` + glyph-font
-      fallback + XRender ARGB32 cursors on XCB, and `premultiplyCursorArgb32` /
-      `clampedCursorHotspot` helpers. **Deferred**: Wayland/Win32/Cocoa/Android live validation
-      (\ref doc_sdk_roadmap §5, §8).
-- [x] **Desktop gamepad backends, hotplug, layout mapping and haptics.** Implemented for Linux
-      `evdev` and headless (`Platform/SphGamepad.hpp`/`.cpp`): `GamepadManager` with `inotify`
-      hotplug, `EventKind::GamepadDevice` (`GamepadDeviceEvent`), `GamepadTranslator`, radial stick
-      and linear trigger deadzones, `ABS_HAT0X`/`ABS_HAT0Y` D-pad transitions, `FF_RUMBLE`
-      output via `EVIOCSFF`, and `SphInputScript` `gamepad connect`/`disconnect`. **Deferred**:
-      Win32 (XInput/GameInput) and Cocoa (`GCController`) backends (\ref doc_sdk_roadmap §5, §8).
-- [x] **Display modes, window lifecycle events and idle inhibition.** Implemented for Linux X11/XCB
-      and headless: `DisplayMode` + `PlatformServices::displayModes()` (XRandR enumeration with
-      `computeRefreshMillihertz`), `FullscreenMode` (`Windowed`, `BorderlessFullscreen`,
-      `ExclusiveFullscreen` with `_NET_WM_BYPASS_COMPOSITOR`), `WindowEventKind::Maximized` and
-      `Occluded` (`PropertyNotify`/`VisibilityNotify` + focus tracking), and ref-counted
-      `acquireIdleInhibit`/`releaseIdleInhibit`/`isIdleInhibited` (D-Bus
-      `org.freedesktop.ScreenSaver` + `XScreenSaverSuspend` fallback). **Deferred**:
-      Wayland/Win32/Cocoa/Android live validation (\ref doc_sdk_roadmap §5, §8).
-- [x] **IME candidate-window spot anchors and live input-language events.** Implemented on X11/XCB:
-      `setTextInputCursor()` updates XIM `XNSpotLocation` on both `X11Window` and `XcbXim`
-      (`xcb-imdkit`), and XKB state/names events emit `WindowEventKind::InputLanguageChanged`
-      mapped via `bcp47FromXkbGroupName`. **Deferred**: Wayland `set_cursor_rectangle` and
-      Win32/Cocoa/Android live IME validation (\ref doc_sdk_roadmap §5, §8).
-- [ ] Frame pacing and vsync hints belong to the graphics backend; a window that also promised them
-      would have to know the API. Nothing to add here - this row exists so the absence is deliberate
-      rather than forgotten.
+- **iOS has no backend, on purpose.** There is no Metal backend in Kaldi, so a `UIWindow` /
+  `CAMetalLayer` drawable would have no consumer - the same reason `Kld::WindowSystem` has no
+  iOS enumerator.
+- **Frame pacing and vsync belong to the graphics backend.** A window that promised them would
+  have to know the graphics API, so swap/present pacing stays in Kaldi backends rather than in
+  `Sph::Window`.
 
 ## Text composition, physical keys and scripted input
 
@@ -227,3 +147,25 @@ Three input facilities landed together, because each one needs the other two to 
 - **Win32, Cocoa, Android:** compile-guarded adapters exist for clipboard, drag-and-drop, IME,
   platform services, and modal/owner flags; native builds/live validation and Win32/Cocoa gamepad
   polling are deferred (\ref doc_sdk_roadmap §8).
+
+## TODOs and known gaps
+
+- [ ] **[Deferred]** Compile and validate **Win32**, **Cocoa**, and **Android** backends on
+      their own platforms, then run the `[sepha][window][native]` parity suite
+      (\ref doc_sdk_roadmap §8).
+- [ ] **[Deferred]** Exercise the **Wayland** backend against a live compositor (creation, input,
+      fractional scaling, `zwp_text_input_v3`, `wl_data_device`, and `xdg_toplevel.set_parent`).
+- [ ] **A native cursor on Wayland.** `setCursorVisible()` records the request, but hiding a
+      pointer requires setting a `wl_cursor` through `wl_pointer.set_cursor`, which this backend
+      does not implement yet.
+- [ ] **[Deferred]** **An Android integration example.** The activity hookup
+      (`surfaceCreated`/`surfaceDestroyed`/`onInputEvent`) belongs to the host and is not written
+      down yet.
+- [ ] **[Deferred]** Non-Linux **relative pointer lock**: Wayland
+      `zwp_pointer_constraints_v1` + `zwp_relative_pointer_v1`, Win32 `WM_INPUT` + `ClipCursor`,
+      and Cocoa `CGAssociateMouseAndMouseCursorPosition` (\ref doc_sdk_roadmap §8).
+- [ ] **[Deferred]** Non-Linux **gamepad backends**: Win32 (XInput/GameInput) and Cocoa
+      (`GCController`) (\ref doc_sdk_roadmap §5, §8).
+- [ ] **[Deferred]** Non-Linux **IME anchor, cursor, display-mode and idle-inhibit validation**:
+      Wayland `set_cursor_rectangle`, plus Wayland/Win32/Cocoa/Android live validation for hardware
+      cursors, display modes, lifecycle events and idle inhibition (\ref doc_sdk_roadmap §5, §8).

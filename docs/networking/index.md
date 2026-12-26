@@ -8,6 +8,6 @@ Elvavena, the OS calls live in Euphemy; the module pages are
 
 | Note | What it covers |
 |---|---|
-| \subpage doc_netcode | The transport-agnostic session: packet/fragment layout, reliable channels, snapshots and deltas, interpolation/jitter, prediction/rollback, lockstep, the reference replication pipeline and the remaining milestones. |
-| \subpage doc_http | The deliberately minimal HTTP/1.1 layer over `Euph::Io::Socket`: parser/serializer split, client/server, limits, and what is intentionally absent. |
+| \subpage doc_netcode | The transport-agnostic session: packet/fragment layout, reliable channels, snapshots and deltas, interpolation/jitter, prediction/rollback, lockstep, replication policy, AEAD security, STUN NAT traversal and remaining milestones. |
+| \subpage doc_http | The minimal HTTP/1.1 layer over `Euph::Io::Socket`: parser/serializer split, client/server, `EuphHttpCodecs` (chunked, keep-alive, HTTPS/TLS via `EuphTlsDevice`), limits and intentional exclusions. |
 | \subpage doc_platform | Readiness (`EventPoller`) vs completion (`IoUring`/`Iocp`), the wakeup seam, the polling event loop, and the two ring-buffer contracts. |

@@ -59,9 +59,6 @@ about a driver's behaviour.
 | slangc | `/usr/bin/slangc` | 2026.22.1 |
 | naga | `~/.cargo/bin/naga` | 30.0.2 |
 | llc / llvm-spirv | `/usr/lib/llvm/23/bin/` | LLVM 23.1.6 |
-| cargo-gpu | `~/.cargo/bin/cargo-gpu` | 0.11.0 |
-| spirv-val / spirv-dis | `/usr/bin/` | SPIRV-Tools v2026.4.1 (2026-10-12) - accepts the current revisions, and the Slang source-language enumerator (§4) |
-| spirv-cross | `/usr/local/bin/spirv-cross` | vulkan-sdk-1.4.363.0-96-g78b75e2d (the same library the tests link) |
 | cargo-gpu | `~/.cargo/bin/cargo-gpu` | 0.11.0 (rev 62401280) |
 | rust-gpu | `spirv-std` / `rustc_codegen_spirv` | 0.11.0 |
 | rust-gpu toolchain | `rustup` | `nightly-2026-08-15`, 1.99.0-nightly (d453bdd8f), components `rust-src`, `rustc-dev`, `llvm-tools` |
@@ -280,11 +277,12 @@ APIs, and Kaldi already documents and enforces it.
 
 ### 6.3 What the HAL does with the number
 
-`Lib/KaldiVK/VkExecutorPipelines.cpp` (file comment) states the mapping: *"Kaldi's slots
-are per-kind [...]. The executor maps every kind into set 0 at the portable slot
-number"*, and it rejects two different resource kinds claiming one slot. GL and GLES
-bind at the same slot with their own binding points; D3D maps the slot to a register
-in space 0. In other words:
+`Lib/KaldiVK/VkExecutorPipelines.cpp` allocates **six descriptor sets** by resource kind
+(`set 0` sampled images, `set 1` samplers, `set 2` uniform buffers, `set 3` storage buffers,
+`set 4` storage images, `set 5` input attachments; see \ref doc_shaders §1 and
+\ref mod_kaldivk). The provenance probes stay in `set = 0, binding = 0` so the single-SSBO
+GLSL/ESSL/HLSL SM 5.0 comparisons remain portable across every target. GL and GLES bind at
+each kind's flat slot; D3D maps slots to registers in space 0. In other words:
 
 - the **frontend** (Lotte) writes one module, one `PipelineBindingLayout` and one
   vertex stream, and never asks which API is behind the device;
@@ -372,7 +370,7 @@ line of the file records the mistake so nobody "fixes" it back.
 - **No HLSL semantic validation.** `dxc -T ...` proves the front end accepted the
   text; it says nothing about a driver, and this note never claims otherwise.
 - **No pixel comparison.** The three-backend visual check lives in
-  [`../Sandbox/README.md`](../../Sandbox/README.md); this study is about artefacts.
+  [`Sandbox/README.md`](../../Sandbox/README.md); this study is about artefacts.
 - **No vendored tool.** Installing one of these into the build would undo
   `offline-shaders-experiment` and rule 4 of [`SHADERS.md`](SHADERS.md) §1 in one step.
 
@@ -473,7 +471,7 @@ Overrides, for a host whose tools are not on `PATH`:
   that needs no compiler at all.
 - [`SHADER_CACHE.md`](SHADER_CACHE.md) - the driver's program binary, the only cache
   that survives.
-- [`../../KaldiVK/VkExecutorPipelines.cpp`](../../Lib/KaldiVK/VkExecutorPipelines.cpp) -
-  the descriptor model quoted in §6.3.
-- [`../../Kaldi/KaldiOperation.hpp`](../../Lib/Kaldi/KaldiOperation.hpp) -
+- [`../../Lib/KaldiVK/VkExecutorPipelines.cpp`](../../Lib/KaldiVK/VkExecutorPipelines.cpp) -
+  the descriptor model described in §6.3.
+- [`../../Lib/Kaldi/KaldiOperation.hpp`](../../Lib/Kaldi/KaldiOperation.hpp) -
   `PipelineBindingLayout` and the flat `slot`.

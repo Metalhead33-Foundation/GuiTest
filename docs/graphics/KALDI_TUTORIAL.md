@@ -215,7 +215,7 @@ Five things worth internalising:
 - **The backends validate.** A draw without a bound pipeline answers
   "no graphics pipeline is bound" instead of guessing.
 - **Destroy order does not matter.** Destroy commands are retirement requests, so
-  they never have to wait for the last draw; the backend owns the GPU lifetime (5).
+  they never have to wait for the last draw; the backend owns the GPU lifetime (§5).
 
 ### 2.4 Readback
 
@@ -261,7 +261,8 @@ reports:
 ### 2.5 The C ABI
 
 A backend builds into a shared library that exports a tiny C surface
-(`Kld/KldImplLib.h`):
+(types in `Lib/Kaldi/KaldiLib.h`, backend entry points declared in each
+`Lib/Kaldi<Backend>/KldImplLib.h`):
 
 ```cpp
 MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window,

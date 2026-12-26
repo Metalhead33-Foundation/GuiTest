@@ -257,7 +257,7 @@ Four shapes are in use or available, and a new format picks one explicitly:
 | Fixed record, strict | A single `u16` version, bumped for every change; the reader knows only its own version | Simplest; an old reader refuses a newer file outright | `.lmesh` today (`u16 version`, `u16 flags`); `MeshFileVersion = 1` |
 | Tagged fields | A field has a four-byte tag and a type; the reader skips a type it does not know | A name table and a tag per field; no random access through the body | [`ElvVersionedArchive.hpp`](../Lib/Elvavena/Io/ElvVersionedArchive.hpp) (major + per-package minor; `ArchiveStatus`) |
 | Section table | A directory of `(fourCC, byteLength)`; unknown sections are skipped by length, known ones read in any order | A small directory; per-section lengths make skipping possible | Not implemented for any engine payload; if a container needs it, add it to the generic archive layer, not to a bespoke file (`ASSET_STREAMING.md` §6 rule 2) |
-| Fixed record, major + minor | A new field is appended at the **end** of the record's positional field list and `minor` increments; a field is never inserted, reordered or removed. A reader accepts its own major and a minor up to its own, reads the fields it knows and ignores the trailing ones | Two more bytes and an append-only discipline; a reader reaches a newer minor only when the bytes it does not know can be skipped — the record is the payload and the reader stops at its own last field, or a length says where the record ends | Used by the records of [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §2.3.6 (`Asset/LteSkeletonFormat.hpp`, `Asset/LteSkinFormat.hpp`, `Asset/LteMorphFormat.hpp`, `Asset/LteClipFormat.hpp`, `Asset/LteVisemeFormat.hpp`, shared frame in `Asset/LteRecordFormat.hpp`): `major = 1, minor = 0` |
+| Fixed record, major + minor | A new field is appended at the **end** of the record's positional field list and `minor` increments; a field is never inserted, reordered or removed. A reader accepts its own major and a minor up to its own, reads the fields it knows and ignores the trailing ones | Two more bytes and an append-only discipline; a reader reaches a newer minor only when the bytes it does not know can be skipped — the record is the payload and the reader stops at its own last field, or a length says where the record ends | Used by the shared `Asset/LteRecordFormat.hpp` frame (`major = 1, minor = 0`): asset records `.lskel` (`LSKL`), `.lskin` (`LSKN`), `.lmorph` (`LMRF`), `.lanim` (`LANM`), `.lvis` (`LVIS`) and `.lmodel` (`LMDL`, `Asset/LteModelFormat.hpp`); renderer world payloads `.lprobe` (`LPRB`), `.lfog` (`LFOG`) and `.lsky` (`LSKY`, `GFX/LteWorldDataFormat.hpp`); and binary GUI layouts `.lgui` (`LGUI`, `Gui/Core/LteGuiLayoutFormat.hpp`, written directly over `Elv::Io::DataStream<Big>`) |
 
 If a new format expects additive fields, choose the shape **now** rather than retrofitting it
 later: a single-version record whose body is positional cannot grow a field without a major
@@ -313,11 +313,12 @@ every header for, and the format's note (if any) links it rather than restating 
   struct, and is not a file-format definition language.
 - **No mandated compression or encryption.** The device layer owns both.
 - **No JSON schema for a payload's descriptor.** That is tooling's, not the payload's.
-- **No layout for animations, morphs or skeletons here.** [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md)
-  §2.3 says what those records must contain and §2.3.6 draws their layouts; the records
-  (`.lskel`, `.lskin`, `.lmorph`, `.lanim`, `.lvis`) follow this note's frame and are frozen at
-  `major = 1, minor = 0`. The `.epak` container is the generic chunk layer of
-  [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §4: the one place a chunk codec may be named.
+- **No layout for animations, morphs, skeletons or world payloads here.**
+  [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §2.3 inventories the frozen `major = 1, minor = 0`
+  formats (`.lskel`, `.lskin`, `.lmorph`, `.lanim`, `.lvis`, `.lmodel`, `.lprobe`, `.lfog`,
+  `.lsky` and binary `.lgui`); the authoritative wire layouts live in their owning headers.
+  The `.epak` container is the generic chunk layer of [`ASSET_STREAMING.md`](ASSET_STREAMING.md)
+  §4: the one place a chunk codec may be named.
 - **No change to `.lmesh`, the archive or the image codecs.** This note is forward-looking; it
   records what the next format must do, not a revision of the ones that already pass.
 

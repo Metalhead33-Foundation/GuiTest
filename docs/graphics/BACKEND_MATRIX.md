@@ -23,17 +23,17 @@ with a message, never a silent no-op and never a false success. `InvalidCommand`
 
 | Opcode | GL | GLES | VK | D3D11 | D3D12 |
 |---|---|---|---|---|---|
-| `OpCreateBuffer` | yes | yes | yes | yes | yes |
+| `OpCreateBufferObject` | yes | yes | yes | yes | yes |
 | `OpCreateTexture2D` | yes | yes | yes | yes | yes |
 | `OpCreateTexture2DArray` | yes | yes | yes | yes | yes |
 | `OpCreateTexture3D` | yes | yes | yes | yes | yes |
 | `OpCreateTextureCube` | yes | yes | yes | yes | yes |
 | `OpCreateTexture1D` | yes | API | yes | yes | yes |
-| `OpUploadBufferToImage2D` | yes | yes | yes | yes | yes |
+| `OpCopyBufferToImage2D` | yes | yes | yes | yes | yes |
 | `OpCopyImage2D` / `OpBlitImage2D` | yes | yes | yes | yes | yes |
-| `OpReadImage2D` / `...IntoBuffer` | yes | yes | yes | yes | yes |
+| `OpReadImage2D` / `OpCopyImage2DToBuffer` | yes | yes | yes | yes | yes |
 | `OpResolveImage2D` | yes | yes | yes | yes | yes |
-| `OpGenerateMipmaps` | yes | yes | yes | yes | yes |
+| `OpGenerateTextureMipmaps` | yes | yes | yes | yes | yes |
 | `OpCreateSampler` | yes | yes | yes | yes | yes |
 | tiled/sparse resources (`OpBindTile`) | yes (ext) | yes (ext) | **gap** (§7) | API | yes (ext) |
 | sampler feedback map | API | API | **gap** (§7) | API | API |
@@ -46,11 +46,11 @@ dialects at all; desktop GL has it in core.
 | Opcode | GL | GLES | VK | D3D11 | D3D12 |
 |---|---|---|---|---|---|
 | `OpCreatePipeline` (graphics) | yes | yes | yes | yes | yes |
-| `OpCreatePipeline` (compute) | yes | yes (3.1+) | yes | yes | yes |
+| `OpCreateComputePipeline` | yes | yes (3.1+) | yes | yes | yes |
 | `OpDraw` / indexed / instanced | yes | yes | yes | yes | yes |
 | base-instance draws | yes | API | yes (ext) | yes | yes |
 | `OpDrawIndirect` (incl. count > 1) | yes (4.3) | yes (3.1) | yes | yes | yes |
-| `OpDispatch` / indirect | yes | yes | yes | yes | yes |
+| `OpDispatchCompute` / `OpDispatchComputeIndirect` | yes | yes | yes | yes | yes |
 | `OpDrawPatches` (tessellation) | yes | yes (3.2) | yes (ext) | yes | yes |
 | `OpDispatchMesh` | yes (ext) | API | yes (ext) | API | yes (ext) |
 | conservative rasterisation | yes (ext) | **gap** (§7) | yes (ext) | API | API |
@@ -88,11 +88,11 @@ cover (see §6 for what those probes do run).
 | Opcode | GL | GLES | VK | D3D11 | D3D12 |
 |---|---|---|---|---|---|
 | `OpCreateQueryPool` (occlusion, timestamp) | yes | yes (ext) | yes | yes | yes |
-| `OpResetQueryPool` / `OpGetQueryResults` | yes | yes | yes | yes | yes |
+| `OpResetQueryPool` / `OpReadQueryResults` | yes | yes | yes | yes | yes |
 | `OpBeginFrame` / `OpEndFrame` / `OpPresent` | yes | yes | yes | yes | yes |
 | explicit swapchain objects | yes | yes | yes | yes | yes |
 | ten-bit presentation (`RGB10A2U`, opt-in `bTenBitOutput`) | no - 8-bit reported | no - 8-bit reported | yes - `A2B10G10R10_UNORM_PACK32` when the surface offers it | format translates, 8-bit reported | format translates, 8-bit reported |
-| `OpPushDebugLabel` | yes (ext) | yes (ext) | yes (ext) | yes | yes |
+| `OpDebugLabelBegin` | yes (ext) | yes (ext) | yes (ext) | yes | yes |
 
 
 ## 6. What each backend is verified by
@@ -113,12 +113,13 @@ strictly more than a compile.
 
 ## 7. The open cells
 
-Two cells are `gap` rather than `API`, and each is a design item rather than a missing
+Three cells are `gap` rather than `API`, and each is a design item rather than a missing
 line:
 
 | Gap | Why it is not a small change | Seam it needs |
 |---|---|---|
 | Vulkan tiled/sparse resources | Sparse binding is not a command-buffer operation: the image needs `VK_IMAGE_CREATE_SPARSE_*` and the mapping is submitted through `vkQueueBindSparse`, a queue this context does not acquire. Device memory is allocated per tile. | A sparse queue in `VkContext` plus a `bindTile` that records into a sparse submission rather than the main one. |
+| Vulkan sampler feedback map | Requires `VK_EXT_sampler_feedback` / residency-tracking descriptor support not currently wired into the HAL baseline. | Extension probe and feedback-map resource ops across `Kaldi` and `KaldiVK`. |
 | GLES conservative rasterisation | `NV_conservative_raster` is desktop-only and the ES dialect has no equivalent. It is listed as a gap because the API question ("is there an ES spelling?") is genuinely open, not because work is pending. | Nothing known — it may belong in the `API` column. |
 
 The former Direct3D 12 cells are now implemented: mip generation uses a cached internal
