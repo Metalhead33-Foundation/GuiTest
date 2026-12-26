@@ -221,3 +221,66 @@ TEST_CASE("A dial draws its face, its ticks and its needle", "[gui][dial]")
 	REQUIRE(renderer.quads.size() == 1);
 	CHECK(renderer.quads[0].colour == dial.dialStyle().faceDisabled);
 }
+
+TEST_CASE("A themed dial maps tick and needle sprites to their atlas sub-rectangles", "[gui][dial][sprites]")
+{
+	class SubRectDialTheme : public Theme {
+	public:
+		std::string_view name() const override { return "SubRectDialTheme"; }
+		std::optional<ThemeSkin> skin(ThemeElement element, WidgetState) const override
+		{
+			ThemeSkin out;
+			if (element == ThemeElement::Dial) {
+				out.binding.texture = 31u;
+				out.uv[0] = glm::fvec2(0.0f, 0.0f);
+				out.uv[1] = glm::fvec2(0.5f, 0.5f);
+				return out;
+			}
+			if (element == ThemeElement::DialTick) {
+				out.binding.texture = 32u;
+				out.uv[0] = glm::fvec2(0.25f, 0.10f);
+				out.uv[1] = glm::fvec2(0.35f, 0.40f);
+				return out;
+			}
+			if (element == ThemeElement::DialNeedle) {
+				out.binding.texture = 33u;
+				out.uv[0] = glm::fvec2(0.60f, 0.20f);
+				out.uv[1] = glm::fvec2(0.70f, 0.80f);
+				return out;
+			}
+			return std::nullopt;
+		}
+		Lotte::Text::TextAttributes textStyle(ThemeTextRole, WidgetState) const override { return {}; }
+		ThemeMetrics metrics(ThemeElement) const override { return {}; }
+	};
+
+	Dial dial;
+	place(dial, 0.0f, 0.0f, 100.0f, 100.0f);
+	dial.setRange(0.0f, 100.0f);
+	dial.setValue(50.0f);
+	SubRectDialTheme theme;
+	dial.setTheme(&theme);
+
+	DialRenderer renderer;
+	dial.render(renderer);
+	REQUIRE(renderer.texturedCorners.size() == 10u);
+
+	const ColouredTexturedQuadCorners& tick = renderer.texturedCorners.front();
+	CHECK(tick.binding.texture == 32u);
+	CHECK(tick.uv[0] == glm::fvec2(0.25f, 0.10f));
+	CHECK(tick.uv[1] == glm::fvec2(0.35f, 0.10f));
+	CHECK(tick.uv[2] == glm::fvec2(0.25f, 0.40f));
+	CHECK(tick.uv[3] == glm::fvec2(0.35f, 0.40f));
+
+	const ColouredTexturedQuadCorners& needle = renderer.texturedCorners.back();
+	CHECK(needle.binding.texture == 33u);
+	CHECK(needle.uv[0] == glm::fvec2(0.60f, 0.20f));
+	CHECK(needle.uv[1] == glm::fvec2(0.70f, 0.20f));
+	CHECK(needle.uv[2] == glm::fvec2(0.60f, 0.80f));
+	CHECK(needle.uv[3] == glm::fvec2(0.70f, 0.80f));
+
+	const DialStyle scaled = dial.dialStyle().scaled(2.0f);
+	CHECK(scaled.pointerThickness == Catch::Approx(dial.dialStyle().pointerThickness * 2.0f));
+	CHECK(scaled.tickThickness == Catch::Approx(dial.dialStyle().tickThickness * 2.0f));
+	CHECK(scaled.ringThickness == Catch::Approx(dial.dialStyle().ringThickness * 2.0f));
+}

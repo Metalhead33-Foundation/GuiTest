@@ -37,6 +37,7 @@
 #include <Lotte/LteKld.hpp>
 #include <Kaldi/KldCommandBuffer.hpp>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -79,6 +80,10 @@ private:
 	Range resident;
 	std::vector<VertexType> vertexCache;
 	std::vector<std::uint32_t> indexCache;
+	std::uint32_t uploadedVertices = 0;
+	std::uint32_t uploadedIndices = 0;
+	std::deque<std::vector<VertexType>> stagedVertices;
+	std::deque<std::vector<std::uint32_t>> stagedIndices;
 public:
 	/** @brief Creates an empty batch with no GPU buffers. */
 	GuiGeometryBatch() = default;
@@ -105,6 +110,10 @@ public:
 	{
 		vertexCache.clear();
 		indexCache.clear();
+		uploadedVertices = 0;
+		uploadedIndices = 0;
+		stagedVertices.clear();
+		stagedIndices.clear();
 		resident = Range{};
 	}
 
@@ -154,32 +163,49 @@ public:
 	void recordUpload(CommandBuffer& commands)
 	{
 		if (empty()) return;
-		const std::uint32_t vertexBytes = std::uint32_t(vertexCache.size() * sizeof(VertexType));
-		const std::uint32_t indexBytes = std::uint32_t(indexCache.size() * sizeof(std::uint32_t));
+		const std::uint32_t vertexCount = std::uint32_t(vertexCache.size());
+		const std::uint32_t indexCount = std::uint32_t(indexCache.size());
+		if (vertexBuffer && indexBuffer && uploadedVertices == vertexCount && uploadedIndices == indexCount) {
+			return;
+		}
+		const std::uint32_t vertexBytes = std::uint32_t(vertexCount * sizeof(VertexType));
+		const std::uint32_t indexBytes = std::uint32_t(indexCount * sizeof(std::uint32_t));
 
 		if (!vertexBuffer) {
-			vertexBuffer.emplace(KldOopDetail::createBuffer(commands, vertexBytes, Kld::BUFFER_USAGE_VERTEX, vertexCache.data()));
+			stagedVertices.push_back(vertexCache);
+			vertexBuffer.emplace(KldOopDetail::createBuffer(commands, vertexBytes, Kld::BUFFER_USAGE_VERTEX, stagedVertices.back().data()));
 			vertexCapacityBytes = vertexBytes;
-		} else {
-			if (vertexBytes > vertexCapacityBytes) {
-				vertexBuffer->resize(vertexBytes);
-				vertexCapacityBytes = vertexBytes;
-			}
-			vertexBuffer->update(0, vertexBytes, vertexCache.data());
+		} else if (vertexBytes > vertexCapacityBytes) {
+			vertexBuffer->resize(vertexBytes);
+			vertexCapacityBytes = vertexBytes;
+			stagedVertices.push_back(vertexCache);
+			vertexBuffer->update(0, vertexBytes, stagedVertices.back().data());
+		} else if (vertexCount > uploadedVertices) {
+			stagedVertices.emplace_back(vertexCache.begin() + uploadedVertices, vertexCache.end());
+			const std::uint32_t offsetBytes = std::uint32_t(uploadedVertices * sizeof(VertexType));
+			const std::uint32_t sliceBytes = std::uint32_t(stagedVertices.back().size() * sizeof(VertexType));
+			vertexBuffer->update(offsetBytes, sliceBytes, stagedVertices.back().data());
 		}
+		uploadedVertices = vertexCount;
 
 		if (!indexBuffer) {
-			indexBuffer.emplace(KldOopDetail::createBuffer(commands, indexBytes, Kld::BUFFER_USAGE_INDEX, indexCache.data()));
+			stagedIndices.push_back(indexCache);
+			indexBuffer.emplace(KldOopDetail::createBuffer(commands, indexBytes, Kld::BUFFER_USAGE_INDEX, stagedIndices.back().data()));
 			indexCapacityBytes = indexBytes;
-		} else {
-			if (indexBytes > indexCapacityBytes) {
-				indexBuffer->resize(indexBytes);
-				indexCapacityBytes = indexBytes;
-			}
-			indexBuffer->update(0, indexBytes, indexCache.data());
+		} else if (indexBytes > indexCapacityBytes) {
+			indexBuffer->resize(indexBytes);
+			indexCapacityBytes = indexBytes;
+			stagedIndices.push_back(indexCache);
+			indexBuffer->update(0, indexBytes, stagedIndices.back().data());
+		} else if (indexCount > uploadedIndices) {
+			stagedIndices.emplace_back(indexCache.begin() + uploadedIndices, indexCache.end());
+			const std::uint32_t offsetBytes = std::uint32_t(uploadedIndices * sizeof(std::uint32_t));
+			const std::uint32_t sliceBytes = std::uint32_t(stagedIndices.back().size() * sizeof(std::uint32_t));
+			indexBuffer->update(offsetBytes, sliceBytes, stagedIndices.back().data());
 		}
+		uploadedIndices = indexCount;
 
-		resident = Range{ 0, std::uint32_t(indexCache.size()), 0 };
+		resident = Range{ 0, indexCount, 0 };
 	}
 
 	/**

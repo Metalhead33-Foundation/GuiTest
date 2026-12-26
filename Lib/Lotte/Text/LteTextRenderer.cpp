@@ -352,7 +352,7 @@ void TextRenderer::recordDrawState()
 
 void TextRenderer::flush()
 {
-	if (batch_.empty()) {
+	if (batch_.empty() || runs_.empty()) {
 		runs_.clear();
 		return;
 	}

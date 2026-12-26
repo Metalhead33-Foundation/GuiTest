@@ -406,8 +406,6 @@ to `DataObject`.
 
 - **`ScrollBar` accessible role** wiring and **UIA / NSAccessibility** OS adapters (Linux
   AT-SPI D-Bus is implemented).
-- **Text clipping in `ListBox`/`GuiScene`:** `TextRenderer::pushClip()` exists, but partially
-  scrolled list rows still withhold text instead of clipping per block.
 - **Procedural atlas re-paletting** for `Dark` / high-contrast appearance modes (caption and
   border colours already adapt).
 - **Grid 1.0 exclusions:** variable row heights, column reordering, non-text cell editors,

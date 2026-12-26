@@ -41,6 +41,7 @@
 #include <Kaldi/KaldiOperation.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace Lotte {
@@ -235,6 +236,8 @@ public:
 	virtual void pushClip(const Gfx::PixelRect& rect) { (void)rect; }
 	/** @brief Ends the innermost @ref pushClip; unmatched calls are ignored. */
 	virtual void popClip() {}
+	/** @brief Effective clip rectangle when clipping is active, or empty when unclipped. */
+	virtual std::optional<Gfx::PixelRect> activeClip() const noexcept { return std::nullopt; }
 	///@}
 
 	/// @name Bulk submission

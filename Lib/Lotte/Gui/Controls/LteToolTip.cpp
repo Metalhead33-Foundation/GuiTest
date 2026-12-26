@@ -426,6 +426,15 @@ void ToolTip::render(GuiRenderer& renderer)
 									 bodyMin.y + bands.y + padding.y);
 	const glm::fvec2 contentBottomRight(bodyMax.x - bands.z - padding.x,
 										 bodyMax.y - bands.w - padding.y);
+	const bool clipped = renderer.supportsClipping();
+	if (clipped) {
+		renderer.pushClip(Gfx::PixelRect {
+			contentTopLeft.x,
+			contentTopLeft.y,
+			std::max(contentBottomRight.x - contentTopLeft.x, 0.0f),
+			std::max(contentBottomRight.y - contentTopLeft.y, 0.0f)
+		});
+	}
 	float textLeft = contentTopLeft.x;
 	if (shownIcon != ToolTipIcon::NoIcon) {
 		const float iconSize = std::max(style.iconSize, 0.0f);
@@ -470,6 +479,9 @@ void ToolTip::render(GuiRenderer& renderer)
 		block.bottomRight = contentBottomRight;
 		block.align = LabelAlign::Left;
 		textPainter(block, renderer);
+	}
+	if (clipped) {
+		renderer.popClip();
 	}
 }
 

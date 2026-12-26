@@ -149,12 +149,14 @@ TEST_CASE("A clipped list keeps every row text inside its content rectangle", "[
 	const Lotte::Gfx::PixelRect clip = clipped.clips.front();
 	CHECK(clip.width > 0.0f);
 	CHECK(clip.height > 0.0f);
-	// The partial fourth row gets a clipped background but no text: the text pass has no scissor.
-	CHECK(blocks.size() == 3);
-	for (const TextBlock& block : blocks) {
-		CHECK(block.topLeft.y >= clip.y - 0.01f);
-		CHECK(block.bottomRight.y <= clip.y + clip.height + 0.01f);
+	// When clipping is available, the partial fourth row is emitted with its full row geometry so
+	// the text pass clips it cleanly at the content edge instead of jumping its baseline.
+	REQUIRE(blocks.size() == 4);
+	for (int i = 0; i < 3; ++i) {
+		CHECK(blocks[std::size_t(i)].topLeft.y >= clip.y - 0.01f);
+		CHECK(blocks[std::size_t(i)].bottomRight.y <= clip.y + clip.height + 0.01f);
 	}
+	CHECK(blocks[3].bottomRight.y > clip.y + clip.height - 0.01f);
 
 	// A renderer without a scissor must not spill the partially visible fourth row: the policy
 	// falls back to drawing the whole rows only.
@@ -416,4 +418,15 @@ TEST_CASE("MultiColumn flows rows into columns and pages sideways", "[gui][listb
 	CHECK(list.indexAt(glm::fvec2(50.0f, 10.0f)) == 5);
 	list.onWheel(1.0f, glm::fvec2(50.0f, 10.0f));
 	CHECK(list.firstColumn() == 1); // clamped: two columns fit
+}
+
+TEST_CASE("ListBoxStyle scales pixel dimensions and supports a separate row factor", "[gui][listbox]")
+{
+	ListBoxStyle base;
+	const ListBoxStyle scaled = base.scaled(1.5f, 2.0f);
+	CHECK(scaled.itemHeight == Catch::Approx(base.itemHeight * 2.0f));
+	CHECK(scaled.contentPadding.x == Catch::Approx(base.contentPadding.x * 1.5f));
+	CHECK(scaled.contentPadding.y == Catch::Approx(base.contentPadding.y * 1.5f));
+	CHECK(scaled.textPadding == Catch::Approx(base.textPadding * 1.5f));
+	CHECK(scaled.frameWidth == Catch::Approx(base.frameWidth * 1.5f));
 }

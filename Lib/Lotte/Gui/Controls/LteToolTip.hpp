@@ -114,6 +114,25 @@ struct ToolTipStyle {
 	float autoPopDelay = 5.0f;
 	/** @brief Seconds to wait before a hint reappears after leaving and re-entering. */
 	float reshowDelay = 0.1f;
+
+	/** @brief Returns a copy with pixel dimensions scaled by @p factor. */
+	[[nodiscard]] ToolTipStyle scaled(float factor) const noexcept
+	{
+		const float k = factor > 0.0f ? factor : 1.0f;
+		ToolTipStyle out = *this;
+		out.frameWidth *= k;
+		out.titleGap *= k;
+		out.tailHeight *= k;
+		out.tailWidth *= k;
+		out.iconSize *= k;
+		out.iconGap *= k;
+		out.padding *= k;
+		out.offset *= k;
+		out.minimumWidth *= k;
+		out.minimumHeight *= k;
+		out.maximumWidth *= k;
+		return out;
+	}
 };
 
 /**

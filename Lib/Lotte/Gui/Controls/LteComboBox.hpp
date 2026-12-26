@@ -96,13 +96,29 @@ struct ComboBoxStyle {
 	 * curve cutting through it. This is the margin that keeps both the text and the button clear of
 	 * the art without pushing either of them into the middle of the field.
 	 */
-	float captionPadding = 3.0f;
+	float captionPadding = 6.0f;
 	/** @brief Field fill when the theme has no combo frame. */
 	glm::fvec4 background { 0.10f, 0.11f, 0.14f, 1.0f };
 	/** @brief The drop-down triangle when the theme has no arrow skin. */
 	glm::fvec4 arrow { 0.86f, 0.88f, 0.94f, 1.0f };
 	/** @brief Caption colour, and the row colour the list inherits. */
 	glm::fvec4 itemText { 0.88f, 0.90f, 0.96f, 1.0f };
+
+	/** @brief Returns a copy with pixel dimensions scaled by @p factor (and row/header height by @p rowFactor). */
+	[[nodiscard]] ComboBoxStyle scaled(float factor, float rowFactor = 0.0f) const noexcept
+	{
+		const float k = factor > 0.0f ? factor : 1.0f;
+		const float rk = rowFactor > 0.0f ? rowFactor : k;
+		ComboBoxStyle out = *this;
+		out.headerHeight *= rk;
+		out.itemHeight *= rk;
+		if (out.dropDownWidth > 0.0f) {
+			out.dropDownWidth *= k;
+		}
+		out.textPadding *= k;
+		out.captionPadding *= k;
+		return out;
+	}
 };
 /** @brief A header button with a drop-down list of choices. */
 class MH_LOTTE_API ComboBox : public Widget

@@ -157,6 +157,23 @@ struct ListBoxStyle {
 	float highlightInset = 3.0f;
 	/** @brief Width of the scroll indicator, in pixels; zero hides it. */
 	float scrollIndicator = 4.0f;
+
+	/** @brief Returns a copy with pixel dimensions scaled by @p factor (and row height by @p rowFactor). */
+	[[nodiscard]] ListBoxStyle scaled(float factor, float rowFactor = 0.0f) const noexcept
+	{
+		const float k = factor > 0.0f ? factor : 1.0f;
+		const float rk = rowFactor > 0.0f ? rowFactor : k;
+		ListBoxStyle out = *this;
+		out.frameWidth *= k;
+		out.itemHeight *= rk;
+		out.columnWidth *= k;
+		out.contentPadding *= k;
+		out.textPadding *= k;
+		out.rowIconGap *= k;
+		out.highlightInset *= k;
+		out.scrollIndicator *= k;
+		return out;
+	}
 };
 
 /**

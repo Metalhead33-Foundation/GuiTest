@@ -1303,9 +1303,14 @@ void TextInput::render(GuiRenderer& renderer)
 		renderer.render(quad);
 	}
 
-	const glm::fvec2 contentInset(std::max(inset.x, bands.x), std::max(verticalPadding, bands.y));
-	painted.topLeft = minimum + contentInset;
-	painted.bottomRight = glm::max(maximum - contentInset, painted.topLeft);
+	const float leftInset = std::min(bands.x + inset.x, std::max((extent.x - 1.0f) * 0.5f, 0.0f));
+	const float rightInset = std::min(bands.z + inset.x, std::max((extent.x - 1.0f) * 0.5f, 0.0f));
+	const float innerHeight = std::max(extent.y - bands.y - bands.w, 0.0f);
+	const float innerPadY = std::min(inset.y, std::max((innerHeight - line) * 0.5f, 0.0f));
+	painted.topLeft = glm::fvec2(minimum.x + leftInset, minimum.y + bands.y + innerPadY);
+	painted.bottomRight = glm::max(
+		glm::fvec2(maximum.x - rightInset, maximum.y - bands.w - innerPadY),
+		painted.topLeft);
 	painted.align = LabelAlign::Left;
 	painted.caret = buffer.empty() ? TextBlock::NoCaret : caretOffset;
 	// While composing, the pre-edit cursor is the visible caret and the pre-edit replaces the

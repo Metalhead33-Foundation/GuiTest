@@ -77,34 +77,34 @@ controls built on top.
 
 Work is ordered so each tier unblocks the next without rewriting earlier layers.
 
-### Tier 0 — Correctness, metric scaling, clipping and z-interleaving
+### Tier 0 — Correctness, metric scaling, clipping and z-interleaving *(implemented)*
 
 Fixes every verified defect from §2 and establishes the rendering order required by
 multi-window and overlay UIs.
 
-- **Fix `Dial` sprite UVs:** in `Lib/Lotte/Gui/Controls/LteDial.cpp` (`drawSprite()`), copy
-  `skin.uv[0]`/`skin.uv[1]` into `sprite.uv[0..3]` instead of hardcoding `(0,0)..(1,1)`.
-- **Unify text measurement and paint scale:** pass `scale() * displayScale().text` in
-  `Sandbox/GameSystem.cpp` (`setTextMeasurer`) so `ToolTip`, `TextInput`, `Label`, and
-  `MenuBar` agree with `Sandbox/GuiScene.cpp` (`applyLabelRect`, `beginTextFrame`). Call
-  `measureCache->clear()` inside `GuiScene::applyViewport()` on resize or DPI change.
-- **Scale style metrics consistently:** derive or scale `ComboBoxStyle` (`headerHeight`,
-  `itemHeight`, `textPadding`, `captionPadding`), `ListBoxStyle` (`itemHeight`,
-  `contentPadding`), `TextInputStyle` (`padding`), and `ToolTipStyle` (`maximumWidth`,
-  `minimumWidth`, `minimumHeight`, `padding`, `iconSize`, `iconGap`, `offset`) using
-  `GuiViewport` / `DpiScale` or active font line metrics rather than raw framebuffer pixels.
-- **Typographic vertical alignment:** change `GuiScene::relayoutLabels()` to align baselines
-  using face ascent/descent metrics instead of tight ink bounds (`bounds.height()` /
-  `bounds.min`), eliminating vertical drift across mixed ascender/descender strings.
-- **Wire per-block text scissor clipping:** use the existing `TextRenderer::pushClip()` /
-  `popClip()` inside `GuiScene`, `ListBox`, `ScrollArea`, and `ToolTip` so partially
-  scrolled rows and overflowed tooltips clip cleanly instead of dropping whole lines or
-  leaking past borders.
-- **Z-interleaved quad and text rendering:** replace the scene-wide "all quads then all
-  text" two-pass split with per-layer flushing ordered by widget/window z-index (flushing
-  quads and text together for each layer/window/popup/tooltip). This retires the coarse
-  `underOverlay` glyph-suppression hack and directly unlocks Morrowind-style overlapping
-  windows.
+- **Fix `Dial` sprite UVs:** *(done)* in `Lib/Lotte/Gui/Controls/LteDial.cpp` (`drawSprite()`),
+  `skin.uv[0]`/`skin.uv[1]` populate `sprite.uv[0..3]` instead of hardcoded `(0,0)..(1,1)`.
+- **Unify text measurement and paint scale:** *(done)* `Sandbox/GameSystem.cpp`
+  (`setTextMeasurer`) now measures at `scale() * displayScale().text` with typographic
+  height, matching `Sandbox/GuiScene.cpp`, and `GuiScene::applyViewport()` clears
+  `measureCache` and hides stale tooltips on resize or DPI change.
+- **Scale style metrics consistently:** *(done)* `scaled()` helpers on `ComboBoxStyle`,
+  `ListBoxStyle`, `TextInputStyle`, `ToolTipStyle`, and `DialStyle` are applied in
+  `GuiScene::applyScaledStyles()`, respecting font line heights. `TextInput::render()` now
+  adds horizontal inner padding *inside* the 9-slice border, and `ComboBoxStyle::captionPadding`
+  defaults to `6.0f`.
+- **Typographic vertical alignment:** *(done)* `TextLayout` now tracks `typographicTop`,
+  `typographicBottom`, and `typographicHeight()` from face ascent/descent, and
+  `GuiScene::relayoutLabels()` aligns vertically on those metrics instead of tight ink bounds.
+- **Wire per-block text scissor clipping:** *(done)* `GuiRenderer::activeClip()` carries the
+  active control scissor into `GuiScene`'s transient labels and `TextRenderer::pushClip()` /
+  `popClip()`. `ToolTip::render()` clips to its inner content rect, and `ListBox` emits
+  partially visible rows un-squished when clipping is supported.
+- **Z-interleaved quad and text rendering:** *(done)* `GuiGeometryBatch` stages uploads in a
+  `std::deque` so repeated flushes never invalidate earlier upload pointers, and
+  `GuiScene::render(GuiRenderer&, TextRenderer*)` flushes quads and text per z-layer
+  (bumping bands across distinct `WindowFrame`s). The `underOverlay` suppression hack is
+  retired.
 
 *Exit criteria:* the four `Sandbox` captures render with zero tooltip overflow, solid dial
 needles/ticks, comfortable padded rows/fields, crisp clipped list scrolling, and overlapping

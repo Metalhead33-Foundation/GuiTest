@@ -135,6 +135,15 @@ struct TextInputStyle {
 	glm::fvec4 selectionInactive { 0.46f, 0.48f, 0.53f, 0.38f };
 	/** @brief Inner padding in pixels. */
 	glm::fvec2 padding { 6.0f, 3.0f };
+
+	/** @brief Returns a copy with inner padding scaled by @p factor. */
+	[[nodiscard]] TextInputStyle scaled(float factor) const noexcept
+	{
+		const float k = factor > 0.0f ? factor : 1.0f;
+		TextInputStyle out = *this;
+		out.padding *= k;
+		return out;
+	}
 };
 
 /** @brief An editable single-line or multi-line text field. */

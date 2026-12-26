@@ -1420,3 +1420,63 @@ TEST_CASE("FontAtlas evicts the least-recently-used page when evictLruPage is en
 	CHECK(atlas.evictionCount() == 2u);
 	CHECK(atlas.findGlyph(U'B') != nullptr);
 }
+
+TEST_CASE("TextLayout records consistent typographic vertical metrics across glyph shapes", "[text][layout]")
+{
+	std::shared_ptr<PreprocessedFontFace> face = makeFace("TypoMetrics");
+	const auto addBox = [&](char32_t codePoint, std::uint32_t w, std::uint32_t h,
+							std::int32_t bx, std::int32_t by, float advance) {
+		StoredCharacter glyph;
+		glyph.valid = true;
+		glyph.width = w;
+		glyph.height = h;
+		glyph.bearingX = bx;
+		glyph.bearingY = by;
+		glyph.metricWidth = float(w);
+		glyph.metricHeight = float(h);
+		glyph.horiBearingX = float(bx);
+		glyph.horiBearingY = float(by);
+		glyph.horiAdvance = advance;
+		glyph.advanceX = advance;
+		face->glyphs[static_cast<std::uint32_t>(codePoint)] = std::move(glyph);
+	};
+	addBox(U'a', 6, 6, 0, 6, 7.0f);
+	addBox(U'A', 8, 12, 0, 12, 9.0f);
+	addBox(U'g', 7, 10, 0, 6, 8.0f);
+
+	auto lookup = [&face](const std::string&, FontWeight) -> const PreprocessedFontFace* {
+		return face.get();
+	};
+	Lotte::Text::TextAttributes attrs;
+	attrs.familyName = "TypoMetrics";
+	attrs.size = 14.0f;
+
+	const auto layoutOf = [&](const std::u32string& text) {
+		Lotte::Text::TextRunList runs;
+		runs.push_back(Lotte::Text::TextRun{ text, attrs });
+		return Lotte::Text::layoutRuns(runs, lookup);
+	};
+	const Lotte::Text::TextLayout layoutA = layoutOf(U"a");
+	const Lotte::Text::TextLayout layoutAg = layoutOf(U"Ag");
+	const Lotte::Text::TextLayout layoutgp = layoutOf(U"g");
+
+	REQUIRE(layoutA.hasTypographicMetrics);
+	REQUIRE(layoutAg.hasTypographicMetrics);
+	REQUIRE(layoutgp.hasTypographicMetrics);
+	CHECK(layoutA.typographicTop == Catch::Approx(-14.0f));
+	CHECK(layoutA.typographicBottom == Catch::Approx(2.0f));
+	CHECK(layoutA.typographicHeight() == Catch::Approx(16.0f));
+	CHECK(layoutAg.typographicTop == Catch::Approx(layoutA.typographicTop));
+	CHECK(layoutAg.typographicBottom == Catch::Approx(layoutA.typographicBottom));
+	CHECK(layoutgp.typographicHeight() == Catch::Approx(layoutA.typographicHeight()));
+
+	Lotte::Text::TextLayout moved = layoutA;
+	moved.translate(glm::fvec2(10.0f, 25.0f));
+	CHECK(moved.typographicTop == Catch::Approx(layoutA.typographicTop + 25.0f));
+	CHECK(moved.typographicBottom == Catch::Approx(layoutA.typographicBottom + 25.0f));
+	CHECK(moved.typographicHeight() == Catch::Approx(layoutA.typographicHeight()));
+
+	moved.clear();
+	CHECK_FALSE(moved.hasTypographicMetrics);
+	CHECK(moved.typographicHeight() == Catch::Approx(0.0f));
+}

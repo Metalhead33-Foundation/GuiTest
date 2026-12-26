@@ -153,6 +153,11 @@ public:
 	void pushClip(const Gfx::PixelRect& rect) override;
 	/** @brief Flushes the current batch and ends the innermost clip. */
 	void popClip() override;
+	/** @brief Effective clip rectangle when a clip is pushed, or empty when unclipped. */
+	std::optional<Gfx::PixelRect> activeClip() const noexcept override
+	{
+		return clipStack_.empty() ? std::nullopt : std::optional<Gfx::PixelRect>(clipRect());
+	}
 	///@}
 
 	/**

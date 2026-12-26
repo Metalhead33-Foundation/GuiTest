@@ -334,6 +334,26 @@ const float lineStartX = state.origin.x;
 float segmentStartX = state.cursor.x;
 float penX = state.cursor.x;
 float penY = state.cursor.y;
+const float startY = penY;
+const float ascent = face.ascender > 0.0f
+? face.ascender * runScale
+: (face.faceHeight > 0.0f ? face.faceHeight * runScale * 0.8f : emSize * 0.8f);
+const float descent = face.descender < 0.0f
+? -face.descender * runScale
+: (face.faceHeight > 0.0f ? face.faceHeight * runScale * 0.2f : emSize * 0.2f);
+const auto recordTypographicLine = [&](float baselineY) {
+const float lineTop = baselineY - ascent;
+const float lineBottom = baselineY + descent;
+if (!layout.hasTypographicMetrics) {
+layout.typographicTop = lineTop;
+layout.typographicBottom = lineBottom;
+layout.hasTypographicMetrics = true;
+} else {
+layout.typographicTop = std::min(layout.typographicTop, lineTop);
+layout.typographicBottom = std::max(layout.typographicBottom, lineBottom);
+}
+};
+recordTypographicLine(startY);
 
 const auto placeGlyph = [&](char32_t codePoint) {
 const auto glyphIt = face.glyphs.find(std::uint32_t(codePoint));
@@ -439,6 +459,7 @@ continue;
 }
 if (codePoint == U'\n') {
 emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
+recordTypographicLine(penY);
 const float nominalHeight = face.faceHeight > 0.0f ? face.faceHeight * runScale : 0.0f;
 penY += std::max(state.lineHeight, nominalHeight) + state.spacing;
 penX = lineStartX;
@@ -472,8 +493,8 @@ index = end;
 
 emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
 state.cursor = glm::fvec2(penX, penY);
-const float descent = face.descender < 0.0f ? -face.descender * runScale : 0.0f;
-layout.height = std::max(layout.height, penY + descent);
+recordTypographicLine(penY);
+layout.height = std::max(layout.height, penY + (face.descender < 0.0f ? -face.descender * runScale : 0.0f));
 }
 
 TextLayout layoutResolvedRuns(const std::vector<ResolvedTextRun>& runs,
