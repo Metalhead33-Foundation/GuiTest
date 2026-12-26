@@ -15,7 +15,7 @@ itself is in the headers and in the [`Kaldi`](../modules/index.md) and
 | \subpage doc_shader_provenance | Every producer of Vulkan SPIR-V measured against the tree's five targets, with the exact diagnostic when it fails. |
 | \subpage doc_spirv_asm | Assembling modules in `uint32_t` from code: the writer, three hand-built reference modules, the node-graph model and its JSON round trip. No compiler, no text. |
 | \subpage doc_clustered_lights | Projecting light volumes into a cluster grid: the scatter pass, the depth convention, the capacity/drop contract, and the CPU reference with its compute-shader twin. |
-| \subpage doc_culling | Bounds in Elvavena, the frustum planes and their depth convention, the ADL culler seam, and the two occlusion sources behind one gate. |
+| \subpage doc_culling | Bounds, frustum/depth conventions, the ADL culler seam, scene/level spatial cullers, software and GPU occluder passes, Hi-Z trace, and occlusion queries. |
 | \subpage doc_frame_graph | What a frame graph is (and why it is not a scene graph), the linear scheduler that proves ordering, and what is deferred on purpose. |
 | \subpage doc_materials | One material *and mesh* pipeline with three border dialects — glTF 2.0, Assimp and the Quake-style `.lss` surface script — its nine-example surface-script tutorial, and the divergences each records. |
 | \subpage doc_texture_slots | What the forward shader's 32 sampled-texture slots cost, the three ways to fold them (channel packing, array textures, graph-assembled permutations), and what deferred would change. |
