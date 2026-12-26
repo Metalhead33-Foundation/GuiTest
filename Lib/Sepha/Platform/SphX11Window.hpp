@@ -102,6 +102,8 @@ public:
 	/** @brief Swaps in a 1x1 blank cursor, or restores the default one. */
 	void setCursorVisible(bool visible) override;
 	void setRelativePointerMode(bool enabled) override;
+	/** @brief True while relative pointer mode was last requested. */
+	bool isRelativePointerMode() const override;
 	/** @brief Toggles composition and moves the input-context focus with it. */
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief True when XIM answered `XOpenIM` or a compose table is available. */

@@ -91,6 +91,16 @@ void NullWindow::setCursorVisible(bool visible)
 	state_.cursorVisible = visible;
 }
 
+void NullWindow::setRelativePointerMode(bool enabled)
+{
+	state_.relativePointerMode = enabled;
+}
+
+bool NullWindow::isRelativePointerMode() const
+{
+	return state_.relativePointerMode;
+}
+
 void NullWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;

@@ -95,6 +95,8 @@ public:
 	/** @brief Creates a 1x1 blank cursor and selects it, or restores the default. */
 	void setCursorVisible(bool visible) override;
 	void setRelativePointerMode(bool enabled) override;
+	/** @brief True while relative pointer mode was last requested. */
+	bool isRelativePointerMode() const override;
 	/** @brief Gates text composition and resets an in-progress sequence when disabled. */
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief True when `xkbcommon-compose` loaded a compose table. */

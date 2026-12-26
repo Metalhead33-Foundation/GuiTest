@@ -25,6 +25,7 @@
 #include "SphX11Window.hpp"
 #include "SphX11Clipboard.hpp"
 #include "SphDisplayScale.hpp"
+#include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <Sepha/Platform/SphTextCompose.hpp>
 #include <X11/XKBlib.h>
@@ -137,10 +138,26 @@ struct X11Window::Impl {
 	bool hasPointer = false;
 	/** @brief True while the pointer is held in relative mode (`setRelativePointerMode`). */
 	bool relativePointer_ = false;
+	/** @brief True while `XGrabPointer` currently confines the pointer to @ref window. */
+	bool pointerGrabbed = false;
+	/** @brief True while `XI_RawMotion` is selected on the root window. */
+	bool xiRawMotionSelected = false;
+	/** @brief True while the window has keyboard focus. */
+	bool focused = true;
+	/** @brief Accumulates fractional XI2 raw deltas into integer steps without drift. */
+	RelativePointerAccumulator rawAccumulator;
 	/** @brief The point the pointer is warped back to while relative mode is on. */
 	int relativeX_ = 0;
 	/** @brief See @ref relativeX_. */
 	int relativeY_ = 0;
+	/** @brief Lazily creates and returns the 1x1 invisible cursor. */
+	Cursor ensureBlankCursor();
+	/** @brief Selects or deselects `XI_RawMotion` on the root window. */
+	void selectRawMotion(bool enabled);
+	/** @brief Acquires pointer confinement and raw motion when relative mode is active. */
+	void acquirePointerCapture();
+	/** @brief Releases pointer confinement and raw motion. */
+	void releasePointerCapture();
 	/** @brief Server time of the last button press, for multi-click counting. */
 	Time lastClickTime = 0;
 	/** @brief Pointer position of the last button press. */
@@ -596,6 +613,42 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 				event.touch.modifiers = x11::modifiersFromState(
 					static_cast<unsigned>(device->mods.effective));
 				ready.push_back(event);
+			} else if (cookie->data != nullptr && cookie->evtype == XI_RawMotion
+				   && relativePointer_ && (focused || pointerGrabbed)) {
+				const auto* rawEv = static_cast<const XIRawEvent*>(cookie->data);
+				double rawDx = 0.0;
+				double rawDy = 0.0;
+				const double* values = rawEv->raw_values != nullptr
+					? rawEv->raw_values : rawEv->valuators.values;
+				if (values != nullptr && rawEv->valuators.mask != nullptr) {
+					int valIndex = 0;
+					const int maxAxes = rawEv->valuators.mask_len * 8;
+					for (int axis = 0; axis < maxAxes; ++axis) {
+						if (!XIMaskIsSet(rawEv->valuators.mask, axis)) {
+							continue;
+						}
+						if (axis == 0) {
+							rawDx = values[valIndex];
+						} else if (axis == 1) {
+							rawDy = values[valIndex];
+						}
+						++valIndex;
+					}
+				}
+				const RelativePointerAccumulator::Delta delta = rawAccumulator.push(rawDx, rawDy);
+				if ((delta.rawDx != 0.0f || delta.rawDy != 0.0f || delta.dx != 0 || delta.dy != 0)
+				    && ready.size() <= 1024) {
+					Event event;
+					event.kind = EventKind::MouseMove;
+					event.mouseMove.x = relativeX_;
+					event.mouseMove.y = relativeY_;
+					event.mouseMove.dx = delta.dx;
+					event.mouseMove.dy = delta.dy;
+					event.mouseMove.rawDx = delta.rawDx;
+					event.mouseMove.rawDy = delta.rawDy;
+					event.mouseMove.raw = true;
+					ready.push_back(event);
+				}
 			}
 			XFreeEventData(display, &copy.xcookie);
 		}
@@ -714,6 +767,10 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			}
 			break;
 		case FocusIn: {
+			focused = true;
+			if (relativePointer_) {
+				acquirePointerCapture();
+			}
 			// The input context only composes for the focused window; telling it so is what makes
 			// an IM show its candidate list at the right moment.
 			if (ic != nullptr) {
@@ -726,6 +783,10 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			break;
 		}
 		case FocusOut: {
+			focused = false;
+			if (relativePointer_) {
+				releasePointerCapture();
+			}
 			if (ic != nullptr) {
 				XUnsetICFocus(ic);
 			}
@@ -756,10 +817,6 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			const int reportedX = x;
 			const int reportedY = y;
 			if (relativePointer_) {
-				// A warp makes the server send *another* motion event, which would warp again: a feedback
-				// loop that floods this queue and pins the pointer at the centre for ever. So the echo of
-				// our own warp is recognised - a motion that lands on the centre we chose - and dropped
-				// without emitting anything. Only real movement is warped back.
 				const bool echo = std::abs(reportedX - relativeX_) <= 1 && std::abs(reportedY - relativeY_) <= 1;
 				if (echo) {
 					lastPointerX = reportedX;
@@ -771,6 +828,12 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 				y = relativeY_;
 				XWarpPointer(display, None, window, 0, 0, 0, 0, relativeX_, relativeY_);
 				XFlush(display);
+				if (xiRawMotionSelected) {
+					lastPointerX = x;
+					lastPointerY = y;
+					hasPointer = true;
+					break;
+				}
 			}
 			Event event;
 			event.kind = EventKind::MouseMove;
@@ -935,6 +998,7 @@ X11Window::~X11Window()
 		return;
 	}
 	impl_->state = nullptr; // the callbacks below must not touch a dying window state
+	impl_->releasePointerCapture();
 	impl_->closeInputMethod();
 	if (impl_->blankCursor != 0) {
 		XFreeCursor(impl_->display, impl_->blankCursor);
@@ -1178,6 +1242,76 @@ bool X11Window::isModal() const
 	return state_.modal;
 }
 
+Cursor X11Window::Impl::ensureBlankCursor()
+{
+	if (blankCursor == 0) {
+		static const char kTransparent = 0;
+		const Pixmap pixmap =
+			XCreateBitmapFromData(display, window, &kTransparent, 1, 1);
+		XColor background {};
+		blankCursor = XCreatePixmapCursor(display, pixmap, pixmap, &background,
+						  &background, 0, 0);
+		XFreePixmap(display, pixmap);
+	}
+	return blankCursor;
+}
+
+void X11Window::Impl::selectRawMotion(bool enabled)
+{
+#if defined(MH_SEPHA_HAS_XI2)
+	if (display == nullptr || xiOpcode < 0 || xiRawMotionSelected == enabled) {
+		return;
+	}
+	unsigned char mask[XIMaskLen(XI_LASTEVENT)] = {};
+	if (enabled) {
+		XISetMask(mask, XI_RawMotion);
+	}
+	XIEventMask eventMask { XIAllMasterDevices, static_cast<int>(sizeof(mask)), mask };
+	XISelectEvents(display, RootWindow(display, screen), &eventMask, 1);
+	xiRawMotionSelected = enabled;
+	XFlush(display);
+#else
+	(void)enabled;
+#endif
+}
+
+void X11Window::Impl::acquirePointerCapture()
+{
+	if (display == nullptr || window == 0) {
+		return;
+	}
+	XWindowAttributes attributes {};
+	if (XGetWindowAttributes(display, window, &attributes) != 0) {
+		relativeX_ = attributes.width / 2;
+		relativeY_ = attributes.height / 2;
+	}
+	hasPointer = false;
+	rawAccumulator.reset();
+	if (!pointerGrabbed) {
+		const int status = XGrabPointer(
+			display, window, True,
+			ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+			GrabModeAsync, GrabModeAsync, window, ensureBlankCursor(), CurrentTime);
+		pointerGrabbed = (status == GrabSuccess);
+	}
+	selectRawMotion(true);
+	XWarpPointer(display, None, window, 0, 0, 0, 0, relativeX_, relativeY_);
+	XFlush(display);
+}
+
+void X11Window::Impl::releasePointerCapture()
+{
+	if (display == nullptr) {
+		return;
+	}
+	selectRawMotion(false);
+	if (pointerGrabbed) {
+		XUngrabPointer(display, CurrentTime);
+		pointerGrabbed = false;
+	}
+	XFlush(display);
+}
+
 void X11Window::setCursorVisible(bool visible)
 {
 	if (!isValid()) {
@@ -1189,41 +1323,34 @@ void X11Window::setCursorVisible(bool visible)
 		XFlush(impl_->display);
 		return;
 	}
-	// X11 has no "hide the pointer": the way to hide it is to give the window an invisible cursor.
-	if (impl_->blankCursor == 0) {
-		static const char kTransparent = 0;
-		const Pixmap pixmap =
-			XCreateBitmapFromData(impl_->display, impl_->window, &kTransparent, 1, 1);
-		XColor background {};
-		impl_->blankCursor = XCreatePixmapCursor(impl_->display, pixmap, pixmap, &background,
-							 &background, 0, 0);
-		XFreePixmap(impl_->display, pixmap);
-	}
-	XDefineCursor(impl_->display, impl_->window, impl_->blankCursor);
+	XDefineCursor(impl_->display, impl_->window, impl_->ensureBlankCursor());
 	XFlush(impl_->display);
 }
 
 void X11Window::setRelativePointerMode(bool enabled)
 {
+	state_.relativePointerMode = enabled;
 	if (!isValid()) {
 		return;
 	}
 	impl_->relativePointer_ = enabled;
 	if (!enabled) {
+		impl_->rawAccumulator.reset();
+		impl_->releasePointerCapture();
+		if (state_.cursorVisible) {
+			XUndefineCursor(impl_->display, impl_->window);
+		} else {
+			XDefineCursor(impl_->display, impl_->window, impl_->ensureBlankCursor());
+		}
+		XFlush(impl_->display);
 		return;
 	}
-	// Re-centre from here on. The first warp also fixes where the deltas are measured from, so a
-	// host that was reading absolute positions does not see one enormous jump across the window.
-	XWindowAttributes attributes {};
-	if (XGetWindowAttributes(impl_->display, impl_->window, &attributes) == 0) {
-		return;
-	}
-	impl_->relativeX_ = attributes.width / 2;
-	impl_->relativeY_ = attributes.height / 2;
-	impl_->hasPointer = false;
-	XWarpPointer(impl_->display, None, impl_->window, 0, 0, 0, 0, impl_->relativeX_,
-			 impl_->relativeY_);
-	XFlush(impl_->display);
+	impl_->acquirePointerCapture();
+}
+
+bool X11Window::isRelativePointerMode() const
+{
+	return state_.relativePointerMode;
 }
 
 void X11Window::setTextInputEnabled(bool enabled)

@@ -2,6 +2,7 @@
 #include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 
 namespace Sph {
@@ -232,6 +233,31 @@ end == std::string::npos ? std::string::npos : end - start);
 		start = end + 1;
 	}
 	return paths;
+}
+
+RelativePointerAccumulator::Delta RelativePointerAccumulator::push(double rawDx, double rawDy) noexcept
+{
+	Delta out;
+	const double safeX = std::isfinite(rawDx) ? rawDx : 0.0;
+	const double safeY = std::isfinite(rawDy) ? rawDy : 0.0;
+	out.rawDx = static_cast<float>(safeX);
+	out.rawDy = static_cast<float>(safeY);
+
+	const double totalX = static_cast<double>(remainderX_) + safeX;
+	const double totalY = static_cast<double>(remainderY_) + safeY;
+	const double wholeX = std::trunc(totalX);
+	const double wholeY = std::trunc(totalY);
+	out.dx = static_cast<int>(wholeX);
+	out.dy = static_cast<int>(wholeY);
+	remainderX_ = static_cast<float>(totalX - wholeX);
+	remainderY_ = static_cast<float>(totalY - wholeY);
+	return out;
+}
+
+void RelativePointerAccumulator::reset() noexcept
+{
+	remainderX_ = 0.0f;
+	remainderY_ = 0.0f;
 }
 
 } // namespace Sph

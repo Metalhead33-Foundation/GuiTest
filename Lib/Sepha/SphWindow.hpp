@@ -545,6 +545,12 @@ struct MouseMoveEvent {
 	int dx = 0;
 	/** @brief Vertical delta since the previous motion. */
 	int dy = 0;
+	/** @brief Unaccelerated fractional horizontal delta when @ref raw is true. */
+	float rawDx = 0.0f;
+	/** @brief Unaccelerated fractional vertical delta when @ref raw is true. */
+	float rawDy = 0.0f;
+	/** @brief True when this event carries unaccelerated raw pointer motion. */
+	bool raw = false;
 	/** @brief Modifiers held during the motion. */
 	KeyModifiers modifiers = 0;
 };
@@ -983,6 +989,13 @@ public:
 	 * far better one than a build that refuses to start.
 	 */
 	virtual void setRelativePointerMode(bool enabled) { (void)enabled; }
+
+	/**
+	 * @brief True while relative pointer mode was requested on this window.
+	 *
+	 * Backends that do not track relative pointer mode return @c false.
+	 */
+	virtual bool isRelativePointerMode() const { return false; }
 
 	/**
 	 * @brief Turns platform text input (IME, dead keys) on or off.

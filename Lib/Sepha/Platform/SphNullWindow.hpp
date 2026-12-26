@@ -81,6 +81,10 @@ public:
 	bool isFullscreen() const override;
 	/** @brief Records the request; there is no pointer to hide. */
 	void setCursorVisible(bool visible) override;
+	/** @brief Records the relative pointer request for headless verification. */
+	void setRelativePointerMode(bool enabled) override;
+	/** @brief True while relative pointer mode was last requested. */
+	bool isRelativePointerMode() const override;
 	/** @brief Records the request; there is no input method to notify. */
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */

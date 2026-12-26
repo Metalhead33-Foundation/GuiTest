@@ -472,6 +472,15 @@ InputScript InputScript::parse(std::string_view text)
 			step.event.kind = EventKind::MouseMove;
 			step.event.mouseMove.x = asInt(tokens[1], lineNumber);
 			step.event.mouseMove.y = asInt(tokens[2], lineNumber);
+		} else if (command == "rawmove") {
+			requireTokens(tokens, 3, lineNumber);
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = EventKind::MouseMove;
+			step.event.mouseMove.raw = true;
+			step.event.mouseMove.rawDx = asFloat(tokens[1], lineNumber);
+			step.event.mouseMove.rawDy = asFloat(tokens[2], lineNumber);
+			step.event.mouseMove.dx = static_cast<int>(std::lround(step.event.mouseMove.rawDx));
+			step.event.mouseMove.dy = static_cast<int>(std::lround(step.event.mouseMove.rawDy));
 		} else if (command == "click") {
 			step.kind = InputStep::Kind::Event;
 			step.event.kind = EventKind::MouseButton;

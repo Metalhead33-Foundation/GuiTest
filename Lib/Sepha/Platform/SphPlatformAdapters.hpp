@@ -41,7 +41,40 @@ std::string_view text);
 MH_SEPHA_API void setClipboardPaths(ClipboardPayload& payload, std::span<const std::string> paths);
 /// @brief Reads paths from either URI list or file list; empty when neither is present.
 [[nodiscard]] MH_SEPHA_API std::vector<std::string> clipboardPaths(
-const ClipboardPayload& payload);
+	const ClipboardPayload& payload);
+
+/**
+ * @brief Accumulates fractional raw pointer motion into integer deltas without drift.
+ *
+ * High-DPI and unaccelerated XInput2 raw deltas arrive as floating-point values that can be
+ * smaller than one pixel; keeping the fractional remainder ensures slow camera movement never
+ * loses sub-pixel motion.
+ */
+class MH_SEPHA_API RelativePointerAccumulator {
+public:
+	/** @brief One accumulated relative motion step. */
+	struct Delta {
+		int dx = 0;       ///< Whole-pixel horizontal delta emitted this step.
+		int dy = 0;       ///< Whole-pixel vertical delta emitted this step.
+		float rawDx = 0.0f; ///< Sanitized raw horizontal delta.
+		float rawDy = 0.0f; ///< Sanitized raw vertical delta.
+	};
+
+	/**
+	 * @brief Adds one raw motion sample and extracts whole-pixel deltas.
+	 * @param rawDx Raw horizontal delta (non-finite values are treated as zero).
+	 * @param rawDy Raw vertical delta (non-finite values are treated as zero).
+	 * @return Integer deltas and sanitized raw deltas.
+	 */
+	[[nodiscard]] Delta push(double rawDx, double rawDy) noexcept;
+
+	/** @brief Clears accumulated sub-pixel remainders. */
+	void reset() noexcept;
+
+private:
+	float remainderX_ = 0.0f;
+	float remainderY_ = 0.0f;
+};
 
 } // namespace Sph
 #endif // SPHPLATFORMADAPTERS_HPP

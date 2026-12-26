@@ -11,6 +11,7 @@
 #include "SphXcbClipboard.hpp"
 #include "SphXcbXim.hpp"
 #include "SphDisplayScale.hpp"
+#include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <Sepha/Platform/SphTextCompose.hpp>
 #include <xcb/xcb.h>
@@ -189,10 +190,26 @@ struct XcbWindow::Impl {
 	bool hasPointer = false;
 	/** @brief True while the pointer is held in relative mode (`setRelativePointerMode`). */
 	bool relativePointer = false;
+	/** @brief True while `xcb_grab_pointer` confines the pointer to @ref window. */
+	bool pointerGrabbed = false;
+	/** @brief True while `XCB_INPUT_XI_EVENT_MASK_RAW_MOTION` is selected on the root window. */
+	bool xiRawMotionSelected = false;
+	/** @brief True while the window has keyboard focus. */
+	bool focused = true;
+	/** @brief Accumulates fractional XI2 raw deltas into integer steps without drift. */
+	RelativePointerAccumulator rawAccumulator;
 	/** @brief The point the pointer is warped back to while relative mode is on. */
 	int relativeX = 0;
 	/** @brief See @ref relativeX. */
 	int relativeY = 0;
+	/** @brief Lazily creates and returns the 1x1 invisible cursor. */
+	xcb_cursor_t ensureBlankCursor();
+	/** @brief Selects or deselects `RAW_MOTION` on the root window. */
+	void selectRawMotion(bool enabled);
+	/** @brief Acquires pointer confinement and raw motion when relative mode is active. */
+	void acquirePointerCapture();
+	/** @brief Releases pointer confinement and raw motion. */
+	void releasePointerCapture();
 	/** @brief Server time of the last button press, for multi-click counting. */
 	std::uint32_t lastClickTime = 0;
 	/** @brief Pointer position of the last button press. */
@@ -546,6 +563,50 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 				event.touch.modifiers = x11::modifiersFromState(
 					static_cast<unsigned>(touch.mods.effective));
 				ready.push_back(event);
+			} else if (generic.event_type == XCB_INPUT_RAW_MOTION
+				   && relativePointer && (focused || pointerGrabbed)) {
+				const auto* rawEv =
+					reinterpret_cast<const xcb_input_raw_motion_event_t*>(&raw);
+				const std::uint32_t* maskPtr =
+					xcb_input_raw_button_press_valuator_mask(
+						reinterpret_cast<const xcb_input_raw_button_press_event_t*>(rawEv));
+				const xcb_input_fp3232_t* values =
+					xcb_input_raw_button_press_axisvalues_raw(
+						reinterpret_cast<const xcb_input_raw_button_press_event_t*>(rawEv));
+				const int maskBytes = rawEv->valuators_len * 4;
+				double rawDx = 0.0;
+				double rawDy = 0.0;
+				if (maskPtr != nullptr && values != nullptr) {
+					const auto* maskBytesPtr = reinterpret_cast<const std::uint8_t*>(maskPtr);
+					int valIndex = 0;
+					for (int axis = 0; axis < maskBytes * 8; ++axis) {
+						if ((maskBytesPtr[axis / 8] & (1u << (axis % 8))) == 0) {
+							continue;
+						}
+						const xcb_input_fp3232_t v = values[valIndex++];
+						const double d = static_cast<double>(v.integral)
+							+ static_cast<double>(v.frac) / 4294967296.0;
+						if (axis == 0) {
+							rawDx = d;
+						} else if (axis == 1) {
+							rawDy = d;
+						}
+					}
+				}
+				const RelativePointerAccumulator::Delta delta = rawAccumulator.push(rawDx, rawDy);
+				if ((delta.rawDx != 0.0f || delta.rawDy != 0.0f || delta.dx != 0 || delta.dy != 0)
+				    && ready.size() <= 1024) {
+					Event event;
+					event.kind = EventKind::MouseMove;
+					event.mouseMove.x = relativeX;
+					event.mouseMove.y = relativeY;
+					event.mouseMove.dx = delta.dx;
+					event.mouseMove.dy = delta.dy;
+					event.mouseMove.rawDx = delta.rawDx;
+					event.mouseMove.rawDy = delta.rawDy;
+					event.mouseMove.raw = true;
+					ready.push_back(event);
+				}
 			}
 			return;
 		}
@@ -661,6 +722,10 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			break;
 		}
 		case XCB_FOCUS_IN: {
+			focused = true;
+			if (relativePointer) {
+				acquirePointerCapture();
+			}
 #if defined(MH_SEPHA_HAS_IMDKIT)
 			if (xim) {
 				xim->setFocus(true);
@@ -673,6 +738,10 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			break;
 		}
 		case XCB_FOCUS_OUT: {
+			focused = false;
+			if (relativePointer) {
+				releasePointerCapture();
+			}
 #if defined(MH_SEPHA_HAS_IMDKIT)
 			if (xim) {
 				xim->setFocus(false);
@@ -705,10 +774,6 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			const int reportedX = x;
 			const int reportedY = y;
 			if (relativePointer) {
-				// A warp makes the server send *another* motion event, which would warp again: a feedback
-				// loop that floods this queue and pins the pointer at the centre for ever. So the echo of
-				// our own warp is recognised - a motion that lands on the centre we chose - and dropped
-				// without emitting anything. Only real movement is warped back.
 				const bool echo = std::abs(reportedX - relativeX) <= 1 && std::abs(reportedY - relativeY) <= 1;
 				if (echo) {
 					lastPointerX = reportedX;
@@ -720,6 +785,12 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 				y = relativeY;
 				xcb_warp_pointer(connection, XCB_NONE, window, 0, 0, 0, 0, relativeX, relativeY);
 				xcb_flush(connection);
+				if (xiRawMotionSelected) {
+					lastPointerX = x;
+					lastPointerY = y;
+					hasPointer = true;
+					break;
+				}
 			}
 			Event event;
 			event.kind = EventKind::MouseMove;
@@ -885,6 +956,7 @@ XcbWindow::~XcbWindow()
 	if (impl_ == nullptr || impl_->connection == nullptr) {
 		return;
 	}
+	impl_->releasePointerCapture();
 	if (impl_->symbols != nullptr) {
 		xcb_key_symbols_free(impl_->symbols);
 	}
@@ -1155,6 +1227,84 @@ bool XcbWindow::isModal() const
 	return state_.modal;
 }
 
+xcb_cursor_t XcbWindow::Impl::ensureBlankCursor()
+{
+	if (blankCursor == XCB_CURSOR_NONE) {
+		const xcb_pixmap_t pixmap = xcb_generate_id(connection);
+		xcb_create_pixmap(connection, 1, pixmap, screen->root, 1, 1);
+		blankCursor = xcb_generate_id(connection);
+		xcb_create_cursor(connection, blankCursor, pixmap, pixmap, 0, 0, 0, 0, 0, 0, 0, 0);
+		xcb_free_pixmap(connection, pixmap);
+	}
+	return blankCursor;
+}
+
+void XcbWindow::Impl::selectRawMotion(bool enabled)
+{
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+	if (connection == nullptr || !xiTouch || xiOpcode == 0 || xiRawMotionSelected == enabled) {
+		return;
+	}
+	struct {
+		xcb_input_event_mask_t head;
+		std::uint32_t bits;
+	} mask {};
+	mask.head.deviceid = XCB_INPUT_DEVICE_ALL_MASTER;
+	mask.head.mask_len = 1;
+	mask.bits = enabled ? static_cast<std::uint32_t>(XCB_INPUT_XI_EVENT_MASK_RAW_MOTION) : 0u;
+	xcb_input_xi_select_events(connection, screen->root, 1, &mask.head);
+	xiRawMotionSelected = enabled;
+	xcb_flush(connection);
+#else
+	(void)enabled;
+#endif
+}
+
+void XcbWindow::Impl::acquirePointerCapture()
+{
+	if (connection == nullptr || window == XCB_WINDOW_NONE) {
+		return;
+	}
+	auto* geometry = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, window), nullptr);
+	if (geometry != nullptr) {
+		relativeX = geometry->width / 2;
+		relativeY = geometry->height / 2;
+		std::free(geometry);
+	}
+	hasPointer = false;
+	rawAccumulator.reset();
+	if (!pointerGrabbed) {
+		xcb_grab_pointer_reply_t* reply = xcb_grab_pointer_reply(
+			connection,
+			xcb_grab_pointer(connection, 1, window,
+				XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
+					| XCB_EVENT_MASK_POINTER_MOTION,
+				XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, window,
+				ensureBlankCursor(), XCB_CURRENT_TIME),
+			nullptr);
+		if (reply != nullptr) {
+			pointerGrabbed = (reply->status == XCB_GRAB_STATUS_SUCCESS);
+			std::free(reply);
+		}
+	}
+	selectRawMotion(true);
+	xcb_warp_pointer(connection, XCB_NONE, window, 0, 0, 0, 0, relativeX, relativeY);
+	xcb_flush(connection);
+}
+
+void XcbWindow::Impl::releasePointerCapture()
+{
+	if (connection == nullptr) {
+		return;
+	}
+	selectRawMotion(false);
+	if (pointerGrabbed) {
+		xcb_ungrab_pointer(connection, XCB_CURRENT_TIME);
+		pointerGrabbed = false;
+	}
+	xcb_flush(connection);
+}
+
 void XcbWindow::setCursorVisible(bool visible)
 {
 	if (!isValid()) {
@@ -1167,43 +1317,33 @@ void XcbWindow::setCursorVisible(bool visible)
 		xcb_flush(impl_->connection);
 		return;
 	}
-	// X11 has no "hide the pointer": the way to hide it is to select an invisible cursor.
-	if (impl_->blankCursor == XCB_CURSOR_NONE) {
-		const xcb_pixmap_t pixmap = xcb_generate_id(impl_->connection);
-		xcb_create_pixmap(impl_->connection, 1, pixmap, impl_->screen->root, 1, 1);
-		impl_->blankCursor = xcb_generate_id(impl_->connection);
-		xcb_create_cursor(impl_->connection, impl_->blankCursor, pixmap, pixmap, 0, 0, 0, 0, 0, 0,
-				  0, 0);
-		xcb_free_pixmap(impl_->connection, pixmap);
-	}
-	const std::uint32_t cursor = impl_->blankCursor;
+	const std::uint32_t cursor = impl_->ensureBlankCursor();
 	xcb_change_window_attributes(impl_->connection, impl_->window, XCB_CW_CURSOR, &cursor);
 	xcb_flush(impl_->connection);
 }
 
 void XcbWindow::setRelativePointerMode(bool enabled)
 {
+	state_.relativePointerMode = enabled;
 	if (!isValid()) {
 		return;
 	}
 	impl_->relativePointer = enabled;
 	if (!enabled) {
+		impl_->rawAccumulator.reset();
+		impl_->releasePointerCapture();
+		const std::uint32_t cursor =
+			state_.cursorVisible ? XCB_CURSOR_NONE : impl_->ensureBlankCursor();
+		xcb_change_window_attributes(impl_->connection, impl_->window, XCB_CW_CURSOR, &cursor);
+		xcb_flush(impl_->connection);
 		return;
 	}
-	// Re-centre from here on; the first warp also fixes where the deltas are measured from, so a
-	// host that was reading absolute positions does not see one enormous jump across the window.
-	auto* geometry = xcb_get_geometry_reply(impl_->connection,
-			xcb_get_geometry(impl_->connection, impl_->window), nullptr);
-	if (geometry == nullptr) {
-		return;
-	}
-	impl_->relativeX = geometry->width / 2;
-	impl_->relativeY = geometry->height / 2;
-	std::free(geometry);
-	impl_->hasPointer = false;
-	xcb_warp_pointer(impl_->connection, XCB_NONE, impl_->window, 0, 0, 0, 0, impl_->relativeX,
-			 impl_->relativeY);
-	xcb_flush(impl_->connection);
+	impl_->acquirePointerCapture();
+}
+
+bool XcbWindow::isRelativePointerMode() const
+{
+	return state_.relativePointerMode;
 }
 
 void XcbWindow::setTextInputEnabled(bool enabled)

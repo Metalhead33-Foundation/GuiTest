@@ -32,6 +32,8 @@ struct WindowState {
 	bool fullscreen = false;
 	/** @brief True while the system pointer should be shown over the client area. */
 	bool cursorVisible = true;
+	/** @brief True while relative pointer capture is requested. */
+	bool relativePointerMode = false;
 	/** @brief True while platform text input should be composed. */
 	bool textInputEnabled = false;
 	/** @brief True when a close was requested and not yet reported. */

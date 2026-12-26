@@ -641,6 +641,7 @@ SOURCES += \
     tests/graphics/shaders/SpirvGraphTests.cpp \
     tests/platform/SephaTests.cpp \
     tests/platform/SephaInputContractTests.cpp \
+    tests/platform/SephaBatch5Tests.cpp \
     tests/audio/SoundPlaybackTests.cpp \
     tests/elvavena/StreamBufferTests.cpp \
     tests/graphics/materials/SurfaceScriptTests.cpp \
