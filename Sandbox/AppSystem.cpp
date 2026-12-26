@@ -70,6 +70,7 @@ void AppSystem::dispatchEvent(const Sph::Event& event)
 	case Sph::EventKind::Touch: handleTouchEvent(event.touch); break;
 	case Sph::EventKind::GamepadButton: handleGamepadButtonEvent(event.gamepadButton); break;
 	case Sph::EventKind::GamepadAxis: handleGamepadAxisEvent(event.gamepadAxis); break;
+	case Sph::EventKind::GamepadDevice: break;
 	case Sph::EventKind::Gesture: handleGestureEvent(event.gesture); break;
 	case Sph::EventKind::DragEnter:
 	case Sph::EventKind::DragOver:
