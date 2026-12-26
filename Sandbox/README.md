@@ -88,7 +88,7 @@ frames that came from it and not from the real screen.
 
 ## JavaScript
 
-The Sandbox embeds QuickJS through `Plugins/Scripting` (`\ref mod_scripting`). The old MozJS / SpiderMonkey embedding has been removed; `Plugins/Scripting/QuickJS/Compat/JsCompat.{hpp,cpp}` is the deprecated compatibility bridge that preserves the legacy `JS::` wrapper vocabulary while the actual engine is QuickJS. The ES module loader and native C-module surface live in `Plugins/Scripting/QuickJS/JsCore.cpp`. Native ES modules are the default; the legacy CommonJS loader is available as an opt-in compatibility mode through `Core::run(JS::ModuleFormat::CommonJS)` or `Core::runCommonJs()`.
+The Sandbox embeds QuickJS through `Plugins/Scripting` (`\ref mod_scripting`). The old MozJS / SpiderMonkey embedding and the transitional `JsCompat`/`JsUtil` compatibility layers have been removed; every Sandbox module (`Localization`, `IO`, `Audio`, `random`, `System`, `CONFIG`, and `GUI`) now runs directly on the QuickJS C API via `JsBindingRuntime.hpp` and `Tools/ScriptingGen`. All script-accessible file I/O is mediated exclusively by `PhysFS::System` (`Sandbox/JS/Wrappers/Io/IoHost.hpp`) with path-traversal rejection. The ES module loader and native C-module surface live in `Plugins/Scripting/QuickJS/JsCore.cpp`. Native ES modules are the default; the legacy CommonJS loader is available as an opt-in compatibility mode through `Core::run(JS::ModuleFormat::CommonJS)` or `Core::runCommonJs()`.
 
 `Plugins/Scripting/QuickJs.pri` prefers system `quickjs-ng` via `pkg-config` (shared `libqjs.so`) when `QUICKJS_PREFIX` is unset, and falls back to `$$QUICKJS_PREFIX/{include,lib}/quickjs` (`/usr/local` by default, `-lquickjs`). Vendoring [bellard/quickjs](https://github.com/bellard/quickjs) or using [quickjs-ng](https://github.com/quickjs-ng/quickjs) are both supported; [mquickjs](https://github.com/bellard/mquickjs) remains a documented small-subset alternative.
 
@@ -298,9 +298,7 @@ as `Sph::TextEditingEvent` and is not drawn yet - the payload is there for the d
 to underline it.
 
 `GUI.TextInput` is the first script-visible Lotte control and exercises all three pieces at once
-(widget, painter, events). The remaining controls - button, check box, progress bar, spin box,
-dial, tabber, combo box, scroll area - are the same three pieces with a different face and are
-the next wrappers; `onChange` for the field waits for a string argument converter in `JsUtil`.
+(widget, painter, events), including `onChange` via `connectProjectedQjsSignal`.
 
 ### Threading and lifetime
 
@@ -338,9 +336,11 @@ RAII helper in `AudioLock.hpp`, shared by the module and the one-shot wrappers),
 voices are also stopped before the widgets are released, because they are registered in the mixer
 and the audio callback reads that map independently of the script.
 
-`JsUtil.hpp` stores a wrapper's native half in a reserved slot as a typed pointer that the class's
-own finalizer deletes. The legacy `shared_ptr<void>` id table is gone: it hid the type, required a
-mutex for every access and could not be reasoned about.
+`JsBindingRuntime.hpp` stores each wrapper's native half in QuickJS's opaque pointer as a
+`NativeHolder<T, Ownership>` (`Unique`, `Shared`, or `Borrowed`) with foreground finalization,
+`.dispose()`, `.valid`, and deterministic context-teardown registration in
+`Core::releaseNativeObjects()`. The legacy `shared_ptr<void>` id table and deprecated
+`JsCompat`/`JsUtil` bridges are gone.
 
 ## Running it safely
 

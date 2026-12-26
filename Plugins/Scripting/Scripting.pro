@@ -20,19 +20,15 @@ HEADERS += \
 
 !isEmpty(MH_SCRIPTING_QUICKJS_FOUND) {
     SOURCES += \
-        QuickJS/Compat/JsCompat.cpp \
         QuickJS/JsBindingRuntime.cpp \
         QuickJS/JsCore.cpp \
-        QuickJS/JsException.cpp \
-        QuickJS/JsUtil.cpp
+        QuickJS/JsException.cpp
 
     HEADERS += \
-        QuickJS/Compat/JsCompat.hpp \
         QuickJS/JsBindingRuntime.hpp \
         QuickJS/JsCore.hpp \
         QuickJS/JsDelegate.hpp \
-        QuickJS/JsException.hpp \
-        QuickJS/JsUtil.hpp
+        QuickJS/JsException.hpp
 } else {
     message("QuickJS not detected: building MhScripting without QuickJS core (override with QUICKJS_PREFIX=...)")
 }

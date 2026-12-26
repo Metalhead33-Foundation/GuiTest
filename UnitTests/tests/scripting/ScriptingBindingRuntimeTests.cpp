@@ -10,7 +10,6 @@
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <Scripting/QuickJS/JsBindingRuntime.hpp>
 #include <Scripting/QuickJS/JsCore.hpp>
-#include <Scripting/QuickJS/JsUtil.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -323,48 +322,6 @@ void registerSharedWidgetClass(JSContext* cx, JSValueConst globalObj)
 	JS_SetPropertyStr(cx, globalObj, "SharedWidget", ctor);
 }
 
-bool legacyWidgetCtor(JSContext* cx, unsigned, JS::Value*)
-{
-	JS_ThrowTypeError(cx, "LegacyWidget is constructed natively");
-	return false;
-}
-
-// JsUtil shared_ptr legacy compat class
-JS::ClassCreator& legacySharedWidgetCreator()
-{
-	static JS::ClassCreator creator;
-	static bool init = false;
-	if (!init) {
-		init = true;
-		creator.ops = { &legacyWidgetCtor, nullptr, &JS::finalizeNative<std::shared_ptr<WidgetMock>> };
-		creator.protoClass = { "LegacyWidget", JSCLASS_HAS_RESERVED_SLOTS(1), &creator.ops, JS_INVALID_CLASS_ID };
-		creator.name = "LegacyWidget";
-		creator.constructor = &legacyWidgetCtor;
-		creator.nargs = 0;
-		creator.ps = {
-			JS_PSGS("label",
-				[](JSContext* cx, unsigned argc, JS::Value* vp) {
-					return JS::jsSharedPropertyGetterWrapper(cx, argc, vp, &WidgetMock::getLabel);
-				},
-				[](JSContext* cx, unsigned argc, JS::Value* vp) {
-					return JS::jsSharedPropertySetterWrapper(cx, argc, vp, &WidgetMock::setLabel);
-				},
-				JSPROP_ENUMERATE),
-			JS_PS_END
-		};
-		creator.fs = {
-			JS_FN("add",
-				[](JSContext* cx, unsigned argc, JS::Value* vp) {
-					return JS::jsSharedMemberFunctionWrapperWithDefaults<CountingLockPolicy>(
-						cx, argc, vp, &WidgetMock::add, std::make_tuple(3));
-				},
-				2, 0),
-			JS_FS_END
-		};
-	}
-	return creator;
-}
-
 } // namespace
 
 TEST_CASE("QjsValueCodec round-trips enums, flags, GLM math, bytes and 64-bit BigInts", "[scripting][quickjs][phase2]")
@@ -535,25 +492,22 @@ TEST_CASE("Direct QuickJS NativeHolder handles options bags, defaults, locks, er
 			REQUIRE(CountingLockPolicy::acquires == CountingLockPolicy::releases);
 			REQUIRE(CountingLockPolicy::depth == 0);
 
-			// Also test connectProjectedSignalScoped against externalWidget that outlives Core.
-			JSValue global2 = JS_GetGlobalObject(&cx);
+			// Also test connectProjectedQjsSignal against externalWidget that outlives Core.
 			const char* sigSrc = "({ onChange(v) { return v; } })";
 			JSValue jsObj = JS_Eval(&cx, sigSrc, std::strlen(sigSrc), "sig.js", JS_EVAL_TYPE_GLOBAL);
 			REQUIRE_FALSE(JS_IsException(jsObj));
-			JS::RootedObject rooted(&cx, static_cast<JSObject*>(JS_VALUE_GET_PTR(jsObj)));
-			JS_FreeValue(&cx, jsObj);
-			JS::ConnectionBag bag;
-			JS::connectProjectedSignalScoped(&cx, rooted, "onChange", externalWidget.toggled,
+			UniqueWidgetHolder sigHolder(&cx, std::make_unique<WidgetMock>("sig", 0));
+			Mh::Scripting::Qjs::connectProjectedQjsSignal(&cx, jsObj, "onChange", externalWidget.toggled,
 				[&](WidgetMock*, bool checked) {
 					++externalEvents;
 					return checked;
-				}, bag);
+				}, sigHolder);
+			JS_FreeValue(&cx, jsObj);
 			externalWidget.setChecked(true);
 			REQUIRE(externalEvents == 1);
-			bag.disconnectAll();
+			sigHolder.dispose(JS_GetRuntime(&cx));
 			externalWidget.setChecked(false);
 			REQUIRE(externalEvents == 1);
-			JS_FreeValue(&cx, global2);
 		});
 
 		core.releaseNativeObjects();
@@ -561,67 +515,5 @@ TEST_CASE("Direct QuickJS NativeHolder handles options bags, defaults, locks, er
 
 	// Only externalWidget remains alive after Core teardown.
 	REQUIRE(WidgetMock::liveCount == 1);
-}
-
-TEST_CASE("Upgraded JsUtil supports shared_ptr wrappers, OptionsBagReader, GLM and enums", "[scripting][quickjs][phase2]")
-{
-	JsSessionGuard guard;
-	MemoryIoSystem io;
-	CountingLockPolicy::reset();
-	WidgetMock::liveCount = 0;
-
-	{
-		JS::Core core(io);
-		core.executeWithinContext([&](JSContext& cx) {
-			JS::RootedObject mod(&cx, JS_NewPlainObject(&cx));
-			JSObject* proto = legacySharedWidgetCreator().registerToJS(&cx, mod);
-			REQUIRE(proto != nullptr);
-
-			auto widget = std::make_shared<WidgetMock>("init", 1);
-			JS::RootedObject inst(&cx, JS_NewObjectWithGivenProto(
-				&cx, &legacySharedWidgetCreator().protoClass,
-				legacySharedWidgetCreator().prototype ? legacySharedWidgetCreator().prototype->get() : nullptr));
-			JS::setNativePointer(inst, new std::shared_ptr<WidgetMock>(widget));
-			JS_DefineFunctions(&cx, inst, legacySharedWidgetCreator().fs.data());
-			JS_DefineProperties(&cx, inst, legacySharedWidgetCreator().ps.data());
-			JS_SetProperty(&cx, mod, "inst", JS::ObjectValue(inst));
-
-			JS::RootedObject opts(&cx);
-			JS::RootedValue optsVal(&cx);
-			REQUIRE(core.compileAndExecuteScript("({ name: 'ok', mode: 'accurate', count: 7 })", &optsVal, "opts.js"));
-			opts = optsVal;
-			JS::OptionsBagReader reader(&cx, opts);
-			REQUIRE(reader.has("name"));
-			REQUIRE_FALSE(reader.has("missing"));
-			REQUIRE(reader.require<std::string>("name") == "ok");
-			REQUIRE(reader.getEnum("mode", kDemoModeDesc, DemoMode::Fast) == DemoMode::Accurate);
-			REQUIRE(reader.getOptional<int>("count").value() == 7);
-			REQUIRE_FALSE(reader.getOptional<int>("nope").has_value());
-			REQUIRE_THROWS_AS(reader.require<int>("missing"), std::invalid_argument);
-
-			// ReturnValueWrapper GLM + Enum round-trip
-			const glm::vec2 v2{ 2.0f, 3.0f };
-			JS::RootedValue jv(&cx);
-			JS::setReturnValue(&cx, &jv, v2);
-			REQUIRE(JS::ReturnValueWrapper<glm::vec2>::fromValue(&cx, jv).y == Catch::Approx(3.0f));
-
-			JS::setReturnValue(&cx, &jv, DemoMode::Balanced);
-			REQUIRE(JS::ReturnValueWrapper<DemoMode>::fromValue(&cx, jv) == DemoMode::Balanced);
-
-			// Invoke shared_ptr property getter/setter + defaulted method with lock policy
-			JS::RootedValue global(&cx, JS::ObjectValue(core.createGlobal()));
-			JS_SetProperty(&cx, core.createGlobal(), "M", JS::ObjectValue(mod));
-			JS::RootedValue out(&cx);
-			REQUIRE(core.compileAndExecuteScript("M.inst.label = 'updated'; M.inst.add(4);", &out, "call.js"));
-			REQUIRE(out.toInt32() == 13);
-			REQUIRE(widget->label == "updated");
-			REQUIRE(CountingLockPolicy::acquires == 1);
-			REQUIRE(CountingLockPolicy::releases == 1);
-			(void)global;
-		});
-		core.releaseNativeObjects();
-	}
-
-	REQUIRE(WidgetMock::liveCount == 0);
 }
 #endif // MH_SCRIPTING_HAS_QUICKJS

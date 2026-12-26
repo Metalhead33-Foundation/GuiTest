@@ -2,12 +2,10 @@
 #define MH_SCRIPTING_QUICKJS_JSBINDINGCOMMON_HPP
 /**
  * @file JsBindingCommon.hpp
- * @brief QuickJS-independent binding primitives shared by `JsUtil.hpp` and `JsBindingRuntime.hpp`.
+ * @brief QuickJS-independent binding primitives used by `JsBindingRuntime.hpp`.
  *
  * Keeping enum/flag descriptors, lock policies and type-erased scoped connections in a
- * standalone header lets the direct-QuickJS runtime (`JsBindingRuntime.hpp`) reuse the
- * exact same C++ contracts as the legacy compatibility helpers (`JsUtil.hpp`) without
- * pulling in deprecated `Compat/JsCompat.hpp`.
+ * standalone header keeps those C++ contracts completely free of QuickJS headers.
  */
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <concepts>

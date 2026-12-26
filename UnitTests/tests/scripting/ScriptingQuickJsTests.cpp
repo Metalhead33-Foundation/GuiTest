@@ -5,10 +5,10 @@
 #ifdef MH_SCRIPTING_HAS_QUICKJS
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
+#include <Scripting/QuickJS/JsBindingRuntime.hpp>
 #include <Scripting/QuickJS/JsCore.hpp>
 #include <Scripting/QuickJS/JsDelegate.hpp>
 #include <Scripting/QuickJS/JsException.hpp>
-#include <Scripting/QuickJS/JsUtil.hpp>
 
 #include <cstring>
 #include <map>
@@ -77,35 +77,13 @@ public:
 	}
 
 	char separator() const override { return '/'; }
-
-	void enumerate(const char* path, bool withPath, FilenameCallback functor) override
-	{
-		(void)path;
-		(void)withPath;
-		(void)functor;
-	}
-
-	void enumerate(const char* path, FilesystemCallback functor) override
-	{
-		(void)path;
-		(void)functor;
-	}
-
-	bool isDirectory(const char* path) override
-	{
-		(void)path;
-		return false;
-	}
-
-	bool isSymlink(const char* path) override
-	{
-		(void)path;
-		return false;
-	}
-
+	void enumerate(const char*, bool, FilenameCallback) override {}
+	void enumerate(const char*, FilesystemCallback) override {}
+	bool isDirectory(const char*) override { return false; }
+	bool isSymlink(const char*) override { return false; }
 	bool isFile(const char* path) override { return exists(path); }
-	bool mkdir(const char* dir) override { (void)dir; return false; }
-	bool remove(const char* path) override { (void)path; return false; }
+	bool mkdir(const char*) override { return false; }
+	bool remove(const char*) override { return false; }
 
 private:
 	std::unordered_map<std::string, std::string> files_;
@@ -134,19 +112,19 @@ int addInts(int a, int b)
 	return a + b;
 }
 
-bool jsRecordInt(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue jsRecordInt(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
 {
-	return JS::jsFunctionWrapper(cx, argc, vp, &recordInt);
+	return Mh::Scripting::Qjs::qjsCallFunction(cx, argc, argv, &recordInt);
 }
 
-bool jsRecordString(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue jsRecordString(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
 {
-	return JS::jsFunctionWrapper(cx, argc, vp, &recordString);
+	return Mh::Scripting::Qjs::qjsCallFunction(cx, argc, argv, &recordString);
 }
 
-bool jsAddInts(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue jsAddInts(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
 {
-	return JS::jsFunctionWrapper(cx, argc, vp, &addInts);
+	return Mh::Scripting::Qjs::qjsCallFunction(cx, argc, argv, &addInts);
 }
 
 struct Counter {
@@ -165,48 +143,55 @@ struct Counter {
 	int get() const { return value; }
 };
 
-bool counterConstruct(JSContext* cx, unsigned argc, JS::Value* vp);
-bool counterAdd(JSContext* cx, unsigned argc, JS::Value* vp)
+using CounterHolder = Mh::Scripting::Qjs::NativeHolder<Counter, Mh::Scripting::Qjs::NativeOwnership::Unique>;
+JSClassID gCounterClassId = 0;
+
+JSValue counterConstruct(JSContext* cx, JSValueConst newTarget, int argc, JSValueConst* argv)
 {
-	return JS::jsMemberFunctionWrapper(cx, argc, vp, &Counter::add);
-}
-bool counterGet(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return JS::jsMemberFunctionWrapper(cx, argc, vp, &Counter::get);
+	std::int32_t initial = 0;
+	if (argc > 0 && JS_ToInt32(cx, &initial, argv[0]) < 0) {
+		return JS_EXCEPTION;
+	}
+	JSValue proto = JS_GetPropertyStr(cx, newTarget, "prototype");
+	if (JS_IsException(proto)) return JS_EXCEPTION;
+	JSValue obj = JS_NewObjectProtoClass(cx, proto, gCounterClassId);
+	JS_FreeValue(cx, proto);
+	if (JS_IsException(obj)) return JS_EXCEPTION;
+	JS_SetOpaque(obj, new CounterHolder(cx, std::make_unique<Counter>(initial)));
+	return obj;
 }
 
-JS::ClassCreator& counterCreator()
+JSValue counterAdd(JSContext* cx, JSValueConst thisVal, int argc, JSValueConst* argv)
 {
-	static JS::ClassCreator creator;
-	static bool initialized = false;
-	if (!initialized) {
-		initialized = true;
-		creator.ops = { &counterConstruct, nullptr, &JS::finalizeNative<Counter> };
-		creator.protoClass = { "Counter", JSCLASS_HAS_RESERVED_SLOTS(1), &creator.ops, JS_INVALID_CLASS_ID };
-		creator.name = "Counter";
-		creator.constructor = &counterConstruct;
-		creator.nargs = 1;
-		creator.fs = {
-			JS_FN("add", &counterAdd, 1, 0),
-			JS_FN("get", &counterGet, 0, 0),
-			JS_FS_END
-		};
-	}
-	return creator;
+	return Mh::Scripting::Qjs::qjsCallMethod<CounterHolder>(cx, gCounterClassId, thisVal, argc, argv, &Counter::add);
 }
 
-bool counterConstruct(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue counterGet(JSContext* cx, JSValueConst thisVal, int argc, JSValueConst* argv)
 {
-	JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-	const int initial = argc > 0 ? args.get(0).toInt32() : 0;
-	auto& creator = counterCreator();
-	JSObject* obj = JS_NewObjectWithGivenProto(cx, &creator.protoClass, creator.prototype ? creator.prototype->get() : nullptr);
-	if (obj == nullptr) {
-		return false;
+	return Mh::Scripting::Qjs::qjsCallMethod<CounterHolder>(cx, gCounterClassId, thisVal, argc, argv, &Counter::get);
+}
+
+void registerCounterClass(JSContext* cx, JSValueConst moduleObj)
+{
+	if (gCounterClassId == 0) {
+		Mh::Scripting::Qjs::qjsNewClassId(cx, &gCounterClassId);
 	}
-	JS::setNativePointer<Counter>(obj, new Counter(initial), 0);
-	args.rval().setObject(*obj);
-	return true;
+	JSClassDef def{};
+	def.class_name = "Counter";
+	def.finalizer = &Mh::Scripting::Qjs::qjsClassFinalizer<CounterHolder>;
+	if (!JS_IsRegisteredClass(JS_GetRuntime(cx), gCounterClassId)) {
+		JS_NewClass(JS_GetRuntime(cx), gCounterClassId, &def);
+	}
+	static const JSCFunctionListEntry kProto[] = {
+		JS_CFUNC_DEF("add", 1, &counterAdd),
+		JS_CFUNC_DEF("get", 0, &counterGet),
+	};
+	JSValue proto = JS_NewObjectProto(cx, JS_NULL);
+	JS_SetPropertyFunctionList(cx, proto, kProto, 2);
+	JSValue ctor = JS_NewCFunction2(cx, &counterConstruct, "Counter", 1, JS_CFUNC_constructor, 0);
+	JS_SetConstructor(cx, ctor, proto);
+	JS_SetClassProto(cx, gCounterClassId, proto);
+	JS_SetPropertyStr(cx, moduleObj, "Counter", ctor);
 }
 
 } // namespace
@@ -232,15 +217,19 @@ TEST_CASE("QuickJS Core evaluates classic scripts and returns typed values", "[s
 	JS::Core core(io);
 
 	core.executeWithinContext([&](JSContext& cx) {
-		JS::RootedValue result(&cx);
+		JSValue result = JS_UNDEFINED;
 		REQUIRE(core.compileAndExecuteScript("20 + 22", &result, "sum.js"));
-		REQUIRE(result.isNumber());
-		REQUIRE(result.toInt32() == 42);
+		REQUIRE(JS_IsNumber(result));
+		std::int32_t sum = 0;
+		REQUIRE(JS_ToInt32(&cx, &sum, result) == 0);
+		REQUIRE(sum == 42);
+		JS_FreeValue(&cx, result);
 
-		JS::RootedValue text(&cx);
+		JSValue text = JS_UNDEFINED;
 		REQUIRE(core.compileAndExecuteScript("'mh' + '-' + 'qjs'", &text, "str.js"));
-		REQUIRE(text.isString());
-		REQUIRE(JS::JsToNativeString(&cx, text.toString()) == "mh-qjs");
+		REQUIRE(JS_IsString(text));
+		REQUIRE(Mh::Scripting::Qjs::QjsValueCodec<std::string>::fromJs(&cx, text) == "mh-qjs");
+		JS_FreeValue(&cx, text);
 	});
 }
 
@@ -260,10 +249,10 @@ TEST_CASE("QuickJS Core loads ES modules with native imports, relative specifier
 	g_lastCapturedString.clear();
 
 	JS::Core core(io);
-	core.insertModule("TestNative", [](JSContext& ctx, JS::RootedObject& obj) {
-		JS_DefineFunction(&ctx, obj, "add", &jsAddInts, 2, 0);
-		JS_DefineFunction(&ctx, obj, "recordInt", &jsRecordInt, 1, 0);
-		JS_DefineFunction(&ctx, obj, "recordString", &jsRecordString, 1, 0);
+	core.insertRawModule("TestNative", [](JSContext* ctx, JSValueConst obj) {
+		JS_SetPropertyStr(ctx, obj, "add", JS_NewCFunction(ctx, &jsAddInts, "add", 2));
+		JS_SetPropertyStr(ctx, obj, "recordInt", JS_NewCFunction(ctx, &jsRecordInt, "recordInt", 1));
+		JS_SetPropertyStr(ctx, obj, "recordString", JS_NewCFunction(ctx, &jsRecordString, "recordString", 1));
 	});
 
 	core.run(JS::ModuleFormat::ESModules);
@@ -285,15 +274,15 @@ TEST_CASE("QuickJS Core executes CommonJS compatibility modules", "[scripting][q
 	g_lastCapturedInt = 0;
 
 	JS::Core core(io);
-	core.insertModule("TestNative", [](JSContext& ctx, JS::RootedObject& obj) {
-		JS_DefineFunction(&ctx, obj, "recordInt", &jsRecordInt, 1, 0);
+	core.insertRawModule("TestNative", [](JSContext* ctx, JSValueConst obj) {
+		JS_SetPropertyStr(ctx, obj, "recordInt", JS_NewCFunction(ctx, &jsRecordInt, "recordInt", 1));
 	});
 
 	core.runCommonJs();
 	REQUIRE(g_lastCapturedInt == 42);
 }
 
-TEST_CASE("QuickJS JsUtil marshals containers, wraps classes and tears down cleanly", "[scripting][quickjs]")
+TEST_CASE("Direct QuickJS marshals containers, wraps classes and tears down cleanly", "[scripting][quickjs]")
 {
 	JsSessionGuard guard;
 	MemoryIoSystem io;
@@ -301,39 +290,39 @@ TEST_CASE("QuickJS JsUtil marshals containers, wraps classes and tears down clea
 
 	{
 		JS::Core core(io);
-		core.insertModule("Native", [](JSContext& ctx, JS::RootedObject& obj) {
-			JSObject* proto = counterCreator().registerToJS(&ctx, obj);
-			(void)proto;
+		core.insertRawModule("Native", [](JSContext* ctx, JSValueConst obj) {
+			registerCounterClass(ctx, obj);
 		});
 
 		core.executeWithinContext([&](JSContext& cx) {
-			// ReturnValueWrapper round-trips for vector, map, set and optional
+			using Mh::Scripting::Qjs::QjsValueCodec;
+
 			const std::vector<int> srcVec{ 3, 1, 4 };
-			JS::RootedValue jsVec(&cx);
-			JS::setReturnValue(&cx, &jsVec, srcVec);
-			REQUIRE(JS::ReturnValueWrapper<std::vector<int>>::fromValue(&cx, jsVec) == srcVec);
+			JSValue jsVec = QjsValueCodec<std::vector<int>>::toJs(&cx, srcVec);
+			REQUIRE(QjsValueCodec<std::vector<int>>::fromJs(&cx, jsVec) == srcVec);
+			JS_FreeValue(&cx, jsVec);
 
 			const std::map<std::string, int> srcMap{ { "alpha", 1 }, { "beta", 2 } };
-			JS::RootedValue jsMap(&cx);
-			JS::setReturnValue(&cx, &jsMap, srcMap);
-			REQUIRE((JS::ReturnValueWrapper<std::map<std::string, int>>::fromValue(&cx, jsMap) == srcMap));
+			JSValue jsMap = QjsValueCodec<std::map<std::string, int>>::toJs(&cx, srcMap);
+			REQUIRE((QjsValueCodec<std::map<std::string, int>>::fromJs(&cx, jsMap) == srcMap));
+			JS_FreeValue(&cx, jsMap);
 
 			const std::set<int> srcSet{ 2, 5, 9 };
-			JS::RootedValue jsSet(&cx);
-			JS::setReturnValue(&cx, &jsSet, srcSet);
-			REQUIRE(JS::ReturnValueWrapper<std::set<int>>::fromValue(&cx, jsSet) == srcSet);
+			JSValue jsSet = QjsValueCodec<std::set<int>>::toJs(&cx, srcSet);
+			REQUIRE(QjsValueCodec<std::set<int>>::fromJs(&cx, jsSet) == srcSet);
+			JS_FreeValue(&cx, jsSet);
 
 			std::optional<int> emptyOpt = std::nullopt;
-			JS::RootedValue jsEmpty(&cx);
-			JS::setReturnValue(&cx, &jsEmpty, emptyOpt);
-			REQUIRE(jsEmpty.isNull());
-			REQUIRE_FALSE(JS::ReturnValueWrapper<std::optional<int>>::fromValue(&cx, jsEmpty).has_value());
+			JSValue jsEmpty = QjsValueCodec<std::optional<int>>::toJs(&cx, emptyOpt);
+			REQUIRE(JS_IsNull(jsEmpty));
+			REQUIRE_FALSE(QjsValueCodec<std::optional<int>>::fromJs(&cx, jsEmpty).has_value());
+			JS_FreeValue(&cx, jsEmpty);
 
-			// JS::Delegate call and missing-method semantics
-			JS::RootedValue delegateVal(&cx);
+			JSValue delegateVal = JS_UNDEFINED;
 			REQUIRE(core.compileAndExecuteScript("({ greet(n) { return 'hi-' + n; } })", &delegateVal, "del.js"));
-			REQUIRE(delegateVal.isObject());
-			JS::Delegate delegate(&cx, delegateVal.raw());
+			REQUIRE(JS_IsObject(delegateVal));
+			JS::Delegate delegate(&cx, delegateVal);
+			JS_FreeValue(&cx, delegateVal);
 			REQUIRE(delegate.alive());
 			REQUIRE(delegate.hasMethod("greet"));
 			REQUIRE_FALSE(delegate.hasMethod("missing"));
