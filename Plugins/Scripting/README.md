@@ -584,10 +584,18 @@ JSON.
   - [x] TypeScript `.d.ts` declarations replacing manual `Sandbox/scripts/types/*.d.ts`;
   - [x] Lowered `wasmjit.binding/2` schemas validated by `WasmJIT/Tools/Bindings/wasmjit-bindings`
         plus WasmJIT host-glue scaffold headers for Phase 5.
-- [ ] **Phase 4 — Migrate `Sandbox` wrappers slice by slice:** regenerate `Localization`,
-      `Io`, `Audio` (`Sound`, `AudioPlayer`), `GUI` widgets (`CheckBox` → `Slider` → `Dial`
-      → `Models`/`Delegate`), verify headless `focus.json` / `settings.json` parity, and
-      delete `JsCompat` once all legacy wrappers are retired.
+- [ ] **Phase 4 — Migrate `Sandbox` wrappers slice by slice:**
+  - [x] **Slice 1 (non-GUI + build pipeline):** wired `Tools/ScriptingGen` into
+        `Sandbox/Sandbox.pro` (`QMAKE_EXTRA_COMPILERS` into `$$OUT_PWD/generated/`), added
+        `Core::insertRawModule()`, `postInit` emission and `isValid()`-aware `qjsValidGetter`,
+        migrated `Localization`, `IO`, and `Audio` (`Sound`, `Module`) to `mh.scripting/1`
+        descriptors (`Sandbox/JS/Descriptors/`), and rewrote `random` directly on
+        `JsBindingRuntime.hpp` (zero `JsCompat` in all four modules).
+  - [ ] **Slice 2 (GUI + `System`):** migrate `System`, `GUI` widgets (`CheckBox` → `Slider`
+        → `Dial` → `Label`/`Layout`/`TextInput`/`ComboBox`/`MenuBar`/`Splitter`/`Models`/`Delegate`),
+        replacing the legacy `__isWidget` slot-1 convention.
+  - [ ] **Slice 3 (retire `JsCompat`):** verify headless `focus.json` / `settings.json`
+        parity and delete `Plugins/Scripting/QuickJS/Compat/JsCompat.{hpp,cpp}`.
 - [ ] **Phase 5 — Implement all WasmJIT embedder seams (`Plugins/Scripting/Wasm/`):**
   - [ ] `QuickJsHostBridge` (`WASM::HostBridge`: `isHostReference`, `retain`/`release`, `equals`, lifecycle callbacks);
   - [ ] `ContinuationPromiseBridge` (`WASM::HostContinuationScheduler::Hooks` + `HostContinuation` ↔ QuickJS `Promise`s);

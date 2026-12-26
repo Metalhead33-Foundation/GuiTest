@@ -53,8 +53,9 @@
 #include "ThemeJson.hpp"
 #include "GuiAtlasJson.hpp"
 #include <Scripting/QuickJS/JsCore.hpp>
-#include "JS/Wrappers/Audio/JsAudioPlayer.hpp"
-#include "JS/Wrappers/Audio/JsSound.hpp"
+#include "AudioQuickJs.hpp"
+#include "IOQuickJs.hpp"
+#include "LocalizationQuickJs.hpp"
 #include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
@@ -69,8 +70,6 @@
 #include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
 #include "JS/Wrappers/GUI/JsGuiWidget.hpp"
 #include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
-#include "JS/Wrappers/Io/JsIO.hpp"
-#include "JS/Wrappers/Localization/JsLocalization.hpp"
 #include "JS/Wrappers/System/JsSystem.hpp"
 #include "JS/Wrappers/Util/JsRandom.hpp"
 
@@ -836,8 +835,8 @@ void GameSystem::startScript()
 	installLabelLayout();
 
 	jsCore = std::make_unique<JS::Core>(iosys);
-	jsCore->insertModule("random", [](JSContext& ctx, JS::RootedObject& obj) {
-		CreateRandomIzerClass(&ctx, obj);
+	jsCore->insertRawModule("random", [](JSContext* ctx, JSValueConst obj) {
+		JS::RegisterRandomModule(ctx, obj);
 	});
 	jsCore->insertModule("CONFIG", [this](JSContext& ctx, JS::RootedObject& obj) {
 	for( auto it = std::begin(config) ; it != std::end(config) ; ++it ) {
@@ -875,9 +874,9 @@ void GameSystem::startScript()
 	jsCore->insertModule("System", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::RegisterSystemClasses(&ctx, obj, *scriptHost);
 	});
-	jsCore->insertModule("Audio", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::RegisterAudioPlayerClasses(&ctx, obj, *scriptHost);
-		JS::RegisterAudioSoundClass(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("Audio", [this](JSContext* ctx, JSValueConst obj) {
+		Sandbox::JsAudio::setHost(*scriptHost);
+		Mh::Scripting::Generated::Audio::registerAudioQuickJsModule(ctx, obj);
 	});
 	jsCore->insertModule("GUI", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::RegisterGuiClasses(&ctx, obj, *scriptHost);
@@ -898,11 +897,14 @@ void GameSystem::startScript()
 		JS::RegisterGuiListBoxClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiWidgetClass(&ctx, obj, *scriptHost);
 	});
-	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::CreateIOClasses(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("IO", [this](JSContext* ctx, JSValueConst obj) {
+		Sandbox::JsIo::setHost(*scriptHost);
+		Mh::Scripting::Generated::IO::registerIOQuickJsModule(ctx, obj);
 	});
-	jsCore->insertModule("Localization", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::RegisterLocalizationModule(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("Localization", [this](JSContext* ctx, JSValueConst obj) {
+		Sandbox::JsLoc::setHost(*scriptHost);
+		Mh::Scripting::Generated::Localization::registerLocalizationQuickJsModule(ctx, obj);
+		Sandbox::JsLoc::exportDynamicKeys(ctx, obj, *scriptHost);
 	});
 
 	try {

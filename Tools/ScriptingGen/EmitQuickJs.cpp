@@ -503,6 +503,9 @@ std::string emitQuickJsSource(const ModuleDescriptor& desc)
 					}
 				}
 			}
+			if (!c.postInit.empty()) {
+				out << "\t\tinstance->" << c.postInit << "();\n";
+			}
 			out << "\t\tJSValue proto = JS_GetPropertyStr(cx, newTarget, \"prototype\");\n";
 			out << "\t\tif (JS_IsException(proto)) return JS_EXCEPTION;\n";
 			out << "\t\tJSValue obj = JS_NewObjectProtoClass(cx, proto, " << cidVar << ");\n";

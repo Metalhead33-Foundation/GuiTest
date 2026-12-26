@@ -193,3 +193,27 @@ TEST_CASE("ScriptingGen emits deterministic direct-QuickJS, TypeScript and wasmj
 	REQUIRE(host.find("DemoWasmHostBindings") != std::string::npos);
 	REQUIRE(host.find("CheckBoxEntry") != std::string::npos);
 }
+
+TEST_CASE("ScriptingGen validates real Sandbox mh.scripting/1 descriptors and postInit emission", "[scripting][generator][phase4]")
+{
+	using namespace Mh::ScriptingGen;
+
+	const std::filesystem::path descDir = std::filesystem::path(UNITTESTS_SOURCE_ROOT)
+		/ "Sandbox" / "JS" / "Descriptors";
+	for (const char* name : { "Localization.json", "IO.json", "Audio.json" }) {
+		std::ifstream file(descDir / name);
+		REQUIRE(file.good());
+		std::ostringstream ss;
+		ss << file.rdbuf();
+		const ModuleDescriptor desc = parseDescriptorJson(ss.str());
+		const std::string hpp = emitQuickJsHeader(desc);
+		const std::string cpp = emitQuickJsSource(desc);
+		REQUIRE(hpp.find("JsCompat") == std::string::npos);
+		REQUIRE(cpp.find("JsCompat") == std::string::npos);
+		if (std::string(name) == "Audio.json") {
+			REQUIRE(cpp.find("instance->attachToMixer();") != std::string::npos);
+		}
+		const auto schema = nlohmann::ordered_json::parse(emitWasmJitSchemaJson(desc));
+		REQUIRE(schema.at("schema") == "wasmjit.binding/2");
+	}
+}

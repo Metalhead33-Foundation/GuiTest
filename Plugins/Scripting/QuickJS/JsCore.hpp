@@ -38,6 +38,7 @@ class MH_SCRIPTING_API Core
 {
 public:
 	typedef std::function<void(JSContext&, JS::RootedObject&)> ModuleCreator;
+	typedef std::function<void(JSContext*, JSValueConst)> RawModuleCreator;
 	typedef std::function<void(JSContext&)> ContextAccessor;
 
 private:
@@ -107,6 +108,12 @@ public:
 	void insertModule(const std::string& moduleName, const JSClass& protoClass, const ModuleCreator& creator);
 	void insertModule(const std::string& moduleName, const JSClass& protoClass, JS::Handle<JSObject*> proto, const ModuleCreator& creator);
 	void insertModule(const std::string& moduleName, JSNative call, unsigned nargs, unsigned flags);
+	/**
+	 * @brief Registers a native ES module populated directly through the QuickJS C API.
+	 * @param moduleName Canonical import specifier (e.g. `"Audio"`, `"IO"`).
+	 * @param creator Callback filling properties on the module's exports object.
+	 */
+	void insertRawModule(const std::string& moduleName, const RawModuleCreator& creator);
 	void executeWithinContext(const ContextAccessor& accessor);
 	// JSClass
 	/// @brief Runs `main.js`; native ES modules are the default, CommonJS is opt-in.

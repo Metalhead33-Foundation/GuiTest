@@ -72,7 +72,7 @@ Sepha.depends = Elvavena Euphemy
 # UnitTests is the automated (Catch2) suite; Sandbox is the manual playground.
 # UnitTests also links the KaldiVK stub to exercise VkUtil's format tables.
 UnitTests.depends = Euphemy Elvavena Lotte Gltf Assimp Procedural Bsp Jkl Build Daggerfall Scripting Haruka KaldiVK SpirvAsm Sepha
-Sandbox.depends = Euphemy Elvavena Lotte Gltf Assimp Procedural Bsp Jkl Build Daggerfall Scripting Haruka Sepha
+Sandbox.depends = Euphemy Elvavena Lotte Gltf Assimp Procedural Bsp Jkl Build Daggerfall Scripting ScriptingGen Haruka Sepha
 # WasmJIT is a nested subdirs project; its own subprojects depend on Elvavena/Euphemy.
 WasmJIT.depends = Elvavena Euphemy
 

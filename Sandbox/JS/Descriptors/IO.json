@@ -1,0 +1,42 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "IO",
+  "cppNamespace": "Sandbox::JsIo",
+  "headers": ["JS/Wrappers/Io/IoHost.hpp"],
+  "objects": [
+    {
+      "name": "File",
+      "version": 1,
+      "cppType": "Sandbox::JsIo::FileHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "open",
+          "params": [
+            { "name": "path", "type": "string" },
+            { "name": "mode", "type": "string", "default": "r" }
+          ]
+        }
+      ],
+      "properties": [
+        { "name": "size", "type": "f64", "cppGet": "size" },
+        { "name": "tell", "type": "f64", "cppGet": "tell" },
+        { "name": "eof", "type": "bool", "cppGet": "eof" }
+      ],
+      "methods": [
+        { "name": "readString", "cppName": "readString", "params": [], "returns": "string" },
+        { "name": "read", "cppName": "read", "params": [{ "name": "count", "type": "i32" }], "returns": "string" },
+        { "name": "writeString", "cppName": "writeString", "params": [{ "name": "text", "type": "string" }], "returns": "f64" },
+        { "name": "seek", "cppName": "seek", "params": [{ "name": "offset", "type": "f64" }, { "name": "origin", "type": "string", "default": "set" }], "returns": "f64" },
+        { "name": "flush", "cppName": "flush", "params": [], "returns": "bool" }
+      ]
+    }
+  ],
+  "functions": [
+    { "name": "exists", "cppName": "exists", "params": [{ "name": "path", "type": "string" }], "returns": "bool" },
+    { "name": "isFile", "cppName": "isFile", "params": [{ "name": "path", "type": "string" }], "returns": "bool" },
+    { "name": "isDirectory", "cppName": "isDirectory", "params": [{ "name": "path", "type": "string" }], "returns": "bool" }
+  ]
+}

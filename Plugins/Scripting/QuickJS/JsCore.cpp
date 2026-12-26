@@ -554,6 +554,22 @@ void Core::insertModule(const std::string& moduleName, JSNative call, unsigned n
 	JS::ClearTemporaryValues(cx);
 }
 
+void Core::insertRawModule(const std::string& moduleName, const RawModuleCreator& creator)
+{
+	setCurrentContext(cx);
+	JSValue exportsVal = JS_NewObjectProto(cx, JS_NULL);
+	if (JS_IsException(exportsVal)) {
+		throw Exception(cx);
+	}
+	creator(cx, exportsVal);
+	auto* exportsObj = static_cast<JSObject*>(JS_VALUE_GET_PTR(exportsVal));
+	createNativeModule(moduleName, exportsObj);
+	JS::RootedObject rooted(cx, exportsObj);
+	JS_FreeValue(cx, exportsVal);
+	moduleRegistry.emplace(moduleName, std::move(rooted));
+	JS::ClearTemporaryValues(cx);
+}
+
 void Core::createNativeModule(const std::string& moduleName, JS::HandleObject exportsObject)
 {
 	if (exportsObject == nullptr) {

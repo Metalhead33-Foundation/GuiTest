@@ -459,7 +459,16 @@ inline JSValue qjsValidGetter(JSContext* cx, JSClassID classId, JSValueConst thi
 	if (holder == nullptr) {
 		return JS_EXCEPTION;
 	}
-	return JS_NewBool(cx, !holder->isDisposed());
+	if (holder->isDisposed()) {
+		return JS_NewBool(cx, false);
+	}
+	if constexpr (requires(const typename Holder::ValueType& o) {
+		{ o.isValid() } -> std::convertible_to<bool>;
+	}) {
+		return JS_NewBool(cx, static_cast<bool>(holder->raw()->isValid()));
+	} else {
+		return JS_NewBool(cx, true);
+	}
 }
 
 // ─── Direct QuickJS value codec ──────────────────────────────────────────────
@@ -1606,6 +1615,13 @@ JSValue qjsCallFunction(JSContext* cx, int argc, JSValueConst* argv, Ret (*fn)(A
 	}
 }
 
+// noexcept function-pointer overload of qjsCallFunction.
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename Ret, typename... Args>
+JSValue qjsCallFunction(JSContext* cx, int argc, JSValueConst* argv, Ret (*fn)(Args...) noexcept)
+{
+	return qjsCallFunction<LockPolicy>(cx, argc, argv, reinterpret_cast<Ret (*)(Args...)>(fn));
+}
+
 /**
  * @brief Direct-QuickJS trampoline for a free function with trailing default arguments.
  * @tparam LockPolicy Scoped lock policy acquired around the native invocation.
@@ -1642,6 +1658,14 @@ JSValue qjsCallFunctionWithDefaults(JSContext* cx, int argc, JSValueConst* argv,
 	} catch (...) {
 		return translateCurrentException(cx);
 	}
+}
+
+// noexcept function-pointer overload of qjsCallFunctionWithDefaults.
+template <LockPolicyLike LockPolicy = NoLockPolicy, typename Ret, typename... Args, typename... Defaults>
+JSValue qjsCallFunctionWithDefaults(JSContext* cx, int argc, JSValueConst* argv,
+									Ret (*fn)(Args...) noexcept, const std::tuple<Defaults...>& defaults)
+{
+	return qjsCallFunctionWithDefaults<LockPolicy>(cx, argc, argv, reinterpret_cast<Ret (*)(Args...)>(fn), defaults);
 }
 
 /**
@@ -1709,6 +1733,21 @@ JSValue qjsCallMethod(JSContext* cx, JSClassID classId, JSValueConst thisVal,
 template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args>
 JSValue qjsCallMethod(JSContext* cx, JSClassID classId, JSValueConst thisVal,
 					  int argc, JSValueConst* argv, Ret (T::*method)(Args...) const)
+{
+	return qjsCallMethodImpl<Holder, LockPolicy, Ret, Args...>(cx, classId, thisVal, argc, argv, method);
+}
+
+// noexcept member-function overloads of qjsCallMethod.
+template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args>
+JSValue qjsCallMethod(JSContext* cx, JSClassID classId, JSValueConst thisVal,
+					  int argc, JSValueConst* argv, Ret (T::*method)(Args...) noexcept)
+{
+	return qjsCallMethodImpl<Holder, LockPolicy, Ret, Args...>(cx, classId, thisVal, argc, argv, method);
+}
+
+template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args>
+JSValue qjsCallMethod(JSContext* cx, JSClassID classId, JSValueConst thisVal,
+					  int argc, JSValueConst* argv, Ret (T::*method)(Args...) const noexcept)
 {
 	return qjsCallMethodImpl<Holder, LockPolicy, Ret, Args...>(cx, classId, thisVal, argc, argv, method);
 }
@@ -1795,6 +1834,25 @@ JSValue qjsCallMethodWithDefaults(JSContext* cx, JSClassID classId, JSValueConst
 		cx, classId, thisVal, argc, argv, method, defaults);
 }
 
+// noexcept member-function overloads of qjsCallMethodWithDefaults.
+template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args, typename... Defaults>
+JSValue qjsCallMethodWithDefaults(JSContext* cx, JSClassID classId, JSValueConst thisVal,
+								  int argc, JSValueConst* argv, Ret (T::*method)(Args...) noexcept,
+								  const std::tuple<Defaults...>& defaults)
+{
+	return qjsCallMethodWithDefaultsImpl<Holder, LockPolicy, Ret, Args...>(
+		cx, classId, thisVal, argc, argv, method, defaults);
+}
+
+template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret, typename... Args, typename... Defaults>
+JSValue qjsCallMethodWithDefaults(JSContext* cx, JSClassID classId, JSValueConst thisVal,
+								  int argc, JSValueConst* argv, Ret (T::*method)(Args...) const noexcept,
+								  const std::tuple<Defaults...>& defaults)
+{
+	return qjsCallMethodWithDefaultsImpl<Holder, LockPolicy, Ret, Args...>(
+		cx, classId, thisVal, argc, argv, method, defaults);
+}
+
 /**
  * @brief Calls a const property getter method on a @ref NativeHolder.
  * @tparam Holder Concrete holder type.
@@ -1819,9 +1877,33 @@ JSValue qjsCallGetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, Re
 	}
 }
 
-// Non-const member-function overload of qjsCallGetter.
+// Non-const and noexcept member-function overloads of qjsCallGetter.
 template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret>
 JSValue qjsCallGetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, Ret (T::*getter)())
+{
+	try {
+		Holder* holder = requireHolder<Holder>(cx, classId, thisVal);
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		return QjsValueCodec<std::decay_t<Ret>>::toJs(cx, (holder->raw()->*getter)());
+	} catch (...) {
+		return translateCurrentException(cx);
+	}
+}
+
+template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret>
+JSValue qjsCallGetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, Ret (T::*getter)() const noexcept)
+{
+	try {
+		Holder* holder = requireHolder<Holder>(cx, classId, thisVal);
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		return QjsValueCodec<std::decay_t<Ret>>::toJs(cx, (holder->raw()->*getter)());
+	} catch (...) {
+		return translateCurrentException(cx);
+	}
+}
+
+template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Ret>
+JSValue qjsCallGetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, Ret (T::*getter)() noexcept)
 {
 	try {
 		Holder* holder = requireHolder<Holder>(cx, classId, thisVal);
@@ -1845,6 +1927,7 @@ JSValue qjsCallGetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, Re
  * @return Encoded field value or `JS_EXCEPTION`.
  */
 template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Field>
+	requires (!std::is_member_function_pointer_v<Field T::*>)
 JSValue qjsCallGetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, Field T::*field)
 {
 	try {
@@ -1884,6 +1967,22 @@ JSValue qjsCallSetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, JS
 	}
 }
 
+// noexcept member-function overload of qjsCallSetter.
+template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Arg>
+JSValue qjsCallSetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, JSValueConst val,
+					  void (T::*setter)(Arg) noexcept)
+{
+	try {
+		Holder* holder = requireHolder<Holder>(cx, classId, thisVal);
+		auto nativeArg = QjsValueCodec<std::decay_t<Arg>>::fromJs(cx, val);
+		[[maybe_unused]] auto guard = LockPolicy::acquire();
+		(holder->raw()->*setter)(std::move(nativeArg));
+		return JS_UNDEFINED;
+	} catch (...) {
+		return translateCurrentException(cx);
+	}
+}
+
 /**
  * @brief Writes a data member property on a @ref NativeHolder.
  * @tparam Holder Concrete holder type.
@@ -1898,6 +1997,7 @@ JSValue qjsCallSetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, JS
  * @return `JS_UNDEFINED` on success or `JS_EXCEPTION` on error.
  */
 template <typename Holder, LockPolicyLike LockPolicy = NoLockPolicy, typename T, typename Field>
+	requires (!std::is_member_function_pointer_v<Field T::*>)
 JSValue qjsCallSetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, JSValueConst val,
 					  Field T::*field)
 {
