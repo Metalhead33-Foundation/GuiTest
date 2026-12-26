@@ -1,0 +1,316 @@
+# In-game GUI roadmap {#doc_gui_roadmap}
+
+*Turning a desktop-style widget kit into a general-purpose in-game UI system*
+
+Status: roadmap — Gap analysis, verified screenshot defects, and dependency-ordered work from
+the current desktop-control baseline to authentic in-game UIs.
+
+## 1. Scope and design stance
+
+Lotte already covers a large slice of a traditional desktop widget library: controls
+(`Button`, `CheckBox`, `ComboBox`, `ListBox`, `ListView`, `TreeView`, `Grid`, `Splitter`,
+`Tabber`, `MenuBar`, `WindowFrame`, `PropertyGrid`, `TextInput`, `TextArea`, `Dial`,
+`Slider`, `ScrollBar`, `SpinBox`, `ToolTip`), model/view separation, validation,
+accessibility, drag-and-drop, `.lgui` declarative layouts, and QuickJS/WasmJIT delegation.
+See [`CONTROL_MODEL.md`](CONTROL_MODEL.md) and [`DELEGATION.md`](DELEGATION.md) for the
+shipped contract.
+
+This roadmap targets **shipped in-game UIs** — front-end menus, persistent HUDs, RPG
+character and inventory sheets, tactical briefing/map overlays, and diegetic sci-fi
+interfaces — not debug or editor overlays. Immediate-mode debug tooling is explicitly ignored
+as a reference model; Dear ImGui is not the bar and Lotte will not imitate its API or look.
+
+A natural question is whether Lotte's current "desktop widget over stone" appearance is
+merely an **art/theming** problem that artists or richer procedural recipes can solve.
+Inspection of both the code and four live `Sandbox` captures proves the answer is **no**:
+
+- **Art and procedural recipes** explain flat stone buttons, sparse framing ornaments, and
+  single-style chrome.
+- **Concrete bugs and missing engine primitives** explain overflowing tooltips, corrupted
+  dial needles, cramped unscaled row pitch, letterboxed HUD bars, illegible unshadowed text
+  over noisy backgrounds, coarse overlay text suppression, and the absence of blend modes,
+  transforms, masks, tweening, audio cues, and game-specific controls.
+
+## 2. Diagnostic audit of live Sandbox captures
+
+Four live `Sandbox` screenshots (Settings, Graphics, Main Menu with tooltip, and Models and
+composites) were audited directly against the source tree. Every defect below has a verified
+code-level cause; no code is changed by this document.
+
+| Defect observed | Screen(s) | Verified root cause |
+|---|---|---|
+| **Tooltip text overflows right border** (`"Open the settings screen."` extends past its framed box) | Main Menu | Three compounding faults: (a) `Sandbox/GameSystem.cpp` (`installLabelLayout` -> `setTextMeasurer`) measures with `guiScene->viewport()->scale()` and omits `displayScale().text`, while `Sandbox/GuiScene.cpp` (`applyLabelRect`, `beginTextFrame`) paints with `scale() * displayScale().text`; (b) `GuiScene::applyViewport()` never calls `measureCache->clear()` when viewport size or DPI changes, leaving stale cached widths in `TextMeasureCache`; (c) `ToolTipStyle` (`Lib/Lotte/Gui/Controls/LteToolTip.hpp`) keeps `maximumWidth`, `padding`, `iconSize`, and `minimumWidth` as raw unscaled pixels mixed directly with measured text in `ToolTip::show()`, and `ToolTip::render()` pushes no text scissor clip. |
+| **Underlying button caption disappears under tooltip** | Main Menu | `GuiScene::renderText()` runs a two-pass pipeline (all quads, then all text). Its `underOverlay` check drops any page label whose glyph bounds intersect the popup/tooltip box so underlying text does not draw through the overlay. |
+| **Speckled, dotted `Dial` needles and ticks** | Models and composites | `Lib/Lotte/Gui/Controls/LteDial.cpp` (`drawSprite()`, lines 194–207) hardcodes `sprite.uv[0..3]` to `(0,0)..(1,1)` instead of `skin.uv[0]`/`skin.uv[1]`. Both `tickSkin` (line 224) and `needleSkin` (line 244) sample the entire packed procedural texture atlas across a narrow rotated quad. |
+| **Text jammed against left border and vertically biased** | All four | `ComboBoxStyle` (`captionPadding = 3`, `textPadding = {18, 3}`, `itemHeight = 26`), `ListBoxStyle` (`itemHeight = 26`, `contentPadding = {3, 4}`), and `TextInputStyle` (`padding = {6, 3}`) are raw pixel constants instead of viewport-scaled or font-metric-derived. `GuiScene::relayoutLabels()` also centres vertically on tight ink bounds (`bounds.height()` / `bounds.min`) rather than typographic ascent/descent, shifting text per glyph shape. |
+| **Crowded `ListBox` rows and thin selection highlight** | Models and composites | `ListBoxStyle::itemHeight = 26` does not scale with `GuiViewport::scale()`. At higher framebuffer scales, glyphs crowd the 26 px row pitch, first/last rows press against the frame, and the `Beta` selection plate is visibly shorter than the text. |
+| **Floating letterboxed `MenuBar`** | All four | `MenuBar` is placed on the centered virtual canvas while the FPS readout sits in the framebuffer corner, leaving empty stone flanks on widescreen displays. |
+| **Low figure-ground contrast and placeholder chrome** | All four | `Lib/Lotte/Shaders/text.frag.hlsl` supports single-pass SDF alpha only (no drop shadow, outline, glow, or gradient). Slate subtitles over noisy stone and cream text over pale stone buttons lose contrast; `Splitter` panes float bare labels with no panel chrome; the stepper composite borrows empty checkboxes as `-`/`+` buttons; vertical slider readouts (`0.25` and `15`) crowd each other. |
+
+The tooltip overflow and `LteDial.cpp` atlas UV bug are immediate correctness fixes in
+Tier 0. The remaining findings motivate Tiers 1–5.
+
+## 3. Reference game UI matrix (1994–2011)
+
+The target bar spans four distinct game-UI lineages spanning nearly two decades, from
+bitmap-rich cRPGs to tactical shooters and holographic sci-fi menus. Each row maps concrete
+requirements to what exists today, what needs engine work, and what belongs to art or
+procedural recipes.
+
+| Reference lineage | Key UI patterns | Already in Lotte | Engine / architecture gap | Art / theme / procedural |
+|---|---|---|---|---|
+| **Baldur's Gate 1–2** (Infinity Engine, 1998–2000) | Character creation wizard (portrait picker, class/kit/ability rolls, lore scroll); character record and paperdoll equipment slots; slot-grid inventory with drag ghosts, stack badges, right-click inspect; docked portrait sidebar and action bar; rich scrolling combat log and dialogue choices; modal confirmation/rest popups; stone/metal audio feedback. | `RootNode`, `WindowFrame`, `Dialog`, `FormHost`, `DragDropManager`, `DataObject`, `Tabber`, `MmlParser` (`Lib/Lotte/Text/MML.md`), procedural `CrpgStone` recipe. | `ItemSlot` / `SlotGrid` / `Paperdoll` controls; cursor-following drag ghost layer; rich MML comparison `ToolTip`; `DialogueView` and auto-scrolling `LogView`; alpha-mask clipping and irregular hit-test masks; stylized SDF text; `ThemeSoundRole` audio sink; multi-layer chrome and style classes. | Carved stone/parchment/brass 9-slice frames, corner medallions, portrait illustrations, weapon/spell icon sheets, serif/blackletter display fonts, stone-clunk and parchment SFX. |
+| **TES I–II: Arena / Daggerfall** (1994–1996) | Full-bleed bitmap/ornamental framed screens; spellmaker and enchantment multi-pane forms; classic paperdoll with layered gear overlays; parchment dialogue and journal sheets. | `Panel`, `ScrollArea`, `ListBox`, `Tabber`, `TextArea`, `.lgui` layouts, `TextureView`. | Alpha/shape hit-test masks for irregular frames; layered paperdoll sprite composition; `OptionCycler` / `ResourceBar`; multi-layer skins and style classes; non-stone theme recipes. | Hand-painted/procedural parchment, gilded borders, layered paperdoll armour sprites, heraldic icons, gothic/serif typefaces. |
+| **TES III: Morrowind** (2002) | Free-floating, resizable, draggable, **pinnable** multi-window HUD desktop (map, stats, inventory, magic live over 3D play); live 3D character preview; drag-and-drop across windows and onto the 3D world; rich multi-line stat tooltips; parchment scrollbars. | `WindowFrame`, `RootNode` z-order, `DragDropManager`, `RenderSurface` + `TextureView` (`RENDER_SURFACES.md`), `ScrollBar`. | **Z-interleaved quad+text rendering** (eliminating `underOverlay`); click-to-raise desktop focus, edge snapping, pinned-in-HUD toggle, persisted window rects; `UiOverGame` input-capture mode; `ModelPreview` turntable wrapper; rich MML `ToolTip`; `ItemSlot` / `Paperdoll`. | Parchment textures, gold trim, thin scrollbars, item/spell icon art, Morrowind-style UI sound cues. |
+| **TES IV: Oblivion** (2006) | Tabbed parchment journal, inventory, and map with styled icons; 8-slot radial hotkey wheel; scrolling compass strip with distance-scaled POI icons; custom-geometry minigames (lockpicking, persuasion). | `Tabber`, `ListView`, `TextureView`, `ClipSpaceConventions`, SDF text pipeline. | `RadialMenu` (wedge layout, angle/stick selection); `CompassStrip` with world-to-screen / bearing projection; SDF shape/arc fills and textured polygon primitive; dynamic gamepad/keyboard focus; tweened open/close fades. | Illuminated parchment art, calligraphic fonts, compass rose/bezel sprites, alchemy/map iconography. |
+| **TES V: Skyrim** (2011) | Minimalist high-contrast translucent HUD with fading resource bars; centered directional compass; gamepad-first horizontal/vertical tween menus; 3D zoom/rotatable item inspection; starfield/constellation node-graph menu; dynamic button prompt glyphs (`[E]`, `(A)`). | `RenderSurface` + `TextureView`, `FocusRouter`, `DpiScale`, `MmlParser`. | Continuous property **tweening/springs**; per-widget `opacity` and 2D transforms; backdrop blur / translucent dark panel shader; viewport edge-anchoring and safe zones; **2D directional gamepad focus**; inline **prompt-glyph resolver**; `ResourceBar` with fade/trailing delta; `ModelPreview` inspect mode; optional pan/zoom node-graph canvas. | Clean geometric sans/condensed fonts, minimalist vector icons, starfield/nebula backdrop, frost/smoke shaders, crisp metallic chimes. |
+| **NovaLogic Delta Force 1–2** (1998–1999) | Tactical military briefing and armory/loadout screens; zoomable top-down tactical map / commander overlay with grid coordinates, clickable waypoints, unit/IFF icons, and FoV cones; crisp monochrome/amber/green CRT HUD (compass tape, radar pips, weapon/ammo/stance). | `Grid`, `ListView`, `ComboBox`, `ProgressBar`, `MenuBar`, `KaldiGuiRenderer` line/quad batches. | `TacticalMapCanvas` (zoom/pan, grid, FoV cones, clickable waypoints); `CompassStrip`; world-to-screen projection with off-screen clamping (IFF/waypoint markers); `ItemSlot` loadout cards; `OptionCycler` / `KeyBindButton`; full-viewport HUD edge anchoring; custom CRT/NVG UI shader hook; SDF text outline/shadow for bright-sky legibility. | Olive/gunmetal beveled panels, tactical stencil/monospace fonts, vector silhouettes, military map symbols, CRT scanline grain, radio click SFX. |
+| **Star Wars: Jedi Outcast / Jedi Academy** (2002–2003) | Diegetic holographic sci-fi menus with cut-corner frames, glowing additive borders, subtle scanlines/flicker; animated rollovers and sci-fi UI sounds; angled/skewed HUD bars (health, shield, force, ammo) and directional damage indicators; interactive 3D character and lightsaber turntable; quick weapon/force selector. | `RenderSurface` + `TextureView`, `WidgetAnimationGraph`, `KaldiGuiRenderer` pipelines. | **Additive/multiply blend modes**; **2D affine transforms** (skew, rotation, scale) and chamfered/bevel SDF rect primitive; custom UI shader hook (scanline, flicker, sheen); continuous hover/transition tweening; `ResourceBar` (angled/arc + trailing delta); `RadialMenu`/quickbar; `ModelPreview` turntable; `ThemeSoundRole` SFX; stylized SDF text glow/outline. | Sci-fi angled frame geometry, glowing cyan/amber palettes, geometric display fonts, hologram textures, weapon/force icons, Star Wars-style beep/hum SFX. |
+
+Notice the recurring pattern: **seven engine capabilities** unlock almost all four eras at
+once — z-interleaved text+quads, stylized SDF text, opacity/transforms/blend modes,
+continuous tweening + UI audio hooks, split viewport-edge HUD anchoring + gamepad/prompt
+routing, composable multi-layer themes with style classes, and a compact set of game-oriented
+controls built on top.
+
+## 4. Roadmap by tier (dependency order)
+
+Work is ordered so each tier unblocks the next without rewriting earlier layers.
+
+### Tier 0 — Correctness, metric scaling, clipping and z-interleaving
+
+Fixes every verified defect from §2 and establishes the rendering order required by
+multi-window and overlay UIs.
+
+- **Fix `Dial` sprite UVs:** in `Lib/Lotte/Gui/Controls/LteDial.cpp` (`drawSprite()`), copy
+  `skin.uv[0]`/`skin.uv[1]` into `sprite.uv[0..3]` instead of hardcoding `(0,0)..(1,1)`.
+- **Unify text measurement and paint scale:** pass `scale() * displayScale().text` in
+  `Sandbox/GameSystem.cpp` (`setTextMeasurer`) so `ToolTip`, `TextInput`, `Label`, and
+  `MenuBar` agree with `Sandbox/GuiScene.cpp` (`applyLabelRect`, `beginTextFrame`). Call
+  `measureCache->clear()` inside `GuiScene::applyViewport()` on resize or DPI change.
+- **Scale style metrics consistently:** derive or scale `ComboBoxStyle` (`headerHeight`,
+  `itemHeight`, `textPadding`, `captionPadding`), `ListBoxStyle` (`itemHeight`,
+  `contentPadding`), `TextInputStyle` (`padding`), and `ToolTipStyle` (`maximumWidth`,
+  `minimumWidth`, `minimumHeight`, `padding`, `iconSize`, `iconGap`, `offset`) using
+  `GuiViewport` / `DpiScale` or active font line metrics rather than raw framebuffer pixels.
+- **Typographic vertical alignment:** change `GuiScene::relayoutLabels()` to align baselines
+  using face ascent/descent metrics instead of tight ink bounds (`bounds.height()` /
+  `bounds.min`), eliminating vertical drift across mixed ascender/descender strings.
+- **Wire per-block text scissor clipping:** use the existing `TextRenderer::pushClip()` /
+  `popClip()` inside `GuiScene`, `ListBox`, `ScrollArea`, and `ToolTip` so partially
+  scrolled rows and overflowed tooltips clip cleanly instead of dropping whole lines or
+  leaking past borders.
+- **Z-interleaved quad and text rendering:** replace the scene-wide "all quads then all
+  text" two-pass split with per-layer flushing ordered by widget/window z-index (flushing
+  quads and text together for each layer/window/popup/tooltip). This retires the coarse
+  `underOverlay` glyph-suppression hack and directly unlocks Morrowind-style overlapping
+  windows.
+
+*Exit criteria:* the four `Sandbox` captures render with zero tooltip overflow, solid dial
+needles/ticks, comfortable padded rows/fields, crisp clipped list scrolling, and overlapping
+windows/tooltips that occlude underlying text cleanly.
+
+### Tier 1 — Visual and shader primitives
+
+Capabilities that artists and procedural texture atlases cannot fake on their own.
+
+- **Stylized SDF text** (`Lib/Lotte/Text/LteTextAttributes.hpp`, `TextGuiVertex`,
+  `Lib/Lotte/Shaders/text.frag.hlsl`): add drop shadow (offset, softness, colour),
+  outline/stroke (width, colour), outer glow, and vertical top-to-bottom colour gradient.
+  Single biggest legibility upgrade for HUD text over 3D scenes and textured stone/parchment.
+- **Per-widget opacity and 2D affine transforms** (`Widget`, `GuiRenderer`,
+  `KaldiGuiRenderer`): inherited `opacity` (`0..1`), tint multiplier, and pivot-based 2D
+  transform (offset, scale, rotation, skew). Unlocks fading Skyrim HUDs, hover pops, skewed
+  Jedi Outcast/Academy bars, smooth radial needles, and slide/zoom transitions.
+- **Blend modes and richer draw primitives** (`GuiRenderer`, `KaldiGuiRenderer`):
+  - Per-run blend states: `Alpha` (straight), `Premultiplied`, `Additive`, `Multiply`.
+  - Textured triangle / convex polygon primitive (also retires `ToolTip`'s 1 px
+    horizontal-strip balloon-tail workaround).
+  - Procedural/SDF shapes: rounded rectangle with per-corner radius or bevel/chamfer
+    (sci-fi cut corners), arc/radial-sector fill (cooldown sweeps, circular gauges), and
+    stencil/alpha-mask clipping (circular portraits, irregular parchment cutouts).
+- **Non-rectangular hit-testing:** optional shape or alpha-mask callback on
+  `Widget::contains()` for radial slices, skewed bars, dials, and ornate irregular buttons.
+- **Backdrop effects and custom UI shader hook:** opt-in backdrop blur/tint for translucent
+  panels and a bounded custom UI material/shader pass (scanlines, holographic flicker,
+  CRT/NVG tint, enchantment sheen) authored strictly through the offline shader pipeline
+  (`docs/graphics/OFFLINE_SHADERS.md`).
+
+*Exit criteria:* a single test screen renders shadowed/outlined/glowing SDF text, an
+additive beveled frame, a skewed tinted bar, a circular masked portrait, a radial cooldown
+sweep, and a translucent blurred panel across Vulkan and GL backends.
+
+### Tier 2 — Motion, feedback and game feel
+
+Turns static widgets into responsive game interfaces.
+
+- **Continuous property tweening and springs:** alongside the existing discrete sprite-frame
+  `WidgetAnimationGraph` / `LabelAnimationGraph` (`LteWidgetAnimation.hpp`,
+  `LteLabelAnimation.hpp`), add time-driven eased interpolators (`Linear`, `CubicInOut`,
+  `ExpoOut`, `BackOut`, damped spring) targeting widget opacity, offset, scale, colour tint,
+  and scalar gauge values (including trailing damage-delta drain).
+- **Theme audio hooks (`ThemeSoundRole`):** define semantic sound roles (`Hover`, `Click`,
+  `Confirm`, `Cancel`, `Toggle`, `SliderTick`, `TabSwitch`, `WindowOpen`, `WindowClose`,
+  `Error`, `ItemPickup`, `ItemDrop`) dispatched through an optional host callback. `Sandbox`
+  and games wire that sink to `Haruka`; `Lib/Lotte` keeps zero audio-library dependency.
+
+*Exit criteria:* hover/press/open/close transitions animate smoothly with configurable
+easing, and UI widgets emit semantic sound events verified with a recording test sink.
+
+### Tier 3 — Viewport layout, screen routing, multi-window HUD and input
+
+Separates full-viewport live HUDs from fixed-composition menus and brings gamepad parity.
+
+- **Split HUD vs menu layout model:** support full-viewport edge anchoring (`TopLeft`
+  through `BottomRight`, margin offsets, optional overscan safe zone) alongside aspect-safe
+  centered virtual canvases. Fixes the floating `MenuBar` on widescreen displays and anchors
+  compasses, minimaps, health bars, and action bars cleanly to screen edges.
+- **Screen stack and input-capture modes:** lightweight router supporting `push`, `pop`, and
+  `replace`, optional dim/blur scrim behind modals, and explicit `InputCaptureMode`
+  (`GameOnly`, `UiOnly`, `UiOverGame` for Morrowind-style cursor toggle while pinned HUD
+  windows stay visible).
+- **Multi-window desktop and pinning:** extend `WindowFrame` and `RootNode` z-order with
+  click-to-raise focus, viewport clamping, optional edge/grid snapping, a pinned-in-HUD
+  visibility flag, and serializable window geometry persistence.
+- **2D directional gamepad focus and inline prompt glyphs:** extend `FocusRouter` with
+  spatial D-pad/stick navigation (in addition to Tab order), wrap/scope boundaries, and
+  confirm/cancel/shoulder-tab actions. Add a host-backed inline prompt-glyph resolver for
+  labels and MML (`[action:interact]` expanding to `[E]` or `(A)` and hot-swapping on
+  last-used input device).
+- **World-space HUD projection helper:** project 3D world positions through the active
+  camera into screen coordinates with behind-camera handling and viewport-edge clamping for
+  nameplates, objective markers, Delta Force IFF/waypoint tags, and directional hit arcs.
+
+*Exit criteria:* a single live scene hosts edge-anchored HUD bars, a centered pause/settings
+canvas, a pinned draggable `WindowFrame`, D-pad focus navigation, and hot-swapping input
+prompt glyphs without hardcoding framebuffer dimensions.
+
+### Tier 4 — Missing in-game control families
+
+Reusable, game-agnostic widgets built directly on Tiers 0–3.
+
+- **`ItemSlot`, `SlotGrid`, and `Paperdoll`:** icon slot primitive with slot-type filter
+  tag, stack count badge, radial cooldown sweep, durability/charge bar, rarity frame tint,
+  and a cursor-following drag-ghost overlay built over `DragDropManager` / `DataObject` and
+  `PopupHost`. Supports both click-to-pick-up and drag-and-drop plus right-click quick-use
+  or inspect signals. Covers Baldur's Gate inventory/paperdoll, TES II–IV gear/inventory, and
+  Delta Force loadout slots.
+- **Rich MML / comparison `ToolTip`:** extend `ToolTip` beyond plain title + body text to
+  render MML-formatted multi-section cards (header icon + rarity colour, stat key-value
+  rows, inline icons, and optional side-by-side comparison against an equipped slot).
+- **`RadialMenu` (pie selector wheel):** N-slice wedge layout, mouse-angle and
+  gamepad-stick deadzone selection, hover expansion, and center icon/caption preview
+  (Oblivion quick-wheel, Jedi Outcast/Academy weapon and force selectors).
+- **`CompassStrip` and `TacticalMapCanvas`:** scrolling bearing ribbon with cardinal ticks
+  and world-projected POI markers (Oblivion, Skyrim, Delta Force); zoomable/pannable 2D map
+  canvas with coordinate grid, layered markers, FoV cones, and clickable waypoint placement
+  (Delta Force 1–2, Morrowind/Oblivion maps).
+- **`ResourceBar` (game gauge):** health/stamina/magicka/shield/force bar with optional
+  trailing damage/heal delta drain, segmented notch ticks, label/value overlay, and support
+  for angled/skewed or circular/arc fills.
+- **`ModelPreview` (3D turntable / character viewer):** ergonomic wrapper over existing
+  `Gfx::RenderSurface` and `Gui::TextureView` (`RENDER_SURFACES.md`) adding orbit/zoom drag
+  gestures, framing/lighting preset hooks, and transparent background composition (BG/TES
+  character creation, Skyrim 3D item inspector, Jedi Outcast/Academy lightsaber/character
+  preview).
+- **`DialogueView` and `LogView`:** MML-rich scrolling transcript with pinned-to-bottom
+  auto-scroll, channel/timestamp filtering, speaker portrait header, typewriter reveal, and
+  clickable numbered reply list (BG1–2 combat log and dialogue, TES III–V dialogue/journal).
+- **`OptionCycler` and `KeyBindButton`:** gamepad-friendly `< Choice >` horizontal carousel
+  (replacing desktop `ComboBox` in game menus) and a press-any-key/button capture control
+  with conflict callback.
+- **Node/constellation canvas (optional helper):** pan/zoom graph of clickable nodes and
+  glowing connecting edges (Skyrim skill constellations, dialogue/tech/skill trees)
+  composed from Tier 1 line/glow primitives rather than bespoke engine rules.
+
+*Exit criteria:* every control above has a header under `Lib/Lotte/Gui/Controls/`, model or
+callback seams that keep game rules outside `Lib/Lotte`, and keyboard + mouse + gamepad
+interaction tests.
+
+### Tier 5 — Composable theming, style classes and authoring ergonomics
+
+Proves Lotte's UI system is genuinely skinnable rather than hard-wired to one blue-stone
+atlas.
+
+- **Per-widget style classes / variants:** wire `GuiControlSpec::styleClass` (already
+  present in `Lib/Lotte/Gui/Core/LteGuiLayoutFormat.hpp`) into `Theme` lookup so a theme
+  styles `Button.primary`, `Button.close`, `Button.icon`, `Panel.parchment`, and
+  `Panel.holo` distinctly instead of forcing every widget through a single
+  `ThemeElement::Button`.
+- **Multi-layer composable skins:** allow a skin definition (`LteThemeDefinition.hpp`) to
+  stack ordered layers — tiled base fill, 9-slice frame, corner ornaments, state glow/sheen,
+  and per-layer blend mode — instead of one flat 9-slice quad.
+- **Live hot-reload and contrasting proof themes:** wire `Euph::Platform::FileWatcher` in
+  `Sandbox` to reload theme JSON and `.lgui` layouts on save. Ship at least three
+  contrasting procedural theme recipes alongside `CrpgStone` (for example `Parchment`,
+  `TacticalMilitary`, and `SciFiHolo` or `MinimalDark`) to prove zero theme lock-in.
+
+*Exit criteria:* switching theme files transforms layout chrome, text styling, blend modes,
+and sound roles at runtime with zero widget code changes.
+
+## 5. Boundary: engine vs art vs game logic
+
+Keeping these three layers distinct stops `Lib/Lotte` from bloating with genre logic or
+artist workarounds.
+
+| Concern | Owner | Notes |
+|---|---|---|
+| Rendering primitives, SDF text effects, transforms, blend modes, clipping, z-interleaving | **Lotte engine** | Shared across every theme and game; no art assumptions. |
+| Tweening engine, `ThemeSoundRole` dispatch, viewport anchoring, screen stack, focus/gamepad routing, `.lgui` codecs | **Lotte engine** | Audio playback stays behind a host sink (`Haruka`). |
+| Reusable game-UI controls (`ItemSlot`, `Paperdoll`, `RadialMenu`, `CompassStrip`, `TacticalMapCanvas`, `ResourceBar`, `ModelPreview`, `DialogueView`, `OptionCycler`, `KeyBindButton`) | **Lotte engine** | Driven by generic models/callbacks and theme style classes. |
+| Textures, 9-slice frames, corner ornaments, fonts, colour palettes, icons, UI sound clips, theme JSON / procedural atlas recipes | **Art / procedural recipes** | Swappable at runtime without recompiling Lotte. |
+| RPG stat sheets, item databases, encumbrance/equipment legality, quest flags, dialogue trees, faction state, loadout rules, save serialization | **Game code / scripts (TS, Wasm)** | Plugged into Lotte via item models and [`DELEGATION.md`](DELEGATION.md). |
+
+## 6. Explicitly out of scope
+
+- **Immediate-mode debug UI paradigm:** no Dear ImGui clone, per-frame ID stack, or widget
+  builder that mixes layout, state, and draw submission inside game ticks.
+- **Embedded web/browser UI engine:** no HTML DOM, full CSS box-model, or Flexbox layout
+  engine (consistent with the CSS study in `Lib/Lotte/Text/MML.md`).
+- **Genre-specific gameplay logic in `Lib/Lotte`:** no built-in RPG character sheets,
+  inventory rule engines, quest graphs, or dialogue state machines.
+- **Runtime shader compilation:** UI shaders (including Tier 1 stylized text and backdrop /
+  hologram effects) stay offline-compiled SPIR-V per `docs/graphics/OFFLINE_SHADERS.md`.
+
+## 7. Verification and visual proof
+
+- **Unit tests (`UnitTests "[gui]"`):** cover unified text measurement vs paint scale,
+  `TextMeasureCache` invalidation on DPI/resize, `Dial` UV coordinates, z-interleaved draw
+  ordering, tween/easing determinism, blend-mode run splitting, non-rectangular hit-tests,
+  2D directional focus navigation, radial wedge angle selection, world-to-screen clamping,
+  and `ItemSlot` drag-and-drop contracts.
+- **Deterministic headless visual gallery (`Sandbox --headless --steps <file>`):** capture
+  and visually inspect one reference screen per aesthetic family:
+  1. *cRPG sheet* (stone/parchment character record, paperdoll, slot grid, rich tooltip,
+     dialogue/combat log — BG1–2 / TES II–IV lineage).
+  2. *Tactical HUD* (edge-anchored compass, resource bars, top-down map with waypoints and
+     FoV cone, loadout selector — Delta Force 1–2 lineage).
+  3. *Sci-fi holographic screen* (additive cut-corner panels, scanlines, skewed bars,
+     radial selector, 3D turntable preview — Jedi Outcast / Academy lineage).
+
+## 8. References
+
+- [`CONTROL_MODEL.md`](CONTROL_MODEL.md) — shipped widget tree, two-phase text render,
+  pop-up host, layout/DPI, drag-and-drop, and accessibility contract.
+- [`TUTORIAL.md`](TUTORIAL.md) — current virtual canvas, screen construction, and headless
+  capture walkthrough.
+- [`DELEGATION.md`](DELEGATION.md) — QuickJS and WasmJIT model and composite widget
+  delegation.
+- [`RENDER_SURFACES.md`](RENDER_SURFACES.md) — `Gfx::RenderSurface` and `Gui::TextureView`
+  producer/presenter seam.
+- [`../PROCEDURAL.md`](../PROCEDURAL.md) — procedural atlas recipes and theme JSON schema.
+- [`../graphics/OFFLINE_SHADERS.md`](../graphics/OFFLINE_SHADERS.md) — offline shader
+  compilation rules for UI shaders.
+- [`../SDK_ROADMAP.md`](../SDK_ROADMAP.md) — broader engine-versus-game boundary.
+- `Lib/Lotte/Text/MML.md` — MML rich-text markup specification and CSS boundary study.
+- Audited source files: `Lib/Lotte/Gui/Controls/LteDial.cpp`,
+  `Lib/Lotte/Gui/Controls/LteToolTip.hpp`, `Lib/Lotte/Gui/Controls/LteToolTip.cpp`,
+  `Lib/Lotte/Gui/Controls/LteComboBox.hpp`, `Lib/Lotte/Gui/Controls/LteComboBox.cpp`,
+  `Lib/Lotte/Gui/Controls/LteListBox.hpp`, `Lib/Lotte/Gui/Controls/LteListBox.cpp`,
+  `Lib/Lotte/Gui/Controls/LteTextInput.hpp`, `Lib/Lotte/Gui/Controls/LteWidgetAnimation.hpp`,
+  `Lib/Lotte/Gui/Controls/LteLabelAnimation.hpp`, `Lib/Lotte/Gui/Core/LteWidget.hpp`,
+  `Lib/Lotte/Gui/Core/LteGuiRenderer.hpp`, `Lib/Lotte/Gui/Core/LteKaldiGuiRenderer.hpp`,
+  `Lib/Lotte/Gui/Core/LteTheme.hpp`, `Lib/Lotte/Gui/Core/LteThemeDefinition.hpp`,
+  `Lib/Lotte/Gui/Core/LteGuiLayoutFormat.hpp`, `Lib/Lotte/Text/LteTextAttributes.hpp`,
+  `Lib/Lotte/Text/LteTextRenderer.hpp`, `Lib/Lotte/Shaders/text.frag.hlsl`,
+  `Sandbox/GameSystem.cpp`, `Sandbox/GuiScene.cpp`.

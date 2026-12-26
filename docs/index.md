@@ -17,7 +17,7 @@ from its index, or an index that is missing from this page, fails `UnitTests '[d
 | Node | What lives there |
 |---|---|
 | \subpage docs_graphics_index | The Kaldi walkthrough, the shader pipeline, and the passes and matrices a renderer is built on |
-| \subpage docs_gui_index | The control model, the widget rules and the render-surface seam |
+| \subpage docs_gui_index | The control model, the widget rules, the render-surface seam and the in-game GUI roadmap |
 | \subpage docs_modules_index | One page per module: status, implemented surface, TODOs |
 | \subpage docs_networking_index | Netcode, the HTTP layer and the platform I/O wrappers |
 | \subpage docs_text_index | The MML specification (with CSS study) and the font shaping pipeline |

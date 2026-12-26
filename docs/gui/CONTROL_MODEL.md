@@ -439,6 +439,7 @@ to `DataObject`.
   `SphAtSpiDbus.hpp`.
 - `Lib/Lotte/Text/` — `LteTextRenderer.hpp`, `LteWordBreak.hpp`.
 - [`RENDER_SURFACES.md`](RENDER_SURFACES.md) — producer/presenter seam and prepass rule.
+- [`GUI_ROADMAP.md`](GUI_ROADMAP.md) — audited defects, in-game UI gap analysis and tiered roadmap.
 - [`DELEGATION.md`](DELEGATION.md) — QuickJS and WasmJIT model/composite delegation.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) — procedural atlas and theme rules.
 - [`../REUSE.md`](../REUSE.md) — module layering and reuse policy.
