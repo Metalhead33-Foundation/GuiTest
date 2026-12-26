@@ -118,22 +118,14 @@ fn projectBounds(light: LightBox) -> ClipBounds {
 }
 
 fn reserveSlot(cluster: u32, capacity: u32) -> i32 {
-    // Returns the slot to write, or -1 when the cluster is already full. The count is only
-    // raised after the slot is claimed, so no invocation ever sees a half-written entry.
-    var slot: i32 = -1;
-    loop {
-        let current = atomicLoad(&counts[cluster]);
-        if (current >= capacity) {
-            _ = atomicAdd(&dropped[cluster], 1u);
-            break;
-        }
-        let exchanged = atomicCompareExchangeWeak(&counts[cluster], current, current + 1u);
-        if (exchanged.exchanged) {
-            slot = i32(current);
-            break;
-        }
+    // Lock-free reservation: atomicAdd avoids CAS spin loops across colliding lights.
+    let slot = atomicAdd(&counts[cluster], 1u);
+    if (slot >= capacity) {
+        _ = atomicAdd(&dropped[cluster], 1u);
+        _ = atomicMin(&counts[cluster], capacity);
+        return -1;
     }
-    return slot;
+    return i32(slot);
 }
 
 @compute @workgroup_size(64, 1, 1)

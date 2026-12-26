@@ -47,6 +47,7 @@ lambert_morph_skinned_dq_tex.vert hlsl      vertex     main   lambert_morph_skin
 lambert_morph_skinned_dq.vert hlsl      vertex     main   lambert_morph_skinned_dq.vert.hlsl
 lambert_morph_skinned_tex.vert hlsl      vertex     main   lambert_morph_skinned_tex.vert.hlsl
 lambert.frag        hlsl      fragment   main   lambert.frag.hlsl
+lambert_opaque.frag hlsl      fragment   main   lambert_opaque.frag.hlsl
 shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
 shadow_skinned.vert hlsl      vertex     main   shadow_skinned.vert.hlsl
 shadow_skinned_dq_tex.vert hlsl      vertex     main   shadow_skinned_dq_tex.vert.hlsl

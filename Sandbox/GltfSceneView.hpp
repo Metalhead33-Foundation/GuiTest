@@ -372,8 +372,12 @@ private:
 	template <typename Applicator> void configureForwardPasses(Applicator&& apply)
 	{
 		apply(pass_);
+		if (opaquePass_.isValid())
+			apply(opaquePass_);
 		if (instancedPass_.isValid())
 			apply(instancedPass_);
+		if (instancedOpaquePass_.isValid())
+			apply(instancedOpaquePass_);
 	}
 	/** @brief Adapter metadata for one glTF node; the hierarchy itself is a `SceneTransform`. */
 	struct NodeRecord {
@@ -402,8 +406,12 @@ private:
 	std::uint32_t animFrame_ = 0u;
 	Lotte::Gfx::LinearFrameGraph frameGraph_;
 	Lotte::Gfx::ForwardPass pass_;
+	/// @brief Early-Z solid opaque variant (`lambert_opaque.frag`: no SV_Depth write, no discard).
+	Lotte::Gfx::ForwardPass opaquePass_;
 	/// @brief The instanced sibling of @ref pass_ (`bInstanced`); invalid when the stage is off.
 	Lotte::Gfx::ForwardPass instancedPass_;
+	/// @brief Instanced Early-Z solid opaque variant (`lambert_opaque.frag`).
+	Lotte::Gfx::ForwardPass instancedOpaquePass_;
 	bool instanced_ = false;
 	/// @brief The SSAO estimator every `HdrChain` (re)creation hands to `SsaoSettings::variant`.
 	Lotte::Gfx::SsaoVariant ssaoVariant_ = Lotte::Gfx::SsaoVariant::DepthDifference;
@@ -577,7 +585,7 @@ private:
 	bool profilePoolsReady_ = false;
 	bool profileQueriesSupported_ = false;
 	float profileTimestampPeriodNs_ = 0.0f;
-	static constexpr std::uint32_t kProfileQueryCount = 12u;
+	static constexpr std::uint32_t kProfileQueryCount = 14u;
 	std::array<Lotte::QueryPool, 3> profilePools_ {};
 	std::array<bool, 3> profilePoolWritten_ {};
 	std::uint64_t profileFrameCount_ = 0u;
@@ -606,6 +614,8 @@ private:
 	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> instShadowBatchTileDraws_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> depthPrepassDraws_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> instDepthPrepassDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> earlyZOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instEarlyZOpaqueBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> opaqueBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instOpaqueBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> transmissiveBatchDraws_;

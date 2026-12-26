@@ -312,7 +312,9 @@ struct FragmentOutput {
     float4 ambient : SV_Target2;
     float4 surfaceData : SV_Target3;
     float4 volumeData : SV_Target4;
+#if !defined(LOTTE_LAMBERT_OPAQUE_EARLYZ)
     float depth : SV_Depth;
+#endif
 };
 
 FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 normal,
@@ -328,7 +330,11 @@ FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 
     output.ambient = float4(ambientRadiance, ambientShare);
     output.surfaceData = transmissionInfo;
     output.volumeData = volumeInfo;
+#if !defined(LOTTE_LAMBERT_OPAQUE_EARLYZ)
     output.depth = depth;
+#else
+    (void)depth;
+#endif
     return output;
 }
 
@@ -413,30 +419,34 @@ float3 sampleProbeIrradiance(float3 worldPosition, float3 normal) {
     return max(lerp(y0, y1, fraction.z), 0.0);
 }
 
+#if defined(LOTTE_LAMBERT_OPAQUE_EARLYZ)
+[earlydepthstencil]
+#endif
 FragmentOutput main(VsOutput input) {
     // SPOM parallax-occlusion march: the CPU reference is
     // `Lotte::Material::parallaxOcclusion`; the height map is slot 5 and surface.w carries
     // the height scale. The four extras are material options in `materialSurface.parallax`:
     // silhouette clipping, curved-surface horizon clipping, light-side self-shadowing, and a
     // marched hit depth written through SV_Depth. A zero height leaves the base UV untouched.
-    const float heightScale = materialSurface.surface.w;
-    const bool silhouetteClip = materialSurface.parallax.x > 0.5;
-    const bool curvedHorizon = materialSurface.parallax.y > 0.5;
-    const float selfShadowStrength = saturate(materialSurface.parallax.z);
-    const uint parallaxSteps = clamp(uint(materialSurface.parallax.w + 0.5), 1u, 64u);
     float2 surfaceUv = input.uv;
     const float3 n = normalize(input.normal);
     float3 tangent;
     float3 bitangent;
     buildTangentFrame(n, input.tangent, input.worldPosition, input.uv, tangent, bitangent);
+    float parallaxOcclusionFactor = 1.0;
+    float fragmentDepth = input.position.z;
+#if !defined(LOTTE_LAMBERT_OPAQUE_EARLYZ)
+    const float heightScale = materialSurface.surface.w;
+    const bool silhouetteClip = materialSurface.parallax.x > 0.5;
+    const bool curvedHorizon = materialSurface.parallax.y > 0.5;
+    const float selfShadowStrength = saturate(materialSurface.parallax.z);
+    const uint parallaxSteps = clamp(uint(materialSurface.parallax.w + 0.5), 1u, 64u);
     const float3 parallaxWorldView = normalize(cameraPosition.xyz - input.worldPosition);
     const float3 parallaxTangentView = float3(dot(parallaxWorldView, tangent),
         dot(parallaxWorldView, bitangent), dot(parallaxWorldView, n));
     const float3 parallaxWorldLight = normalize(lightDirection.xyz);
     const float3 parallaxTangentLight = float3(dot(parallaxWorldLight, tangent),
         dot(parallaxWorldLight, bitangent), dot(parallaxWorldLight, n));
-    float parallaxOcclusionFactor = 1.0;
-    float fragmentDepth = input.position.z;
     if (heightScale > 0.0) {
         float height = sampleParallaxHeight(input.uv, input.uv1);
         if (height > 0.0) {
@@ -517,6 +527,7 @@ FragmentOutput main(VsOutput input) {
             }
         }
     }
+#endif
     const float4 baseSample = baseColourTexture.Sample(baseColourSampler,
         uvFor(0u, surfaceUv, input.uv1));
     const float3 baseAlbedo = srgbToLinear(baseSample.rgb);
@@ -554,6 +565,7 @@ FragmentOutput main(VsOutput input) {
     // hardware's alpha-to-coverage reads when the material's blend state enables it
     // (`BlendState::alphaToCoverage`), and nothing else reads an opaque frame's alpha.
     float outputAlpha = opacity;
+#if !defined(LOTTE_LAMBERT_OPAQUE_EARLYZ)
     if (surface.flags.y != 0) {
         const float cutoff = saturate(surface.surfaceParameters.w);
         const float coverage = saturate((opacity - cutoff) / max(1.0 - cutoff, 1e-5));
@@ -573,6 +585,7 @@ FragmentOutput main(VsOutput input) {
             discard;
         }
     }
+#endif
     const float4 metallicRoughness = metallicRoughnessTexture.Sample(metallicRoughnessSampler,
         uvFor(1u, input.uv, input.uv1));
     const float metallic = saturate(surface.surfaceParameters.x * metallicRoughness.b);

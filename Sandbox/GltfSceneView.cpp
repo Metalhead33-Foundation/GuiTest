@@ -827,6 +827,17 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the forward pass could not be created");
 		return view;
 	}
+	{
+		const Lotte::Gfx::EmbeddedShader& opaqueFragment =
+			Lotte::Gfx::embeddedShader("lambert_opaque.frag");
+		const Lotte::Gfx::Pipeline opaquePipeline(
+			{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(opaqueFragment.stage, opaqueFragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+		view->opaquePass_ =
+			Lotte::Gfx::ForwardPass::createMorphed(context.resources(), opaquePipeline);
+	}
 	view->installWboitEmit();
 	view->installOutlineMask();
 	if (view->instanced_) {
@@ -846,6 +857,16 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 			view->instanced_ = false;
 			Sandbox::log("Instancing: the instanced forward pass could not be created; "
 						 "bInstanced is ignored");
+		} else {
+			const Lotte::Gfx::EmbeddedShader& opaqueFragment =
+				Lotte::Gfx::embeddedShader("lambert_opaque.frag");
+			const Lotte::Gfx::Pipeline instancedOpaquePipeline(
+				{ Lotte::Gfx::ShaderBinary(instancedVertex.stage, instancedVertex.wordSpan()),
+				  Lotte::Gfx::ShaderBinary(opaqueFragment.stage, opaqueFragment.wordSpan()) },
+				std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+				layout.stride());
+			view->instancedOpaquePass_ = Lotte::Gfx::ForwardPass::createInstanced(
+				context.resources(), instancedOpaquePipeline);
 		}
 	}
 
@@ -3390,9 +3411,10 @@ void GltfSceneView::render()
 						? Kld::timestampTicksToNanoseconds(t1 - t0, profileTimestampPeriodNs_) * 1e-6
 						: 0.0;
 				};
-				Sandbox::log("  GPU (ms): total=%.2f | shadow=%.2f clearSky=%.2f prepass=%.2f opaque=%.2f hiZ=%.2f transp=%.2f ssao=%.2f preBloom=%.2f bloom=%.2f gradeAA=%.2f",
-					dtMs(0, 11), dtMs(0, 1), dtMs(1, 2), dtMs(2, 3), dtMs(3, 4),
-					dtMs(4, 5), dtMs(5, 6), dtMs(6, 7), dtMs(7, 8), dtMs(8, 9), dtMs(9, 10));
+				Sandbox::log("  GPU (ms): total=%.2f | shadow=%.2f cluster=%.2f clear=%.2f sky=%.2f prepass=%.2f opaque=%.2f hiZ=%.2f transp=%.2f ssao=%.2f preBloom=%.2f bloom=%.2f gradeAA=%.2f",
+					dtMs(0, 13), dtMs(0, 1), dtMs(1, 2), dtMs(2, 3), dtMs(3, 4),
+					dtMs(4, 5), dtMs(5, 6), dtMs(6, 7), dtMs(7, 8), dtMs(8, 9),
+					dtMs(9, 10), dtMs(10, 11), dtMs(11, 12));
 			}
 			profShadowMs_ = 0.0;
 			profPrepMs_ = 0.0;
@@ -3414,7 +3436,7 @@ void GltfSceneView::render()
 				profilePoolWritten_[slot] = true;
 			}
 		}
-		hdr_->setTimestampPool(activeProfilePool, 7u);
+		hdr_->setTimestampPool(activeProfilePool, 9u);
 	} else {
 		hdr_->setTimestampPool(0u, 0u);
 	}
@@ -3944,6 +3966,7 @@ void GltfSceneView::render()
 	// Build the CPU cluster map and record its upload before the render pass opens. The shader
 	// consumes the packed map from sampled-texture slot 6.
 	buildClusterMap();
+	writeProfStamp(2u);
 	// Clear explicitly instead of making the first material's pass do it. If every material draw
 	// is skipped (a partially resident batch, a zero-index mesh) the target would otherwise keep
 	// its uninitialised black contents, and the root presentation would show a black window with
@@ -3969,6 +3992,7 @@ void GltfSceneView::render()
 		Lotte::Gfx::RenderPassScope clearPass =
 			hdr_->transmissionSurfaceTarget().beginPass(commands, clearOptions);
 	}
+	writeProfStamp(3u);
 	// The sky sits between the clear and the opaque geometry. It has no depth test or write, so
 	// the scene's interiors cover it and only openings and the exterior reveal the cube-map.
 	if (skybox_.isValid() && skyCube_.id() != 0) {
@@ -3978,6 +4002,7 @@ void GltfSceneView::render()
 		skybox_.prepare(glm::inverse(canonicalViewProjection));
 		skybox_.record(hdr_->sceneTarget(), skyCube_.id());
 	}
+	writeProfStamp(4u);
 
 	// Upload the punctual-light block once per frame; the pass binds it for every draw.
 	configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) { pass.setLights(lights_); });
@@ -4164,6 +4189,8 @@ void GltfSceneView::render()
 
 	depthPrepassDraws_.clear();
 	instDepthPrepassDraws_.clear();
+	earlyZOpaqueBatchDraws_.clear();
+	instEarlyZOpaqueBatchDraws_.clear();
 	opaqueBatchDraws_.clear();
 	instOpaqueBatchDraws_.clear();
 	transmissiveBatchDraws_.clear();
@@ -4174,6 +4201,8 @@ void GltfSceneView::render()
 		const bool toTransmission = draw.transmissive && useTransmissionTarget;
 		const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
 		const bool prepassEligible = !toTransmission && !isAlphaTested(draw) && shadowPass_.isValid();
+		const bool earlyZEligible = prepassEligible
+			&& draw.materialSurface.surface.w <= 0.0f && opaquePass_.isValid();
 		if (prepassEligible) {
 			Lotte::Gfx::ShadowPass::BatchDraw pd;
 			pd.mesh = draw.uploaded->view(*draw.mesh);
@@ -4193,8 +4222,15 @@ void GltfSceneView::render()
 		if (toTransmission) {
 			transmissiveBatchDraws_.push_back(makeForwardBatchDraw(draw, item, instancedItem, false));
 		} else if (instancedItem) {
-			instOpaqueBatchDraws_.push_back(
-				makeForwardBatchDraw(draw, item, true, prepassEligible && instancedShadowPass_.isValid()));
+			if (earlyZEligible && instancedOpaquePass_.isValid()) {
+				instEarlyZOpaqueBatchDraws_.push_back(
+					makeForwardBatchDraw(draw, item, true, prepassEligible && instancedShadowPass_.isValid()));
+			} else {
+				instOpaqueBatchDraws_.push_back(
+					makeForwardBatchDraw(draw, item, true, prepassEligible && instancedShadowPass_.isValid()));
+			}
+		} else if (earlyZEligible) {
+			earlyZOpaqueBatchDraws_.push_back(makeForwardBatchDraw(draw, item, false, prepassEligible));
 		} else {
 			opaqueBatchDraws_.push_back(makeForwardBatchDraw(draw, item, false, prepassEligible));
 		}
@@ -4203,12 +4239,12 @@ void GltfSceneView::render()
 	Lotte::Gfx::RenderPassOptions noClearOptions;
 	noClearOptions.clearColor = false;
 	noClearOptions.clearDepth = false;
-	writeProfStamp(2u);
 	const auto prepassCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
 	if (profileEnabled_) {
 		profPrepMs_ += msBetween(prepCpuStart, prepassCpuStart);
 		profPrepassDraws_ = depthPrepassDraws_.size() + instDepthPrepassDraws_.size();
-		profOpaqueDraws_ = opaqueBatchDraws_.size() + instOpaqueBatchDraws_.size()
+		profOpaqueDraws_ = earlyZOpaqueBatchDraws_.size() + instEarlyZOpaqueBatchDraws_.size()
+			+ opaqueBatchDraws_.size() + instOpaqueBatchDraws_.size()
 			+ transmissiveBatchDraws_.size();
 		profTranspDraws_ = transparentRefs.size();
 	}
@@ -4253,13 +4289,21 @@ void GltfSceneView::render()
 		preBlend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
 		commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = preBlend } });
 	}
-	writeProfStamp(3u);
+	writeProfStamp(5u);
 	const auto forwardCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
 	if (profileEnabled_) {
 		profPrepassMs_ += msBetween(prepassCpuStart, forwardCpuStart);
 	}
 
-	// Batched opaque forward passes (one render pass per target/pipeline class).
+	// Batched opaque forward passes (solid non-parallax draws use Early-Z `lambert_opaque.frag`).
+	if (!earlyZOpaqueBatchDraws_.empty() && opaquePass_.isValid()) {
+		opaquePass_.recordBatch(hdr_->sceneTarget(), frame_, earlyZOpaqueBatchDraws_,
+			cascadeShadowHandles, noClearOptions);
+	}
+	if (!instEarlyZOpaqueBatchDraws_.empty() && instancedOpaquePass_.isValid()) {
+		instancedOpaquePass_.recordBatch(hdr_->sceneTarget(), frame_, instEarlyZOpaqueBatchDraws_,
+			cascadeShadowHandles, noClearOptions);
+	}
 	if (!opaqueBatchDraws_.empty()) {
 		pass_.recordBatch(hdr_->sceneTarget(), frame_, opaqueBatchDraws_,
 			cascadeShadowHandles, noClearOptions);
@@ -4272,7 +4316,7 @@ void GltfSceneView::render()
 		pass_.recordBatch(hdr_->transmissionSurfaceTarget(), frame_, transmissiveBatchDraws_,
 			cascadeShadowHandles, noClearOptions);
 	}
-	writeProfStamp(4u);
+	writeProfStamp(6u);
 	// Record the GPU Hi-Z chain and mip-level occlusion trace over the opaque depth buffer when
 	// explicitly opted in (`bHiZOcclusion`). Disabled by default because `OpReadBuffer` stalls the
 	// GPU pipeline mid-frame; Early-Z from the depth prepass already culls occluded pixels.
@@ -4285,7 +4329,7 @@ void GltfSceneView::render()
 			hiZCandidateBounds_, Lotte::Gfx::DepthPolarity::ZeroIsNear,
 			Elv::Util::ClipDepthRange::ZeroToOne, !context_->resources().conventions().yDown());
 	}
-	writeProfStamp(5u);
+	writeProfStamp(7u);
 	previousOcclusionEye_ = eye;
 	previousOcclusionForward_ = camera_->forward();
 	previousOcclusionPoseValid_ = true;
@@ -4466,7 +4510,7 @@ void GltfSceneView::render()
 		lowVisibilityLogged_ = false;
 	}
 	(void)drawnItems;
-	writeProfStamp(6u);
+	writeProfStamp(8u);
 	if (profileEnabled_) {
 		profForwardMs_ += msBetween(forwardCpuStart, ProfClock::now());
 	}
@@ -4552,7 +4596,7 @@ void GltfSceneView::render()
 			&exposureState_);
 	}
 	previousCanonicalViewProjection_ = unjitteredCanonicalViewProjection;
-	writeProfStamp(11u);
+	writeProfStamp(13u);
 	if (profileEnabled_) {
 		profPostMs_ += msBetween(postCpuStart, ProfClock::now());
 	}
