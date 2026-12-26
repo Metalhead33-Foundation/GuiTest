@@ -57,7 +57,7 @@ dialects at all; desktop GL has it in core.
 | per-draw shading rate | API | API | yes (ext) | API | yes (ext) |
 | rasterizer-ordered views | API | API | yes (ext) | API | yes (ext) |
 
-`HalCapabilities::supportsTessellation` (HAL 1.3) is the flag that answers "may I record
+`HalCapabilities::supportsTessellation` (HAL 1.0) is the flag that answers "may I record
 `OpDrawPatches` on this device" without trying the draw; it is derived from the GL/ES
 version gate, the Vulkan `tessellationShader` feature and the Direct3D feature level.
 

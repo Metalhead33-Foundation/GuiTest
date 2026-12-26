@@ -26,7 +26,7 @@ class AxisRecordingDevice final : public Kld::Device {
 public:
 	explicit AxisRecordingDevice(Kld::ClipSpaceYAxis axis)
 	{
-		capabilities_.version = Kld::KaldiHalVersion1_2;
+		capabilities_.version = Kld::KaldiHalVersion1_0;
 		capabilities_.clipSpaceYAxis = axis;
 	}
 	const Kld::HalCapabilities& capabilities() const override { return capabilities_; }

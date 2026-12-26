@@ -424,14 +424,14 @@ TEST_CASE("WebM streaming demuxer, VP9+Opus decoder and sync clock work end-to-e
 #endif
 }
 
-TEST_CASE("Kaldi HAL 1.6 input attachments and time-sliced upload scheduler", "[batch8e][kaldi][subpass][upload]")
+TEST_CASE("Kaldi HAL 1.1 input attachments and time-sliced upload scheduler", "[batch8e][kaldi][subpass][upload]")
 {
-	// 1. HAL 1.6 capability defaults.
+	// 1. HAL 1.1 capability defaults.
 	const Kld::HalCapabilities empty = Kld::halCapabilitiesNone();
 	CHECK_FALSE(empty.supportsInputAttachments);
 	CHECK(empty.maxInputAttachments == 0u);
 	CHECK_FALSE(empty.supportsAsyncTransferQueue);
-	CHECK(Kld::KaldiHalVersion1_6.minor == 6u);
+	CHECK(Kld::KaldiHalVersion1_1.minor == 1u);
 
 	// 2. RenderPassPlan copies inputAttachmentIndices.
 	const std::uint32_t s0Colors[] { 0u };

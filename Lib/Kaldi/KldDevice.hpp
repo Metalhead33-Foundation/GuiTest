@@ -45,7 +45,7 @@ public:
 	virtual HalStatus processCommandQueue(std::span<const GfxOp> commands) = 0;
 
 	/**
-	 * @brief Queries live GPU memory budget and usage telemetry (HAL 1.5).
+	 * @brief Queries live GPU memory budget and usage telemetry (HAL 1.0).
 	 * @return Memory telemetry snapshot; defaults to zero-initialized with
 	 *         `budgetAvailable == false` when the backend does not report it.
 	 */
@@ -63,25 +63,25 @@ public:
 		return "";
 	}
 
-	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.6). */
+	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.1). */
 	virtual void setUploadBudget(StagingUploadBudget budget) noexcept
 	{
 		(void)budget;
 	}
 
-	/** @brief Returns the active time-sliced staging upload budget (HAL 1.6). */
+	/** @brief Returns the active time-sliced staging upload budget (HAL 1.1). */
 	virtual StagingUploadBudget uploadBudget() const noexcept
 	{
 		return StagingUploadBudget {};
 	}
 
-	/** @brief Drains queued async staging uploads up to the configured budget (HAL 1.6). */
+	/** @brief Drains queued async staging uploads up to the configured budget (HAL 1.1). */
 	virtual HalStatus flushAsyncUploads()
 	{
 		return HalOk;
 	}
 
-	/** @brief Returns telemetry for the backend's staging upload scheduler (HAL 1.6). */
+	/** @brief Returns telemetry for the backend's staging upload scheduler (HAL 1.1). */
 	virtual StagingUploadStats stagingUploadStats() const noexcept
 	{
 		return StagingUploadStats {};

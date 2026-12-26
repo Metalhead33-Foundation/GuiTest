@@ -981,8 +981,8 @@ The startup log names the loaded backend and the clip-space y axis it reports, b
 axis is what the pixel transform has to follow:
 
 ```text
-INFO: Kaldi HAL 1.2.0 via Vulkan Renderer (0.1.0), clip-space y down (Vulkan-style), clearing to 0xFF102030 every frame
-INFO: Kaldi HAL 1.2.0 via OpenGL Renderer (0.1.0), clip-space y up (GL/D3D-style), clearing to 0xFF102030 every frame
+INFO: Kaldi HAL 1.1.0 via Vulkan Renderer (0.1.0), clip-space y down (Vulkan-style), clearing to 0xFF102030 every frame
+INFO: Kaldi HAL 1.1.0 via OpenGL Renderer (0.1.0), clip-space y up (GL/D3D-style), clearing to 0xFF102030 every frame
 ```
 
 Vulkan's clip space is y-down while OpenGL's and Direct3D's is y-up, so the sign is not

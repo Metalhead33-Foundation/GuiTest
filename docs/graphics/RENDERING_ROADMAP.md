@@ -265,7 +265,7 @@ from §1.
   Kaldi carries `ShaderStage::TessControl`/`TessEvaluation`, `OpDrawPatches` runs them on
   patch-list topology, and `OpCreatePipeline::patchControlPoints` states the patch size where
   Vulkan needs it (pipeline creation) rather than only where OpenGL does (per draw); the GL and
-  Vulkan executors both translate the draw, and `HalCapabilities::supportsTessellation` (HAL 1.3)
+  Vulkan executors both translate the draw, and `HalCapabilities::supportsTessellation` (HAL 1.0)
   lets a renderer ask before it records. In the tree: `BezierPatch`/`evaluateBezierPatch`/
   `recordBezierDraw`/`bezierPatchLevel`/`tessellateBezierSurface` (`GFX/LteBezier.hpp`),
   `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `MeshPatch` + `MeshData::patches()`
@@ -892,7 +892,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   an opt-in and stays unvalidated on this 8-bit device: `Format::RGB10A2U` (packed R10G10B10A2,
   `Lib/Euphemy/Media/Image/EuphImageType.hpp`) is the enumerator, `DeviceConfig::tenBitOutput`
   (`[Graphics] bTenBitOutput`, forwarded as `MhRenderingDeviceCreationInfo::tenBitOutput`) asks
-  for it, and HAL 1.4 reports `HalCapabilities::presentationFormat` (what the default framebuffer
+  for it, and HAL 1.0 reports `HalCapabilities::presentationFormat` (what the default framebuffer
   presents with, `INVALID` = 8-bit) and `supportsTenBitStorageImage` - the post chain writes its
   targets through storage images, and Vulkan strips the storage usage for a format without
   `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT`. Vulkan selects `VK_FORMAT_A2B10G10R10_UNORM_PACK32` with

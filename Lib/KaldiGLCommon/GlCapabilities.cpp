@@ -234,7 +234,7 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	// Explicit swapchain objects are a validated view of the context drawable.
 	capabilities.supportsExplicitSwapchains = true;
 	// OpenGL clip space has y growing upwards: NDC +1 is the top of the
-	// framebuffer (HAL 1.2).
+	// framebuffer (HAL 1.0).
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Up;
 	// Tessellation is core 4.0 on desktop GL and core 3.2 on OpenGL ES (EXT_tessellation_shader
 	// there); the same version gate that decides compute is not the right one, so it is asked
@@ -244,7 +244,7 @@ Kld::HalCapabilities probeCapabilities() noexcept
 #else
 	capabilities.supportsTessellation = glVersionAtLeast(version, 4, 0);
 #endif
-	// Ten-bit output (HAL 1.4): not offered here. The default framebuffer's format is the window
+	// Ten-bit output: not offered here. The default framebuffer's format is the window
 	// visual's, which the windowing layer - not this backend - chooses, so `presentationFormat`
 	// stays `INVALID` (8-bit) and `supportsTenBitStorageImage` stays false. The format itself
 	// translates (`GlUtil`: GL_RGB10_A2 with GL_UNSIGNED_INT_2_10_10_10_REV), so a caller can use
@@ -255,7 +255,7 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	capabilities.maxInputAttachments = capabilities.maxColorAttachments;
 	capabilities.supportsInputAttachments = capabilities.maxColorAttachments > 0;
 	capabilities.supportsAsyncTransferQueue = false;
-	capabilities.version = Kld::KaldiHalVersion1_6;
+	capabilities.version = Kld::KaldiHalVersion1_1;
 
 	return capabilities;
 }

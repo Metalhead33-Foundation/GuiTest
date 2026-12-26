@@ -339,13 +339,13 @@ public:
 	/** @brief Returns the last debug-label/opcode breadcrumb captured on failure. */
 	const char* lastBreadcrumb() const noexcept { return lastBreadcrumb_.c_str(); }
 
-	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.6). */
+	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.1). */
 	void setUploadBudget(Kld::StagingUploadBudget budget) noexcept { uploadQueue_.setBudget(budget); }
-	/** @brief Returns the active time-sliced staging upload budget (HAL 1.6). */
+	/** @brief Returns the active time-sliced staging upload budget (HAL 1.1). */
 	Kld::StagingUploadBudget uploadBudget() const noexcept { return uploadQueue_.budget(); }
-	/** @brief Drains queued async staging uploads up to budget (HAL 1.6). */
+	/** @brief Drains queued async staging uploads up to budget (HAL 1.1). */
 	Kld::HalStatus flushAsyncUploads();
-	/** @brief Returns staging upload scheduler telemetry (HAL 1.6). */
+	/** @brief Returns staging upload scheduler telemetry (HAL 1.1). */
 	Kld::StagingUploadStats stagingUploadStats() const noexcept { return uploadQueue_.stats(); }
 
 private:
@@ -607,7 +607,7 @@ private:
 	Kld::HandleId streamOutputQueryPool_ = 0;
 	GLint maxTextureUnits_ = 0;
 	GLint maxImageUnits_ = 0;
-	/** @brief Time-sliced staging upload queue (HAL 1.6). */
+	/** @brief Time-sliced staging upload queue (HAL 1.1). */
 	Kld::TimeSlicedUploadQueue uploadQueue_;
 	bool executingAsyncUpload_ = false;
 	Kld::HalStatus executeStagedUpload(const Kld::StagedUploadRequest& request);

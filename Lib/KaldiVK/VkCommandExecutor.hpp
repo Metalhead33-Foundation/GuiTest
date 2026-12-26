@@ -441,13 +441,13 @@ public:
 	/** @brief Returns the last debug-label/opcode breadcrumb captured on failure. */
 	const char* lastBreadcrumb() const noexcept { return lastBreadcrumb_.c_str(); }
 
-	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.6). */
+	/** @brief Configures the per-flush budget for time-sliced staging uploads (HAL 1.1). */
 	void setUploadBudget(Kld::StagingUploadBudget budget) noexcept { uploadQueue_.setBudget(budget); }
-	/** @brief Returns the active time-sliced staging upload budget (HAL 1.6). */
+	/** @brief Returns the active time-sliced staging upload budget (HAL 1.1). */
 	Kld::StagingUploadBudget uploadBudget() const noexcept { return uploadQueue_.budget(); }
-	/** @brief Drains queued async staging uploads up to budget (HAL 1.6). */
+	/** @brief Drains queued async staging uploads up to budget (HAL 1.1). */
 	Kld::HalStatus flushAsyncUploads();
-	/** @brief Returns staging upload scheduler telemetry (HAL 1.6). */
+	/** @brief Returns staging upload scheduler telemetry (HAL 1.1). */
 	Kld::StagingUploadStats stagingUploadStats() const noexcept { return uploadQueue_.stats(); }
 
 	/** @brief Releases every resource and swapchain object. Requires an idle device. */
@@ -860,7 +860,7 @@ private:
 	void endActiveRenderPass();
 	Kld::HalStatus applyClear(const Kld::OpClearColorAttachment& op);
 
-	// Explicit swapchains (HAL 1.1).
+	// Explicit swapchains (HAL 1.0).
 	VkSwapchainObject* swapchain(Kld::HandleId id);
 	Kld::HalStatus buildSwapchainObjects(VkSwapchainObject& object, VkSurfaceKHR surface,
 					     VkExtent2D requestedExtent, VkFormat format,
@@ -1053,7 +1053,7 @@ private:
 	std::string formatBreadcrumb() const;
 	/** @brief Active render-pass subpass plan (for set-5 input attachment resolution). */
 	Kld::RenderPassPlan passPlan_;
-	/** @brief Time-sliced staging upload queue (HAL 1.6). */
+	/** @brief Time-sliced staging upload queue (HAL 1.1). */
 	Kld::TimeSlicedUploadQueue uploadQueue_;
 	/** @brief Optional dedicated transfer-queue command resources (created when available). */
 	VkCommandPool transferPool_ = VK_NULL_HANDLE;

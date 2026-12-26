@@ -30,69 +30,36 @@ struct HalVersion {
 	uint16_t patch = 0;
 };
 
-/** @brief Version tag for the first stable Kaldi graphics HAL contract. */
+/**
+ * @brief Version tag for the unified baseline Kaldi graphics HAL contract.
+ *
+ * Re-baselined to the lowest surface supported by all five backends
+ * (`KaldiGL`, `KaldiGLES`, `KaldiVK`, `KaldiD3D11`, `KaldiD3D12`): the core
+ * command vocabulary, explicit swapchains and backend-reserved handle range,
+ * @ref HalCapabilities::clipSpaceYAxis, @ref HalCapabilities::supportsTessellation,
+ * @ref HalCapabilities::presentationFormat /
+ * @ref HalCapabilities::supportsTenBitStorageImage,
+ * @ref HalCapabilities::timestampPeriodNs / @ref timestampTicksToNanoseconds /
+ * @ref GpuMemoryTelemetry, @ref HalCapabilities::supportedPresentModes, and
+ * `HalStatusCode::DeviceLost` / diagnostic breadcrumbs.
+ *
+ * Versioning policy: do not bump the HAL minor version for every new feature
+ * while there are no third-party consumers or whenever all backends receive
+ * the new functionality together; bump minor only when an additive capability
+ * splits currently-shipped backends.
+ */
 inline constexpr HalVersion KaldiHalVersion1_0 { 1, 0, 0 };
 
 /**
- * @brief Version tag for the first additive extension of the HAL contract.
+ * @brief Version tag for the first additive extension over the unified 1.0 baseline.
  *
- * 1.1 adds only optional surface area, so a 1.1 consumer degrades cleanly on a
- * 1.0 backend: explicit swapchain objects, a capability flag for them, and the
- * backend-reserved handle range that reports backend-owned framebuffers back to
- * the caller.
- */
-inline constexpr HalVersion KaldiHalVersion1_1 { 1, 1, 0 };
-
-/**
- * @brief Version tag for the second additive extension of the HAL contract.
- *
- * 1.2 adds @ref HalCapabilities::clipSpaceYAxis, which names the direction of the
- * positive y axis in normalized device coordinates. It is additive: a 1.1
- * consumer that ignores it keeps working, because a backend that does not report
- * 1.2 leaves the field at its zero value (`Up`, the OpenGL/Direct3D convention).
- */
-inline constexpr HalVersion KaldiHalVersion1_2 { 1, 2, 0 };
-
-/**
- * @brief Version tag for the third additive extension of the HAL contract.
- *
- * 1.3 adds @ref HalCapabilities::supportsTessellation, the one capability the tessellation
- * commands (`OpDrawPatches`, `OpCreatePipeline::patchControlPoints`) still left unanswerable: a
- * renderer could record the draw but had no way to ask whether the device has the stages.
- */
-inline constexpr HalVersion KaldiHalVersion1_3 { 1, 3, 0 };
-
-/**
- * @brief Version tag for the fourth additive extension of the HAL contract.
- *
- * 1.4 adds @ref HalCapabilities::presentationFormat and
- * @ref HalCapabilities::supportsTenBitStorageImage, the two facts a caller needs before it can
- * promise a 10-bit output: which texel format the default framebuffer presents with, and whether
- * `RGB10A2U` may be written through a storage image on this device. Both are additive: a 1.3
- * consumer that ignores them keeps the 8-bit defaults (`INVALID` and `false`).
- */
-inline constexpr HalVersion KaldiHalVersion1_4 { 1, 4, 0 };
-
-/**
- * @brief Version tag for the fifth additive extension of the HAL contract.
- *
- * 1.5 adds @ref HalCapabilities::timestampPeriodNs (nanoseconds per GPU
- * timestamp tick for portable `QueryType::Timestamp` conversion), the
- * @ref timestampTicksToNanoseconds helper, and the @ref GpuMemoryTelemetry
- * snapshot returned by `Device::queryMemoryTelemetry()`. All additions are
- * additive and zero-initialized.
- */
-inline constexpr HalVersion KaldiHalVersion1_5 { 1, 5, 0 };
-
-/**
- * @brief Version tag for the sixth additive extension of the HAL contract.
- *
- * 1.6 adds tile-local input attachment metadata (`RenderPassSubpass::inputAttachmentIndices`,
+ * 1.1 adds tile-local input attachment metadata (`RenderPassSubpass::inputAttachmentIndices`,
  * `InputAttachmentBindingLayout`, `HalCapabilities::supportsInputAttachments`,
  * `HalCapabilities::maxInputAttachments`) and time-sliced/transfer-queue staging upload controls
- * (`StagingUploadBudget`, `StagingUploadStats`, `HalCapabilities::supportsAsyncTransferQueue`).
+ * (`StagingUploadBudget`, `StagingUploadStats`, `HalCapabilities::supportsAsyncTransferQueue`),
+ * currently implemented in `KaldiVK`, `KaldiGL`, and `KaldiGLES` ahead of the Direct3D backends.
  */
-inline constexpr HalVersion KaldiHalVersion1_6 { 1, 6, 0 };
+inline constexpr HalVersion KaldiHalVersion1_1 { 1, 1, 0 };
 
 /**
  * @brief Direction of the positive y axis in normalized device coordinates.
@@ -231,7 +198,7 @@ struct HalCapabilities {
 	/** @brief True when multisampled image resolve commands are supported. */
 	bool supportsMultisampleResolve = false;
 	/**
-	 * @brief True when explicit swapchain objects (HAL 1.1) are honoured.
+	 * @brief True when explicit swapchain objects (HAL 1.0) are honoured.
 	 *
 	 * A false value means `Opcode`::CreateSwapchain answers
 	 * `HalStatus`Code::UnsupportedBaseline and callers must stay on the
@@ -242,11 +209,11 @@ struct HalCapabilities {
 	 */
 	bool supportsExplicitSwapchains = false;
 	/**
-	 * @brief Direction of the positive y axis in clip space (HAL 1.2).
+	 * @brief Direction of the positive y axis in clip space (HAL 1.0).
 	 *
 	 * Zero-initialised to @ref ClipSpaceYAxis::Up, the OpenGL/Direct3D
 	 * convention, so consumers that never see a probed Vulkan device keep the
-	 * pre-1.2 assumption. Vulkan backends report @ref ClipSpaceYAxis::Down; see
+	 * default assumption. Vulkan backends report @ref ClipSpaceYAxis::Down; see
 	 * @ref ClipSpaceYAxis for why a renderer must not hard-code either value.
 	 */
 	ClipSpaceYAxis clipSpaceYAxis = ClipSpaceYAxis::Up;
@@ -261,7 +228,7 @@ struct HalCapabilities {
 	 */
 	bool supportsTessellation = false;
 	/**
-	 * @brief The texel format of the default framebuffer the backend presents with (HAL 1.4).
+	 * @brief The texel format of the default framebuffer the backend presents with (HAL 1.0).
 	 *
 	 * `INVALID` means the backend does not report one - treat it as `RGBA8U`, the 8-bit default.
 	 * `RGB10A2U` is a 10-bit presentation: the backend's swapchain carries ten bits per colour
@@ -275,7 +242,7 @@ struct HalCapabilities {
 	 */
 	TextureFormat presentationFormat = TextureFormat::INVALID;
 	/**
-	 * @brief True when `RGB10A2U` can be bound as a storage image on this device (HAL 1.4).
+	 * @brief True when `RGB10A2U` can be bound as a storage image on this device (HAL 1.0).
 	 *
 	 * The compute post chain writes every target through storage images, and a backend may
 	 * silently drop the storage usage for a format it cannot store to (Vulkan strips
@@ -286,7 +253,7 @@ struct HalCapabilities {
 	 */
 	bool supportsTenBitStorageImage = false;
 	/**
-	 * @brief Nanoseconds per GPU timestamp query tick (HAL 1.5).
+	 * @brief Nanoseconds per GPU timestamp query tick (HAL 1.0).
 	 *
 	 * `0.0f` means the backend does not report a calibrated fixed timestamp
 	 * period (or timestamp queries are unavailable). On Vulkan this mirrors
@@ -300,15 +267,15 @@ struct HalCapabilities {
 	 * Defaults to `0` (`PresentModeFlagNone`) on detached capability snapshots.
 	 */
 	uint32_t supportedPresentModes = 0;
-	/** @brief Maximum per-stage tile-local input attachment bindings (HAL 1.6). */
+	/** @brief Maximum per-stage tile-local input attachment bindings (HAL 1.1). */
 	uint32_t maxInputAttachments = 0;
-	/** @brief True when tile-local input attachments inside subpasses are supported (HAL 1.6). */
+	/** @brief True when tile-local input attachments inside subpasses are supported (HAL 1.1). */
 	bool supportsInputAttachments = false;
-	/** @brief True when the backend exposes a dedicated async transfer queue (HAL 1.6). */
+	/** @brief True when the backend exposes a dedicated async transfer queue (HAL 1.1). */
 	bool supportsAsyncTransferQueue = false;
 };
 
-/** @brief Per-flush budget for time-sliced staging uploads (HAL 1.6). Zero means unlimited. */
+/** @brief Per-flush budget for time-sliced staging uploads (HAL 1.1). Zero means unlimited. */
 struct StagingUploadBudget {
 	/** @brief Maximum bytes drained per `flushAsyncUploads()` call (`0` = unlimited). */
 	uint64_t maxBytesPerFlush = 0;
@@ -316,7 +283,7 @@ struct StagingUploadBudget {
 	uint32_t maxUploadsPerFlush = 0;
 };
 
-/** @brief Telemetry snapshot for time-sliced / transfer-queue staging uploads (HAL 1.6). */
+/** @brief Telemetry snapshot for time-sliced / transfer-queue staging uploads (HAL 1.1). */
 struct StagingUploadStats {
 	/** @brief Bytes still queued waiting for a future flush. */
 	uint64_t pendingBytes = 0;
@@ -346,7 +313,7 @@ inline constexpr double timestampTicksToNanoseconds(
 }
 
 /**
- * @brief Portable snapshot of live GPU memory budget and allocation usage (HAL 1.5).
+ * @brief Portable snapshot of live GPU memory budget and allocation usage (HAL 1.0).
  *
  * Returned by `Device::queryMemoryTelemetry()`. Backends without a live memory
  * query return a zero-initialized struct with @ref budgetAvailable set to `false`.

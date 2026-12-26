@@ -139,9 +139,9 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 	capabilities.supportsExplicitSwapchains = true;
 	// Vulkan's clip space has y growing downwards: NDC -1 is the top of the
 	// framebuffer, unlike OpenGL/Direct3D. Renderers need this to orient their
-	// projections (HAL 1.2).
+	// projections (HAL 1.0).
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Down;
-	// Ten-bit output (HAL 1.4): the storage-image half asks the format's features directly, the
+	// Ten-bit output: the storage-image half asks the format's features directly, the
 	// presentation half asks the surface and picks through the same `chooseSurfaceFormat` the
 	// swapchain creation uses, so what is reported here is what the swapchain gets.
 	capabilities.supportsTenBitStorageImage = false;
@@ -206,7 +206,7 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 	capabilities.maxInputAttachments = limits.maxPerStageDescriptorInputAttachments;
 	capabilities.supportsInputAttachments = capabilities.maxInputAttachments > 0;
 	capabilities.supportsAsyncTransferQueue = context.hasDedicatedTransferQueue();
-	capabilities.version = Kld::KaldiHalVersion1_6;
+	capabilities.version = Kld::KaldiHalVersion1_1;
 
 	return capabilities;
 }

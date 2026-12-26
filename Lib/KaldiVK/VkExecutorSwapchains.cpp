@@ -1,6 +1,6 @@
 /**
  * @file VkExecutorSwapchains.cpp
- * @brief Explicit swapchain objects (HAL 1.1) for the Vulkan backend.
+ * @brief Explicit swapchain objects (HAL 1.0) for the Vulkan backend.
  *
  * @section kaldivk_explicit_swapchains Semantics
  *
