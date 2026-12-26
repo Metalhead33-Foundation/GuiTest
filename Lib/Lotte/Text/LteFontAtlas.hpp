@@ -75,6 +75,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -175,8 +176,16 @@ struct FontAtlasSettings {
 	 * enough for the clamped, non-mipmapped sampler the text renderer uses.
 	 */
 	std::uint16_t gutter = 1;
-	/** @brief Pages after which @ref FontAtlas::ensureGlyph throws; 0 means unlimited. */
+	/** @brief Pages after which @ref FontAtlas::ensureGlyph throws (or evicts LRU); 0 means unlimited. */
 	std::size_t maxPages = 128;
+	/**
+	 * @brief Recycle the least-recently-used page when @ref maxPages is reached.
+	 *
+	 * When `false` (default), exhausting @ref maxPages throws `std::runtime_error`.
+	 * When `true`, the LRU page is cleared, its glyph mappings are dropped (so they
+	 * re-rasterize on demand), and the new tile is placed on the recycled page.
+	 */
+	bool evictLruPage = false;
 };
 
 /** @brief Location of one glyph tile inside an atlas. */
@@ -291,6 +300,20 @@ public:
 	std::size_t pageCount() const noexcept { return pages_.size(); }
 	/** @brief Number of mapped glyphs. */
 	std::size_t glyphCount() const noexcept { return glyphs_.size(); }
+	/** @brief Number of LRU page evictions performed since construction. */
+	std::size_t evictionCount() const noexcept { return evictionCount_; }
+	/** @brief Advances the internal frame counter used to prefer older pages during LRU eviction. */
+	void advanceFrame() noexcept { ++frameIndex_; }
+	/** @brief Marks @p page as recently used for LRU eviction decisions. */
+	void touchPage(std::uint32_t page) const noexcept;
+	/**
+	 * @brief Evicts and clears the least-recently-used page.
+	 *
+	 * Prefers pages whose last use occurred before the current frame; falls back to
+	 * the overall smallest use tick when every page was touched this frame.
+	 * @return Index of the recycled page, or `std::nullopt` when no pages exist.
+	 */
+	std::optional<std::uint32_t> evictLeastRecentlyUsedPage();
 	/** @brief Edge length of one stored tile, in texels. */
 	std::uint32_t tileSize() const noexcept { return tileSize_; }
 	/** @brief Face the atlas belongs to. */
@@ -309,6 +332,10 @@ private:
 		std::uint32_t nextX = 0;
 		/** @brief Y of the current shelf. */
 		std::uint32_t nextY = 0;
+		/** @brief Monotonic tick recorded on the last access to this page. */
+		mutable std::uint64_t lastUsedTick = 0;
+		/** @brief Frame index recorded on the last access to this page. */
+		mutable std::uint64_t lastFrameUsed = 0;
 	};
 
 	/** @brief Creates a transparent page and appends it to @ref pages_. */
@@ -342,6 +369,12 @@ private:
 	std::unordered_set<std::uint64_t> unavailable_;
 	/** @brief True when page creation or a stamp recorded commands not yet submitted. */
 	bool pendingUploads_ = false;
+	/** @brief Monotonic LRU access counter. */
+	mutable std::uint64_t useCounter_ = 0;
+	/** @brief Current frame index for LRU aging. */
+	std::uint64_t frameIndex_ = 0;
+	/** @brief Total number of LRU page evictions performed. */
+	std::size_t evictionCount_ = 0;
 };
 
 /**

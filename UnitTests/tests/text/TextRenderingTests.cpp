@@ -1174,3 +1174,249 @@ TEST_CASE("ShapeText applies variable-font coordinates with hb_font_set_variatio
 	CHECK(atMax > 0.0f);
 	CHECK(atMin > 0.0f);
 }
+
+TEST_CASE("TextRenderer clips runs per scissor rect and skips empty clips",
+		  "[text][clip]")
+{
+	using namespace Lotte::Text;
+
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	FontAtlasSettings atlasSettings;
+	atlasSettings.pageWidth = 64;
+	atlasSettings.pageHeight = 64;
+	FontRepository repository(factory, atlasSettings);
+	std::shared_ptr<PreprocessedFontFace> face = makeFace("ClipFace");
+	addGlyph(*face, U'A', makeSdfPayload(8, 255, 255, 255));
+	repository.addFace(face);
+
+	TextRendererSettings settings;
+	settings.viewportWidth = 200;
+	settings.viewportHeight = 100;
+	TextRenderer renderer(factory, repository, settings);
+
+	TextRun run;
+	run.text = U"A";
+	run.attributes.familyName = "ClipFace";
+	run.attributes.size = 16.0f;
+	run.attributes.colour = glm::fvec4(1.0f);
+	const TextLayout layout = layoutRuns({ run }, [&repository](const std::string& family, bool bold) {
+		return repository.faceFor(family, bold);
+	});
+	REQUIRE(renderer.prepare(layout));
+
+	renderer.beginFrame();
+	CHECK(renderer.clipDepth() == 0u);
+	const Lotte::Gfx::PixelRect full = renderer.clipRect();
+	CHECK(full.x == Catch::Approx(0.0f));
+	CHECK(full.y == Catch::Approx(0.0f));
+	CHECK(full.width == Catch::Approx(200.0f));
+	CHECK(full.height == Catch::Approx(100.0f));
+
+	renderer.pushClip(Lotte::Gfx::PixelRect { 10.0f, 10.0f, 80.0f, 40.0f });
+	renderer.pushClip(Lotte::Gfx::PixelRect { 50.0f, 20.0f, 100.0f, 50.0f });
+	CHECK(renderer.clipDepth() == 2u);
+	const Lotte::Gfx::PixelRect nested = renderer.clipRect();
+	CHECK(nested.x == Catch::Approx(50.0f));
+	CHECK(nested.y == Catch::Approx(20.0f));
+	CHECK(nested.width == Catch::Approx(40.0f));
+	CHECK(nested.height == Catch::Approx(30.0f));
+	CHECK(renderer.render(layout) == 1u);
+
+	renderer.popClip();
+	CHECK(renderer.clipDepth() == 1u);
+	CHECK(renderer.render(layout) == 1u);
+	CHECK(renderer.queuedRunCount() == 2u);
+
+	// Disjoint clip collapses to zero area and queues nothing.
+	renderer.pushClip(Lotte::Gfx::PixelRect { 150.0f, 0.0f, 20.0f, 20.0f });
+	CHECK(renderer.clipRect().width == Catch::Approx(0.0f));
+	CHECK(renderer.render(layout) == 0u);
+	renderer.popClip();
+
+	commands.getCommandBuffer().onWriteBuffer([](auto& vec) { vec.clear(); });
+	renderer.flush();
+	std::vector<Kld::OpSetScissor> scissors;
+	for (const Kld::GfxOp& op : writeOps(commands)) {
+		if (op.opcode == Kld::Opcode::SetScissor) {
+			scissors.push_back(op.opt.opSetScissor);
+		}
+	}
+	REQUIRE(scissors.size() >= 2u);
+	const Lotte::Gfx::PixelRect first = renderer.conventions().halRect(nested, 100.0f);
+	const Lotte::Gfx::PixelRect second = renderer.conventions().halRect(
+		Lotte::Gfx::PixelRect { 10.0f, 10.0f, 80.0f, 40.0f }, 100.0f);
+	bool sawFirst = false;
+	bool sawSecond = false;
+	for (const Kld::OpSetScissor& s : scissors) {
+		if (s.width == std::uint32_t(first.width) && s.height == std::uint32_t(first.height)) {
+			sawFirst = true;
+		}
+		if (s.width == std::uint32_t(second.width) && s.height == std::uint32_t(second.height)) {
+			sawSecond = true;
+		}
+	}
+	CHECK(sawFirst);
+	CHECK(sawSecond);
+
+	renderer.beginFrame();
+	CHECK(renderer.clipDepth() == 0u);
+}
+
+TEST_CASE("shapeTextInContext and layoutResolvedRuns preserve cross-run shaping context",
+		  "[text][shaping][context]")
+{
+	using namespace Lotte::Text;
+
+	std::optional<PreprocessedFontFace> fixture;
+	for (const char* path : { "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+							  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+							  "/usr/share/fonts/liberation-fonts/LiberationSans-Regular.ttf",
+							  "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf" }) {
+		fixture = loadShapingFace(path);
+		if (fixture.has_value()) {
+			break;
+		}
+	}
+	if (!fixture.has_value()) {
+		SKIP("no host TrueType font available to build the shaping context fixture");
+	}
+	PreprocessedFontFace face = std::move(*fixture);
+	const float reference = 16.0f;
+	const std::vector<ShapedGlyph> full = shapeText(face, U"AV", reference, TextDirection::LeftToRight, "en");
+	const std::vector<ShapedGlyph> left = shapeTextInContext(face, U"AV", 0, 1, reference, TextDirection::LeftToRight, "en");
+	const std::vector<ShapedGlyph> right = shapeTextInContext(face, U"AV", 1, 1, reference, TextDirection::LeftToRight, "en");
+	REQUIRE(full.size() == 2u);
+	REQUIRE(left.size() == 1u);
+	REQUIRE(right.size() == 1u);
+	CHECK(left[0].cluster == 0u);
+	CHECK(right[0].cluster == 0u);
+	CHECK(left[0].codePoint == U'A');
+	CHECK(right[0].codePoint == U'V');
+	CHECK(left[0].xAdvance == Catch::Approx(full[0].xAdvance).margin(1e-3f));
+	CHECK(right[0].xAdvance == Catch::Approx(full[1].xAdvance).margin(1e-3f));
+
+	// Add valid glyphs and index mappings for A and V so layoutResolvedRuns shapes them.
+	for (const ShapedGlyph& g : full) {
+		StoredCharacter ch;
+		ch.valid = true;
+		ch.width = 8;
+		ch.height = 10;
+		ch.horiBearingY = 10.0f;
+		ch.metricWidth = 8.0f;
+		ch.metricHeight = 10.0f;
+		ch.horiAdvance = g.xAdvance;
+		face.glyphs.emplace(static_cast<std::uint32_t>(g.codePoint), ch);
+		face.glyphCharacters.emplace(g.glyphIndex, ch);
+		face.codePointToGlyphIndex.emplace(static_cast<std::uint32_t>(g.codePoint), g.glyphIndex);
+	}
+
+	TextAttributes red;
+	red.size = reference;
+	red.colour = glm::fvec4(1.0f, 0.0f, 0.0f, 1.0f);
+	TextAttributes blue = red;
+	blue.colour = glm::fvec4(0.0f, 0.0f, 1.0f, 1.0f);
+	blue.language = "en";
+
+	TextLayoutOptions options;
+	options.language = "en";
+	const TextLayout singleRun = layoutResolvedRuns(
+		{ ResolvedTextRun { &face, TextRun { U"AV", red }, TextDirection::LeftToRight } }, options);
+	const TextLayout splitRuns = layoutResolvedRuns(
+		{ ResolvedTextRun { &face, TextRun { U"A", red }, TextDirection::LeftToRight },
+		  ResolvedTextRun { &face, TextRun { U"V", blue }, TextDirection::LeftToRight } }, options);
+	REQUIRE(singleRun.glyphs.size() == 2u);
+	REQUIRE(splitRuns.glyphs.size() == 2u);
+	CHECK(splitRuns.endOffset.x == Catch::Approx(singleRun.endOffset.x).margin(1e-3f));
+	CHECK(splitRuns.glyphs[1].position.x == Catch::Approx(singleRun.glyphs[1].position.x).margin(1e-3f));
+	CHECK(splitRuns.styles.size() == 2u);
+}
+
+TEST_CASE("saveFontFace round-trips a version 5 face through MemoryDevice",
+		  "[text][wodf][save]")
+{
+	using namespace Lotte::Text;
+
+	auto face = makeFace("RoundTripFace");
+	face->version = FontFaceVersion;
+	face->weightClass = 600;
+	face->kerning[U'A'][U'V'] = glm::fvec2(-1.5f, 0.0f);
+	VariationAxis axis;
+	axis.tag = "wght";
+	axis.minValue = 100.0f;
+	axis.defaultValue = 400.0f;
+	axis.maxValue = 900.0f;
+	face->variationAxes.push_back(axis);
+	face->openTypeTables.emplace("head", std::vector<std::byte> { std::byte { 1 }, std::byte { 2 }, std::byte { 3 }, std::byte { 4 } });
+	addGlyph(*face, U'A', makeSdfPayload(8, 128, 128, 128));
+	StoredCharacter lig = face->glyphs.at(U'A');
+	lig.glyphName = "f_i";
+	face->glyphCharacters.emplace(42u, lig);
+
+	Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
+	saveFontFace(device, *face);
+	REQUIRE(device.size() > 0);
+	REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
+
+	const std::shared_ptr<PreprocessedFontFace> loaded = loadFontFace(device);
+	REQUIRE(loaded != nullptr);
+	CHECK(loaded->version == FontFaceVersion);
+	CHECK(loaded->familyName == "RoundTripFace");
+	CHECK(loaded->weightClass == 600u);
+	REQUIRE(loaded->variationAxes.size() == 1u);
+	CHECK(loaded->variationAxes[0].tag == "wght");
+	CHECK(loaded->variationAxes[0].maxValue == Catch::Approx(900.0f));
+	CHECK(loaded->kerning.at(U'A').at(U'V').x == Catch::Approx(-1.5f));
+	REQUIRE(loaded->openTypeTables.count("head") == 1u);
+	CHECK(loaded->openTypeTables.at("head").size() == 4u);
+	CHECK(loaded->glyphs.count(U'A') == 1u);
+	REQUIRE(loaded->glyphCharacters.count(42u) == 1u);
+	CHECK(loaded->glyphCharacters.at(42u).glyphName == "f_i");
+}
+
+TEST_CASE("FontAtlas evicts the least-recently-used page when evictLruPage is enabled",
+		  "[text][atlas][lru]")
+{
+	using namespace Lotte::Text;
+
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	std::shared_ptr<PreprocessedFontFace> face = makeFace("LruFace");
+	addGlyph(*face, U'A', makeSdfPayload(8, 255, 0, 0));
+	addGlyph(*face, U'B', makeSdfPayload(8, 0, 255, 0));
+	addGlyph(*face, U'C', makeSdfPayload(8, 0, 0, 255));
+
+	// One 8x8 tile plus 1 px gutter on each side yields a 10x10 cell: exactly one tile per page.
+	FontAtlasSettings strict;
+	strict.pageWidth = 10;
+	strict.pageHeight = 10;
+	strict.gutter = 1;
+	strict.maxPages = 2;
+	strict.evictLruPage = false;
+	FontAtlas strictAtlas(factory, face, strict);
+	REQUIRE(strictAtlas.ensureGlyph(U'A'));
+	REQUIRE(strictAtlas.ensureGlyph(U'B'));
+	CHECK_THROWS_AS(strictAtlas.ensureGlyph(U'C'), std::runtime_error);
+
+	FontAtlasSettings lru = strict;
+	lru.evictLruPage = true;
+	FontAtlas atlas(factory, face, lru);
+	REQUIRE(atlas.ensureGlyph(U'A'));
+	atlas.advanceFrame();
+	REQUIRE(atlas.ensureGlyph(U'B'));
+	atlas.advanceFrame();
+	// Touch A (page 0) so B (page 1) becomes the least-recently-used page.
+	REQUIRE(atlas.ensureGlyph(U'A'));
+	REQUIRE(atlas.ensureGlyph(U'C'));
+	CHECK(atlas.pageCount() == 2u);
+	CHECK(atlas.evictionCount() == 1u);
+	CHECK(atlas.findGlyph(U'A') != nullptr);
+	CHECK(atlas.findGlyph(U'A')->page == 0u);
+	CHECK(atlas.findGlyph(U'B') == nullptr);
+	REQUIRE(atlas.findGlyph(U'C') != nullptr);
+	CHECK(atlas.findGlyph(U'C')->page == 1u);
+	// Evicted glyph B re-rasterizes cleanly on demand.
+	REQUIRE(atlas.ensureGlyph(U'B'));
+	CHECK(atlas.evictionCount() == 2u);
+	CHECK(atlas.findGlyph(U'B') != nullptr);
+}

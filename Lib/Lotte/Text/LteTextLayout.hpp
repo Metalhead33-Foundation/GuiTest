@@ -385,6 +385,8 @@ struct TextLayoutState {
 	float previousRunScale = 1.0f;
 	/** @brief True when @ref previousCodePoint names a placed glyph. */
 	bool hasPreviousGlyph = false;
+	/** @brief Default BCP-47 language tag inherited when a run leaves `TextAttributes::language` empty. */
+	std::string language;
 };
 
 /** @brief Parameters for a full run-list layout pass. */
@@ -401,6 +403,8 @@ struct TextLayoutOptions {
 	float maxWidth = 0.0f;
 	/** @brief Paragraph base direction for bidi ordering. */
 	TextDirection direction = TextDirection::Auto;
+	/** @brief Default BCP-47 language tag passed to HarfBuzz when a run does not override it. */
+	std::string language;
 };
 
 /**
@@ -453,6 +457,26 @@ inline float getGlyphPaddingRatio(const PreprocessedFontFace& face)
 MH_LOTTE_API void layoutRun(const PreprocessedFontFace& face, std::u32string_view text,
 							const TextAttributes& attributes, TextLayoutState& state, TextLayout& layout,
 							TextDirection direction = TextDirection::Auto);
+
+/**
+ * @brief Lays out one run while shaping with surrounding cross-run context.
+ *
+ * When @p fullContext is non-empty and @p text contains no line breaks, HarfBuzz
+ * receives @p fullContext and shapes `[itemOffset, itemOffset + text.size())`,
+ * preserving cross-run kerning, ligatures and script joining across style changes.
+ * @param face Preprocessed font face that supplies metrics for the run.
+ * @param text Slice code points belonging to this styled run.
+ * @param attributes Styling of the run.
+ * @param state Cursor state; mutated in place so runs chain correctly.
+ * @param layout Destination layout; glyphs, lines and styles are appended.
+ * @param direction Shaping direction of the run; `Auto` guesses it.
+ * @param fullContext Full contiguous logical text containing @p text.
+ * @param itemOffset Start index of @p text inside @p fullContext.
+ */
+MH_LOTTE_API void layoutRunInContext(const PreprocessedFontFace& face, std::u32string_view text,
+									 const TextAttributes& attributes, TextLayoutState& state,
+									 TextLayout& layout, TextDirection direction,
+									 std::u32string_view fullContext, std::size_t itemOffset);
 
 /** @brief One run with its face already resolved, ready for bidi/wrapping/layout. */
 struct ResolvedTextRun {

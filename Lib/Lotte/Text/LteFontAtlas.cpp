@@ -60,10 +60,58 @@ FontAtlas::FontAtlas(Gfx::ResourceFactory& factory, std::shared_ptr<const Prepro
 
 FontAtlas::~FontAtlas() = default;
 
+void FontAtlas::touchPage(std::uint32_t page) const noexcept
+{
+	if (page >= pages_.size()) {
+		return;
+	}
+	pages_[page].lastUsedTick = ++useCounter_;
+	pages_[page].lastFrameUsed = frameIndex_;
+}
+
+std::optional<std::uint32_t> FontAtlas::evictLeastRecentlyUsedPage()
+{
+	if (pages_.empty()) {
+		return std::nullopt;
+	}
+	std::optional<std::uint32_t> victimPriorFrame;
+	std::uint64_t bestPriorTick = std::numeric_limits<std::uint64_t>::max();
+	std::uint32_t victimAny = 0;
+	std::uint64_t bestAnyTick = std::numeric_limits<std::uint64_t>::max();
+	for (std::uint32_t page = 0; page < pages_.size(); ++page) {
+		const Page& entry = pages_[page];
+		if (entry.lastUsedTick < bestAnyTick) {
+			bestAnyTick = entry.lastUsedTick;
+			victimAny = page;
+		}
+		if (entry.lastFrameUsed < frameIndex_ && entry.lastUsedTick < bestPriorTick) {
+			bestPriorTick = entry.lastUsedTick;
+			victimPriorFrame = page;
+		}
+	}
+	const std::uint32_t victim = victimPriorFrame.value_or(victimAny);
+	for (auto it = glyphs_.begin(); it != glyphs_.end();) {
+		if (it->second.page == victim) {
+			it = glyphs_.erase(it);
+		} else {
+			++it;
+		}
+	}
+	Page& recycled = pages_[victim];
+	recycled.texture.fill(0, 0, 0, 0);
+	recycled.nextX = 0;
+	recycled.nextY = 0;
+	pendingUploads_ = true;
+	++evictionCount_;
+	touchPage(victim);
+	return victim;
+}
+
 void FontAtlas::createPage()
 {
 	pages_.push_back(Page{ Gfx::WriteableTexture2D::create(*factory_, settings_.pageWidth,
 														   settings_.pageHeight) });
+	touchPage(static_cast<std::uint32_t>(pages_.size() - 1));
 	// The create call already queued a full transparent upload.
 	pendingUploads_ = true;
 }
@@ -83,17 +131,32 @@ bool FontAtlas::allocateTile(FontAtlasGlyph& glyph)
 		glyph.x = static_cast<std::uint16_t>(candidate.nextX + settings_.gutter);
 		glyph.y = static_cast<std::uint16_t>(candidate.nextY + settings_.gutter);
 		candidate.nextX += cellSize_;
+		touchPage(page);
 		return true;
 	}
 
 	if (settings_.maxPages != 0 && pages_.size() >= settings_.maxPages) {
-		throw std::runtime_error("FontAtlas: the page budget is exhausted");
+		if (!settings_.evictLruPage) {
+			throw std::runtime_error("FontAtlas: the page budget is exhausted");
+		}
+		const std::optional<std::uint32_t> victim = evictLeastRecentlyUsedPage();
+		if (!victim.has_value()) {
+			throw std::runtime_error("FontAtlas: the page budget is exhausted");
+		}
+		glyph.page = *victim;
+		glyph.x = settings_.gutter;
+		glyph.y = settings_.gutter;
+		pages_[*victim].nextX = cellSize_;
+		pages_[*victim].nextY = 0;
+		touchPage(*victim);
+		return true;
 	}
 	createPage();
 	glyph.page = static_cast<std::uint32_t>(pages_.size() - 1);
 	glyph.x = settings_.gutter;
 	glyph.y = settings_.gutter;
 	pages_.back().nextX = cellSize_;
+	touchPage(glyph.page);
 	return true;
 }
 
@@ -126,7 +189,8 @@ void FontAtlas::stampGlyph(std::uint64_t key, const StoredCharacter& glyph,
 
 bool FontAtlas::ensureGlyphKey(std::uint64_t key, const StoredCharacter* glyph)
 {
-	if (glyphs_.find(key) != glyphs_.end()) {
+	if (const auto existing = glyphs_.find(key); existing != glyphs_.end()) {
+		touchPage(existing->second.page);
 		return true;
 	}
 	if (unavailable_.find(key) != unavailable_.end()) {
@@ -141,6 +205,7 @@ bool FontAtlas::ensureGlyphKey(std::uint64_t key, const StoredCharacter* glyph)
 	allocateTile(target);
 	stampGlyph(key, *glyph, target);
 	glyphs_.emplace(key, target);
+	touchPage(target.page);
 	return true;
 }
 
@@ -161,6 +226,19 @@ bool FontAtlas::ensureGlyphIndex(std::uint32_t glyphIndex)
 
 std::size_t FontAtlas::ensureGlyphs(const TextLayout& layout)
 {
+	// First mark pages referenced by already-cached glyphs in this layout as hot
+	// so ensuring missing glyphs cannot evict a page the same layout needs.
+	for (const PlacedGlyph& glyph : layout.glyphs) {
+		if (glyph.faceIndex >= layout.faces.size() || layout.faces[glyph.faceIndex] != face_.get()) {
+			continue;
+		}
+		const std::uint64_t key = glyph.glyphIndex.has_value()
+			? glyphKey(true, *glyph.glyphIndex)
+			: glyphKey(false, static_cast<std::uint32_t>(glyph.codePoint));
+		if (const auto existing = glyphs_.find(key); existing != glyphs_.end()) {
+			touchPage(existing->second.page);
+		}
+	}
 	std::size_t added = 0;
 	for (const PlacedGlyph& glyph : layout.glyphs) {
 		if (glyph.faceIndex >= layout.faces.size() || layout.faces[glyph.faceIndex] != face_.get()) {

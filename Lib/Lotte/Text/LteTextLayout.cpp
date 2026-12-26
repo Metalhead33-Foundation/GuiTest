@@ -312,6 +312,13 @@ return out;
 void layoutRun(const PreprocessedFontFace& face, std::u32string_view text, const TextAttributes& attributes,
    TextLayoutState& state, TextLayout& layout, TextDirection direction)
 {
+layoutRunInContext(face, text, attributes, state, layout, direction, {}, 0);
+}
+
+void layoutRunInContext(const PreprocessedFontFace& face, std::u32string_view text,
+const TextAttributes& attributes, TextLayoutState& state, TextLayout& layout,
+TextDirection direction, std::u32string_view fullContext, std::size_t itemOffset)
+{
 const float referenceSize = getReferencePixelSize(face);
 const float requestedSize = attributes.size > 0.0f ? attributes.size : referenceSize;
 const float runScale = state.scale * (requestedSize / referenceSize);
@@ -319,6 +326,9 @@ const float paddingRatio = getGlyphPaddingRatio(face);
 const std::uint32_t styleIndex = findOrAddStyle(layout, attributes);
 const std::uint32_t faceIndex = findOrAddFace(layout, face);
 const float emSize = requestedSize * state.scale;
+const std::string_view effectiveLanguage = !attributes.language.empty()
+? std::string_view(attributes.language)
+: std::string_view(state.language);
 
 const float lineStartX = state.origin.x;
 float segmentStartX = state.cursor.x;
@@ -361,8 +371,11 @@ penX += box.advance * runScale;
 if (codePoint == U' ') penX += state.wordSpacing;
 };
 
-const auto layoutShaped = [&](std::u32string_view segment) {
-const std::vector<ShapedGlyph> shaped = shapeText(face, segment, referenceSize, direction);
+const auto layoutShaped = [&](std::u32string_view segment, bool useContext) {
+const std::vector<ShapedGlyph> shaped = useContext
+? shapeTextInContext(face, fullContext, itemOffset, segment.size(),
+referenceSize, direction, effectiveLanguage)
+: shapeText(face, segment, referenceSize, direction, effectiveLanguage);
 if (shaped.empty()) {
 for (std::size_t i = 0; i < segment.size(); ++i) placeGlyph(segment[i]);
 return;
@@ -441,7 +454,8 @@ std::size_t end = index;
 while (end < text.size() && text[end] != U'\n' && text[end] != U'\f') ++end;
 const std::u32string_view segment = text.substr(index, end - index);
 if (face.hasOpenTypeTables()) {
-layoutShaped(segment);
+const bool useContext = !fullContext.empty() && index == 0 && end == text.size();
+layoutShaped(segment, useContext);
 } else {
 for (std::size_t i = 0; i < segment.size();) {
 if (const LigatureRule* rule = matchLigature(face, segment, i)) {
@@ -546,10 +560,62 @@ state.cursor = options.origin;
 state.spacing = options.spacing;
 state.wordSpacing = options.wordSpacing;
 state.scale = options.scale;
-for (const ResolvedTextRun& resolved : prepared) {
-if (resolved.face == nullptr) continue;
-layoutRun(*resolved.face, resolved.run.text, resolved.run.attributes, state, layout,
-          resolved.direction);
+state.language = options.language;
+
+const auto effectiveLangOf = [&](const ResolvedTextRun& resolved) noexcept -> std::string_view {
+return !resolved.run.attributes.language.empty()
+? std::string_view(resolved.run.attributes.language)
+: std::string_view(options.language);
+};
+const auto canShareContext = [&](const ResolvedTextRun& a, const ResolvedTextRun& b) noexcept {
+if (a.face == nullptr || b.face == nullptr || a.face != b.face) return false;
+if (!a.face->hasOpenTypeTables()) return false;
+if (a.direction != b.direction) return false;
+if (effectiveLangOf(a) != effectiveLangOf(b)) return false;
+if (std::abs(a.run.attributes.size - b.run.attributes.size) > 1e-4f) return false;
+return a.run.text.find_first_of(U"\n\f") == std::u32string_view::npos
+&& b.run.text.find_first_of(U"\n\f") == std::u32string_view::npos;
+};
+
+for (std::size_t groupBegin = 0; groupBegin < prepared.size();) {
+const ResolvedTextRun& first = prepared[groupBegin];
+if (first.face == nullptr) {
+++groupBegin;
+continue;
+}
+std::size_t groupEnd = groupBegin + 1;
+while (groupEnd < prepared.size() && canShareContext(first, prepared[groupEnd])) {
+++groupEnd;
+}
+if (groupEnd - groupBegin == 1) {
+layoutRun(*first.face, first.run.text, first.run.attributes, state, layout,
+          first.direction);
+} else {
+std::u32string fullText;
+std::vector<std::size_t> offsets(groupEnd - groupBegin, 0);
+if (first.direction == TextDirection::RightToLeft) {
+// Visual order within one RTL bidi run is reversed relative to logical order;
+// rebuild logical order so HarfBuzz sees true neighbouring context.
+for (std::size_t idx = groupEnd; idx > groupBegin; --idx) {
+const std::size_t local = idx - 1 - groupBegin;
+offsets[local] = fullText.size();
+fullText.append(prepared[idx - 1].run.text);
+}
+} else {
+for (std::size_t idx = groupBegin; idx < groupEnd; ++idx) {
+const std::size_t local = idx - groupBegin;
+offsets[local] = fullText.size();
+fullText.append(prepared[idx].run.text);
+}
+}
+for (std::size_t idx = groupBegin; idx < groupEnd; ++idx) {
+const ResolvedTextRun& resolved = prepared[idx];
+layoutRunInContext(*resolved.face, resolved.run.text, resolved.run.attributes,
+                   state, layout, resolved.direction, fullText,
+                   offsets[idx - groupBegin]);
+}
+}
+groupBegin = groupEnd;
 }
 layout.endOffset = state.cursor;
 return layout;

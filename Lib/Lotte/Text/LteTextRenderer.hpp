@@ -164,7 +164,22 @@ public:
 	/** @brief The conventions the pixel transform follows. */
 	const Gfx::ClipSpaceConventions& conventions() const noexcept { return conventions_; }
 
-	/** @brief Resets the per-frame CPU caches and run list. */
+	/**
+	 * @brief Restricts subsequent @ref render calls to the intersection with @p rect.
+	 *
+	 * Coordinates are top-left pixels, matching `KaldiGuiRenderer::pushClip()`.
+	 * Nested clips intersect, and changing the clip splits page runs so each run
+	 * carries its own HAL scissor rectangle into @ref flush().
+	 */
+	void pushClip(const Gfx::PixelRect& rect);
+	/** @brief Ends the most recent @ref pushClip call; a no-op when empty. */
+	void popClip();
+	/** @brief Effective clip rectangle in top-left pixels (viewport intersected with all open clips). */
+	[[nodiscard]] Gfx::PixelRect clipRect() const noexcept;
+	/** @brief Number of open @ref pushClip calls. */
+	[[nodiscard]] std::size_t clipDepth() const noexcept { return clipStack_.size(); }
+
+	/** @brief Resets the per-frame CPU caches, clip stack and run list. */
 	void beginFrame();
 
 	/**
@@ -208,10 +223,12 @@ public:
 	std::size_t queuedRunCount() const noexcept { return runs_.size(); }
 
 private:
-	/** @brief One atlas page (or the white texture) and its index range. */
+	/** @brief One atlas page (or the white texture), its clip rect and its index range. */
 	struct PageRun {
 		/** @brief Texture bound for the run. */
 		Kld::HandleId texture = 0;
+		/** @brief Scissor clip rectangle in top-left pixels. */
+		Gfx::PixelRect scissor {};
 		/** @brief First index of the run. */
 		std::uint32_t indexBegin = 0;
 		/** @brief Number of indices in the run. */
@@ -265,6 +282,8 @@ private:
 	Gfx::ClipSpaceConventions conventions_;
 	/** @brief Style settings. */
 	TextRendererSettings settings_;
+	/** @brief Open clip rectangles in top-left pixels; intersected by @ref clipRect(). */
+	std::vector<Gfx::PixelRect> clipStack_;
 	/** @brief Glyph quads queued this frame. */
 	std::size_t queuedGlyphs_ = 0;
 };
