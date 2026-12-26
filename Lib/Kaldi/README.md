@@ -240,6 +240,27 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [x] Define portable fallback values for `HalCapabilities` (default member initializers plus `halCapabilitiesNone()`) so backends that cannot probe a limit never report uninitialized data.
 - [ ] **Tile-local reuse for a tile-based GPU (input attachments) is the one render-pass piece still missing.** Load/store intent *is* acted on (`AttachmentLoadOp`/`AttachmentStoreOp` reach `VkExecutorResources`' `encodeLoadPolicy`/`encodeStorePolicy`, `RenderTarget` exposes store-policy toggles in `LteRenderTarget.hpp`), and the subpass/dependency vocabulary (`RenderPassSubpass`, `RenderPassDependency`, `OpNextSubpass`) is implemented. What no backend has is an *input attachment* / tile-local read of an attachment that stays on chip - the layered WBOIT emit and the multi-pass shadow reuse are where that cost would show first.
 - [ ] Shader-side atomics exist, but only 32-bit ones and no group-wide ballot or prefix operation. `InterlockedAdd` already compiles to SPIR-V and runs (`Lib/Lotte/Shaders/grass_compact.comp.hlsl`, `exposure_histogram.comp.hlsl`) over storage buffers and images; GLES 3.2 stops at 32-bit image atomics, and the portable subset has no `WaveActiveBallot`-style intrinsic (the grass compaction writes its prefix scan by hand in groupshared memory). Anything that needs an index and a count in one word has to pack them.
+- [ ] **Vulkan and Direct3D PSO / shader-binary disk caching.** Extend the
+      `kld_attach_shader_cache` host seam beyond OpenGL/GLES `GlProgramCache` to serialise
+      `VkPipelineCache` blobs on Vulkan and cached DXBC/DXIL bytecode plus
+      `ID3D12PipelineLibrary` PSOs on Direct3D 11/12, eliminating cold-start and first-draw
+      pipeline compilation stalls (\ref doc_sdk_roadmap §6).
+- [ ] **Present modes, frame pacing and swapchain resilience.** Expose portable VSync and
+      present-mode control (`Immediate`, `Fifo`, `Mailbox`, tearing/adaptive VRR where supported),
+      frame-latency pacing caps so frames in flight do not add multi-frame input lag when
+      GPU-bound, and uniform zero-area window minimize / `SwapchainLost` recovery across all five
+      backends (\ref doc_sdk_roadmap §6).
+- [ ] **GPU memory telemetry and calibrated timestamps.** Report `timestampPeriod` (nanoseconds
+      per GPU timestamp tick) in `HalCapabilities` so `QueryType::Timestamp` ticks convert portably
+      across backends, and expose live VRAM usage/budget queries (`VK_EXT_memory_budget` / VMA
+      statistics, `IDXGIAdapter3::QueryVideoMemoryInfo`, GL vendor memory queries) for
+      `Lotte::Asset::GpuAssetStreamer` (\ref doc_sdk_roadmap §6).
+- [ ] **Device-lost diagnostics, async upload staging and native Windows validation.** Report
+      structured `VK_ERROR_DEVICE_LOST` and `DXGI_ERROR_DEVICE_REMOVED` (`GetDeviceRemovedReason` /
+      DRED) diagnostics naming the last executed pass / debug-label breadcrumb; add time-sliced or
+      transfer-queue staging so large texture uploads do not stall frame submission; and
+      compile/validate `KaldiD3D11` and `KaldiD3D12` against a native Windows SDK on Windows
+      hardware (\ref doc_sdk_roadmap §6).
 
 ## Capability reporting, and what is deliberately not here
 

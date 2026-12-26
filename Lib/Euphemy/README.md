@@ -284,9 +284,31 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
       `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
       behaviour are not exercised by CI yet.
 - [ ] `EuphKTX2` decodes the container only: the BasisLZ/ETC1S/UASTC payloads are refused by name
-      and no KTX2 or Basis encoder exists. A Basis Universal transcoder is the one recorded
-      texture-container candidate (`docs/ASSET_PIPELINE.md` §6).
+      and no KTX2 or Basis encoder exists. Either a Basis Universal transcoder
+      (`docs/ASSET_PIPELINE.md` §6) or platform-variant `.epak` resolution is needed so one cooked
+      asset pipeline cleanly serves both desktop (`BC1`–`BC7` DDS) and GLES 3.2 (`ETC2`/`ASTC`)
+      (\ref doc_sdk_roadmap §4).
 - [ ] RIFF loop metadata: the `smpl` chunk is parsed on the Haruka side (`HrkWaveMetadata`), but
       the Euphemy `SoundFile` wrapper carries no loop points and the `cue`/`LIST` chunks are
       not read at all.
+- [ ] Concrete netcode security, STUN and HTTPS/TLS over OpenSSL (`Net/`, `Io/`): implement
+      authenticated/encrypted UDP session protection (key agreement, AEAD datagram sealing,
+      anti-replay window) for `Elv::Net::SessionSecurity` and `UdpSecurityPolicy`; add an RFC 5389
+      STUN reflexive-endpoint discovery and UDP hole-punching helper for `Elv::Net::NatTraversal`;
+      and provide an OpenSSL-backed `TlsDevice` stream wrapper plus chunked/keep-alive
+      `HttpBodyCodec` so `EuphHttpClient` can talk to HTTPS endpoints (\ref doc_sdk_roadmap §4).
+- [ ] Filesystem watcher for asset hot-reload (`Io/`, `Platform/`): cross-platform directory/file
+      change notifications (`inotify` on Linux, `ReadDirectoryChangesW` on Win32,
+      `kqueue`/`FSEvents` on BSD/macOS) feeding `EuphAssetRuntime` so modified `.lss` scripts,
+      `.lmesh` payloads, textures and localization files invalidate and reload live in development
+      builds (\ref doc_sdk_roadmap §4).
+- [ ] Royalty-free streaming video demux and decode (`Media/`): streaming container/codec path
+      (for example WebM VP9/AV1 + Opus, or a lightweight MPEG-1/QOI stream fallback) producing YUV
+      planes for Lotte surfaces/textures and synchronised PCM audio frames for Haruka streamers
+      (\ref doc_sdk_roadmap §4).
+- [ ] Atomic user-data and save-slot persistence seam (`Io/`): platform-standard writable
+      user/profile directory resolution (XDG base directories, Windows KnownFolders, macOS
+      Application Support, Android internal storage), atomic temp-file write + `fsync` + rename
+      commit, and corruption/quota status helpers over `ElvVersionedArchive`, keeping save-game
+      schemas themselves game-owned (\ref doc_sdk_roadmap §4).
 

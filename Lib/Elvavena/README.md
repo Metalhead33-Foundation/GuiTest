@@ -182,3 +182,21 @@ remaining limits of the current implementation:
       and a per-peer `FixedRateCongestion` (`Net/ElvNetCongestion.hpp`). There is no
       RTT- or window-driven controller and the `ClockEstimator`'s lowest-RTT sample is not fed
       back into a rate, so loss recovery stays coarse.
+- [ ] Structured per-peer network telemetry (`Net/`): expose RTT, jitter, packet loss rate and
+      per-channel/RPC/component byte rates to `LogBus` and `Console` (\ref doc_sdk_roadmap §3).
+- [ ] Lightweight CPU/frame zone profiler and telemetry bus (`Util/Runtime/`): scoped CPU zone
+      macros, hierarchical per-frame timing ring buffers, numeric counter/gauge sinks and a
+      Chrome `trace_event` JSON exporter (plus an optional external profiler hook) to correlate
+      CPU frame phases, streaming stalls and Kaldi GPU timestamps (\ref doc_sdk_roadmap §3).
+- [ ] DAG task / job graph (`Util/Concurrency/`): parent/child dependency counters and fences,
+      `parallel_for` range batching with configurable grain size, and main/render-thread affinity
+      pins over `ThreadPool` so per-frame culling, animation sampling, skin-palette evaluation and
+      parallel `Kld::CommandBuffer` recording fan out deterministically (\ref doc_sdk_roadmap §3).
+- [ ] Crash and fatal-diagnostic seam (`Util/Runtime/`): POSIX signal and Win32 SEH fatal-crash
+      handlers plus stack-trace capture hooks that flush `LogBus` sinks and dump active
+      `RuntimeSettings`, mounted `.epak` package manifests and active graphics backend metadata
+      (\ref doc_sdk_roadmap §3).
+- [ ] Narrow-phase and dynamic spatial primitives (`Util/Math/`): `Obb` and `Capsule` alongside
+      `Aabb`/`Sphere` in `ElvBounds.hpp`, Möller–Trumbore ray-vs-triangle intersection in
+      `ElvRay.hpp` for mesh-accurate 3D picking and decals, and a dynamic BVH alongside
+      `ElvSpatialHash.hpp` for mixed-scale scenes (\ref doc_sdk_roadmap §3).

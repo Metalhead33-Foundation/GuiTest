@@ -1,0 +1,141 @@
+# SDK roadmap {#doc_sdk_roadmap}
+
+*What the five core libraries still need for a production-ready rendering and runtime SDK*
+
+Status: roadmap - Inventories the production-readiness gaps across `Elvavena`, `Euphemy`,
+`Sepha`, `Kaldi` (with its five backends) and `Lotte` that belong on the engine side of the
+settled game-versus-engine boundary. Each module's own `README.md` remains the authoritative
+per-module checklist ([`DOCUMENTATION.md`](DOCUMENTATION.md) §2–§3); this note provides the
+cross-module architectural view and should be synced periodically as module checkboxes close.
+Audience: contributors prioritising engine/SDK work or deciding whether a proposed feature
+belongs in `Lib/` or in a game.
+
+## 1. Document map
+
+| Section | Question it answers |
+|---|---|
+| §2 | What kind of SDK is MhLib, what stays a game concern (including scripting), and how does this note sync with the module pages? |
+| §3 | What does `Elvavena` still need for a production foundation, concurrency, spatial and netcode layer? |
+| §4 | What does `Euphemy` still need for platform I/O, security, media, hot-reload and asset persistence? |
+| §5 | What does `Sepha` still need for desktop/mobile windowing, raw 3D input, cursors and gamepads? |
+| §6 | What does `Kaldi` (and its five backends) still need for PSO caching, pacing, VRAM telemetry and resilience? |
+| §7 | What does `Lotte` still need across 3D character rendering, frame-graph execution, streaming, debug draw, text and GUI? |
+| §8 | References |
+
+## 2. Scope: rendering and runtime SDK, not an all-in-one game engine
+
+MhLib is shaped like a **rendering, platform and runtime SDK** — closer in spirit to
+RenderWare or the engine half of Unreal Engine 1 and id Tech 3 before the game module than to
+a monolithic modern editor suite. Everything that encodes one genre's rules stays above the
+library wall so that games of different genres do not pay for schemas they do not use.
+
+### 2.1 Settled boundaries (not reopened here)
+
+| Boundary | Owner | Governing note |
+|---|---|---|
+| World, level, map and cell formats; streaming policy; gameplay entities/ECS; quests; AI and navmeshes; save-game schemas | Game or optional plugin (`Plugins/`) | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §2, §6, §8; [`LEVEL_FORMATS.md`](LEVEL_FORMATS.md) §1 |
+| Rigid-body physics, collision worlds, ragdolls and cloth/hair/fluid solvers | Game / external solver (for example Bullet) behind `Lotte::Scene::ScenePhysics` and dynamic GPU buffers | [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §2.3.3; [`graphics/RENDERING_ROADMAP.md`](graphics/RENDERING_ROADMAP.md) §8 |
+| Authoring rig constraints, DCC solvers and external interchange formats at runtime | Offline tooling (`Tools/AssetConverter`, `FontPacker`, `Tools/VoiceAnalyser`) or optional import plugins | [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §1–§3 |
+| Core scene-graph file serialisation | Deliberately deferred until a concrete consumer proves layer ownership | [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §2, §6 |
+| **Scripting runtime and bindings** | **Game / application concern** — **WasmJIT + QuickJS** is the canonical recommended middleware stack (QuickJS for TypeScript/ES-module UI and glue; \ref mod_wasmjit as the spiritual successor to Quake 3's QVM for sandboxed compiled game and mod logic), without coupling `Lib/` to a script VM | [`SCRIPTING.md`](SCRIPTING.md) §5; [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; [`gui/DELEGATION.md`](gui/DELEGATION.md) §6 |
+| Hardware ray tracing / path tracing, mesh shaders, bindless descriptors, VRS, work graphs, sparse resources, full voxel GI, stereo VR and linked-list A-buffers | Refused by the five-target baseline (Vulkan 1.0, OpenGL 4.5, OpenGL ES 3.2, Direct3D 11 SM 5.0, Direct3D 12) | [`graphics/RENDERING_ROADMAP.md`](graphics/RENDERING_ROADMAP.md) §8 |
+
+### 2.2 Synchronisation with module pages
+
+Per [`DOCUMENTATION.md`](DOCUMENTATION.md) §2–§3, each `Lib/<Module>/README.md` owns the
+ground-truth `Implemented` and `TODOs and known gaps` lists for its module. The sections below
+group those open SDK deliverables across \ref mod_elvavena, \ref mod_euphemy, \ref mod_sepha,
+\ref mod_kaldi and \ref mod_lotte (while \ref mod_haruka already covers the pull-based audio
+graph, DSP effect chain, spatial/HRTF scene, PMR audio budget and PortAudio reconnect path,
+with its remaining optional items tracked on its module page). When a feature lands, tick or
+remove its checkbox in the owning module `README.md` first and sync this roadmap periodically.
+
+## 3. Elvavena — foundation, concurrency, geometry and netcode protocol
+
+Module page: \ref mod_elvavena.
+
+| Area | Missing SDK capability | Existing seam to build on |
+|---|---|---|
+| CPU profiler and telemetry (`Util/Runtime/`) | Lightweight scoped CPU zone macros, hierarchical per-frame timing ring buffers, numeric counter/gauge sinks, and a Chrome `trace_event` JSON exporter (plus an optional external profiler hook) to correlate CPU frame phases, asset streaming stalls and Kaldi GPU timestamps | `Util/Runtime/ElvLogging.hpp` (`LogBus`, `ProgressReporter`) |
+| DAG task / job graph (`Util/Concurrency/`) | Work-stealing or counter-driven job graph with parent/child dependency fences, `parallel_for` range batching with configurable grain size, and main/render-thread affinity pins so culling, animation sampling, skin-palette evaluation and parallel `Kld::CommandBuffer` recording fan out deterministically per frame | `Util/Concurrency/ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp`, `ElvCommandQueue.hpp` |
+| Crash and fatal-diagnostic seam (`Util/Runtime/`) | POSIX signal and Win32 SEH fatal-crash handlers plus stack-trace capture hooks that flush `LogBus` sinks and dump active `RuntimeSettings`, mounted `.epak` package manifests and active graphics backend metadata before termination | `Util/Runtime/ElvLogging.hpp`, `ElvSettings.hpp`, `Io/ElvPackageManifest.hpp` |
+| Narrow-phase and dynamic spatial math (`Util/Math/`) | `Obb` (oriented bounding box) and `Capsule` primitives alongside `Aabb`/`Sphere`; Möller–Trumbore ray-vs-triangle intersection so 3D picking and decals can test triangles rather than only primitive bounds; and a dynamic BVH alongside the uniform-grid `SpatialHash` for mixed-scale scenes | `Util/Math/ElvBounds.hpp`, `ElvRay.hpp`, `ElvFrustum.hpp`, `ElvSpatialHash.hpp` |
+| Netcode production hardening (`Net/`) | RTT- and loss-adaptive congestion controller driven by `ClockEstimator` metrics (replacing the fixed-rate token bucket on WAN links); strict sequence ordering across fragmented reliable messages; structured per-peer telemetry (RTT, jitter, packet loss rate, per-channel/RPC/component byte rates); and live CI execution of the WinSock and IPv6 socket paths | `Net/ElvNetCongestion.hpp`, `ElvNetClockSync.hpp`, `ElvNetFragment.hpp`, `ElvNetSession.hpp` |
+
+## 4. Euphemy — platform I/O, security, media, VFS and CPU asset runtime
+
+Module page: \ref mod_euphemy.
+
+| Area | Missing SDK capability | Existing seam to build on |
+|---|---|---|
+| Concrete netcode security, STUN and HTTPS/TLS (`Net/`, `Io/`) | Concrete authenticated/encrypted UDP session implementation over OpenSSL (key agreement, AEAD datagram sealing, anti-replay window) implementing `Elv::Net::SessionSecurity` and `UdpSecurityPolicy`; RFC 5389 STUN reflexive-endpoint discovery and UDP hole-punching helper implementing `Elv::Net::NatTraversal`; and an OpenSSL-backed `TlsDevice` plus chunked/keep-alive `HttpBodyCodec` so `EuphHttpClient` can talk to HTTPS endpoints | `ElvNetSecurity.hpp`, `ElvNetNatTraversal.hpp`, `EuphUdpTransport.hpp`, `EuphHttpClient.hpp`, `EuphCryptoProxyDevice.hpp` |
+| Filesystem watcher and asset hot-reload (`Io/`, `Platform/`) | Cross-platform directory/file change notifications (`inotify` on Linux, `ReadDirectoryChangesW` on Win32, `kqueue`/`FSEvents` on BSD/macOS) wired into `EuphAssetRuntime` so modified `.lss` scripts, `.lmesh` payloads, textures and localization files invalidate and reload live in development builds | `Io/EuphFile.hpp` (`Filesystem`), `Platform/EuphEventPollerFactory.hpp`, `Asset/EuphAssetRuntime.hpp` |
+| Streaming video demux and decode (`Media/`) | Royalty-free streaming video container and codec support (for example WebM with VP9/AV1 video and Opus audio, or a lightweight MPEG-1/QOI stream fallback) delivering YUV planes to Lotte surfaces/textures and synchronised PCM frames to Haruka streamers for cutscenes, animated menus and in-world displays | `Io/ElvIoDevice.hpp`, `Media/Image/EuphImage.hpp`, `Media/Audio/EuphAudioIterator.hpp` |
+| Atomic user-data and save-slot persistence (`Io/`) | Platform-standard writable user/profile directory resolution (XDG base directories, Windows KnownFolders, macOS Application Support, Android internal storage), atomic temp-file write + `fsync` + rename commit, and corruption/quota status helpers over `ElvVersionedArchive` (leaving the save-game schema itself to the game) | `Io/EuphFile.hpp`, `EuphTempFile.hpp`, `ElvVersionedArchive.hpp` |
+| Multi-target texture compression, audio loop cues, arenas and platform CI | Basis Universal (`ETC1S`/`UASTC`) transcoding in `EuphKTX2` or platform-variant `.epak` resolution so one cooked asset pipeline serves both desktop (`BC1`–`BC7` DDS) and GLES 3.2 (`ETC2`/`ASTC`); RIFF `cue`/`LIST`/`smpl` loop metadata in `EuphSoundFile`; wiring `Euph::Memory::MemoryManager` PMR subsystem arenas (`SCRATCH`, `VIDEO`, `SCRIPT`) into real consumers; and running CI on Windows (`WSAPoll`/`IOCP`/WinSock), macOS/BSD (`kqueue`) and IPv6 | `Media/Image/EuphKTX2.hpp`, `Media/Audio/EuphSoundFile.hpp`, `Memory/EuphMemory.hpp`, `.github/workflows/platform-ci.yml` |
+
+## 5. Sepha — windowing, input devices and OS desktop/mobile integration
+
+Module page: \ref mod_sepha.
+
+| Area | Missing SDK capability | Existing seam to build on |
+|---|---|---|
+| Relative mouse capture and pointer lock | Pointer confinement/locking plus unaccelerated raw mouse-delta events for 3D cameras across every desktop backend (X11/XCB XInput2 `XI_RawMotion` + pointer grab/warp, Wayland `zwp_pointer_constraints_v1` + `zwp_relative_pointer_v1` plus `wl_pointer.set_cursor` cursor hiding, Win32 `WM_INPUT` + `ClipCursor`, Cocoa `CGAssociateMouseAndMouseCursorPosition`) | `SphWindow.hpp` (`setCursorVisible`, mouse motion events) |
+| OS hardware cursor shapes and custom bitmaps | `Sph::Window` API for standard system cursor shapes (matching `Lotte::Gui::Widget::pointerCursor()` roles: arrow, I-beam, hand, resize arrows, not-allowed) and custom RGBA hardware cursor bitmaps with hotspots, avoiding render-loop latency when software `Lotte::Gui::Cursor` drawing is not desired | `SphWindow.hpp`, `Lib/Lotte/Gui/Core/LteWidget.hpp` (`pointerCursor`), `LteCursor.hpp` |
+| Desktop gamepad backends, hotplug and haptics | Live controller discovery, polling and event translation on Linux (`evdev`/hidraw), Win32 (XInput / GameInput) and Cocoa (`GCController`) feeding `GamepadButtonEvent`/`GamepadAxisEvent`; connect/disconnect hotplug events; standardized button/axis layout mapping and deadzone helpers; and rumble/haptics output | `SphWindow.hpp` (`GamepadButtonEvent`, `GamepadAxisEvent`), `SphInputScript.hpp`, `ElvInputMapping.hpp` |
+| Display modes, window lifecycle and idle inhibition | Monitor video-mode and refresh-rate enumeration on `PlatformServices`; explicit borderless-fullscreen versus exclusive-fullscreen modes; window focus-gained/lost and minimize/occlusion lifecycle events (so games mute audio, yield fullscreen and throttle framerate cleanly); and OS screensaver/idle-sleep inhibition during cutscenes or gamepad play | `SphWindow.hpp` (`setFullscreen`), `Platform/SphPlatformServices.hpp` |
+| Multi-platform verification and IME anchors | Compiling and running `[sepha]` against live Wayland, Win32, Cocoa and Android hosts; wiring OS candidate-window spot anchors (`setTextInputCursor` to XIM spot location, Wayland `set_cursor_rectangle` and Win32 IME) and live `InputLanguageChanged` notifications; and documenting the Android activity integration loop | `Platform/SphWaylandWindow.hpp`, `SphWin32Window.hpp`, `SphCocoaWindow.hpp`, `SphAndroidWindow.hpp` |
+
+## 6. Kaldi — graphics HAL and the five rendering backends
+
+Module pages: \ref mod_kaldi, \ref mod_kaldigl, \ref mod_kaldigles, \ref mod_kaldivk,
+\ref mod_kaldid3d11, \ref mod_kaldid3d12.
+
+| Area | Missing SDK capability | Existing seam to build on |
+|---|---|---|
+| Vulkan and Direct3D PSO / shader-binary disk caching | Extending the `kld_attach_shader_cache` host seam beyond OpenGL/GLES `GlProgramCache` to serialise `VkPipelineCache` blobs on Vulkan and cached DXBC/DXIL bytecode plus `ID3D12PipelineLibrary` PSOs on Direct3D 11/12, eliminating cold-start and first-draw compilation stalls as Lotte's pipeline permutation set grows | `KaldiLib.h` (`MhShaderCacheBinding`, `kld_attach_shader_cache`), `GlProgramCache.hpp`, [`graphics/SHADER_CACHE.md`](graphics/SHADER_CACHE.md) |
+| Present modes, frame pacing and swapchain resilience | Portable VSync and present-mode control (`Immediate`, `Fifo`, `Mailbox`, tearing/adaptive VRR where advertised), frame-latency waitables / pacing caps so multiple frames in flight do not add multi-frame input latency when GPU-bound, and uniform zero-area window minimize / `SwapchainLost` recovery across all five backends | `KaldiOperation.hpp` (`SwapchainDescriptor`, `HalStatusCode::SwapchainLost`), `KldHal.hpp` |
+| GPU memory telemetry and calibrated timestamps | Reporting `timestampPeriod` (nanoseconds per GPU timestamp tick) in `HalCapabilities` so `QueryType::Timestamp` results convert portably across backends, plus live VRAM usage and budget queries (`VK_EXT_memory_budget` / VMA statistics, `IDXGIAdapter3::QueryVideoMemoryInfo`, GL vendor memory queries) so `Lotte::Asset::GpuAssetStreamer` can adapt budgets to actual hardware pressure | `KldHal.hpp` (`HalCapabilities`), `KaldiOperation.hpp` (`QueryType::Timestamp`), `VkMemory.hpp` |
+| Device-lost diagnostics, input attachments, async uploads and native Windows runs | Structured `VK_ERROR_DEVICE_LOST` and `DXGI_ERROR_DEVICE_REMOVED` (`GetDeviceRemovedReason` / DRED) diagnostics reporting the last executed pass / debug-label breadcrumb; tile-local input attachments within `RenderPassSubpass` for GLES 3.2 and mobile tilers; time-sliced or transfer-queue staging so large texture uploads do not stall frame submission; and native Windows SDK builds + hardware validation of `KaldiD3D11` and `KaldiD3D12` | `KaldiOperation.hpp` (`RenderPassSubpass`, debug labels), `KldHal.hpp` (`HalStatus`), [`graphics/DIRECT3D_NATIVE.md`](graphics/DIRECT3D_NATIVE.md) |
+
+## 7. Lotte — 3D renderer, asset bridges, scene middleware, text and GUI
+
+Module page: \ref mod_lotte.
+
+| Area | Missing SDK capability | Existing seam to build on |
+|---|---|---|
+| Full textured PBR GPU skinning (+ morph + instancing) | Interpolating UVs, tangents and vertex colours through the skinned and morphed-skinned vertex shader permutations (`lambert_skinned*.vert.hlsl`) across forward, decal, selection-outline and shadow passes so textured rigged characters draw directly on the GPU without CPU vertex baking | `GFX/LteSkinPalette.hpp`, `GFX/LteMorphUpload.hpp`, `Scene/LteSceneSkin.hpp`, [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §2.3.5 |
+| Dynamic per-object, skinned and morphed motion vectors | Adding a per-draw dynamic velocity attachment for moving rigid transforms, skinned joint palettes (previous-frame palette) and morph targets (consuming `MorphPreviousWeights`) alongside camera-only depth reprojection in `VelocityPass`, preventing TAA ghosting on animated actors and enabling per-object motion blur | `GFX/LteMotionBlurPass.hpp` (`VelocityPass`), `GFX/LteTaa.hpp`, `GFX/LteMorphUpload.hpp` (`MorphPreviousWeights`) |
+| Runtime pose blending and local rig modifiers (`Scene/`) | Pose-space evaluation above `.lanim` clips (keeping blend trees out of the file format): smooth clip crossfades, per-bone blend masks (for example upper-body actions over lower-body locomotion), root-motion delta extraction hooks, and lightweight runtime two-bone analytic IK / look-at joint modifiers feeding `SceneSkinNode` | `Scene/LteSceneAnimation.hpp`, `Scene/LteSceneSkin.hpp`, `Asset/LteSkeletonFormat.hpp` |
+| Frame-graph command execution and Tier-5 Clustered Deferred path (`GFX/`) | Executing compiled `LinearFrameGraph` plans into `Kld::GfxOp` command streams (emitting derived barriers and physically aliasing transient VRAM render targets), and implementing Tier 5's Clustered Deferred opaque G-buffer + Forward WBOIT transparent pipeline (sharing `Material::shadeMaterial`) to lift the forward pass's 32-sampled-texture / 16-sampler ceiling and decouple projected decals from mesh clipping | `GFX/LteFrameGraph.hpp`, `GFX/LteDeferredDetail.hpp`, `Material/LteMaterialSurface.hpp`, [`graphics/FRAME_GRAPH.md`](graphics/FRAME_GRAPH.md) §5, [`graphics/TEXTURE_SLOTS.md`](graphics/TEXTURE_SLOTS.md) |
+| Asset assembly, LOD chains, mip streaming and renderer payloads (`Asset/`, `GFX/`, `Scene/`) | Transform-free model-binding record pairing `.lmesh` + `.lss` + `.lskin` + `.lmorph` + `.lskel` + LODs without becoming a scene format; multi-LOD `.lmesh` chains with dithered LOD crossfade; progressive per-mip texture streaming in `GpuAssetStreamer`; asynchronous `ScenePager` ↔ `StreamingScheduler`/`GpuAssetStreamer` residency wiring; and versioned binary codecs + GPU upload helpers for `IrradianceProbeGrid` (`.lprobe`), `FogVolumeScene` and `SkyShell` | `Asset/LteGpuAssetStreamer.hpp`, `GFX/LteLod.hpp`, `GFX/LteWorldData.hpp`, `Material/LteProbeGrid.hpp`, `Scene/LteScenePaging.hpp`, [`ASSET_STREAMING.md`](ASSET_STREAMING.md) §7 |
+| Immediate 3D debug draw (`GFX/`) | Batch-recorded 3D debug primitives — lines, wireframe AABBs/OBBs/spheres/frustums/cones, rays, skeleton joint hierarchies, light/probe gizmos and world-space 3D text labels — with depth-tested and overlay/x-ray modes toggled through `Elv::Util::RuntimeSettings` / `Console` | `GFX/LteCamera.hpp`, `Text/LteTextRenderer.hpp`, `Lib/Elvavena/Util/Runtime/ElvSettings.hpp` |
+| Text and GUI production polish (`Text/`, `Gui/`) | Per-draw scissor clipping in `TextRenderer` (so partially visible scrolled rows clip glyphs cleanly rather than withholding text), cross-run HarfBuzz shaping context, locale-driven BCP-47 language tag plumbing, and LRU glyph-page eviction in `FontAtlas` for CJK-scale scripts; movable/resizable inner window frames, multi-line `TextArea` with selection and undo/redo, gamepad/d-pad spatial focus navigation alongside `FocusRouter`, JSON loader + 3D model pass hookup for `Gui::Cursor`, `.wodf` saver wrapper, and a declarative `.lgui` control-layout data format | `Text/LteTextRenderer.hpp`, `LteFontAtlas.hpp`, `LteShaping.hpp`, `Gui/Core/LteFocusRouter.hpp`, `LteCursor.hpp`, [`gui/DELEGATION.md`](gui/DELEGATION.md) §3, [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4–§5 |
+
+## 8. References
+
+- [`index.md`](index.md) — the documentation root this note belongs to.
+- [`DOCUMENTATION.md`](DOCUMENTATION.md) — the ownership rule separating headers, module
+  `README.md` status/TODO checklists and cross-cutting `docs/` notes.
+- [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) — canonical runtime formats, offline conversion
+  tooling, the master-skeleton/skin/morph/clip freeze and the declarative GUI/scripting
+  directions.
+- [`ASSET_STREAMING.md`](ASSET_STREAMING.md) — the engine-versus-game world boundary, the
+  deferred scene-serialisation decision and the `.epak` package archive container.
+- [`LEVEL_FORMATS.md`](LEVEL_FORMATS.md) — spatial-partitioning lessons from the four clean-room
+  level plugins and why level formats stay outside core libraries.
+- [`REUSE.md`](REUSE.md) — the reuse-before-invention policy and the foundation header inventory.
+- [`SCRIPTING.md`](SCRIPTING.md) and \ref mod_wasmjit — the canonical recommended QuickJS +
+  WasmJIT scripting stack kept on the application side of the boundary.
+- [`graphics/RENDERING_ROADMAP.md`](graphics/RENDERING_ROADMAP.md) — the rendering tiers, the
+  refused feature table (§8) and the renderer pickup ledger (§10).
+- [`graphics/FRAME_GRAPH.md`](graphics/FRAME_GRAPH.md),
+  [`graphics/SHADER_CACHE.md`](graphics/SHADER_CACHE.md) and
+  [`graphics/TEXTURE_SLOTS.md`](graphics/TEXTURE_SLOTS.md) — the frame-graph execution seam, the
+  backend shader/PSO cache policy and the forward sampler budget.
+- [`networking/NETCODE.md`](networking/NETCODE.md) — the Elvavena/Euphemy netcode split and
+  session/security/NAT-traversal seams.
+- [`gui/CONTROL_MODEL.md`](gui/CONTROL_MODEL.md) and [`gui/DELEGATION.md`](gui/DELEGATION.md) —
+  the Lotte GUI widget tree, focus router, item models and script delegation seam.
+- \ref mod_elvavena, \ref mod_euphemy, \ref mod_sepha, \ref mod_kaldi, \ref mod_lotte and
+  \ref mod_haruka — the per-module status and TODO pages synced with this roadmap.

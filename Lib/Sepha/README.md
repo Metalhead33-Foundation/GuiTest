@@ -123,6 +123,30 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
       input events, which is the only shape a library can have - the activity hookup
       (`surfaceCreated`/`surfaceDestroyed`/`onInputEvent`) belongs to the host and is not written
       down anywhere yet.
+- [ ] **Relative mouse capture and pointer lock ("raw mouse look").** Pointer confinement/locking
+      plus unaccelerated raw mouse-delta events for 3D cameras across every desktop backend
+      (X11/XCB XInput2 `XI_RawMotion` + pointer grab/warp, Wayland `zwp_pointer_constraints_v1` +
+      `zwp_relative_pointer_v1`, Win32 `WM_INPUT` + `ClipCursor`, Cocoa
+      `CGAssociateMouseAndMouseCursorPosition`; \ref doc_sdk_roadmap §5).
+- [ ] **OS hardware cursor shapes and custom bitmaps.** `Sph::Window` support for standard system
+      cursor roles (matching `Lotte::Gui::Widget::pointerCursor()`: arrow, I-beam, hand, resize
+      arrows, not-allowed) and custom RGBA hardware cursor bitmaps with hotspots, avoiding
+      render-loop latency when software `Lotte::Gui::Cursor` drawing is not desired
+      (\ref doc_sdk_roadmap §5).
+- [ ] **Desktop gamepad backends, hotplug, layout mapping and haptics.** Live controller discovery
+      and polling on Linux (`evdev`/hidraw), Win32 (XInput/GameInput) and Cocoa (`GCController`)
+      feeding `GamepadButtonEvent`/`GamepadAxisEvent`, connect/disconnect hotplug events,
+      standardized button/axis layout mapping with deadzone helpers, and rumble/haptics output
+      (\ref doc_sdk_roadmap §5).
+- [ ] **Display modes, window lifecycle events and idle inhibition.** Monitor video-mode and
+      refresh-rate enumeration on `PlatformServices`, borderless-fullscreen versus
+      exclusive-fullscreen policy, explicit focus-gained/lost and minimize/occlusion lifecycle
+      events, and OS screensaver/idle-sleep inhibition during cutscenes or gamepad play
+      (\ref doc_sdk_roadmap §5).
+- [ ] **IME candidate-window spot anchors and live input-language events.** Wire
+      `Window::setTextInputCursor()` to XIM spot location, Wayland `set_cursor_rectangle` and
+      Win32 IME positioning, and emit live `InputLanguageChanged` notifications across backends
+      (\ref doc_sdk_roadmap §5).
 - [ ] Frame pacing and vsync hints belong to the graphics backend; a window that also promised them
       would have to know the API. Nothing to add here - this row exists so the absence is deliberate
       rather than forgotten.

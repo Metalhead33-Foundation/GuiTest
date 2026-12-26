@@ -970,6 +970,48 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       directions, a light straight behind the eye, a zero geometric normal, a parallel tangent)
       and pins both halves: the helpers return their documented fallback, `clamp01(NaN)` stays
       NaN, and a NaN that is not a direction (a NaN albedo) stays visible.
+- [ ] **Full textured PBR GPU skinning (+ morph + instancing).** Interpolate UVs, tangents and
+      vertex colours through the skinned and morphed-skinned vertex shader permutations
+      (`lambert_skinned*.vert.hlsl`) across forward, decal, selection-outline and shadow passes so
+      textured rigged characters draw directly on the GPU without CPU vertex baking
+      (`docs/ASSET_PIPELINE.md` §2.3.5, \ref doc_sdk_roadmap §7).
+- [ ] **Dynamic per-object, skinned and morphed motion vectors.** Emit a per-draw dynamic velocity
+      attachment for moving rigid transforms, skinned joint palettes (previous-frame palette) and
+      morph targets (consuming `MorphPreviousWeights`) alongside camera-only depth reprojection in
+      `VelocityPass`, preventing TAA ghosting on animated actors and enabling per-object motion
+      blur (\ref doc_sdk_roadmap §7).
+- [ ] **Runtime pose blending and local rig modifiers (`Scene/`).** Add pose-space evaluation
+      above `.lanim` clips (keeping blend trees out of the file format): smooth clip crossfades,
+      per-bone blend masks (for example upper-body actions over lower-body locomotion),
+      root-motion delta extraction hooks, and lightweight runtime two-bone analytic IK / look-at
+      joint modifiers feeding `SceneSkinNode` (\ref doc_sdk_roadmap §7).
+- [ ] **Frame-graph command execution and Tier-5 Clustered Deferred path (`GFX/`).** Record
+      compiled `LinearFrameGraph` plans into `Kld::GfxOp` streams (emitting derived barriers and
+      physically aliasing transient VRAM render targets, `docs/graphics/FRAME_GRAPH.md` §5), and
+      implement Tier 5's Clustered Deferred opaque G-buffer + Forward WBOIT transparent option
+      (sharing `Material::shadeMaterial`) to lift the forward pass's 32-sampled-texture /
+      16-sampler ceiling (`docs/graphics/TEXTURE_SLOTS.md`) and simplify projected decals
+      (\ref doc_sdk_roadmap §7).
+- [ ] **Asset assembly, multi-LOD chains, mip streaming and renderer payloads (`Asset/`, `GFX/`,
+      `Scene/`).** Define a transform-free model-binding descriptor pairing `.lmesh` + `.lss` +
+      `.lskin` + `.lmorph` + `.lskel` + LODs without becoming a scene format
+      (`docs/ASSET_PIPELINE.md` §6); add multi-LOD `.lmesh` chains with dithered LOD crossfade;
+      support progressive per-mip texture streaming in `GpuAssetStreamer`; wire asynchronous
+      `ScenePager` residency to `Euph::Asset::StreamingScheduler` and `GpuAssetStreamer`; and add
+      versioned binary codecs + GPU upload helpers for `IrradianceProbeGrid` (`.lprobe`),
+      `FogVolumeScene` and `SkyShell` (`docs/ASSET_STREAMING.md` §7, \ref doc_sdk_roadmap §7).
+- [ ] **Immediate 3D debug draw (`GFX/`).** Batch-record 3D debug primitives — lines, wireframe
+      AABBs/OBBs/spheres/frustums/cones, rays, skeleton joint hierarchies, light/probe gizmos and
+      world-space 3D text labels — with depth-tested and overlay/x-ray modes toggled through
+      `Elv::Util::RuntimeSettings` / `Console` (\ref doc_sdk_roadmap §7).
+- [ ] **Text and GUI production polish (`Text/`, `Gui/`).** Add per-draw scissor clipping in
+      `TextRenderer` (so partially visible scrolled rows clip glyphs cleanly rather than
+      withholding text, `docs/gui/DELEGATION.md` §3), cross-run HarfBuzz shaping context,
+      locale-driven BCP-47 language tag plumbing, a `.wodf` saver wrapper, and LRU glyph-page
+      eviction in `FontAtlas` for CJK-scale scripts; add movable/resizable inner window frames, a
+      multi-line `TextArea` with selection and undo/redo, gamepad/d-pad spatial focus navigation
+      alongside `FocusRouter`, and a declarative `.lgui` control-layout data format
+      (`docs/ASSET_PIPELINE.md` §4–§5, \ref doc_sdk_roadmap §7).
 
 ## Build notes
 

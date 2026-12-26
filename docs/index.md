@@ -39,6 +39,7 @@ The notes that live directly in `docs/`:
 | \subpage doc_procedural | Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are |
 | \subpage doc_reuse | The rule against a second copy of what the tree already has |
 | \subpage doc_scripting | The TypeScript sources behind the sandbox, the native ES modules they import, and the QuickJS loader in between |
+| \subpage doc_sdk_roadmap | Production-readiness gaps across Elvavena, Euphemy, Sepha, Kaldi and Lotte within the settled engine-versus-game boundary |
 
 A note is one of five kinds, and the kind decides what a sentence in it means. The
 distinction matters because a module README's TODO list, a study's verdict and a contract
