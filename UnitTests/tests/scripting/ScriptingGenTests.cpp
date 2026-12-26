@@ -256,6 +256,20 @@ TEST_CASE("ScriptingGen validates real Sandbox mh.scripting/1 descriptors and po
 	}
 }
 
+TEST_CASE("ScriptingGen emits Wasm::Delegate host glue for module delegates", "[scripting][generator][wasm][delegate]")
+{
+	using namespace Mh::ScriptingGen;
+
+	const ModuleDescriptor sampleDesc = parseDescriptorJson(readSampleDescriptor());
+	const std::string glue1 = emitWasmJitHostGlue(sampleDesc, WasmSelfPreference::Handle);
+	const std::string glue2 = emitWasmJitHostGlue(sampleDesc, WasmSelfPreference::Handle);
+	REQUIRE(glue1 == glue2);
+	REQUIRE(glue1.find("#include <Scripting/Wasm/WasmDelegate.hpp>") != std::string::npos);
+	REQUIRE(glue1.find("DelegateEntry kDemoDelegates[]") != std::string::npos);
+	REQUIRE(glue1.find("delegates()") != std::string::npos);
+	REQUIRE(glue1.find("makeItemModelDelegateDelegate(") != std::string::npos);
+}
+
 namespace {
 
 class DummyNonPhysFsSystem final : public Elv::Io::System {

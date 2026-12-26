@@ -18,6 +18,7 @@ SOURCES += \
     Binary/BinaryIo.cpp \
     Wasm/WasmAgentScheduler.cpp \
     Wasm/WasmComponentExecutorImpl.cpp \
+    Wasm/WasmDelegate.cpp \
     Wasm/WasmDiagnosticsBridge.cpp \
     Wasm/WasmHostObjectRegistry.cpp \
     Wasm/WasmPhysFsIo.cpp \
@@ -30,8 +31,10 @@ HEADERS += \
     QuickJS/JsBindingCommon.hpp \
     Wasm/WasmAgentScheduler.hpp \
     Wasm/WasmComponentExecutorImpl.hpp \
+    Wasm/WasmDelegate.hpp \
     Wasm/WasmDiagnosticsBridge.hpp \
     Wasm/WasmHostObjectRegistry.hpp \
+    Wasm/WasmItemModel.hpp \
     Wasm/WasmPhysFsIo.hpp \
     Wasm/WasmRuntimeHostConfig.hpp
 

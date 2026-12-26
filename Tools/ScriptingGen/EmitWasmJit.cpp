@@ -268,13 +268,47 @@ std::string emitWasmJitHostGlue(const ModuleDescriptor& desc, WasmSelfPreference
 	out << "// Phase 5 host-glue scaffold targeting WasmJIT HostObject/HostHandleTable seams.\n";
 	out << "#ifndef " << guard << "\n";
 	out << "#define " << guard << "\n\n";
+	out << "#include <cstddef>\n";
 	out << "#include <cstdint>\n";
 	out << "#include <memory>\n";
+	out << "#include <span>\n";
+	out << "#include <utility>\n";
 	out << "#include <Scripting/QuickJS/JsBindingCommon.hpp>\n";
+	if (!desc.delegates.empty()) {
+		out << "#include <Scripting/Wasm/WasmDelegate.hpp>\n";
+	}
 	for (const auto& header : desc.headers) {
 		out << "#include \"" << header << "\"\n";
 	}
 	out << "\nnamespace Mh::Scripting::Wasm::Generated::" << modIdent << " {\n\n";
+	if (!desc.delegates.empty()) {
+		out << "struct DelegateMethodEntry {\n";
+		out << "\tconst char* name;\n";
+		out << "\tbool optional;\n";
+		out << "};\n\n";
+		out << "struct DelegateEntry {\n";
+		out << "\tconst char* name;\n";
+		out << "\tconst char* cppInterface;\n";
+		out << "\tconst DelegateMethodEntry* methods;\n";
+		out << "\tstd::size_t methodCount;\n";
+		out << "};\n\n";
+		for (const auto& d : desc.delegates) {
+			const std::string delIdent = sanitizeIdent(d.name);
+			out << "inline constexpr DelegateMethodEntry k" << delIdent << "Methods[] = {\n";
+			for (const auto& m : d.methods) {
+				out << "\t{ \"" << m.name << "\", " << (m.optional ? "true" : "false") << " },\n";
+			}
+			out << "};\n\n";
+		}
+		out << "inline constexpr DelegateEntry k" << modIdent << "Delegates[] = {\n";
+		for (const auto& d : desc.delegates) {
+			const std::string delIdent = sanitizeIdent(d.name);
+			out << "\t{ \"" << desc.module << "." << d.name << "\", \""
+				<< d.cppInterface << "\", k" << delIdent << "Methods, "
+				<< d.methods.size() << "u },\n";
+		}
+		out << "};\n\n";
+	}
 	out << "struct " << modIdent << "WasmHostBindings {\n";
 	out << "\t// Import module name exported to guest Wasm modules.\n";
 	out << "\tstatic constexpr const char* kModuleName = \"" << desc.module << "\";\n";
@@ -292,7 +326,23 @@ std::string emitWasmJitHostGlue(const ModuleDescriptor& desc, WasmSelfPreference
 		out << "\t\tstatic constexpr std::size_t kSignalCount = " << o.signals.size() << ";\n";
 		out << "\t};\n";
 	}
+	if (!desc.delegates.empty()) {
+		out << "\tstatic constexpr std::span<const DelegateEntry> delegates() noexcept\n";
+		out << "\t{\n";
+		out << "\t\treturn std::span<const DelegateEntry>(k" << modIdent << "Delegates, "
+			<< desc.delegates.size() << "u);\n";
+		out << "\t}\n";
+	}
 	out << "};\n\n";
+	for (const auto& d : desc.delegates) {
+		const std::string delIdent = sanitizeIdent(d.name);
+		out << "inline Mh::Scripting::Wasm::Delegate make" << delIdent << "Delegate(\n";
+		out << "\tWASM::ModuleInstance& instance,\n";
+		out << "\tMh::Scripting::Wasm::DelegateOptions options = {})\n";
+		out << "{\n";
+		out << "\treturn Mh::Scripting::Wasm::Delegate(instance, std::move(options));\n";
+		out << "}\n\n";
+	}
 	out << "} // namespace Mh::Scripting::Wasm::Generated::" << modIdent << "\n\n";
 	out << "#endif // " << guard << "\n";
 	return out.str();

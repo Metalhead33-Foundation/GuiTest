@@ -50,6 +50,10 @@ include($$PWD/../Plugins/Jkl/Jkl.pri)
 include($$PWD/../Plugins/Build/Build.pri)
 include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
 include($$PWD/../Plugins/Scripting/Scripting.pri)
+# Link the executing SLJIT WasmJIT backend into UnitTests ONLY so `[scripting][wasm][delegate]`
+# can instantiate and run real Wasm modules without coupling `libMhScripting` to a codegen backend.
+LIBS += -L$$OUT_PWD/../WasmJIT/Sljit -Wl,--no-as-needed -lSljit -Wl,--as-needed
+unix: LIBS += -Wl,-rpath,$$OUT_PWD/../WasmJIT/Sljit
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
 # `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
@@ -533,6 +537,7 @@ SOURCES += \
     tests/scripting/ScriptingGenTests.cpp \
     tests/scripting/ScriptingBinaryAndWasm5ATests.cpp \
     tests/scripting/ScriptingWasmSeamsTests.cpp \
+    tests/scripting/ScriptingWasmDelegateTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
@@ -751,6 +756,7 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so \
     $$OUT_PWD/../Plugins/Scripting/libMhScripting.so \
     $$OUT_PWD/../WasmJIT/WasmBase/libWasmBase.so \
+    $$OUT_PWD/../WasmJIT/Sljit/libSljit.so \
     $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
 
     shaders/provenance/rust/src/lib.rs

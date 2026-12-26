@@ -30,7 +30,7 @@ generator lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` an
 | QuickJS detection | `QuickJs.pri`: prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `QUICKJS_PREFIX` (`/usr/local`) |
 | Current link dependencies | `Elvavena`, `Euphemy`, `WasmJIT/WasmBase` (`-lWasmBase`), plus optional `quickjs-ng` (`-lqjs`) or `QUICKJS_PREFIX` (`-lquickjs`) |
 | Planned middleware dependencies | Optional binding adapters for `Haruka`, `Sepha` and `Lotte` |
-| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `QuickJs.pri`, `WasmJit.pri`, `Binary/{SandboxIoGuard.hpp,BinaryIo.{hpp,cpp},BinaryQuickJs.{hpp,cpp}}`, `QuickJS/{JsBindingCommon.hpp,JsBindingRuntime.{hpp,cpp},JsCore.{hpp,cpp},JsException.{hpp,cpp},JsDelegate.hpp}`, `Wasm/{WasmQuickJsBridge.{hpp,cpp},WasmContinuationBridge.{hpp,cpp},WasmJsBuiltins.{hpp,cpp},WasmAgentScheduler.{hpp,cpp},WasmComponentExecutorImpl.{hpp,cpp},WasmHostObjectRegistry.{hpp,cpp},WasmDiagnosticsBridge.{hpp,cpp},WasmRuntimeHostConfig.{hpp,cpp},WasmPhysFsIo.{hpp,cpp}}`, `README.md` |
+| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `QuickJs.pri`, `WasmJit.pri`, `Binary/{SandboxIoGuard.hpp,BinaryIo.{hpp,cpp},BinaryQuickJs.{hpp,cpp}}`, `QuickJS/{JsBindingCommon.hpp,JsBindingRuntime.{hpp,cpp},JsCore.{hpp,cpp},JsException.{hpp,cpp},JsDelegate.hpp}`, `Wasm/{WasmQuickJsBridge.{hpp,cpp},WasmContinuationBridge.{hpp,cpp},WasmJsBuiltins.{hpp,cpp},WasmAgentScheduler.{hpp,cpp},WasmComponentExecutorImpl.{hpp,cpp},WasmDelegate.{hpp,cpp},WasmDiagnosticsBridge.{hpp,cpp},WasmHostObjectRegistry.{hpp,cpp},WasmItemModel.hpp,WasmRuntimeHostConfig.{hpp,cpp},WasmPhysFsIo.{hpp,cpp}}`, `README.md` |
 | `Project.pro` subdir | `Scripting`, `.subdir = Plugins/Scripting`, `depends = Elvavena Euphemy WasmJIT` |
 
 ## Implemented
@@ -53,6 +53,8 @@ generator lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` an
 | `Wasm/WasmJsBuiltins.{hpp,cpp}` | `JsWasmBuiltins` | Seam 3: `JS-BigInt`, `wasm:js-string`, `wasm:text-encoder`/`decoder`, `wasm:js-prototypes.configureAll`, JS Types reflection |
 | `Wasm/WasmAgentScheduler.{hpp,cpp}` | `ThreadPoolAgentScheduler` | Seam 4: `WASM::HostAgentScheduler` over `Elv::Util::ThreadPool`, per-worker `AgentScope`, quiescent `safepoint()`, poisoning |
 | `Wasm/WasmComponentExecutorImpl.{hpp,cpp}` | `MhComponentExecutor` | Seam 5: Multi-agent `WASM::ComponentExecutor` over `Elv::Util::ThreadPool`, `waitForWork`/`wake`, continuation-aware `suspendCurrent` |
+| `Wasm/WasmDelegate.{hpp,cpp}` | `Delegate`, `ComponentDelegate`, `DelegateOptions`, `DelegateSlice` | Backend-neutral WasmJIT delegation bridge paralleling `QuickJS/JsDelegate.hpp` (prefix, `selfHandle`, linear-memory UTF-8 staging, globals, trap-safe `release()`) |
+| `Wasm/WasmItemModel.hpp` | `WasmModelOps`, `WasmListModel`, `WasmTableModel`, `WasmItemModel` | Header-only `Lotte::Gui::AbstractItemModel` adapters backed by `Wasm::Delegate` (keeps `libMhScripting` free of `Lotte`) |
 | `Wasm/WasmHostObjectRegistry.{hpp,cpp}` | `HostObjectRegistry` | Seam 6: `HostType`/`HostObject`/`HostHandleTable`, generation-tagged `NativeHandleTable`, `resourceDrops`, queued `Elv::Util::Signal` dispatch |
 | `Wasm/WasmDiagnosticsBridge.{hpp,cpp}` | `LogBusDiagnosticBridge` | Seam 7: `noexcept` `DiagnosticSink` → `LogBus`, `SubsystemCommands`, `CrashReporter`, guest log imports |
 | `Wasm/WasmRuntimeHostConfig.{hpp,cpp}` | `RuntimeHostConfig` | Seam 8: `[WasmJit]` `Configuration`, `MemoryAllocationPolicy::Reserved`, `TraceCallback` → `Profiler`, `FileWatcher` hot-reload |
@@ -662,6 +664,8 @@ JSON.
 - [`Plugins/Scripting/Wasm/WasmJsBuiltins.hpp`](Wasm/WasmJsBuiltins.hpp) — Seam 3: `JsWasmBuiltins`.
 - [`Plugins/Scripting/Wasm/WasmAgentScheduler.hpp`](Wasm/WasmAgentScheduler.hpp) — Seam 4: `ThreadPoolAgentScheduler`.
 - [`Plugins/Scripting/Wasm/WasmComponentExecutorImpl.hpp`](Wasm/WasmComponentExecutorImpl.hpp) — Seam 5: `MhComponentExecutor`.
+- [`Plugins/Scripting/Wasm/WasmDelegate.hpp`](Wasm/WasmDelegate.hpp) — WasmJIT core & component delegation bridge (`Delegate`, `ComponentDelegate`, `DelegateSlice`).
+- [`Plugins/Scripting/Wasm/WasmItemModel.hpp`](Wasm/WasmItemModel.hpp) — header-only `Lotte::Gui::AbstractItemModel` adapters over `Wasm::Delegate`.
 - [`Plugins/Scripting/Wasm/WasmHostObjectRegistry.hpp`](Wasm/WasmHostObjectRegistry.hpp) — Seam 6: `HostObjectRegistry`.
 - [`Plugins/Scripting/Wasm/WasmDiagnosticsBridge.hpp`](Wasm/WasmDiagnosticsBridge.hpp) — Seam 7: `LogBusDiagnosticBridge`.
 - [`Plugins/Scripting/Wasm/WasmRuntimeHostConfig.hpp`](Wasm/WasmRuntimeHostConfig.hpp) — Seam 8: `RuntimeHostConfig`.

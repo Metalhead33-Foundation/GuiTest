@@ -22,7 +22,14 @@ does not need a painting callback.
 
 ## 2. How the bridge works
 
-`Plugins/Scripting/QuickJS/JsDelegate.hpp` is the whole mechanism:
+Two sibling bridges implement the same call-and-fallback contract for the two scripting
+runtimes in `Plugins/Scripting/`:
+
+- **QuickJS:** `Plugins/Scripting/QuickJS/JsDelegate.hpp` (`JS::Delegate`)
+- **WasmJIT:** `Plugins/Scripting/Wasm/WasmDelegate.hpp` (`Mh::Scripting::Wasm::Delegate`
+  and `ComponentDelegate`)
+
+In `JS::Delegate`:
 
 - the constructor takes the `JSContext` and the implementation object and keeps the object
   **rooted** (`JS::PersistentRootedObject`), so the garbage collector cannot reclaim it while
@@ -33,10 +40,24 @@ does not need a painting callback.
   logs `GUI model: ...`, and returns the default (zero rows, invalid data) instead of
   taking the frame down.
 
-The delegate **must not outlive its context**. That is not a convention: `GameSystem::stopScript`
-destroys `guiScene` *before* `jsCore`, so every model and widget the scene owns releases its
-root while the context is still usable. A new delegate must be owned by the scene (or by a
-wrapper object the scene keeps alive) to inherit that rule.
+In `Mh::Scripting::Wasm::Delegate`, the same contract maps onto WebAssembly exports and
+linear memory:
+
+- the constructor borrows a `WASM::ModuleInstance&` (or `WASM::ComponentInstanceHandle&`
+  for `ComponentDelegate`) and caches exports via `WASM::ModuleCallCache` /
+  `WASM::ComponentCallCache`;
+- `callValues(name, args, results, found)` (and typed `tryCall`/`tryCallVoid`/`callOr`)
+  report `found = false` when an export is absent rather than throwing;
+- guest traps propagate as `WASM::Trap` at the host boundary, and the model bridge
+  (`Plugins/Scripting/Wasm/WasmItemModel.hpp`) catches `std::exception`, forwards it to
+  an optional `onError` callback, and returns a safe default.
+
+Both delegates **must not outlive their runtime/context**. For QuickJS,
+`GameSystem::stopScript` destroys `guiScene` *before* `jsCore`, so every model and widget
+the scene owns releases its root while the context is still usable. For Wasm, call
+`release()` (or `releaseDelegate()` on the model adapters) before unloading or destroying
+the `WASM::ModuleInstance`. A new delegate must be owned by the scene (or by a wrapper
+object the scene keeps alive) to inherit that rule.
 
 The loader gives every module the *same* realm (see [`../SCRIPTING.md`](../SCRIPTING.md) §1),
 so a wrapper object made in one module is an ordinary object in another. A model or a
@@ -130,8 +151,10 @@ The original limits are now closed:
 
 ## 5. Adding another delegated class
 
-1. Derive from the Lotte interface in `Sandbox/JS/Wrappers/` (never in `Lotte` itself:
-   the library must not link QuickJS or another script engine). Hold a `JS::Delegate` member.
+1. Derive from the Lotte interface in `Sandbox/JS/Wrappers/` (or as a header-only adapter
+   under `Plugins/Scripting/Wasm/` when targeting WasmJIT — never in `Lotte` itself, and
+   never link `Lotte` into `libMhScripting`). Hold a `JS::Delegate` or
+   `Mh::Scripting::Wasm::Delegate` member.
 2. Implement each virtual as a `Delegate::call` with natives converted both ways; catch
    `std::exception`, log, and return a safe default.
 3. Register a `ClassCreator` wrapper in the same translation unit and add its `Register…`
@@ -146,30 +169,46 @@ is already covered by the composite shape; the remaining abstract controls (`Ren
 `AbstractItemModel`'s tree form) are now unblocked by the focus seam; a custom-paint
 widget is the one case that should become a native primitive instead.
 
-## 6. Where this goes
+## 6. WebAssembly delegation (`WasmDelegate` and `WasmItemModel`)
 
-The bridge is intentionally made of the same pieces a Wasm host would need: a rooted
-handle, a call with positional arguments, a small value conversion. QuickJS is now the
-Sandbox JavaScript runtime; when the project replaces that layer with a WasmJIT/Wasm host,
-`JS::Delegate` becomes the Wasm call adapter and the handwritten `.d.ts` surface becomes the
-WIT description. Neither the model nor the composite API has to change for that.
+The same delegation contract is implemented for **WasmJIT** under `Plugins/Scripting/Wasm/`:
 
-The broader tooling, canonical-format and Qt form-editor ideas are recorded in
-[`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); they are directional and speculative. The
-`WasmJIT/` module is now imported, so the Wasm side has a runtime to target; wiring it into
-the Sandbox still belongs to that future work. This section only names the delegation seam's
-part in that direction: extend the bridge toward JavaScript and WebAssembly, and decide what
-non-programmatic control-data file a form editor would emit before designing the editor
-itself.
+- **`Mh::Scripting::Wasm::Delegate`** (`Plugins/Scripting/Wasm/WasmDelegate.hpp`) wraps a
+  core `WASM::ModuleInstance` using `WASM::ModuleCallCache` (with optional export `prefix`,
+  optional `selfHandle` `i32`/`i64` prepended as argument 0 so one module instance can host
+  multiple models, optional `disposeMethod` invoked trap-safely on `release()`, and
+  exported global `readGlobal`/`writeGlobal` accessors).
+- **`Mh::Scripting::Wasm::ComponentDelegate`** wraps a Component Model
+  `WASM::ComponentInstanceHandle` using `WASM::ComponentCallCache` with the same missing-export
+  and `release()` semantics.
+- **Linear-memory UTF-8 staging:** `DelegateSlice` packs `(ptr, len)` into one `i64`
+  (`(len << 32) | ptr`) for string-returning exports, `readUtf8`/`readPackedUtf8`/`writeUtf8`
+  perform overflow-free bounds checks against `WASM::wasm_memory_size()`, and
+  `withGuestUtf8()` allocates temporary guest input buffers via optional `allocMethod` /
+  `freeMethod` exports guarded by `Elv::Util::ScopeGuard`.
+- **Header-only GUI item models** (`Plugins/Scripting/Wasm/WasmItemModel.hpp`):
+  `WasmListModel`, `WasmTableModel`, and `WasmItemModel` derive from
+  `Lotte::Gui::AbstractListModel`, `AbstractTableModel`, and `AbstractItemModel` without
+  linking `Lotte` into `libMhScripting.so` or WasmJIT into `Lib/Lotte`. Every virtual
+  catches `std::exception` (including `WASM::Trap`) and reports it through
+  `WasmModelCallbacks::onError` before returning a safe default.
+- **`Tools/ScriptingGen`** (`--emit wasm-host`) emits `DelegateEntry` tables and
+  `make<Name>Delegate()` factory helpers referencing `<Scripting/Wasm/WasmDelegate.hpp>`.
+
+The broader tooling, canonical-format and Qt form-editor ideas remain recorded in
+[`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); wiring a Wasm-hosted UI loop directly into
+the Sandbox application stays optional game/application concern.
 
 ## 7. References
 
 - [`../SCRIPTING.md`](../SCRIPTING.md) — the module layout and the TypeScript build.
 - [`CONTROL_MODEL.md`](CONTROL_MODEL.md) — the widget tree, z-order, focus and pop-up rules.
 - [`TUTORIAL.md`](TUTORIAL.md) — the first-screen walkthrough.
-- [`../../Plugins/Scripting/QuickJS/JsDelegate.hpp`](../../Plugins/Scripting/QuickJS/JsDelegate.hpp) — the rooted call.
+- [`../../Plugins/Scripting/QuickJS/JsDelegate.hpp`](../../Plugins/Scripting/QuickJS/JsDelegate.hpp) — the QuickJS rooted call.
+- [`../../Plugins/Scripting/Wasm/WasmDelegate.hpp`](../../Plugins/Scripting/Wasm/WasmDelegate.hpp) — the WasmJIT core and component delegate bridges.
+- [`../../Plugins/Scripting/Wasm/WasmItemModel.hpp`](../../Plugins/Scripting/Wasm/WasmItemModel.hpp) — header-only Wasm-backed `AbstractListModel` / `AbstractTableModel` / `AbstractItemModel` adapters.
 - [`../../Sandbox/JS/Wrappers/GUI/JsGuiModels.cpp`](../../Sandbox/JS/Wrappers/GUI/JsGuiModels.cpp) —
-  the three models and the list box.
+  the three JS models and the list box.
 - [`../../Sandbox/JS/Wrappers/GUI/JsGuiWidget.cpp`](../../Sandbox/JS/Wrappers/GUI/JsGuiWidget.cpp) —
   the composite and its click forwarding.
 - [`../DOCUMENTATION.md`](../DOCUMENTATION.md) — the note tree and the checks that keep this
