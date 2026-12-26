@@ -391,6 +391,7 @@ HEADERS += \
     Gui/Core/LteWidget.hpp \
     Gui/Core/LteGuiRenderCache.hpp \
     Gui/Core/LteGuiRenderer.hpp \
+    Gui/Core/LteGuiTransform.hpp \
     Gui/Controls/LteTextureView.hpp \
     Gui/Core/LteGuiVertex.hpp \
     Gui/Core/LteKaldiGuiRenderer.hpp \

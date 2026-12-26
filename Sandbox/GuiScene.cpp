@@ -1314,7 +1314,32 @@ void GuiScene::render(Lotte::Gui::GuiRenderer& renderer, Lotte::Text::TextRender
 			firstTextBand = false;
 		}
 		currentRenderLayer = layer;
-		node->render(renderer);
+		if (const auto* widget = dynamic_cast<const Lotte::Gui::Widget*>(node)) {
+			const float effectiveAlpha = widget->effectiveOpacity();
+			if (effectiveAlpha <= 0.0f) {
+				prevLayer = layer;
+				hasPrevLayer = true;
+				continue;
+			}
+			const bool pushedTransform = widget->hasTransform();
+			if (pushedTransform) {
+				renderer.pushTransform(widget->worldMatrix());
+			}
+			const glm::fvec4 effTint = widget->effectiveTint();
+			const bool pushedTint = effTint != glm::fvec4(1.0f);
+			if (pushedTint) {
+				renderer.pushTint(effTint);
+			}
+			node->render(renderer);
+			if (pushedTint) {
+				renderer.popTint();
+			}
+			if (pushedTransform) {
+				renderer.popTransform();
+			}
+		} else {
+			node->render(renderer);
+		}
 		prevLayer = layer;
 		hasPrevLayer = true;
 	}

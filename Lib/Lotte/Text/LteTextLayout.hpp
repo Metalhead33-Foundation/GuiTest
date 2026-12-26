@@ -201,6 +201,22 @@ struct TextStyle {
 	bool underline = false;
 	/** @brief Whether the run is struck through. */
 	bool strikethrough = false;
+	/** @brief Optional bottom fill colour for a vertical gradient. */
+	std::optional<Colour> bottomColour;
+	/** @brief Outline/stroke colour. */
+	Colour outlineColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Scaled outline width in pixels. */
+	float outlineWidth = 0.0f;
+	/** @brief Drop shadow colour. */
+	Colour shadowColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Scaled drop shadow offset in pixels. */
+	glm::fvec2 shadowOffset = glm::fvec2(0.0f);
+	/** @brief Scaled drop shadow edge softness in pixels. */
+	float shadowSoftness = 0.0f;
+	/** @brief Outer glow colour. */
+	Colour glowColour = Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Scaled outer glow radius in pixels. */
+	float glowRadius = 0.0f;
 
 	/** @brief Weight with the compatibility @ref bold flag applied. */
 	FontWeight effectiveWeight() const noexcept

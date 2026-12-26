@@ -1480,3 +1480,59 @@ TEST_CASE("TextLayout records consistent typographic vertical metrics across gly
 	CHECK_FALSE(moved.hasTypographicMetrics);
 	CHECK(moved.typographicHeight() == Catch::Approx(0.0f));
 }
+
+TEST_CASE("Stylized SDF text emits gradient, shadow, outline, glow and tint attributes", "[text][style]")
+{
+	Lotte::CommandBuffer dispatcher;
+	Lotte::Gfx::ResourceFactory factory(dispatcher);
+	Lotte::Text::FontRepository repository(factory);
+	std::shared_ptr<PreprocessedFontFace> face = makeFace("Stylized");
+	addGlyph(*face, U'X', makeSdfPayload(8, 255, 255, 255));
+	repository.addFace(face);
+
+	Lotte::Text::TextAttributes attrs;
+	attrs.familyName = "Stylized";
+	attrs.size = 14.0f;
+	attrs.colour = glm::fvec4(1.0f, 0.9f, 0.2f, 1.0f);
+	attrs.bottomColour = glm::fvec4(0.8f, 0.3f, 0.1f, 1.0f);
+	attrs.outlineColour = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
+	attrs.outlineWidth = 1.5f;
+	attrs.shadowColour = glm::fvec4(0.1f, 0.1f, 0.2f, 0.7f);
+	attrs.shadowOffset = glm::fvec2(2.0f, 3.0f);
+	attrs.shadowSoftness = 1.25f;
+	attrs.glowColour = glm::fvec4(0.2f, 0.8f, 1.0f, 0.6f);
+	attrs.glowRadius = 4.0f;
+
+	Lotte::Text::TextRunList runs;
+	runs.push_back(Lotte::Text::TextRun{ U"X", attrs });
+	const Lotte::Text::TextLayout layout = Lotte::Text::layoutRuns(
+		runs, [&repository](const std::string& family, FontWeight weight) {
+			return repository.faceFor(family, weight);
+		});
+
+	Lotte::Text::TextRendererSettings settings {};
+	settings.viewportWidth = 640;
+	settings.viewportHeight = 480;
+	Lotte::Text::TextRenderer renderer(factory, repository, settings);
+	(void)renderer.prepare(layout);
+	renderer.beginFrame();
+	renderer.pushOpacity(0.5f);
+	CHECK(renderer.render(layout) == 1u);
+	renderer.popOpacity();
+	renderer.flush();
+
+	std::size_t vertexCount = 0;
+	const Lotte::Text::TextGuiVertex* vertices = uploadedTextVertices(dispatcher, vertexCount);
+	REQUIRE(vertices != nullptr);
+	// 4 shadow vertices + 4 main glyph vertices.
+	REQUIRE(vertexCount == 8u);
+	CHECK(vertices[0].effectParams.z == Catch::Approx(1.25f));
+	CHECK(vertices[0].colour.a == Catch::Approx(0.35f)); // 0.7 * 0.5 opacity
+	CHECK(vertices[4].colour.g == Catch::Approx(0.9f));  // top colour
+	CHECK(vertices[6].colour.g == Catch::Approx(0.3f));  // bottom gradient colour
+	CHECK(vertices[4].colour.a == Catch::Approx(0.5f));
+	CHECK(vertices[4].outlineColour.a == Catch::Approx(0.5f));
+	CHECK(vertices[4].glowColour.b == Catch::Approx(1.0f));
+	CHECK(vertices[4].effectParams.x == Catch::Approx(1.5f));
+	CHECK(vertices[4].effectParams.y == Catch::Approx(4.0f));
+}

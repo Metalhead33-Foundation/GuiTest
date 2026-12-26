@@ -40,9 +40,11 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Kaldi/KaldiOperation.hpp>
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -171,6 +173,160 @@ struct ColouredTexturedQuadCorners {
 	glm::fvec4 colour = glm::fvec4(1.0f);
 };
 
+/** @brief Blend mode applied to subsequent GUI draw batches. */
+enum class GuiBlendMode : std::uint8_t {
+	Alpha,         /**< Standard straight-alpha compositing. */
+	Premultiplied, /**< Premultiplied-alpha compositing. */
+	Additive,      /**< Additive glow / hologram compositing. */
+	Multiply       /**< Multiplicative shadow / tint compositing. */
+};
+
+/** @brief Built-in offline UI effect modes sampled by `gui.effect.frag`. */
+enum class GuiEffectKind : std::uint8_t {
+	BackdropBlur, /**< 9-tap frosted blur blended with tint colour. */
+	Scanlines,    /**< Animated horizontal scanlines. */
+	Hologram,     /**< Scanlines + edge glow + rolling flicker. */
+	NightVision,  /**< Luminance tint + vignette + grain. */
+	Sheen         /**< Animated diagonal specular highlight sweep. */
+};
+
+/** @brief Masking mode for @ref MaskedTexturedQuad. */
+enum class GuiMaskMode : std::uint8_t {
+	Texture,     /**< Multiplies alpha by `maskBinding`'s alpha channel. */
+	Circle,      /**< Procedural inscribed circle/ellipse mask. */
+	RoundedRect  /**< Procedural rounded-rectangle mask with `cornerRadius`. */
+};
+
+/** @brief Single textured triangle with one tint colour. */
+struct ColouredTexturedTriangle {
+	/** @brief Corner positions in pixels. */
+	glm::fvec2 position[3] = { glm::fvec2(0.0f), glm::fvec2(0.0f), glm::fvec2(0.0f) };
+	/** @brief Corner UVs. */
+	glm::fvec2 uv[3] = { glm::fvec2(0.0f), glm::fvec2(0.0f), glm::fvec2(0.0f) };
+	/** @brief Texture to sample. */
+	GuiTextureBinding binding;
+	/** @brief Tint applied to all three vertices. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+};
+
+/** @brief Convex textured polygon triangulated as a fan from vertex `0`. */
+struct ColouredTexturedPolygon {
+	/** @brief Vertex positions in pixels (at least 3). */
+	std::vector<glm::fvec2> positions;
+	/** @brief Matching texture coordinates (same length as @ref positions). */
+	std::vector<glm::fvec2> uvs;
+	/** @brief Texture to sample. */
+	GuiTextureBinding binding;
+	/** @brief Tint applied to every vertex. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+};
+
+/** @brief Analytical SDF rectangle supporting per-corner rounding or 45-degree chamfer bevels. */
+struct SdfRect {
+	/** @brief Top-left corner in pixels. */
+	glm::fvec2 topLeft = glm::fvec2(0.0f);
+	/** @brief Bottom-right corner in pixels. */
+	glm::fvec2 bottomRight = glm::fvec2(0.0f);
+	/** @brief Per-corner radius or bevel size in pixels, `(TL, TR, BR, BL)`. */
+	glm::fvec4 cornerRadii = glm::fvec4(0.0f);
+	/** @brief True for 45-degree cut corners (sci-fi chamfer); false for circular fillets. */
+	bool chamfered = false;
+	/** @brief Fill colour (or top fill colour when @ref fillBottomColour is set). */
+	glm::fvec4 fillColour = glm::fvec4(1.0f);
+	/** @brief Optional bottom fill colour for a vertical gradient. */
+	std::optional<glm::fvec4> fillBottomColour;
+	/** @brief Border thickness in pixels; `0` disables the border. */
+	float borderWidth = 0.0f;
+	/** @brief Border colour. */
+	glm::fvec4 borderColour = glm::fvec4(0.0f);
+};
+
+/** @brief Analytical SDF annulus, pie slice, or cooldown sweep arc. */
+struct SdfArc {
+	/** @brief Centre point in pixels. */
+	glm::fvec2 centre = glm::fvec2(0.0f);
+	/** @brief Inner radius in pixels (`0` for a filled pie wedge). */
+	float innerRadius = 0.0f;
+	/** @brief Outer radius in pixels. */
+	float outerRadius = 16.0f;
+	/** @brief Start angle in radians (screen space: `0` = right, clockwise positive). */
+	float startAngleRadians = 0.0f;
+	/** @brief Signed sweep angle in radians (`2*PI` for a full ring/circle). */
+	float sweepAngleRadians = 6.2831853f;
+	/** @brief Border thickness in pixels; `0` disables the border. */
+	float borderWidth = 0.0f;
+	/** @brief Fill colour. */
+	glm::fvec4 fillColour = glm::fvec4(1.0f);
+	/** @brief Border colour. */
+	glm::fvec4 borderColour = glm::fvec4(0.0f);
+};
+
+/** @brief Textured quad masked by either a second texture or an analytical SDF shape. */
+struct MaskedTexturedQuad {
+	/** @brief Top-left corner in pixels. */
+	glm::fvec2 topLeft = glm::fvec2(0.0f);
+	/** @brief Bottom-right corner in pixels. */
+	glm::fvec2 bottomRight = glm::fvec2(0.0f);
+	/** @brief Content UVs `(topLeft, bottomRight)`. */
+	glm::fvec2 uv[2] = { glm::fvec2(0.0f), glm::fvec2(1.0f) };
+	/** @brief Mask UVs `(topLeft, bottomRight)`. */
+	glm::fvec2 maskUv[2] = { glm::fvec2(0.0f), glm::fvec2(1.0f) };
+	/** @brief Content texture to draw. */
+	GuiTextureBinding contentBinding;
+	/** @brief Mask texture sampled when @ref mode is @ref GuiMaskMode::Texture. */
+	GuiTextureBinding maskBinding;
+	/** @brief Active mask mode. */
+	GuiMaskMode mode = GuiMaskMode::Circle;
+	/** @brief Corner radius in pixels for @ref GuiMaskMode::RoundedRect. */
+	float cornerRadius = 8.0f;
+	/** @brief Tint applied to the content texture. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+};
+
+/** @brief Quad rendered with one of the built-in offline UI effects (`gui.effect.frag`). */
+struct GuiEffectQuad {
+	/** @brief Top-left corner in pixels. */
+	glm::fvec2 topLeft = glm::fvec2(0.0f);
+	/** @brief Bottom-right corner in pixels. */
+	glm::fvec2 bottomRight = glm::fvec2(0.0f);
+	/** @brief Source texture UVs `(topLeft, bottomRight)`. */
+	glm::fvec2 uv[2] = { glm::fvec2(0.0f), glm::fvec2(1.0f) };
+	/** @brief Optional source/backdrop texture (defaults to 1x1 white when zero). */
+	GuiTextureBinding sourceBinding;
+	/** @brief Texel size of @ref sourceBinding (`1/width, 1/height`); auto-computed when zero. */
+	glm::fvec2 texelSize = glm::fvec2(0.0f);
+	/** @brief Effect mode. */
+	GuiEffectKind kind = GuiEffectKind::Scanlines;
+	/** @brief Effect tint colour. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+	/** @brief Effect intensity or blur radius (in texels). */
+	float intensity = 1.0f;
+	/** @brief Animation time in seconds. */
+	float timeSeconds = 0.0f;
+	/** @brief Line/sweep frequency parameter. */
+	float frequency = 120.0f;
+};
+
+/** @brief Quad rendered with a custom offline fragment shader registered via the renderer. */
+struct CustomEffectQuad {
+	/** @brief 1-based identifier returned by `KaldiGuiRenderer::registerCustomEffect()`. */
+	std::uint32_t effectId = 0;
+	/** @brief Top-left corner in pixels. */
+	glm::fvec2 topLeft = glm::fvec2(0.0f);
+	/** @brief Bottom-right corner in pixels. */
+	glm::fvec2 bottomRight = glm::fvec2(0.0f);
+	/** @brief Source texture UVs `(topLeft, bottomRight)`. */
+	glm::fvec2 uv[2] = { glm::fvec2(0.0f), glm::fvec2(1.0f) };
+	/** @brief Optional source texture (defaults to 1x1 white when zero). */
+	GuiTextureBinding sourceBinding;
+	/** @brief Tint colour. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+	/** @brief Custom shader parameters (`TEXCOORD1`). */
+	glm::fvec4 params = glm::fvec4(0.0f);
+	/** @brief Extra custom shader parameters (`TEXCOORD2`). */
+	glm::fvec4 extra = glm::fvec4(0.0f);
+};
+
 /**
  * @brief Interface a GUI renderer must implement.
  *
@@ -209,6 +365,53 @@ public:
 	 * that draws angled sprites overrides it.
 	 */
 	virtual void render(const ColouredTexturedQuadCorners& target) { (void)target; }
+	/** @brief True when @ref ColouredTexturedTriangle and @ref ColouredTexturedPolygon are supported. */
+	virtual bool supportsTexturedTriangles() const noexcept { return false; }
+	/** @brief Submits a single tinted textured triangle. */
+	virtual void render(const ColouredTexturedTriangle& target) { (void)target; }
+	/** @brief Submits a convex tinted textured polygon. */
+	virtual void render(const ColouredTexturedPolygon& target) { (void)target; }
+	/** @brief Submits an analytical SDF rounded or chamfered rectangle. */
+	virtual void render(const SdfRect& target) { (void)target; }
+	/** @brief Submits an analytical SDF annulus or arc wedge. */
+	virtual void render(const SdfArc& target) { (void)target; }
+	/** @brief Submits a texture- or SDF-masked quad. */
+	virtual void render(const MaskedTexturedQuad& target) { (void)target; }
+	/** @brief Submits a built-in offline UI effect quad. */
+	virtual void render(const GuiEffectQuad& target) { (void)target; }
+	/** @brief Submits a custom registered offline UI effect quad. */
+	virtual void render(const CustomEffectQuad& target) { (void)target; }
+
+	/// @name Blend mode, transforms and compositing
+	///@{
+	/** @brief Pushes a blend mode (flushing prior geometry when state changes). */
+	virtual void pushBlendMode(GuiBlendMode mode) { (void)mode; }
+	/** @brief Ends the most recent @ref pushBlendMode call. */
+	virtual void popBlendMode() {}
+	/** @brief Active blend mode. */
+	virtual GuiBlendMode blendMode() const noexcept { return GuiBlendMode::Alpha; }
+
+	/** @brief Pushes a 2D affine matrix applied to subsequent pixel coordinates. */
+	virtual void pushTransform(const glm::fmat3& matrix) { (void)matrix; }
+	/** @brief Ends the most recent @ref pushTransform call. */
+	virtual void popTransform() {}
+	/** @brief Active 2D affine transform matrix. */
+	virtual glm::fmat3 currentTransform() const noexcept { return glm::fmat3(1.0f); }
+
+	/** @brief Pushes a scalar opacity multiplier in `[0, 1]`. */
+	virtual void pushOpacity(float opacity) { (void)opacity; }
+	/** @brief Ends the most recent @ref pushOpacity call. */
+	virtual void popOpacity() {}
+	/** @brief Active scalar opacity multiplier. */
+	virtual float currentOpacity() const noexcept { return 1.0f; }
+
+	/** @brief Pushes a colour/opacity tint multiplier. */
+	virtual void pushTint(const glm::fvec4& tint) { (void)tint; }
+	/** @brief Ends the most recent @ref pushTint call. */
+	virtual void popTint() {}
+	/** @brief Active colour/opacity tint multiplier. */
+	virtual glm::fvec4 currentTint() const noexcept { return glm::fvec4(1.0f); }
+	///@}
 
 	/// @name Clipping
 	///@{

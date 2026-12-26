@@ -127,11 +127,24 @@ void TextRenderer::popClip()
 	}
 }
 
+void TextRenderer::pushTint(const glm::fvec4& tint)
+{
+	tintStack_.push_back(currentTint() * tint);
+}
+
+void TextRenderer::popTint()
+{
+	if (!tintStack_.empty()) {
+		tintStack_.pop_back();
+	}
+}
+
 void TextRenderer::beginFrame()
 {
 	batch_.clear();
 	runs_.clear();
 	clipStack_.clear();
+	tintStack_.clear();
 	activeTexture_ = 0;
 	queuedGlyphs_ = 0;
 	if (repository_ != nullptr) {
@@ -233,18 +246,27 @@ void TextRenderer::useTexture(Kld::HandleId texture)
 }
 
 void TextRenderer::appendGlyphQuad(const GlyphQuad& quad, float mode, glm::fvec2 pxRange,
-								   float weightPixels, const glm::fvec4& colour)
+								   float weightPixels, const glm::fvec4& topColour,
+								   const glm::fvec4& bottomColour,
+								   const glm::fvec4& outlineColour,
+								   const glm::fvec4& glowColour,
+								   const glm::fvec4& effectParams)
 {
+	const glm::fvec4 tint = currentTint();
 	const glm::fvec4 params{ mode, pxRange.x, pxRange.y, weightPixels };
+	const glm::fvec4 topMod = topColour * tint;
+	const glm::fvec4 botMod = bottomColour * tint;
+	const glm::fvec4 outMod = outlineColour * tint;
+	const glm::fvec4 glowMod = glowColour * tint;
 	const glm::fvec2 topLeft = toNdc(quad.position[0]);
 	const glm::fvec2 topRight = toNdc(quad.position[1]);
 	const glm::fvec2 bottomLeft = toNdc(quad.position[2]);
 	const glm::fvec2 bottomRight = toNdc(quad.position[3]);
 	batch_.appendQuad(
-		TextGuiVertex{ topLeft, quad.uv[0], colour, params },
-		TextGuiVertex{ topRight, quad.uv[1], colour, params },
-		TextGuiVertex{ bottomLeft, quad.uv[2], colour, params },
-		TextGuiVertex{ bottomRight, quad.uv[3], colour, params });
+		TextGuiVertex{ topLeft, quad.uv[0], topMod, params, outMod, glowMod, effectParams },
+		TextGuiVertex{ topRight, quad.uv[1], topMod, params, outMod, glowMod, effectParams },
+		TextGuiVertex{ bottomLeft, quad.uv[2], botMod, params, outMod, glowMod, effectParams },
+		TextGuiVertex{ bottomRight, quad.uv[3], botMod, params, outMod, glowMod, effectParams });
 	runs_.back().indexCount += 6;
 }
 
@@ -264,11 +286,13 @@ void TextRenderer::appendDecorationQuad(glm::fvec2 from, glm::fvec2 to, float th
 	const glm::fvec2 bottomLeft(from.x - aaMargin, from.y + half);
 	const glm::fvec2 bottomRight(to.x + aaMargin, from.y + half);
 	const glm::fvec4 params{ 3.0f, 0.0f, 0.0f, 0.0f };
+	const glm::fvec4 modColour = colour * currentTint();
+	const glm::fvec4 zero(0.0f);
 	batch_.appendQuad(
-		TextGuiVertex{ toNdc(topLeft), glm::fvec2(0.0f, 0.0f), colour, params },
-		TextGuiVertex{ toNdc(topRight), glm::fvec2(1.0f, 0.0f), colour, params },
-		TextGuiVertex{ toNdc(bottomLeft), glm::fvec2(0.0f, 1.0f), colour, params },
-		TextGuiVertex{ toNdc(bottomRight), glm::fvec2(1.0f, 1.0f), colour, params });
+		TextGuiVertex{ toNdc(topLeft), glm::fvec2(0.0f, 0.0f), modColour, params, zero, zero, zero },
+		TextGuiVertex{ toNdc(topRight), glm::fvec2(1.0f, 0.0f), modColour, params, zero, zero, zero },
+		TextGuiVertex{ toNdc(bottomLeft), glm::fvec2(0.0f, 1.0f), modColour, params, zero, zero, zero },
+		TextGuiVertex{ toNdc(bottomRight), glm::fvec2(1.0f, 1.0f), modColour, params, zero, zero, zero });
 	runs_.back().indexCount += 6;
 }
 
@@ -317,7 +341,23 @@ std::size_t TextRenderer::render(const TextLayout& layout)
 		const float mode = static_cast<float>(modeValue >= 0 && modeValue <= 2 ? modeValue : 0);
 
 		useTexture(atlas->pageTexture(quad.page));
-		appendGlyphQuad(quad, mode, pxRange, weightPixels, style.colour);
+		if (style.shadowColour.a > 0.0f
+			&& (style.shadowOffset.x != 0.0f || style.shadowOffset.y != 0.0f
+				|| style.shadowSoftness > 0.0f)) {
+			GlyphQuad shadowQuad = quad;
+			for (int corner = 0; corner < 4; ++corner) {
+				shadowQuad.position[corner] += style.shadowOffset;
+			}
+			const glm::fvec4 zero(0.0f);
+			const glm::fvec4 shadowParams(0.0f, 0.0f, std::max(style.shadowSoftness, 0.0f), 0.0f);
+			appendGlyphQuad(shadowQuad, mode, pxRange, weightPixels,
+							style.shadowColour, style.shadowColour, zero, zero, shadowParams);
+		}
+		const glm::fvec4 bottomColour = style.bottomColour.value_or(style.colour);
+		const glm::fvec4 effectParams(std::max(style.outlineWidth, 0.0f),
+									  std::max(style.glowRadius, 0.0f), 0.0f, 0.0f);
+		appendGlyphQuad(quad, mode, pxRange, weightPixels, style.colour, bottomColour,
+						style.outlineColour, style.glowColour, effectParams);
 		++queuedGlyphs_;
 	}
 

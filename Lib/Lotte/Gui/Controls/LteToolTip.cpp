@@ -378,30 +378,47 @@ void ToolTip::render(GuiRenderer& renderer)
 	if (shownBalloon && tail > 0.0f) {
 		const float halfTail = std::max(style.tailWidth, 0.0f) * 0.5f;
 		if (bodySkin) {
-			// A textured triangle is not a primitive. Rasterise the tail as one-pixel textured
-			// rows sampled from the middle of the body skin, so it keeps the theme's fill and
-			// tint instead of falling back to a flat colour that does not match the body.
 			const float uCenter = (bodySkin->uv[0].x + bodySkin->uv[1].x) * 0.5f;
 			const float uHalf = (bodySkin->uv[1].x - bodySkin->uv[0].x) * 0.08f;
-			const float v = bodySkin->uv[0].y + (bodySkin->uv[1].y - bodySkin->uv[0].y) * 0.5f;
-			const int rows = std::max(1, int(std::ceil(tail)));
-			for (int row = 0; row < rows; ++row) {
-				const float t0 = float(row) / float(rows);
-				const float t1 = float(row + 1) / float(rows);
-				const float wide = halfTail * (1.0f - t0);
-				const float narrow = halfTail * (1.0f - t1);
-				const float left = shownTailX - (wide + narrow) * 0.5f;
-				const float right = shownTailX + (wide + narrow) * 0.5f;
-				const float y = shownBodyAbove ? bodyMax.y + t0 * tail
-											   : bodyMin.y - (row + 1) * (tail / float(rows));
-				ColouredTexturedQuad pointer;
-				pointer.topLeft = glm::fvec2(left, y);
-				pointer.bottomRight = glm::fvec2(right, y + tail / float(rows));
-				pointer.uv[0] = glm::fvec2(uCenter - uHalf, v);
-				pointer.uv[1] = glm::fvec2(uCenter + uHalf, v);
+			const float vBase = bodySkin->uv[0].y + (bodySkin->uv[1].y - bodySkin->uv[0].y) * 0.5f;
+			if (renderer.supportsTexturedTriangles()) {
+				ColouredTexturedTriangle pointer;
+				if (shownBodyAbove) {
+					pointer.position[0] = glm::fvec2(shownTailX - halfTail, bodyMax.y);
+					pointer.position[1] = glm::fvec2(shownTailX + halfTail, bodyMax.y);
+					pointer.position[2] = glm::fvec2(shownTailX, maximum.y);
+				} else {
+					pointer.position[0] = glm::fvec2(shownTailX - halfTail, bodyMin.y);
+					pointer.position[1] = glm::fvec2(shownTailX + halfTail, bodyMin.y);
+					pointer.position[2] = glm::fvec2(shownTailX, minimum.y);
+				}
+				pointer.uv[0] = glm::fvec2(uCenter - uHalf, vBase);
+				pointer.uv[1] = glm::fvec2(uCenter + uHalf, vBase);
+				pointer.uv[2] = glm::fvec2(uCenter, vBase);
 				pointer.binding = bodySkin->binding;
 				pointer.colour = bodySkin->tint;
 				renderer.render(pointer);
+			} else {
+				// Fallback for recording renderers without textured triangles.
+				const int rows = std::max(1, int(std::ceil(tail)));
+				for (int row = 0; row < rows; ++row) {
+					const float t0 = float(row) / float(rows);
+					const float t1 = float(row + 1) / float(rows);
+					const float wide = halfTail * (1.0f - t0);
+					const float narrow = halfTail * (1.0f - t1);
+					const float left = shownTailX - (wide + narrow) * 0.5f;
+					const float right = shownTailX + (wide + narrow) * 0.5f;
+					const float y = shownBodyAbove ? bodyMax.y + t0 * tail
+												   : bodyMin.y - (row + 1) * (tail / float(rows));
+					ColouredTexturedQuad pointer;
+					pointer.topLeft = glm::fvec2(left, y);
+					pointer.bottomRight = glm::fvec2(right, y + tail / float(rows));
+					pointer.uv[0] = glm::fvec2(uCenter - uHalf, vBase);
+					pointer.uv[1] = glm::fvec2(uCenter + uHalf, vBase);
+					pointer.binding = bodySkin->binding;
+					pointer.colour = bodySkin->tint;
+					renderer.render(pointer);
+				}
 			}
 		} else {
 			ColouredTriangle pointer;

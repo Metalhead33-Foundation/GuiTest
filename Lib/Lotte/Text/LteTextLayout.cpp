@@ -61,7 +61,7 @@ return box;
 }
 
 /** @brief Returns the style index for an attribute set, adding it when new. */
-std::uint32_t findOrAddStyle(TextLayout& layout, const TextAttributes& attributes)
+std::uint32_t findOrAddStyle(TextLayout& layout, const TextAttributes& attributes, float scale)
 {
 TextStyle style;
 style.colour = attributes.colour;
@@ -70,6 +70,14 @@ style.bold = attributes.isBold();
 style.weight = attributes.effectiveWeight();
 style.underline = attributes.underline;
 style.strikethrough = attributes.strikethrough;
+style.bottomColour = attributes.bottomColour;
+style.outlineColour = attributes.outlineColour;
+style.outlineWidth = attributes.outlineWidth * scale;
+style.shadowColour = attributes.shadowColour;
+style.shadowOffset = attributes.shadowOffset * scale;
+style.shadowSoftness = attributes.shadowSoftness * scale;
+style.glowColour = attributes.glowColour;
+style.glowRadius = attributes.glowRadius * scale;
 for (std::size_t i = 0; i < layout.styles.size(); ++i) {
 if (layout.styles[i] == style) return std::uint32_t(i);
 }
@@ -323,7 +331,7 @@ const float referenceSize = getReferencePixelSize(face);
 const float requestedSize = attributes.size > 0.0f ? attributes.size : referenceSize;
 const float runScale = state.scale * (requestedSize / referenceSize);
 const float paddingRatio = getGlyphPaddingRatio(face);
-const std::uint32_t styleIndex = findOrAddStyle(layout, attributes);
+const std::uint32_t styleIndex = findOrAddStyle(layout, attributes, state.scale);
 const std::uint32_t faceIndex = findOrAddFace(layout, face);
 const float emSize = requestedSize * state.scale;
 const std::string_view effectiveLanguage = !attributes.language.empty()

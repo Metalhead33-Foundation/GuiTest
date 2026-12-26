@@ -416,3 +416,55 @@ TEST_CASE("BoundsSpecified replaces only the edges it names", "[gui][widget][bou
 	CHECK_FALSE(hasBoundsFlag(BoundsSpecified::X, BoundsSpecified::Y));
 }
 
+TEST_CASE("Widget inherits opacity, tint, 2D transforms and non-rectangular hit-test masks", "[gui][widget][tier1]")
+{
+	TestWidget parent;
+	TestWidget child;
+	parent.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(100.0f, 100.0f));
+	child.setPosition(glm::fvec2(10.0f, 10.0f), glm::fvec2(50.0f, 50.0f));
+	child.setParent(&parent);
+
+	parent.setOpacity(0.5f);
+	parent.setTint(glm::fvec4(0.8f, 1.0f, 1.0f, 1.0f));
+	child.setOpacity(0.5f);
+	child.setTint(glm::fvec4(0.5f, 0.5f, 1.0f, 1.0f));
+	CHECK(child.effectiveOpacity() == Catch::Approx(0.25f));
+	CHECK(child.effectiveTint().r == Catch::Approx(0.4f));
+	CHECK(child.effectiveTint().g == Catch::Approx(0.5f));
+	CHECK(child.effectiveTint().a == Catch::Approx(0.25f));
+
+	// Translation transform shifts hit-test region.
+	GuiTransform2D shift;
+	shift.translation = glm::fvec2(40.0f, 0.0f);
+	child.setTransform(shift);
+	CHECK(child.hasTransform());
+	CHECK_FALSE(child.contains(glm::fvec2(20.0f, 30.0f)));
+	CHECK(child.contains(glm::fvec2(60.0f, 30.0f)));
+
+	// Circle hit-test rejects corners even inside the transformed AABB.
+	child.setTransform(GuiTransform2D {});
+	child.setHitTestMask(HitTestMask::circle());
+	CHECK(child.contains(glm::fvec2(30.0f, 30.0f)));
+	CHECK_FALSE(child.contains(glm::fvec2(11.0f, 11.0f)));
+
+	// Polygon triangle (lower-left half).
+	child.setHitTestMask(HitTestMask::fromPolygon({
+		{ 0.0f, 0.0f }, { 0.0f, 1.0f }, { 1.0f, 1.0f }
+	}));
+	CHECK(child.contains(glm::fvec2(15.0f, 45.0f)));
+	CHECK_FALSE(child.contains(glm::fvec2(45.0f, 15.0f)));
+
+	// Alpha mask 2x2: only bottom-right quadrant opaque.
+	child.setHitTestMask(HitTestMask::fromAlphaMask(2u, 2u, { 0, 0, 0, 255 }));
+	CHECK_FALSE(child.contains(glm::fvec2(15.0f, 15.0f)));
+	CHECK(child.contains(glm::fvec2(45.0f, 45.0f)));
+
+	// Custom predicate.
+	child.setHitTestMask(HitTestMask::fromPredicate(
+		[](const glm::fvec2& local, const glm::fvec2& size) {
+			return local.x > size.x * 0.5f;
+		}));
+	CHECK_FALSE(child.contains(glm::fvec2(20.0f, 30.0f)));
+	CHECK(child.contains(glm::fvec2(40.0f, 30.0f)));
+}
+

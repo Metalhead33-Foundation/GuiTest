@@ -83,6 +83,12 @@ struct TextGuiVertex {
 	glm::fvec4 colour = glm::fvec4(1.0f);
 	/** @brief Mode, distance range and weight threshold offset (see the file docs). */
 	glm::fvec4 params = glm::fvec4(0.0f);
+	/** @brief Outline/stroke colour (straight alpha). */
+	glm::fvec4 outlineColour = glm::fvec4(0.0f);
+	/** @brief Outer glow colour (straight alpha). */
+	glm::fvec4 glowColour = glm::fvec4(0.0f);
+	/** @brief `(outlineWidthPx, glowRadiusPx, softnessPx, 0)`. */
+	glm::fvec4 effectParams = glm::fvec4(0.0f);
 
 	/** @brief Returns the Kaldi layout for this vertex type. */
 	static const Kld::VertexDescriptor& getVertexDescriptor()
@@ -91,7 +97,10 @@ struct TextGuiVertex {
 			Kld::AttributeDescriptor{ "POSITION", 0, Kld::PrimitiveType::F32x2, offsetof(TextGuiVertex, position) },
 			Kld::AttributeDescriptor{ "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(TextGuiVertex, uv) },
 			Kld::AttributeDescriptor{ "COLOR", 0, Kld::PrimitiveType::F32x4, offsetof(TextGuiVertex, colour) },
-			Kld::AttributeDescriptor{ "TEXCOORD", 1, Kld::PrimitiveType::F32x4, offsetof(TextGuiVertex, params) }
+			Kld::AttributeDescriptor{ "TEXCOORD", 1, Kld::PrimitiveType::F32x4, offsetof(TextGuiVertex, params) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 2, Kld::PrimitiveType::F32x4, offsetof(TextGuiVertex, outlineColour) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 3, Kld::PrimitiveType::F32x4, offsetof(TextGuiVertex, glowColour) },
+			Kld::AttributeDescriptor{ "TEXCOORD", 4, Kld::PrimitiveType::F32x4, offsetof(TextGuiVertex, effectParams) }
 		};
 		static const Kld::VertexDescriptor descriptor{ sizeof(TextGuiVertex), attributes };
 		return descriptor;
@@ -179,6 +188,17 @@ public:
 	/** @brief Number of open @ref pushClip calls. */
 	[[nodiscard]] std::size_t clipDepth() const noexcept { return clipStack_.size(); }
 
+	/** @brief Pushes a colour/opacity multiplier onto the tint stack (multiplies with current). */
+	void pushTint(const glm::fvec4& tint);
+	/** @brief Ends the most recent @ref pushTint call; a no-op when empty. */
+	void popTint();
+	/** @brief Effective tint multiplier in force (`{1, 1, 1, 1}` when empty). */
+	[[nodiscard]] glm::fvec4 currentTint() const noexcept { return tintStack_.empty() ? glm::fvec4(1.0f) : tintStack_.back(); }
+	/** @brief Convenience wrapper multiplying alpha by @p opacity. */
+	void pushOpacity(float opacity) { pushTint(glm::fvec4(1.0f, 1.0f, 1.0f, std::clamp(opacity, 0.0f, 1.0f))); }
+	/** @brief Ends the most recent @ref pushOpacity call. */
+	void popOpacity() { popTint(); }
+
 	/** @brief Resets the per-frame CPU caches, clip stack and run list. */
 	void beginFrame();
 
@@ -241,7 +261,11 @@ private:
 	void useTexture(Kld::HandleId texture);
 	/** @brief Appends one glyph quad and its six indices. */
 	void appendGlyphQuad(const GlyphQuad& quad, float mode, glm::fvec2 pxRange,
-						 float weightPixels, const glm::fvec4& colour);
+						 float weightPixels, const glm::fvec4& topColour,
+						 const glm::fvec4& bottomColour,
+						 const glm::fvec4& outlineColour,
+						 const glm::fvec4& glowColour,
+						 const glm::fvec4& effectParams);
 	/** @brief Appends one solid, anti-aliased quad for a decoration line. */
 	void appendDecorationQuad(glm::fvec2 from, glm::fvec2 to, float thickness,
 							  const glm::fvec4& colour);
@@ -284,6 +308,8 @@ private:
 	TextRendererSettings settings_;
 	/** @brief Open clip rectangles in top-left pixels; intersected by @ref clipRect(). */
 	std::vector<Gfx::PixelRect> clipStack_;
+	/** @brief Accumulated tint/opacity stack (reset in @ref beginFrame()). */
+	std::vector<glm::fvec4> tintStack_;
 	/** @brief Glyph quads queued this frame. */
 	std::size_t queuedGlyphs_ = 0;
 };

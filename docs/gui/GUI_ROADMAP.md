@@ -110,30 +110,32 @@ multi-window and overlay UIs.
 needles/ticks, comfortable padded rows/fields, crisp clipped list scrolling, and overlapping
 windows/tooltips that occlude underlying text cleanly.
 
-### Tier 1 — Visual and shader primitives
+### Tier 1 — Visual and shader primitives *(implemented)*
 
 Capabilities that artists and procedural texture atlases cannot fake on their own.
 
-- **Stylized SDF text** (`Lib/Lotte/Text/LteTextAttributes.hpp`, `TextGuiVertex`,
-  `Lib/Lotte/Shaders/text.frag.hlsl`): add drop shadow (offset, softness, colour),
-  outline/stroke (width, colour), outer glow, and vertical top-to-bottom colour gradient.
-  Single biggest legibility upgrade for HUD text over 3D scenes and textured stone/parchment.
-- **Per-widget opacity and 2D affine transforms** (`Widget`, `GuiRenderer`,
-  `KaldiGuiRenderer`): inherited `opacity` (`0..1`), tint multiplier, and pivot-based 2D
-  transform (offset, scale, rotation, skew). Unlocks fading Skyrim HUDs, hover pops, skewed
-  Jedi Outcast/Academy bars, smooth radial needles, and slide/zoom transitions.
-- **Blend modes and richer draw primitives** (`GuiRenderer`, `KaldiGuiRenderer`):
-  - Per-run blend states: `Alpha` (straight), `Premultiplied`, `Additive`, `Multiply`.
-  - Textured triangle / convex polygon primitive (also retires `ToolTip`'s 1 px
-    horizontal-strip balloon-tail workaround).
-  - Procedural/SDF shapes: rounded rectangle with per-corner radius or bevel/chamfer
-    (sci-fi cut corners), arc/radial-sector fill (cooldown sweeps, circular gauges), and
-    stencil/alpha-mask clipping (circular portraits, irregular parchment cutouts).
-- **Non-rectangular hit-testing:** optional shape or alpha-mask callback on
-  `Widget::contains()` for radial slices, skewed bars, dials, and ornate irregular buttons.
-- **Backdrop effects and custom UI shader hook:** opt-in backdrop blur/tint for translucent
-  panels and a bounded custom UI material/shader pass (scanlines, holographic flicker,
-  CRT/NVG tint, enchantment sheen) authored strictly through the offline shader pipeline
+- **Stylized SDF text:** *(done)* `TextAttributes`, `TextStyle`, `TextGuiVertex`, and
+  `Lib/Lotte/Shaders/text.{vert,frag}.hlsl` support vertical top-to-bottom gradients, drop
+  shadows (offset, softness, colour), outline/stroke, outer glow, and `TextRenderer`
+  tint/opacity stacks.
+- **Per-widget opacity and 2D affine transforms:** *(done)* `LteGuiTransform.hpp` and
+  `Widget` provide inherited `opacity`, `tint`, and pivot-based 2D affine transforms
+  (`translation`, `scale`, `rotationRadians`, `skewRadians`), wired through
+  `GuiScene::render()` and `KaldiGuiRenderer`.
+- **Blend modes and richer draw primitives:** *(done)*
+  - Per-run blend states on `GuiRenderer` / `KaldiGuiRenderer`: `Alpha`, `Premultiplied`,
+    `Additive`, `Multiply`.
+  - `ColouredTexturedTriangle` and `ColouredTexturedPolygon` (used by `ToolTip`'s balloon
+    tail when supported).
+  - Offline shaders `gui.shape.{vert,frag}` (`SdfRect` rounded/chamfered, `SdfArc` radial
+    sweep), `gui.masked.{vert,frag}` (`MaskedTexturedQuad` texture/circle/rounded-rect
+    masks), and `gui.effect.{vert,frag}` (`GuiEffectQuad` + `registerCustomEffect()`).
+- **Non-rectangular hit-testing:** *(done)* `HitTestMask` (`Rectangle`, `Circle`,
+  `Ellipse`, `Polygon`, `AlphaMask`, `Custom`) integrated into `Widget::contains()` after
+  inverse world-transform mapping.
+- **Backdrop effects and custom UI shader hook:** *(done)* built-in `BackdropBlur`,
+  `Scanlines`, `Hologram`, `NightVision`, and `Sheen` modes plus custom offline fragment
+  shader registration via `KaldiGuiRenderer::registerCustomEffect()`
   (`docs/graphics/OFFLINE_SHADERS.md`).
 
 *Exit criteria:* a single test screen renders shadowed/outlined/glowing SDF text, an
