@@ -12,6 +12,7 @@
  */
 #include <Sepha/SphWindow.hpp>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -32,6 +33,21 @@ Position workAreaPosition { 0, 0 }; ///< Work area top-left.
 Extent workAreaSize { 0, 0 };       ///< Work area extent in pixels.
 float scale = 1.0f;                 ///< Display scale factor.
 bool primary = false;               ///< True for the primary monitor.
+};
+
+/** @brief One monitor video mode. */
+struct DisplayMode {
+	int width = 0;                   ///< Horizontal resolution in pixels.
+	int height = 0;                  ///< Vertical resolution in pixels.
+	std::uint32_t refreshMillihertz = 0; ///< Refresh rate in millihertz (for example 60000 for 60 Hz).
+	int bitsPerPixel = 32;           ///< Colour depth in bits per pixel.
+	bool current = false;            ///< True when this is the monitor's active mode.
+
+	/** @brief Returns the refresh rate in Hertz. */
+	[[nodiscard]] double refreshHz() const noexcept
+	{
+		return static_cast<double>(refreshMillihertz) / 1000.0;
+	}
 };
 
 /** @brief Power/battery snapshot. */
@@ -92,6 +108,38 @@ public:
 virtual ~PlatformServices() = default;
 /// @brief Monitors in platform order.
 [[nodiscard]] virtual std::vector<MonitorInfo> monitors() const = 0;
+/**
+ * @brief Enumerates supported video modes for the monitor with @p monitorId.
+ * @param monitorId Monitor identifier from @ref MonitorInfo::id (empty selects the primary monitor).
+ * @return Supported modes sorted descending by resolution and refresh rate.
+ */
+[[nodiscard]] virtual std::vector<DisplayMode> displayModes(std::string_view monitorId) const
+{
+	(void)monitorId;
+	return {};
+}
+/**
+ * @brief Acquires a ref-counted screensaver/idle-sleep inhibition token.
+ * @param reason Short human-readable reason (for example `"cutscene"` or `"gamepad"`).
+ * @return Non-zero token to pass to @ref releaseIdleInhibit, or `0` on failure.
+ */
+virtual std::uint64_t acquireIdleInhibit(std::string_view reason)
+{
+	(void)reason;
+	return 0;
+}
+/**
+ * @brief Releases a previously acquired idle-inhibition token.
+ * @param token Token returned by @ref acquireIdleInhibit.
+ * @return True when the token was active and removed.
+ */
+virtual bool releaseIdleInhibit(std::uint64_t token)
+{
+	(void)token;
+	return false;
+}
+/** @brief True while at least one idle-inhibition token is active. */
+[[nodiscard]] virtual bool isIdleInhibited() const { return false; }
 /// @brief Current power/battery status.
 [[nodiscard]] virtual PowerStatus powerStatus() const = 0;
 /// @brief Adds or updates a tray item by id.
@@ -129,6 +177,15 @@ public:
 NullPlatformServices();
 /// @brief Replaces the monitor list.
 void setMonitors(std::vector<MonitorInfo> value);
+/// @brief Replaces the display-mode list returned for @p monitorId.
+void setDisplayModes(std::string_view monitorId, std::vector<DisplayMode> modes);
+/// @brief Number of active idle-inhibition tokens.
+[[nodiscard]] std::size_t idleInhibitCount() const noexcept { return idleTokens_.size(); }
+/// @brief Recorded reasons for currently active idle-inhibition tokens.
+[[nodiscard]] const std::map<std::uint64_t, std::string>& idleInhibitReasons() const noexcept
+{
+	return idleTokens_;
+}
 /// @brief Replaces the power snapshot.
 void setPowerStatus(PowerStatus value) noexcept { power_ = value; }
 /// @brief Queues the result the next @ref showNativeDialog returns.
@@ -141,6 +198,10 @@ return dialogRequests_;
 /// @brief The configured power snapshot.
 [[nodiscard]] const PowerStatus& power() const noexcept { return power_; }
 [[nodiscard]] std::vector<MonitorInfo> monitors() const override { return monitors_; }
+[[nodiscard]] std::vector<DisplayMode> displayModes(std::string_view monitorId) const override;
+std::uint64_t acquireIdleInhibit(std::string_view reason) override;
+bool releaseIdleInhibit(std::uint64_t token) override;
+[[nodiscard]] bool isIdleInhibited() const override { return !idleTokens_.empty(); }
 [[nodiscard]] PowerStatus powerStatus() const override { return power_; }
 void updateTrayItem(const TrayItem& item) override;
 bool removeTrayItem(std::string_view id) override;
@@ -149,6 +210,9 @@ bool removeTrayItem(std::string_view id) override;
 
 private:
 std::vector<MonitorInfo> monitors_;
+std::map<std::string, std::vector<DisplayMode>> displayModes_;
+std::map<std::uint64_t, std::string> idleTokens_;
+std::uint64_t nextIdleToken_ = 1;
 PowerStatus power_;
 std::vector<TrayItem> trayItems_;
 std::vector<NativeDialogRequest> dialogRequests_;

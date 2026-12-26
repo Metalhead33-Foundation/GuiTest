@@ -57,7 +57,8 @@ namespace {
 
 /** @brief Events this backend asks the server for; everything else stays off. */
 constexpr long kEventMask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask
-	| PointerMotionMask | StructureNotifyMask | FocusChangeMask | ExposureMask;
+	| PointerMotionMask | StructureNotifyMask | FocusChangeMask | ExposureMask
+	| PropertyChangeMask | VisibilityChangeMask;
 
 /** @brief Largest gap between two presses that still counts as one multi-click, in milliseconds. */
 constexpr long kMultiClickMilliseconds = 400;
@@ -111,6 +112,15 @@ struct X11Window::Impl {
 	Atom netWmState = 0;
 	/** @brief `_NET_WM_STATE_FULLSCREEN`, the value fullscreen sets. */
 	Atom netWmStateFullscreen = 0;
+	/** @brief `_NET_WM_STATE_HIDDEN`, `_NET_WM_STATE_MAXIMIZED_{HORZ,VERT}` and bypass atom. */
+	Atom netWmStateHidden = 0;
+	Atom netWmStateMaxHorz = 0;
+	Atom netWmStateMaxVert = 0;
+	Atom netWmBypassCompositor = 0;
+	/** @brief XKB event base when the extension is active; -1 otherwise. */
+	int xkbEventBase = -1;
+	/** @brief Queries the active XKB group name and emits `InputLanguageChanged` when it changes. */
+	void refreshInputLanguage(WindowState& state, bool emitEvent);
 	/** @brief `WM_TRANSIENT_FOR`, the owner link property. */
 	Atom wmTransientFor = 0;
 	/** @brief `_NET_WM_STATE_MODAL`, the modal state value. */
@@ -664,6 +674,13 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 		return;
 	}
 #endif
+	if (xkbEventBase >= 0 && xevent.type == xkbEventBase) {
+		const auto* xkbEv = reinterpret_cast<const XkbEvent*>(&xevent);
+		if (xkbEv->any.xkb_type == XkbStateNotify || xkbEv->any.xkb_type == XkbNamesNotify) {
+			refreshInputLanguage(state, true);
+		}
+		return;
+	}
 #if defined(MH_SEPHA_HAS_XRANDR)
 	if (randrAvailable && xevent.type == randrEventBase + RRScreenChangeNotify) {
 		XEvent updated = xevent;
@@ -751,15 +768,78 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			}
 			break;
 		case ConfigureNotify: {
-			state.size = Extent { xevent.xconfigure.width, xevent.xconfigure.height };
-			state.position = Position { xevent.xconfigure.x, xevent.xconfigure.y };
-			Event event;
-			event.kind = EventKind::Window;
-			event.window.kind = WindowEventKind::Resized;
-			event.window.size = state.size;
-			event.window.position = state.position;
-			ready.push_back(event);
+			const Extent nextSize { xevent.xconfigure.width, xevent.xconfigure.height };
+			const Position nextPos { xevent.xconfigure.x, xevent.xconfigure.y };
+			const bool sizeChanged = (nextSize.width != state.size.width || nextSize.height != state.size.height);
+			const bool posChanged = (nextPos.x != state.position.x || nextPos.y != state.position.y);
+			state.size = nextSize;
+			state.position = nextPos;
+			if (sizeChanged) {
+				Event event;
+				event.kind = EventKind::Window;
+				event.window.kind = WindowEventKind::Resized;
+				event.window.size = state.size;
+				event.window.position = state.position;
+				ready.push_back(event);
+			} else if (posChanged) {
+				Event event;
+				event.kind = EventKind::Window;
+				event.window.kind = WindowEventKind::Moved;
+				event.window.size = state.size;
+				event.window.position = state.position;
+				ready.push_back(event);
+			}
 			refreshMonitorScale(state);
+			break;
+		}
+		case PropertyNotify: {
+			if (xevent.xproperty.atom == netWmState && netWmState != 0) {
+				bool nextHidden = false;
+				bool nextMaxHorz = false;
+				bool nextMaxVert = false;
+				Atom actualType = 0;
+				int actualFormat = 0;
+				unsigned long count = 0;
+				unsigned long remaining = 0;
+				unsigned char* data = nullptr;
+				if (XGetWindowProperty(display, window, netWmState, 0, 64, False,
+						XA_ATOM, &actualType, &actualFormat, &count, &remaining, &data) == Success) {
+					const Atom* atoms = reinterpret_cast<const Atom*>(data);
+					for (unsigned long i = 0; atoms != nullptr && i < count; ++i) {
+						if (atoms[i] == netWmStateHidden) nextHidden = true;
+						if (atoms[i] == netWmStateMaxHorz) nextMaxHorz = true;
+						if (atoms[i] == netWmStateMaxVert) nextMaxVert = true;
+					}
+					if (data != nullptr) XFree(data);
+				}
+				const bool nextMaximized = nextMaxHorz && nextMaxVert;
+				if (nextHidden != state.minimized) {
+					state.minimized = nextHidden;
+					Event ev;
+					ev.kind = EventKind::Window;
+					ev.window.kind = nextHidden ? WindowEventKind::Minimized : WindowEventKind::Restored;
+					ready.push_back(ev);
+				}
+				if (nextMaximized != state.maximized) {
+					state.maximized = nextMaximized;
+					Event ev;
+					ev.kind = EventKind::Window;
+					ev.window.kind = nextMaximized ? WindowEventKind::Maximized : WindowEventKind::Restored;
+					ready.push_back(ev);
+				}
+			}
+			break;
+		}
+		case VisibilityNotify: {
+			const bool nextOccluded = (xevent.xvisibility.state == VisibilityFullyObscured);
+			if (nextOccluded != state.occluded) {
+				state.occluded = nextOccluded;
+				Event ev;
+				ev.kind = EventKind::Window;
+				ev.window.kind = WindowEventKind::Occluded;
+				ev.window.occluded = nextOccluded;
+				ready.push_back(ev);
+			}
 			break;
 		}
 		case Expose:
@@ -777,6 +857,7 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			break;
 		case FocusIn: {
 			focused = true;
+			state.focused = true;
 			if (relativePointer_) {
 				acquirePointerCapture();
 			}
@@ -793,6 +874,7 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 		}
 		case FocusOut: {
 			focused = false;
+			state.focused = false;
 			if (relativePointer_) {
 				releasePointerCapture();
 			}
@@ -918,6 +1000,25 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	impl_->wmDelete = XInternAtom(impl_->display, "WM_DELETE_WINDOW", False);
 	impl_->netWmState = XInternAtom(impl_->display, "_NET_WM_STATE", False);
 	impl_->netWmStateFullscreen = XInternAtom(impl_->display, "_NET_WM_STATE_FULLSCREEN", False);
+	impl_->netWmStateHidden = XInternAtom(impl_->display, "_NET_WM_STATE_HIDDEN", False);
+	impl_->netWmStateMaxHorz = XInternAtom(impl_->display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+	impl_->netWmStateMaxVert = XInternAtom(impl_->display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+	impl_->netWmBypassCompositor = XInternAtom(impl_->display, "_NET_WM_BYPASS_COMPOSITOR", False);
+	{
+		int xkbMajor = XkbMajorVersion;
+		int xkbMinor = XkbMinorVersion;
+		int xkbOp = 0;
+		int xkbErr = 0;
+		if (XkbQueryExtension(impl_->display, &xkbOp, &impl_->xkbEventBase, &xkbErr,
+				      &xkbMajor, &xkbMinor) != 0) {
+			XkbSelectEvents(impl_->display, XkbUseCoreKbd,
+				XkbStateNotifyMask | XkbNamesNotifyMask,
+				XkbStateNotifyMask | XkbNamesNotifyMask);
+			impl_->refreshInputLanguage(state_, false);
+		} else {
+			impl_->xkbEventBase = -1;
+		}
+	}
 	impl_->wmTransientFor = XInternAtom(impl_->display, "WM_TRANSIENT_FOR", False);
 	impl_->netWmStateModal = XInternAtom(impl_->display, "_NET_WM_STATE_MODAL", False);
 	impl_->netWmName = XInternAtom(impl_->display, "_NET_WM_NAME", False);
@@ -1147,15 +1248,65 @@ bool X11Window::isVisible() const
 	return state_.visible;
 }
 
+void X11Window::Impl::refreshInputLanguage(WindowState& state, bool emitEvent)
+{
+	if (display == nullptr) {
+		return;
+	}
+	XkbStateRec xkbState {};
+	if (XkbGetState(display, XkbUseCoreKbd, &xkbState) != Success) {
+		return;
+	}
+	XkbDescPtr desc = XkbGetKeyboard(display, XkbGroupNamesMask, XkbUseCoreKbd);
+	if (desc == nullptr || desc->names == nullptr) {
+		if (desc != nullptr) XkbFreeKeyboard(desc, 0, True);
+		return;
+	}
+	const Atom groupAtom = (xkbState.group < XkbNumKbdGroups) ? desc->names->groups[xkbState.group] : 0;
+	std::string nextTag;
+	if (groupAtom != 0) {
+		char* name = XGetAtomName(display, groupAtom);
+		if (name != nullptr) {
+			nextTag = bcp47FromXkbGroupName(name);
+			XFree(name);
+		}
+	}
+	XkbFreeKeyboard(desc, 0, True);
+	if (nextTag.empty() || nextTag == state.inputLanguage) {
+		return;
+	}
+	state.inputLanguage = nextTag;
+	if (emitEvent) {
+		Event ev;
+		ev.kind = EventKind::Window;
+		ev.window.kind = WindowEventKind::InputLanguageChanged;
+		const std::size_t len = std::min(nextTag.size(), maxLanguageBytes);
+		std::memcpy(ev.window.language.language, nextTag.data(), len);
+		ev.window.language.length = static_cast<std::uint8_t>(len);
+		ready.push_back(ev);
+	}
+}
+
 void X11Window::setFullscreen(bool fullscreen)
 {
+	setFullscreenMode(fullscreen ? FullscreenMode::BorderlessFullscreen : FullscreenMode::Windowed);
+}
+
+void X11Window::setFullscreenMode(FullscreenMode mode)
+{
+	state_.fullscreenMode = mode;
+	const bool fullscreen = (mode != FullscreenMode::Windowed);
+	state_.fullscreen = fullscreen;
 	if (!isValid()) {
 		return;
 	}
-	state_.fullscreen = fullscreen;
+	if (impl_->netWmBypassCompositor != 0) {
+		const unsigned long bypass = (mode == FullscreenMode::ExclusiveFullscreen) ? 1ul : 0ul;
+		XChangeProperty(impl_->display, impl_->window, impl_->netWmBypassCompositor,
+			XA_CARDINAL, 32, PropModeReplace,
+			reinterpret_cast<const unsigned char*>(&bypass), 1);
+	}
 	// EWMH: a client message to the root, asking the window manager to add or remove the state.
-	// With no window manager (a bare Xvfb, for instance) nothing selects the mask and the request
-	// is simply not answered - which is why this reports success and the size never changes.
 	XEvent request {};
 	request.type = ClientMessage;
 	request.xclient.window = impl_->window;
@@ -1173,6 +1324,11 @@ void X11Window::setFullscreen(bool fullscreen)
 bool X11Window::isFullscreen() const
 {
 	return state_.fullscreen;
+}
+
+FullscreenMode X11Window::fullscreenMode() const
+{
+	return state_.fullscreenMode;
 }
 
 Clipboard* X11Window::clipboard()
@@ -1471,6 +1627,28 @@ void X11Window::setTextInputEnabled(bool enabled)
 bool X11Window::supportsTextComposition() const
 {
 	return impl_ != nullptr && (impl_->ic != nullptr || impl_->compose.available());
+}
+
+void X11Window::setTextInputCursor(const TextInputCursor& cursor)
+{
+	state_.textInputCursor = cursor;
+	if (impl_ == nullptr || impl_->ic == nullptr) {
+		return;
+	}
+	XPoint spot {
+		static_cast<short>(cursor.x),
+		static_cast<short>(cursor.y + cursor.height)
+	};
+	XVaNestedList preeditAttrs = XVaCreateNestedList(0, XNSpotLocation, &spot, nullptr);
+	if (preeditAttrs != nullptr) {
+		XSetICValues(impl_->ic, XNPreeditAttributes, preeditAttrs, nullptr);
+		XFree(preeditAttrs);
+	}
+}
+
+std::string_view X11Window::inputLanguage() const
+{
+	return state_.inputLanguage;
 }
 
 void X11Window::injectEvent(const Event& event)

@@ -330,4 +330,91 @@ std::vector<std::uint32_t> premultiplyCursorArgb32(const CursorBitmap& bitmap)
 	return out;
 }
 
+std::uint32_t computeRefreshMillihertz(
+	std::uint64_t dotClockHz, std::uint32_t hTotal, std::uint32_t vTotal,
+	bool interlaced, bool doubleScan) noexcept
+{
+	if (dotClockHz == 0 || hTotal == 0 || vTotal == 0) {
+		return 0;
+	}
+	const double denom = static_cast<double>(hTotal) * static_cast<double>(vTotal);
+	double hz = static_cast<double>(dotClockHz) / denom;
+	if (interlaced) {
+		hz *= 2.0;
+	}
+	if (doubleScan) {
+		hz *= 0.5;
+	}
+	if (!std::isfinite(hz) || hz <= 0.0) {
+		return 0;
+	}
+	return static_cast<std::uint32_t>(std::llround(hz * 1000.0));
+}
+
+std::string bcp47FromXkbGroupName(std::string_view groupName)
+{
+	const std::string lower = Elv::Util::asciiLower(Elv::Util::trim(groupName, " \t\r\n"));
+	if (lower.empty()) {
+		return "en-US";
+	}
+	if (lower.find("english (uk)") != std::string::npos
+	    || lower.find("english (gb)") != std::string::npos
+	    || lower == "gb" || lower == "uk") {
+		return "en-GB";
+	}
+	if (lower.find("english") != std::string::npos || lower == "us") {
+		return "en-US";
+	}
+	if (lower.find("hungarian") != std::string::npos || lower == "hu") {
+		return "hu-HU";
+	}
+	if (lower.find("german") != std::string::npos || lower == "de") {
+		return "de-DE";
+	}
+	if (lower.find("french") != std::string::npos || lower == "fr") {
+		return "fr-FR";
+	}
+	if (lower.find("spanish") != std::string::npos || lower == "es") {
+		return "es-ES";
+	}
+	if (lower.find("italian") != std::string::npos || lower == "it") {
+		return "it-IT";
+	}
+	if (lower.find("portuguese") != std::string::npos || lower == "pt") {
+		return "pt-BR";
+	}
+	if (lower.find("polish") != std::string::npos || lower == "pl") {
+		return "pl-PL";
+	}
+	if (lower.find("russian") != std::string::npos || lower == "ru") {
+		return "ru-RU";
+	}
+	if (lower.find("japanese") != std::string::npos || lower == "ja" || lower == "jp") {
+		return "ja-JP";
+	}
+	if (lower.find("chinese") != std::string::npos || lower == "zh" || lower == "cn") {
+		return "zh-CN";
+	}
+	if (lower.find("korean") != std::string::npos || lower == "ko" || lower == "kr") {
+		return "ko-KR";
+	}
+	if (lower.find("czech") != std::string::npos || lower == "cs" || lower == "cz") {
+		return "cs-CZ";
+	}
+	if (lower.find("slovak") != std::string::npos || lower == "sk") {
+		return "sk-SK";
+	}
+	if (lower.find("dutch") != std::string::npos || lower == "nl") {
+		return "nl-NL";
+	}
+	if (lower.find("swedish") != std::string::npos || lower == "sv" || lower == "se") {
+		return "sv-SE";
+	}
+	if (lower.size() == 2 && std::isalpha(static_cast<unsigned char>(lower[0])) != 0
+	    && std::isalpha(static_cast<unsigned char>(lower[1])) != 0) {
+		return lower;
+	}
+	return "en-US";
+}
+
 } // namespace Sph

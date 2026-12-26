@@ -482,7 +482,9 @@ enum class WindowEventKind : std::uint8_t {
 	FocusLost,  /**< The window lost the keyboard focus; hosts release held keys here. */
 	Exposed,    /**< The drawable must be redrawn after being uncovered. */
 	Minimized,  /**< The window was iconified. */
-	Restored,   /**< The window came back from the iconified state. */
+	Maximized,  /**< The window was maximized. */
+	Restored,   /**< The window came back from the iconified or maximized state. */
+	Occluded,   /**< Window visibility/occlusion changed; @ref WindowEvent::occluded holds the state. */
 	ScaleChanged, /**< The display or text scale changed; @ref WindowEvent::scale holds the new value. */
 	InputLanguageChanged /**< The keyboard input language changed; @ref WindowEvent::language holds the tag. */
 };
@@ -499,6 +501,15 @@ struct WindowEvent {
 	WindowScale scale {};
 	/** @brief New keyboard input language, valid for @ref WindowEventKind::InputLanguageChanged. */
 	LanguageEvent language {};
+	/** @brief True when fully occluded/hidden, valid for @ref WindowEventKind::Occluded. */
+	bool occluded = false;
+};
+
+/** @brief Fullscreen presentation policy requested for a window. */
+enum class FullscreenMode : std::uint8_t {
+	Windowed,             /**< Normal decorated window. */
+	BorderlessFullscreen, /**< Fullscreen covering the monitor without bypassing the compositor. */
+	ExclusiveFullscreen   /**< Fullscreen requesting compositor bypass where supported. */
 };
 
 /** @brief One key press or release. */
@@ -1017,6 +1028,24 @@ public:
 
 	/** @brief True while the window is fullscreen. */
 	virtual bool isFullscreen() const = 0;
+
+	/**
+	 * @brief Selects windowed, borderless-fullscreen or exclusive-fullscreen mode.
+	 * @param mode Desired presentation mode.
+	 */
+	virtual void setFullscreenMode(FullscreenMode mode)
+	{
+		setFullscreen(mode != FullscreenMode::Windowed);
+	}
+
+	/**
+	 * @brief Returns the fullscreen mode last requested.
+	 * @return Current @ref FullscreenMode.
+	 */
+	virtual FullscreenMode fullscreenMode() const
+	{
+		return isFullscreen() ? FullscreenMode::BorderlessFullscreen : FullscreenMode::Windowed;
+	}
 
 	/**
 	 * @brief Shows or hides the system pointer over the client area.

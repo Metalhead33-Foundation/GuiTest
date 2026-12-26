@@ -92,6 +92,10 @@ public:
 	void setFullscreen(bool fullscreen) override;
 	/** @brief Whether fullscreen was the last mode requested. */
 	bool isFullscreen() const override;
+	/** @brief Selects windowed, borderless, or exclusive fullscreen (`_NET_WM_BYPASS_COMPOSITOR`). */
+	void setFullscreenMode(FullscreenMode mode) override;
+	/** @brief Returns the fullscreen mode last requested. */
+	FullscreenMode fullscreenMode() const override;
 	/** @brief Creates a 1x1 blank cursor and selects it, or restores the default. */
 	void setCursorVisible(bool visible) override;
 	/** @brief Selects a standard `xcb-cursor` / cursorfont hardware cursor shape. */
@@ -111,6 +115,10 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief True when `xkbcommon-compose` loaded a compose table. */
 	bool supportsTextComposition() const override;
+	/** @brief Updates the `xcb-imdkit` XIM candidate-window spot location. */
+	void setTextInputCursor(const TextInputCursor& cursor) override;
+	/** @brief Returns the active XKB keyboard layout as a BCP-47 tag. */
+	std::string_view inputLanguage() const override;
 	/** @brief Records the owner and sets WM_TRANSIENT_FOR on the native window. */
 	void setOwner(Window* owner) override;
 	/** @brief The owner last set, or null. */

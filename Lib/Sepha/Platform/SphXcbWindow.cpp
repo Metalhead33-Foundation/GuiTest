@@ -28,6 +28,11 @@
 #if defined(MH_SEPHA_HAS_XCB_RENDER)
 #include <xcb/render.h>
 #endif
+#if defined(MH_SEPHA_HAS_XCB_XKB)
+#define explicit xcb_explicit_field
+#include <xcb/xkb.h>
+#undef explicit
+#endif
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -44,7 +49,8 @@ namespace {
 constexpr std::uint32_t kEventMask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE
 	| XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
 	| XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_STRUCTURE_NOTIFY
-	| XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_EXPOSURE;
+	| XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_EXPOSURE
+	| XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_VISIBILITY_CHANGE;
 
 /** @brief Largest gap between two presses that still counts as one multi-click, in milliseconds. */
 constexpr long kMultiClickMilliseconds = 400;
@@ -154,6 +160,17 @@ struct XcbWindow::Impl {
 	xcb_atom_t netWmState = XCB_ATOM_NONE;
 	/** @brief `_NET_WM_STATE_FULLSCREEN`. */
 	xcb_atom_t netWmStateFullscreen = XCB_ATOM_NONE;
+	/** @brief `_NET_WM_STATE_HIDDEN`, `_NET_WM_STATE_MAXIMIZED_{HORZ,VERT}` and bypass atom. */
+	xcb_atom_t netWmStateHidden = XCB_ATOM_NONE;
+	xcb_atom_t netWmStateMaxHorz = XCB_ATOM_NONE;
+	xcb_atom_t netWmStateMaxVert = XCB_ATOM_NONE;
+	xcb_atom_t netWmBypassCompositor = XCB_ATOM_NONE;
+#if defined(MH_SEPHA_HAS_XCB_XKB)
+	bool xkbAvailable = false;
+	std::uint8_t xkbEventBase = 0;
+#endif
+	/** @brief Queries the active XKB group name and emits `InputLanguageChanged` when it changes. */
+	void refreshInputLanguage(WindowState& state, bool emitEvent);
 	/** @brief `WM_TRANSIENT_FOR`. */
 	xcb_atom_t wmTransientFor = XCB_ATOM_NONE;
 	/** @brief `_NET_WM_STATE_MODAL`. */
@@ -628,6 +645,15 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 		}
 	}
 #endif
+#if defined(MH_SEPHA_HAS_XCB_XKB)
+	if (xkbAvailable && type == xkbEventBase) {
+		const std::uint8_t xkbType = raw.pad0;
+		if (xkbType == XCB_XKB_STATE_NOTIFY || xkbType == XCB_XKB_NAMES_NOTIFY) {
+			refreshInputLanguage(state, true);
+		}
+		return;
+	}
+#endif
 #if defined(MH_SEPHA_HAS_XCB_RANDR)
 	if (randrAvailable && type == randrEventBase + XCB_RANDR_SCREEN_CHANGE_NOTIFY) {
 		refreshMonitorScale(state);
@@ -714,15 +740,78 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 		}
 		case XCB_CONFIGURE_NOTIFY: {
 			const auto& configure = reinterpret_cast<const xcb_configure_notify_event_t&>(raw);
-			state.size = Extent { configure.width, configure.height };
-			state.position = Position { configure.x, configure.y };
-			Event event;
-			event.kind = EventKind::Window;
-			event.window.kind = WindowEventKind::Resized;
-			event.window.size = state.size;
-			event.window.position = state.position;
-			ready.push_back(event);
+			const Extent nextSize { configure.width, configure.height };
+			const Position nextPos { configure.x, configure.y };
+			const bool sizeChanged = (nextSize.width != state.size.width || nextSize.height != state.size.height);
+			const bool posChanged = (nextPos.x != state.position.x || nextPos.y != state.position.y);
+			state.size = nextSize;
+			state.position = nextPos;
+			if (sizeChanged) {
+				Event event;
+				event.kind = EventKind::Window;
+				event.window.kind = WindowEventKind::Resized;
+				event.window.size = state.size;
+				event.window.position = state.position;
+				ready.push_back(event);
+			} else if (posChanged) {
+				Event event;
+				event.kind = EventKind::Window;
+				event.window.kind = WindowEventKind::Moved;
+				event.window.size = state.size;
+				event.window.position = state.position;
+				ready.push_back(event);
+			}
 			refreshMonitorScale(state);
+			break;
+		}
+		case XCB_PROPERTY_NOTIFY: {
+			const auto& prop = reinterpret_cast<const xcb_property_notify_event_t&>(raw);
+			if (prop.atom == netWmState && netWmState != XCB_ATOM_NONE) {
+				bool nextHidden = false;
+				bool nextMaxHorz = false;
+				bool nextMaxVert = false;
+				const xcb_get_property_cookie_t cookie = xcb_get_property(connection, 0,
+					window, netWmState, XCB_ATOM_ATOM, 0, 64);
+				xcb_get_property_reply_t* reply = xcb_get_property_reply(connection, cookie, nullptr);
+				if (reply != nullptr) {
+					const int count = xcb_get_property_value_length(reply) / static_cast<int>(sizeof(xcb_atom_t));
+					const auto* atoms = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply));
+					for (int i = 0; atoms != nullptr && i < count; ++i) {
+						if (atoms[i] == netWmStateHidden) nextHidden = true;
+						if (atoms[i] == netWmStateMaxHorz) nextMaxHorz = true;
+						if (atoms[i] == netWmStateMaxVert) nextMaxVert = true;
+					}
+					std::free(reply);
+				}
+				const bool nextMaximized = nextMaxHorz && nextMaxVert;
+				if (nextHidden != state.minimized) {
+					state.minimized = nextHidden;
+					Event ev;
+					ev.kind = EventKind::Window;
+					ev.window.kind = nextHidden ? WindowEventKind::Minimized : WindowEventKind::Restored;
+					ready.push_back(ev);
+				}
+				if (nextMaximized != state.maximized) {
+					state.maximized = nextMaximized;
+					Event ev;
+					ev.kind = EventKind::Window;
+					ev.window.kind = nextMaximized ? WindowEventKind::Maximized : WindowEventKind::Restored;
+					ready.push_back(ev);
+				}
+			}
+			break;
+		}
+		case XCB_VISIBILITY_NOTIFY: {
+			const auto& vis = reinterpret_cast<const xcb_visibility_notify_event_t&>(raw);
+			const bool nextOccluded = (vis.state == XCB_VISIBILITY_FULLY_OBSCURED);
+			if (nextOccluded != state.occluded) {
+				state.occluded = nextOccluded;
+				Event ev;
+				ev.kind = EventKind::Window;
+				ev.window.kind = WindowEventKind::Occluded;
+				ev.window.occluded = nextOccluded;
+				ready.push_back(ev);
+			}
 			break;
 		}
 		case XCB_EXPOSE: {
@@ -739,6 +828,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 		}
 		case XCB_FOCUS_IN: {
 			focused = true;
+			state.focused = true;
 			if (relativePointer) {
 				acquirePointerCapture();
 			}
@@ -755,6 +845,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 		}
 		case XCB_FOCUS_OUT: {
 			focused = false;
+			state.focused = false;
 			if (relativePointer) {
 				releasePointerCapture();
 			}
@@ -890,6 +981,29 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	impl_->wmDelete = internAtom(impl_->connection, "WM_DELETE_WINDOW");
 	impl_->netWmState = internAtom(impl_->connection, "_NET_WM_STATE");
 	impl_->netWmStateFullscreen = internAtom(impl_->connection, "_NET_WM_STATE_FULLSCREEN");
+	impl_->netWmStateHidden = internAtom(impl_->connection, "_NET_WM_STATE_HIDDEN");
+	impl_->netWmStateMaxHorz = internAtom(impl_->connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
+	impl_->netWmStateMaxVert = internAtom(impl_->connection, "_NET_WM_STATE_MAXIMIZED_VERT");
+	impl_->netWmBypassCompositor = internAtom(impl_->connection, "_NET_WM_BYPASS_COMPOSITOR");
+#if defined(MH_SEPHA_HAS_XCB_XKB)
+	if (const xcb_query_extension_reply_t* xkbExt =
+			xcb_get_extension_data(impl_->connection, &xcb_xkb_id);
+		xkbExt != nullptr && xkbExt->present != 0) {
+		xcb_xkb_use_extension_reply_t* reply = xcb_xkb_use_extension_reply(
+			impl_->connection,
+			xcb_xkb_use_extension(impl_->connection, XCB_XKB_MAJOR_VERSION, XCB_XKB_MINOR_VERSION),
+			nullptr);
+		if (reply != nullptr && reply->supported != 0) {
+			impl_->xkbAvailable = true;
+			impl_->xkbEventBase = xkbExt->first_event;
+			const std::uint16_t mask = XCB_XKB_EVENT_TYPE_STATE_NOTIFY | XCB_XKB_EVENT_TYPE_NAMES_NOTIFY;
+			xcb_xkb_select_events(impl_->connection, XCB_XKB_ID_USE_CORE_KBD,
+				mask, 0, mask, 0, 0, nullptr);
+			impl_->refreshInputLanguage(state_, false);
+		}
+		if (reply != nullptr) std::free(reply);
+	}
+#endif
 	impl_->wmTransientFor = internAtom(impl_->connection, "WM_TRANSIENT_FOR");
 	impl_->netWmStateModal = internAtom(impl_->connection, "_NET_WM_STATE_MODAL");
 	impl_->netWmName = internAtom(impl_->connection, "_NET_WM_NAME");
@@ -1142,18 +1256,90 @@ bool XcbWindow::isVisible() const
 	return state_.visible;
 }
 
+void XcbWindow::Impl::refreshInputLanguage(WindowState& state, bool emitEvent)
+{
+#if defined(MH_SEPHA_HAS_XCB_XKB)
+	if (!xkbAvailable || connection == nullptr) {
+		return;
+	}
+	xcb_xkb_get_state_reply_t* stateReply = xcb_xkb_get_state_reply(
+		connection, xcb_xkb_get_state(connection, XCB_XKB_ID_USE_CORE_KBD), nullptr);
+	if (stateReply == nullptr) {
+		return;
+	}
+	const std::uint8_t group = stateReply->group;
+	std::free(stateReply);
+
+	xcb_xkb_get_names_reply_t* namesReply = xcb_xkb_get_names_reply(
+		connection,
+		xcb_xkb_get_names(connection, XCB_XKB_ID_USE_CORE_KBD, XCB_XKB_NAME_DETAIL_GROUP_NAMES),
+		nullptr);
+	if (namesReply == nullptr) {
+		return;
+	}
+	xcb_xkb_get_names_value_list_t list {};
+	xcb_xkb_get_names_value_list_unpack(
+		xcb_xkb_get_names_value_list(namesReply),
+		namesReply->nTypes, namesReply->indicators, namesReply->virtualMods,
+		namesReply->groupNames, namesReply->nKeys, namesReply->nKeyAliases,
+		namesReply->nRadioGroups, namesReply->which, &list);
+	const xcb_atom_t groupAtom = (list.groups != nullptr && group < 4)
+		? list.groups[group] : static_cast<xcb_atom_t>(XCB_ATOM_NONE);
+	std::string nextTag;
+	if (groupAtom != XCB_ATOM_NONE) {
+		xcb_get_atom_name_reply_t* atomReply = xcb_get_atom_name_reply(
+			connection, xcb_get_atom_name(connection, groupAtom), nullptr);
+		if (atomReply != nullptr) {
+			const int len = xcb_get_atom_name_name_length(atomReply);
+			const char* text = xcb_get_atom_name_name(atomReply);
+			if (text != nullptr && len > 0) {
+				nextTag = bcp47FromXkbGroupName(std::string_view(text, static_cast<std::size_t>(len)));
+			}
+			std::free(atomReply);
+		}
+	}
+	std::free(namesReply);
+	if (nextTag.empty() || nextTag == state.inputLanguage) {
+		return;
+	}
+	state.inputLanguage = nextTag;
+	if (emitEvent) {
+		Event ev;
+		ev.kind = EventKind::Window;
+		ev.window.kind = WindowEventKind::InputLanguageChanged;
+		const std::size_t len = std::min(nextTag.size(), maxLanguageBytes);
+		std::memcpy(ev.window.language.language, nextTag.data(), len);
+		ev.window.language.length = static_cast<std::uint8_t>(len);
+		ready.push_back(ev);
+	}
+#else
+	(void)state;
+	(void)emitEvent;
+#endif
+}
+
 void XcbWindow::setFullscreen(bool fullscreen)
 {
+	setFullscreenMode(fullscreen ? FullscreenMode::BorderlessFullscreen : FullscreenMode::Windowed);
+}
+
+void XcbWindow::setFullscreenMode(FullscreenMode mode)
+{
+	state_.fullscreenMode = mode;
+	const bool fullscreen = (mode != FullscreenMode::Windowed);
+	state_.fullscreen = fullscreen;
 	if (!isValid()) {
 		return;
 	}
-	state_.fullscreen = fullscreen;
-	if (impl_->netWmState == XCB_ATOM_NONE || impl_->netWmStateFullscreen == XCB_ATOM_NONE) {
-		return; // no EWMH atoms on this server: nothing to ask
+	if (impl_->netWmBypassCompositor != XCB_ATOM_NONE) {
+		const std::uint32_t bypass = (mode == FullscreenMode::ExclusiveFullscreen) ? 1u : 0u;
+		xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window,
+			impl_->netWmBypassCompositor, XCB_ATOM_CARDINAL, 32, 1, &bypass);
 	}
-	// EWMH: a client message to the root, which a window manager with the substructure redirect
-	// selected will act on. A bare X server selects none of it, so the request is simply not
-	// answered and the size never changes - the same behaviour as the Xlib backend.
+	if (impl_->netWmState == XCB_ATOM_NONE || impl_->netWmStateFullscreen == XCB_ATOM_NONE) {
+		xcb_flush(impl_->connection);
+		return;
+	}
 	xcb_client_message_event_t request {};
 	request.response_type = XCB_CLIENT_MESSAGE;
 	request.format = 32;
@@ -1172,6 +1358,11 @@ void XcbWindow::setFullscreen(bool fullscreen)
 bool XcbWindow::isFullscreen() const
 {
 	return state_.fullscreen;
+}
+
+FullscreenMode XcbWindow::fullscreenMode() const
+{
+	return state_.fullscreenMode;
 }
 
 Clipboard* XcbWindow::clipboard()
@@ -1514,6 +1705,23 @@ bool XcbWindow::supportsTextComposition() const
 	}
 #endif
 	return impl_->compose.available();
+}
+
+void XcbWindow::setTextInputCursor(const TextInputCursor& cursor)
+{
+	state_.textInputCursor = cursor;
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	if (impl_ != nullptr && impl_->xim) {
+		impl_->xim->setSpotLocation(
+			static_cast<std::int16_t>(cursor.x),
+			static_cast<std::int16_t>(cursor.y + cursor.height));
+	}
+#endif
+}
+
+std::string_view XcbWindow::inputLanguage() const
+{
+	return state_.inputLanguage;
 }
 
 void XcbWindow::injectEvent(const Event& event)

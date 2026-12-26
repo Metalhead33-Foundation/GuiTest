@@ -62,6 +62,16 @@ unix:!macx:system(pkg-config --exists xcb-render) {
     DEFINES += MH_SEPHA_HAS_XCB_RENDER
 }
 
+unix:!macx:system(pkg-config --exists xcb-xkb) {
+    PKGCONFIG += xcb-xkb
+    DEFINES += MH_SEPHA_HAS_XCB_XKB
+}
+
+unix:!macx:system(pkg-config --exists xscrnsaver) {
+    PKGCONFIG += xscrnsaver
+    DEFINES += MH_SEPHA_HAS_XSS
+}
+
 # Xlib. The connection type Kaldi's GLX path and VK_KHR_xlib_surface take, so it is the shortest
 # route from a window to a rendered frame - and the fallback when XCB is not installed.
 unix:!macx:system(pkg-config --exists x11) {

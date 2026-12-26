@@ -7,8 +7,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Sepha/Platform/SphGamepad.hpp>
+#include <Sepha/Platform/SphLinuxPlatformServices.hpp>
 #include <Sepha/Platform/SphNullWindow.hpp>
 #include <Sepha/Platform/SphPlatformAdapters.hpp>
+#include <Sepha/Platform/SphPlatformServices.hpp>
 #include <Sepha/SphInputScript.hpp>
 #include <array>
 #include <filesystem>
@@ -258,4 +260,100 @@ TEST_CASE("GamepadTranslator handles sticks, triggers, hat transitions, and Game
 	CHECK(ev.kind == Sph::EventKind::GamepadDevice);
 	CHECK(ev.gamepadDevice.pad == 2);
 	CHECK_FALSE(ev.gamepadDevice.connected);
+}
+
+TEST_CASE("Refresh-rate calculation and XKB group name BCP-47 mapping",
+	"[sepha][display][language]")
+{
+	// Standard 1920x1080@60 Hz CVT timing: 148.5 MHz / (2200 * 1125) = 60.0 Hz.
+	CHECK(Sph::computeRefreshMillihertz(148500000ull, 2200u, 1125u) == 60000u);
+	// Interlaced doubles, double-scan halves.
+	CHECK(Sph::computeRefreshMillihertz(148500000ull, 2200u, 1125u, true, false) == 120000u);
+	CHECK(Sph::computeRefreshMillihertz(148500000ull, 2200u, 1125u, false, true) == 30000u);
+	// Zero guards.
+	CHECK(Sph::computeRefreshMillihertz(0ull, 2200u, 1125u) == 0u);
+	CHECK(Sph::computeRefreshMillihertz(148500000ull, 0u, 1125u) == 0u);
+	CHECK(Sph::computeRefreshMillihertz(148500000ull, 2200u, 0u) == 0u);
+
+	CHECK(Sph::bcp47FromXkbGroupName("English (US)") == "en-US");
+	CHECK(Sph::bcp47FromXkbGroupName("English (UK)") == "en-GB");
+	CHECK(Sph::bcp47FromXkbGroupName("Hungarian") == "hu-HU");
+	CHECK(Sph::bcp47FromXkbGroupName("German") == "de-DE");
+	CHECK(Sph::bcp47FromXkbGroupName("French") == "fr-FR");
+	CHECK(Sph::bcp47FromXkbGroupName("Japanese") == "ja-JP");
+	CHECK(Sph::bcp47FromXkbGroupName("pl") == "pl-PL");
+	CHECK(Sph::bcp47FromXkbGroupName("ro") == "ro");
+	CHECK(Sph::bcp47FromXkbGroupName("") == "en-US");
+	CHECK(Sph::bcp47FromXkbGroupName("Some Exotic Layout") == "en-US");
+}
+
+TEST_CASE("Display modes, fullscreen policy, lifecycle events, and idle inhibition",
+	"[sepha][display][lifecycle]")
+{
+	Sph::NullPlatformServices services;
+	const auto defaultModes = services.displayModes("");
+	REQUIRE(defaultModes.size() == 1);
+	CHECK(defaultModes[0].width == 1920);
+	CHECK(defaultModes[0].refreshHz() == Catch::Approx(60.0));
+
+	services.setDisplayModes("DP-1", {
+		Sph::DisplayMode { 2560, 1440, 144000, 32, true },
+		Sph::DisplayMode { 1920, 1080, 60000, 32, false }
+	});
+	const auto dp1 = services.displayModes("DP-1");
+	REQUIRE(dp1.size() == 2);
+	CHECK(dp1[0].refreshHz() == Catch::Approx(144.0));
+	CHECK(dp1[0].current);
+
+	CHECK_FALSE(services.isIdleInhibited());
+	const std::uint64_t t1 = services.acquireIdleInhibit("cutscene");
+	const std::uint64_t t2 = services.acquireIdleInhibit("gamepad");
+	CHECK(t1 != 0);
+	CHECK(t2 != t1);
+	CHECK(services.isIdleInhibited());
+	CHECK(services.idleInhibitCount() == 2);
+	CHECK(services.releaseIdleInhibit(t1));
+	CHECK_FALSE(services.releaseIdleInhibit(t1));
+	CHECK(services.isIdleInhibited());
+	CHECK(services.releaseIdleInhibit(t2));
+	CHECK_FALSE(services.isIdleInhibited());
+
+	// LinuxPlatformServices smoke test (no crash without D-Bus or DISPLAY).
+	Sph::LinuxPlatformServices linuxServices;
+	const auto linuxModes = linuxServices.displayModes("");
+	CHECK_FALSE(linuxModes.empty());
+	const std::uint64_t lt = linuxServices.acquireIdleInhibit("test");
+	CHECK(linuxServices.isIdleInhibited());
+	CHECK(linuxServices.releaseIdleInhibit(lt));
+	CHECK_FALSE(linuxServices.isIdleInhibited());
+
+	// FullscreenMode synced with isFullscreen() and new lifecycle event kinds.
+	Sph::WindowDescriptor descriptor;
+	Sph::NullWindow window(descriptor);
+	CHECK(window.fullscreenMode() == Sph::FullscreenMode::Windowed);
+	CHECK_FALSE(window.isFullscreen());
+	window.setFullscreenMode(Sph::FullscreenMode::ExclusiveFullscreen);
+	CHECK(window.fullscreenMode() == Sph::FullscreenMode::ExclusiveFullscreen);
+	CHECK(window.isFullscreen());
+	window.setFullscreen(false);
+	CHECK(window.fullscreenMode() == Sph::FullscreenMode::Windowed);
+	CHECK_FALSE(window.isFullscreen());
+
+	Sph::Event maxEv;
+	maxEv.kind = Sph::EventKind::Window;
+	maxEv.window.kind = Sph::WindowEventKind::Maximized;
+	window.injectEvent(maxEv);
+
+	Sph::Event occEv;
+	occEv.kind = Sph::EventKind::Window;
+	occEv.window.kind = Sph::WindowEventKind::Occluded;
+	occEv.window.occluded = true;
+	window.injectEvent(occEv);
+
+	Sph::Event out;
+	REQUIRE(window.pollEvent(out));
+	CHECK(out.window.kind == Sph::WindowEventKind::Maximized);
+	REQUIRE(window.pollEvent(out));
+	CHECK(out.window.kind == Sph::WindowEventKind::Occluded);
+	CHECK(out.window.occluded);
 }

@@ -105,5 +105,25 @@ private:
 [[nodiscard]] MH_SEPHA_API std::vector<std::uint32_t> premultiplyCursorArgb32(
 	const CursorBitmap& bitmap);
 
+/**
+ * @brief Computes a video mode refresh rate in millihertz from XRandR timing fields.
+ * @param dotClockHz Pixel clock in Hertz.
+ * @param hTotal Horizontal total pixels.
+ * @param vTotal Vertical total lines.
+ * @param interlaced True when the mode is interlaced (doubles effective rate).
+ * @param doubleScan True when the mode is double-scanned (halves effective rate).
+ * @return Refresh rate in millihertz, or `0` when timing values are invalid.
+ */
+[[nodiscard]] MH_SEPHA_API std::uint32_t computeRefreshMillihertz(
+	std::uint64_t dotClockHz, std::uint32_t hTotal, std::uint32_t vTotal,
+	bool interlaced = false, bool doubleScan = false) noexcept;
+
+/**
+ * @brief Maps an XKB layout/group display name (such as `"English (US)"` or `"Hungarian"`) to BCP-47.
+ * @param groupName XKB group name string.
+ * @return Best-effort BCP-47 language tag (defaults to `"en-US"` when empty/unknown).
+ */
+[[nodiscard]] MH_SEPHA_API std::string bcp47FromXkbGroupName(std::string_view groupName);
+
 } // namespace Sph
 #endif // SPHPLATFORMADAPTERS_HPP

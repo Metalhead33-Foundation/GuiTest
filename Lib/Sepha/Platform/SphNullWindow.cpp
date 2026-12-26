@@ -79,12 +79,23 @@ bool NullWindow::isVisible() const
 
 void NullWindow::setFullscreen(bool fullscreen)
 {
-	state_.fullscreen = fullscreen;
+	setFullscreenMode(fullscreen ? FullscreenMode::BorderlessFullscreen : FullscreenMode::Windowed);
 }
 
 bool NullWindow::isFullscreen() const
 {
 	return state_.fullscreen;
+}
+
+void NullWindow::setFullscreenMode(FullscreenMode mode)
+{
+	state_.fullscreenMode = mode;
+	state_.fullscreen = (mode != FullscreenMode::Windowed);
+}
+
+FullscreenMode NullWindow::fullscreenMode() const
+{
+	return state_.fullscreenMode;
 }
 
 void NullWindow::setCursorVisible(bool visible)

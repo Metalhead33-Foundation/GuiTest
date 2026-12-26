@@ -79,6 +79,10 @@ public:
 	void setFullscreen(bool fullscreen) override;
 	/** @brief Whether fullscreen was the last mode asked for. */
 	bool isFullscreen() const override;
+	/** @brief Records the requested fullscreen mode and updates @ref isFullscreen. */
+	void setFullscreenMode(FullscreenMode mode) override;
+	/** @brief Returns the fullscreen mode last requested. */
+	FullscreenMode fullscreenMode() const override;
 	/** @brief Records the request; there is no pointer to hide. */
 	void setCursorVisible(bool visible) override;
 	/** @brief Records the selected cursor shape. */
