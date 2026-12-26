@@ -16,6 +16,7 @@
  */
 #include <Bsp/BspLib.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,6 +24,32 @@
 
 namespace Lotte {
 namespace Bsp {
+
+/** @brief Stage-0 framebuffer blend mode extracted from a `.shader` script. */
+enum class BspBlendMode : std::uint8_t {
+	Opaque, ///< Standard opaque write (`GL_ONE GL_ZERO` or no `blendFunc`).
+	Alpha, ///< Standard alpha blend (`blendFunc blend` / `GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA`).
+	Additive, ///< Pure additive blend (`blendFunc add` / `GL_ONE GL_ONE`).
+	AdditiveAlpha, ///< Alpha-weighted additive blend (`GL_SRC_ALPHA GL_ONE`).
+	Multiply, ///< Multiplicative filter blend (`blendFunc filter` / `GL_DST_COLOR GL_ZERO`).
+	InverseMultiply ///< Inverse multiplicative blend (`GL_ZERO GL_ONE_MINUS_SRC_COLOR`).
+};
+
+/** @brief Alpha-test comparison function extracted from `alphaFunc` or `implicitMask`. */
+enum class BspAlphaFunc : std::uint8_t {
+	None, ///< No alpha test cutout.
+	Gt0, ///< Pass fragments with alpha > 0 (`alphaFunc GT0`).
+	Lt128, ///< Pass fragments with alpha < 0.5 (`alphaFunc LT128`).
+	Ge128 ///< Pass fragments with alpha >= 0.5 (`alphaFunc GE128` / `implicitMask`).
+};
+
+/** @brief Face culling directive extracted from a `.shader` script's `cull` keyword. */
+enum class BspCullMode : std::uint8_t {
+	Default, ///< No explicit `cull` directive (engine default).
+	Front, ///< `cull front` (Quake 3 default: cull back-facing triangles).
+	Back, ///< `cull back` (cull front-facing triangles).
+	None ///< `cull none` / `disable` / `twosided` (disable face culling).
+};
 
 /**
  * @brief Resolved material facts extracted from one `.shader` script block.
@@ -37,11 +64,39 @@ struct BspShaderInfo {
 	bool sky = false;
 	/// @brief True when the shader declares `surfaceparm nodraw`, `hint` or `skip`.
 	bool nodraw = false;
+	/// @brief Framebuffer blend mode of stage 0 (or `implicitBlend`).
+	BspBlendMode blendMode = BspBlendMode::Opaque;
+	/// @brief Alpha-test cutout mode (`alphaFunc` or `implicitMask`).
+	BspAlphaFunc alphaFunc = BspAlphaFunc::None;
+	/// @brief Face culling mode declared by `cull`.
+	BspCullMode cull = BspCullMode::Default;
+	/// @brief True when the shader declares `polygonOffset`.
+	bool polygonOffset = false;
+	/// @brief True when the shader declares `sort decal`.
+	bool sortDecal = false;
+	/// @brief True when the shader declares `surfaceparm trans`, `water`, `slime`, `lava` or `alphashadow`.
+	bool translucent = false;
+	/// @brief True when stage 0 explicitly specified `depthWrite`.
+	bool hasExplicitDepthWrite = false;
+	/// @brief Whether the surface writes depth (defaults to true for opaque, false for blended).
+	bool depthWrite = true;
+	/// @brief True when the shader block contained at least one `{ ... }` stage.
+	bool hasStages = false;
 
 	/** @brief True when this shader marks a non-drawable surface (sky or tool brush). */
 	[[nodiscard]] bool isSkipped() const noexcept
 	{
 		return sky || nodraw;
+	}
+	/** @brief True when stage 0 blends against the framebuffer behind the surface. */
+	[[nodiscard]] bool isBlended() const noexcept
+	{
+		return blendMode != BspBlendMode::Opaque;
+	}
+	/** @brief True when the surface should be rendered with hardware depth bias. */
+	[[nodiscard]] bool usesPolygonOffset() const noexcept
+	{
+		return polygonOffset || sortDecal;
 	}
 };
 

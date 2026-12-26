@@ -287,3 +287,165 @@ TEST_CASE("JklCuller traverses visible 3D portals and prunes portals behind the 
 	REQUIRE(list.batches.size() == 1u);
 	CHECK(list.batches[0].material == 0);
 }
+
+TEST_CASE("JklCuller emits only the viewer-facing side of coplanar mirrored adjoins and orders translucent last", "[jkl]")
+{
+	// Air sector (z in [0, 2]) above underwater sector (z in [-2, 0]) sharing a coplanar
+	// textured translucent water adjoin at z = 0 with opposite normals.
+	const char* kWaterJkl = R"(
+SECTION: MATERIALS
+World materials 2
+0: water.mat 1.0 1.0
+1: stone.mat 1.0 1.0
+
+SECTION: GEORESOURCE
+World Colormaps 1
+0: level.cmp
+
+World vertices 8
+0: -2.0 -2.0 0.0
+1:  2.0 -2.0 0.0
+2:  2.0  2.0 0.0
+3: -2.0  2.0 0.0
+4: -2.0 -2.0 -2.0
+5:  2.0 -2.0 -2.0
+6:  2.0  2.0 -2.0
+7: -2.0  2.0 -2.0
+
+World texture vertices 4
+0: 0.0 0.0
+1: 64.0 0.0
+2: 64.0 64.0
+3: 0.0 64.0
+
+World adjoins 2
+0: 0x7 1 0.0
+1: 0x7 0 0.0
+
+World surfaces 3
+# Sector 0 (air) top water face (mat 0, faceFlags 0x2 translucent, geo 4, adjoin 0)
+0: 0 0x4 0x2 4 3 1 0 0.0 4 0,0 1,1 2,2 3,3 1.0 1.0 1.0 1.0
+# Sector 1 (underwater) bottom mirror water face (mat 0, faceFlags 0x2 translucent, geo 4, adjoin 1)
+1: 0 0x4 0x2 4 3 1 1 0.0 4 3,3 2,2 1,1 0,0 1.0 1.0 1.0 1.0
+# Sector 1 opaque stone floor (mat 1, faceFlags 0x0, geo 4, adjoin -1)
+2: 1 0x4 0x0 4 3 1 -1 0.0 4 4,0 5,1 6,2 7,3 1.0 1.0 1.0 1.0
+
+Section: SECTORS
+World sectors 2
+
+SECTOR 0
+FLAGS 0x0
+AMBIENT LIGHT 0.6
+COLORMAP 0
+BOUNDBOX -2.0 -2.0 0.0 2.0 2.0 2.0
+CENTER 0.0 0.0 1.0
+RADIUS 3.5
+SURFACES 0 1
+
+SECTOR 1
+FLAGS 0x0
+AMBIENT LIGHT 0.4
+COLORMAP 0
+BOUNDBOX -2.0 -2.0 -2.0 2.0 2.0 0.0
+CENTER 0.0 0.0 -1.0
+RADIUS 3.5
+SURFACES 1 2
+)";
+
+	const JklMap map = JklMap::parse(kWaterJkl, "water_test");
+	REQUIRE(map.isValid());
+	CHECK(map.surfaces[0].isTranslucent());
+	CHECK(map.surfaces[1].isTranslucent());
+	CHECK_FALSE(map.surfaces[2].isTranslucent());
+
+	JklCuller culler;
+	REQUIRE(culler.build(map));
+	CHECK(culler.drawableSurfaceCount() == 3u);
+
+	const glm::mat4 proj = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 50.0f);
+	JklDrawList list;
+
+	// From above the water looking down: emits stone floor (opaque) THEN 1 water face (translucent).
+	const glm::vec3 eyeAbove(0.0f, 0.0f, 1.0f);
+	const glm::mat4 viewAbove = glm::lookAt(eyeAbove, glm::vec3(0.0f, 0.0f, -1.0f),
+		glm::vec3(0.0f, 1.0f, 0.0f));
+	const Elv::Util::Frustum frustumAbove = Elv::Util::Frustum::fromViewProjection(
+		proj * viewAbove, Elv::Util::ClipDepthRange::MinusOneToOne);
+	culler.cull(frustumAbove, eyeAbove, list);
+	CHECK(list.visibleSectors == 2u);
+	CHECK(list.visibleSurfaces == 2u); // 1 water + 1 stone floor (NOT both coplanar water faces)
+	REQUIRE(list.batches.size() == 2u);
+	CHECK_FALSE(list.batches[0].translucent);
+	CHECK(list.batches[0].material == 1);
+	CHECK(list.batches[1].translucent);
+	CHECK(list.batches[1].material == 0);
+	CHECK(list.batches[1].indexCount == 6u);
+
+	// From underwater looking up: Sector 1 is the start sector so its stone floor is also
+	// emitted, and only the single underwater-facing water face is emitted (NOT both coplanar faces).
+	const glm::vec3 eyeBelow(0.0f, 0.0f, -1.0f);
+	const glm::mat4 viewBelow = glm::lookAt(eyeBelow, glm::vec3(0.0f, 0.0f, 1.0f),
+		glm::vec3(0.0f, 1.0f, 0.0f));
+	const Elv::Util::Frustum frustumBelow = Elv::Util::Frustum::fromViewProjection(
+		proj * viewBelow, Elv::Util::ClipDepthRange::MinusOneToOne);
+	culler.cull(frustumBelow, eyeBelow, list);
+	CHECK(list.visibleSectors == 2u);
+	CHECK(list.visibleSurfaces == 2u); // 1 water face + start sector's stone floor
+	REQUIRE(list.batches.size() == 2u);
+	CHECK_FALSE(list.batches[0].translucent);
+	CHECK(list.batches[0].material == 1);
+	CHECK(list.batches[1].translucent);
+	CHECK(list.batches[1].material == 0);
+	CHECK(list.batches[1].indexCount == 6u);
+
+	// Static full-level listing (portal culling disabled + invalid frustum) keeps all 3 surfaces.
+	culler.setPortalCullingEnabled(false);
+	culler.cull(Elv::Util::Frustum {}, glm::vec3(0.0f), list);
+	CHECK(list.visibleSurfaces == 3u);
+}
+
+TEST_CASE("JklMaterialImage reports hasTransparency for color-keyed 8-bit MATs", "[jkl]")
+{
+	Euph::Io::MemoryDevice cmpDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream cmpStream(cmpDev);
+	cmpStream << std::array<char, 4>{ 'C', 'M', 'P', ' ' }
+			  << std::uint32_t{ 30u }
+			  << std::uint32_t{ 1u };
+	cmpDev.getBuffer().resize(64u + 256u * 3u, std::byte { 0 });
+	cmpDev.getBuffer()[64u + 1u * 3u + 0u] = std::byte { 200u };
+	const JklColormap cmp = JklColormap::parse(cmpDev.getBuffer());
+	REQUIRE(cmp.isValid());
+
+	const auto makeMat = [&](std::uint32_t transparentFlag, std::array<std::uint8_t, 4> indices) {
+		Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+		LeMemoryStream stream(dev);
+		stream << std::array<char, 4>{ 'M', 'A', 'T', ' ' }
+			   << std::uint32_t{ 50u }
+			   << std::uint32_t{ 2u }
+			   << std::uint32_t{ 1u }
+			   << std::uint32_t{ 1u }
+			   << std::uint32_t{ 0u }
+			   << std::uint32_t{ 8u };
+		dev.getBuffer().resize(76u + 40u, std::byte { 0 });
+		REQUIRE(dev.seek(0, Elv::Io::SeekOrigin::END) == 0);
+		stream << std::uint32_t{ 2u } << std::uint32_t{ 2u }
+			   << transparentFlag
+			   << std::uint32_t{ 0u } << std::uint32_t{ 0u } << std::uint32_t{ 1u }
+			   << indices;
+		return JklMaterialImage::decode(dev.getBuffer(), &cmp);
+	};
+
+	const JklMaterialImage opaqueImg = makeMat(0u, { 0u, 1u, 1u, 1u });
+	REQUIRE(opaqueImg.isValid());
+	CHECK_FALSE(opaqueImg.hasTransparency);
+
+	const JklMaterialImage noKeyImg = makeMat(1u, { 1u, 1u, 1u, 1u });
+	REQUIRE(noKeyImg.isValid());
+	CHECK_FALSE(noKeyImg.hasTransparency);
+
+	const JklMaterialImage keyImg = makeMat(1u, { 0u, 1u, 1u, 1u });
+	REQUIRE(keyImg.isValid());
+	CHECK(keyImg.hasTransparency);
+	CHECK(keyImg.image.getPixels()[0].a == 0u);
+	CHECK(keyImg.image.getPixels()[1].a == 255u);
+}

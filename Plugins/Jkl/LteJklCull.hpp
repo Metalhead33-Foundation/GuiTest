@@ -53,6 +53,8 @@ struct JklBatch {
 	std::uint32_t firstIndex = 0;
 	/// @brief Number of indices in the batch.
 	std::uint32_t indexCount = 0;
+	/// @brief True when every surface in this batch carries the translucent face flag (`0x2`).
+	bool translucent = false;
 };
 
 /** @brief Per-frame output of @ref JklCuller::cull. */
@@ -169,6 +171,12 @@ private:
 		std::uint32_t firstIndex = 0;
 		std::uint32_t indexCount = 0;
 		std::uint32_t rank = 0;
+		bool translucent = false;
+		bool hasDrawableMirror = false;
+		std::uint32_t surfaceIndex = 0;
+		std::uint32_t mirrorSurfaceIndex = 0;
+		glm::vec3 cullPlanePoint { 0.0f };
+		glm::vec3 cullPlaneNormal { 0.0f, 0.0f, 1.0f };
 	};
 
 	struct Portal {

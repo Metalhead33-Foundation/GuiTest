@@ -143,10 +143,14 @@ public:
 	[[nodiscard]] const Lotte::Scene::SceneGraph& sceneGraph() const noexcept { return sceneGraph_; }
 
 private:
-	/// @brief One batch's base colour texture: the decoded image's GPU handle, or none.
+	/// @brief One batch's base colour texture and resolved shader rendering state.
 	struct BatchTexture {
 		std::optional<Lotte::Texture> texture;
 		Kld::HandleId handle = 0;
+		Lotte::Bsp::BspBlendMode blendMode = Lotte::Bsp::BspBlendMode::Opaque;
+		Lotte::Bsp::BspAlphaFunc alphaFunc = Lotte::Bsp::BspAlphaFunc::None;
+		bool polygonOffset = false;
+		bool depthWrite = true;
 	};
 
 	void loadShaders(Elv::Io::System& io, const std::string& textureRoot);

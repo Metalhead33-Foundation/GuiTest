@@ -29,6 +29,53 @@ bool isSpecialImageToken(std::string_view token) noexcept
 	return token.empty() || token.front() == '$' || token.front() == '*';
 }
 
+/// @brief Parses a `blendFunc` directive line into a @ref BspBlendMode.
+BspBlendMode parseBlendFunc(const std::vector<std::string>& tokens)
+{
+	if (tokens.size() == 2u) {
+		const std::string arg = toLowerAscii(tokens[1]);
+		if (arg == "blend")
+			return BspBlendMode::Alpha;
+		if (arg == "add")
+			return BspBlendMode::Additive;
+		if (arg == "filter")
+			return BspBlendMode::Multiply;
+		return BspBlendMode::Opaque;
+	}
+	if (tokens.size() >= 3u) {
+		const std::string src = toLowerAscii(tokens[1]);
+		const std::string dst = toLowerAscii(tokens[2]);
+		if (src == "gl_src_alpha" && dst == "gl_one_minus_src_alpha")
+			return BspBlendMode::Alpha;
+		if (src == "gl_one" && dst == "gl_one")
+			return BspBlendMode::Additive;
+		if (src == "gl_src_alpha" && dst == "gl_one")
+			return BspBlendMode::AdditiveAlpha;
+		if ((src == "gl_dst_color" && dst == "gl_zero") ||
+			(src == "gl_zero" && dst == "gl_src_color") ||
+			(src == "gl_dst_color" && dst == "gl_src_color"))
+			return BspBlendMode::Multiply;
+		if (src == "gl_zero" && dst == "gl_one_minus_src_color")
+			return BspBlendMode::InverseMultiply;
+		if (src == "gl_one" && dst == "gl_zero")
+			return BspBlendMode::Opaque;
+	}
+	return BspBlendMode::Opaque;
+}
+
+/// @brief Parses an `alphaFunc` operand into a @ref BspAlphaFunc.
+BspAlphaFunc parseAlphaFunc(std::string_view token)
+{
+	const std::string lower = toLowerAscii(token);
+	if (lower == "gt0")
+		return BspAlphaFunc::Gt0;
+	if (lower == "lt128")
+		return BspAlphaFunc::Lt128;
+	if (lower == "ge128")
+		return BspAlphaFunc::Ge128;
+	return BspAlphaFunc::None;
+}
+
 /// @brief Strips `//` and `/* ... */` comments and tokenizes a `.shader` document line by line.
 ///
 /// Braces `{` and `}` are always emitted as standalone tokens so scripts with `{` attached to a
@@ -153,6 +200,15 @@ std::string BspShaderTable::normalizeImagePath(std::string_view path)
 
 void BspShaderTable::parse(std::string_view text)
 {
+	struct StageInfo {
+		std::string image;
+		bool isLightmap = false;
+		BspBlendMode blendMode = BspBlendMode::Opaque;
+		bool hasBlendFunc = false;
+		BspAlphaFunc alphaFunc = BspAlphaFunc::None;
+		bool depthWrite = false;
+	};
+
 	const std::vector<TokenizedLine> lines = tokenizeShader(text);
 	int depth = 0;
 	std::string pendingName;
@@ -160,6 +216,46 @@ void BspShaderTable::parse(std::string_view text)
 	BspShaderInfo activeInfo;
 	std::string editorImage;
 	std::string implicitMap;
+	BspBlendMode implicitBlendMode = BspBlendMode::Opaque;
+	BspAlphaFunc implicitAlphaFunc = BspAlphaFunc::None;
+	StageInfo currentStage;
+	std::size_t stageCount = 0u;
+
+	const auto resetActiveState = [&]() {
+		editorImage.clear();
+		implicitMap.clear();
+		implicitBlendMode = BspBlendMode::Opaque;
+		implicitAlphaFunc = BspAlphaFunc::None;
+		currentStage = StageInfo {};
+		stageCount = 0u;
+	};
+
+	const auto commitStage = [&]() {
+		activeInfo.hasStages = true;
+		if (activeInfo.diffuseMap.empty() && !currentStage.image.empty())
+			activeInfo.diffuseMap = currentStage.image;
+		// Only stage 0 blends against the framebuffer behind the surface; later stages
+		// (e.g. a diffuse map blended over a `$lightmap` stage with `blendFunc filter`)
+		// combine within the shader itself and must not make an opaque wall transparent.
+		if (stageCount == 0u) {
+			if (!currentStage.isLightmap) {
+				activeInfo.blendMode = currentStage.blendMode;
+				activeInfo.alphaFunc = currentStage.alphaFunc;
+				if (currentStage.depthWrite) {
+					activeInfo.hasExplicitDepthWrite = true;
+					activeInfo.depthWrite = true;
+				}
+			}
+		} else {
+			if (activeInfo.alphaFunc == BspAlphaFunc::None &&
+				currentStage.alphaFunc != BspAlphaFunc::None &&
+				!currentStage.isLightmap) {
+				activeInfo.alphaFunc = currentStage.alphaFunc;
+			}
+		}
+		++stageCount;
+		currentStage = StageInfo {};
+	};
 
 	const auto commitActive = [&]() {
 		if (activeKey.empty())
@@ -170,11 +266,18 @@ void BspShaderTable::parse(std::string_view text)
 			else if (!editorImage.empty())
 				activeInfo.diffuseMap = editorImage;
 		}
+		if (!activeInfo.hasStages) {
+			if (implicitBlendMode != BspBlendMode::Opaque)
+				activeInfo.blendMode = implicitBlendMode;
+			if (implicitAlphaFunc != BspAlphaFunc::None)
+				activeInfo.alphaFunc = implicitAlphaFunc;
+		}
+		if (!activeInfo.hasExplicitDepthWrite)
+			activeInfo.depthWrite = (activeInfo.blendMode == BspBlendMode::Opaque);
 		entries_[activeKey] = std::move(activeInfo);
 		activeKey.clear();
 		activeInfo = BspShaderInfo {};
-		editorImage.clear();
-		implicitMap.clear();
+		resetActiveState();
 	};
 
 	for (const TokenizedLine& line : lines) {
@@ -185,13 +288,16 @@ void BspShaderTable::parse(std::string_view text)
 			if (depth == 0) {
 				activeKey = normalizeKey(pendingName);
 				activeInfo = BspShaderInfo {};
-				editorImage.clear();
-				implicitMap.clear();
+				resetActiveState();
+			} else if (depth == 1) {
+				currentStage = StageInfo {};
 			}
 			++depth;
 			continue;
 		}
 		if (first == "}") {
+			if (depth == 2)
+				commitStage();
 			if (depth > 0)
 				--depth;
 			if (depth == 0) {
@@ -215,8 +321,24 @@ void BspShaderTable::parse(std::string_view text)
 					activeInfo.sky = true;
 				else if (parm == "nodraw" || parm == "hint" || parm == "skip")
 					activeInfo.nodraw = true;
+				else if (parm == "trans" || parm == "water" || parm == "slime" ||
+						 parm == "lava" || parm == "alphashadow")
+					activeInfo.translucent = true;
 			} else if (keyword == "skyparms") {
 				activeInfo.sky = true;
+			} else if (keyword == "polygonoffset") {
+				activeInfo.polygonOffset = true;
+			} else if (keyword == "sort" && line.tokens.size() >= 2u) {
+				if (toLowerAscii(line.tokens[1]) == "decal")
+					activeInfo.sortDecal = true;
+			} else if (keyword == "cull" && line.tokens.size() >= 2u) {
+				const std::string mode = toLowerAscii(line.tokens[1]);
+				if (mode == "none" || mode == "disable" || mode == "twosided")
+					activeInfo.cull = BspCullMode::None;
+				else if (mode == "back" || mode == "backsided")
+					activeInfo.cull = BspCullMode::Back;
+				else if (mode == "front" || mode == "frontsided")
+					activeInfo.cull = BspCullMode::Front;
 			} else if (keyword == "qer_editorimage" && line.tokens.size() >= 2u) {
 				if (!isSpecialImageToken(line.tokens[1]))
 					editorImage = normalizeImagePath(line.tokens[1]);
@@ -225,16 +347,37 @@ void BspShaderTable::parse(std::string_view text)
 					implicitMap = normalizeImagePath(pendingName);
 				else if (!isSpecialImageToken(line.tokens[1]))
 					implicitMap = normalizeImagePath(line.tokens[1]);
+			} else if (keyword == "implicitmask" && line.tokens.size() >= 2u) {
+				if (line.tokens[1] == "-")
+					implicitMap = normalizeImagePath(pendingName);
+				else if (!isSpecialImageToken(line.tokens[1]))
+					implicitMap = normalizeImagePath(line.tokens[1]);
+				implicitAlphaFunc = BspAlphaFunc::Ge128;
+			} else if (keyword == "implicitblend" && line.tokens.size() >= 2u) {
+				if (line.tokens[1] == "-")
+					implicitMap = normalizeImagePath(pendingName);
+				else if (!isSpecialImageToken(line.tokens[1]))
+					implicitMap = normalizeImagePath(line.tokens[1]);
+				implicitBlendMode = BspBlendMode::Alpha;
 			} else if (keyword == "q3map_baseshader" && line.tokens.size() >= 2u) {
 				activeInfo.baseShader = normalizeKey(line.tokens[1]);
 			}
 		} else if (depth == 2) {
 			if ((keyword == "map" || keyword == "clampmap") && line.tokens.size() >= 2u) {
-				if (activeInfo.diffuseMap.empty() && !isSpecialImageToken(line.tokens[1]))
-					activeInfo.diffuseMap = normalizeImagePath(line.tokens[1]);
+				if (toLowerAscii(line.tokens[1]) == "$lightmap")
+					currentStage.isLightmap = true;
+				else if (currentStage.image.empty() && !isSpecialImageToken(line.tokens[1]))
+					currentStage.image = normalizeImagePath(line.tokens[1]);
 			} else if (keyword == "animmap" && line.tokens.size() >= 3u) {
-				if (activeInfo.diffuseMap.empty() && !isSpecialImageToken(line.tokens[2]))
-					activeInfo.diffuseMap = normalizeImagePath(line.tokens[2]);
+				if (currentStage.image.empty() && !isSpecialImageToken(line.tokens[2]))
+					currentStage.image = normalizeImagePath(line.tokens[2]);
+			} else if (keyword == "blendfunc" && line.tokens.size() >= 2u) {
+				currentStage.blendMode = parseBlendFunc(line.tokens);
+				currentStage.hasBlendFunc = true;
+			} else if (keyword == "alphafunc" && line.tokens.size() >= 2u) {
+				currentStage.alphaFunc = parseAlphaFunc(line.tokens[1]);
+			} else if (keyword == "depthwrite") {
+				currentStage.depthWrite = true;
 			}
 		}
 	}
@@ -258,6 +401,20 @@ std::optional<BspShaderInfo> BspShaderTable::resolve(std::string_view name) cons
 			result.diffuseMap = parent.diffuseMap;
 		result.sky = result.sky || parent.sky;
 		result.nodraw = result.nodraw || parent.nodraw;
+		result.polygonOffset = result.polygonOffset || parent.polygonOffset;
+		result.sortDecal = result.sortDecal || parent.sortDecal;
+		result.translucent = result.translucent || parent.translucent;
+		if (result.cull == BspCullMode::Default && parent.cull != BspCullMode::Default)
+			result.cull = parent.cull;
+		if (!result.hasStages && result.blendMode == BspBlendMode::Opaque &&
+			result.alphaFunc == BspAlphaFunc::None) {
+			result.blendMode = parent.blendMode;
+			result.alphaFunc = parent.alphaFunc;
+			result.hasExplicitDepthWrite = parent.hasExplicitDepthWrite;
+			result.depthWrite = result.hasExplicitDepthWrite
+				? parent.depthWrite
+				: (result.blendMode == BspBlendMode::Opaque);
+		}
 		parentKey = parent.baseShader;
 	}
 	return result;

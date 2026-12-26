@@ -124,6 +124,7 @@ private:
 	struct BatchTexture {
 		std::optional<Lotte::Texture> texture;
 		Kld::HandleId handle = 0;
+		bool hasTransparency = false;
 	};
 
 	void loadSkybox(Elv::Io::System& io);

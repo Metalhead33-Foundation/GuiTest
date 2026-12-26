@@ -177,6 +177,7 @@ std::unique_ptr<JklScene> JklScene::create(Lotte::Gfx::KaldiContext& context, El
 			continue;
 		}
 		materialSizes[i] = glm::uvec2(decodedMat.width, decodedMat.height);
+		view->batchTextures_[i].hasTransparency = decodedMat.hasTransparency;
 		try {
 			auto target = std::make_shared<Euph::Media::Image::DecodeTarget>(
 				Euph::Media::Image::fromImageToDecodeTarget(decodedMat.image));
@@ -436,16 +437,28 @@ void JklScene::buildVertexBuffer()
 	meshView_.indexType = Kld::IndexType::Uint32;
 
 	// Static full-level shadow index buffer for the 3-cascade directional shadow pass.
+	// Exclude translucent surfaces (water, glass) so they do not cast opaque shadow slabs.
 	Lotte::Jkl::JklDrawList allDrawList;
 	const bool prevPortals = culler_.portalCullingEnabled();
 	culler_.setPortalCullingEnabled(false);
 	culler_.cull(Elv::Util::Frustum {}, glm::vec3(0.0f), allDrawList);
 	culler_.setPortalCullingEnabled(prevPortals);
-	shadowIndexCount_ = static_cast<std::uint32_t>(allDrawList.indices.size());
+	std::vector<std::uint32_t> shadowIndices;
+	shadowIndices.reserve(allDrawList.indices.size());
+	for (const Lotte::Jkl::JklBatch& batch : allDrawList.batches) {
+		if (batch.translucent)
+			continue;
+		const std::uint32_t end = std::min<std::uint32_t>(
+			batch.firstIndex + batch.indexCount, static_cast<std::uint32_t>(allDrawList.indices.size()));
+		shadowIndices.insert(shadowIndices.end(),
+			allDrawList.indices.begin() + batch.firstIndex,
+			allDrawList.indices.begin() + end);
+	}
+	shadowIndexCount_ = static_cast<std::uint32_t>(shadowIndices.size());
 	if (shadowIndexCount_ > 0u) {
 		shadowIndexBuffer_.emplace(factory_->createBuffer(
 			shadowIndexCount_ * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
-			Kld::BUFFER_USAGE_INDEX, allDrawList.indices.data()));
+			Kld::BUFFER_USAGE_INDEX, shadowIndices.data()));
 		shadowMeshView_.vertexBuffer = vertexBuffer_->id();
 		shadowMeshView_.indexBuffer = shadowIndexBuffer_->id();
 		shadowMeshView_.layout = &vertexData_->vertexLayout().descriptor();
@@ -454,7 +467,7 @@ void JklScene::buildVertexBuffer()
 		shadowMeshView_.indexType = Kld::IndexType::Uint32;
 	}
 
-	// Populate SceneGraph with one leaf node per material slot carrying tight static bounds.
+	// Populate SceneGraph with two leaf nodes per material slot: opaque [0..N) and translucent [N..2N).
 	sceneGraph_.clearChildren();
 	batchNodes_.clear();
 	nodeToBatchSlot_.clear();
@@ -472,12 +485,14 @@ void JklScene::buildVertexBuffer()
 	}
 	levelMeshResource_->mesh = vertexData_;
 
-	const std::size_t slotCount = map_.materials.size() + 1u;
+	const std::size_t materialSlotCount = map_.materials.size() + 1u;
+	const std::size_t slotCount = materialSlotCount * 2u;
 	std::vector<Elv::Util::Aabb> batchBounds(slotCount);
 	for (const Lotte::Jkl::JklBatch& batch : allDrawList.batches) {
-		const std::size_t slot = (batch.material >= 0
+		const std::size_t matSlot = (batch.material >= 0
 			&& static_cast<std::size_t>(batch.material) < map_.materials.size())
 			? static_cast<std::size_t>(batch.material) : map_.materials.size();
+		const std::size_t slot = matSlot + (batch.translucent ? materialSlotCount : 0u);
 		const std::uint32_t end = std::min<std::uint32_t>(
 			batch.firstIndex + batch.indexCount, static_cast<std::uint32_t>(allDrawList.indices.size()));
 		for (std::uint32_t i = batch.firstIndex; i < end; ++i) {
@@ -492,9 +507,10 @@ void JklScene::buildVertexBuffer()
 	batchNodes_.reserve(slotCount);
 	hiZCandidateBounds_.reserve(slotCount);
 	for (std::size_t slot = 0u; slot < slotCount; ++slot) {
+		const std::size_t matSlot = slot % materialSlotCount;
 		auto material = std::make_shared<Lotte::Scene::SceneMaterial>();
-		material->name = slot < map_.materials.size()
-			? map_.materials[slot].name : "JklFallback";
+		material->name = matSlot < map_.materials.size()
+			? map_.materials[matSlot].name : "JklFallback";
 		material->description = std::make_shared<Lotte::Material::MaterialDescription>();
 		auto node = std::make_shared<Lotte::Scene::SceneStaticMesh>(levelMeshResource_, material,
 			material->name);
@@ -759,11 +775,13 @@ void JklScene::render()
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;
+		const std::size_t materialSlotCount = map_.materials.size() + 1u;
 		std::vector<std::vector<Lotte::Gfx::MeshDrawRange>> rangesPerSlot(batchNodes_.size());
 		for (const Lotte::Jkl::JklBatch& batch : drawList_.batches) {
-			const std::size_t slot = (batch.material >= 0
+			const std::size_t matSlot = (batch.material >= 0
 				&& static_cast<std::size_t>(batch.material) < map_.materials.size())
 				? static_cast<std::size_t>(batch.material) : map_.materials.size();
+			const std::size_t slot = matSlot + (batch.translucent ? materialSlotCount : 0u);
 			if (slot < rangesPerSlot.size()) {
 				Lotte::Gfx::MeshDrawRange range;
 				range.indexOffset = batch.firstIndex;
@@ -792,15 +810,62 @@ void JklScene::render()
 		}
 		const Lotte::Scene::SceneDrawList sceneDraws =
 			Lotte::Scene::cullScene(sceneGraph_, camera, cullSettings);
+		std::vector<std::pair<std::size_t, Lotte::Gfx::MeshDrawRange>> opaqueDraws;
+		std::vector<std::pair<std::size_t, Lotte::Gfx::MeshDrawRange>> translucentDraws;
 		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
+			const auto it = nodeToBatchSlot_.find(draw.node);
+			if (it == nodeToBatchSlot_.end())
+				continue;
+			const std::size_t slot = it->second;
+			const std::size_t matSlot = slot % materialSlotCount;
+			if (slot < materialSlotCount)
+				opaqueDraws.emplace_back(matSlot, draw.range);
+			else
+				translucentDraws.emplace_back(matSlot, draw.range);
+		}
+		// Pass 1: opaque geometry and color-keyed alpha cutouts.
+		for (const auto& [matSlot, range] : opaqueDraws) {
 			Lotte::Gfx::MaterialTextureHandles textures;
-			if (const auto it = nodeToBatchSlot_.find(draw.node);
-					it != nodeToBatchSlot_.end() && it->second < batchTextures_.size()) {
-				textures.baseColour = batchTextures_[it->second].handle;
+			Lotte::Material::SurfaceConstants drawSurface = surface_;
+			if (matSlot < batchTextures_.size()) {
+				textures.baseColour = batchTextures_[matSlot].handle;
+				if (batchTextures_[matSlot].hasTransparency) {
+					drawSurface.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
+					drawSurface.surfaceParameters.w = 0.5f;
+				}
 			}
-			pass_.record(hdr_->sceneTarget(), frame_, surface_, meshView_, draw.range,
+			pass_.record(hdr_->sceneTarget(), frame_, drawSurface, meshView_, range,
 				shadowAtlasHandles, textures, options);
 			++recorded;
+		}
+		// Pass 2: translucent surfaces (water, glass, barriers) without depth writes.
+		if (!translucentDraws.empty()) {
+			depthState.depthWriteEnabled = false;
+			commands.push({ Kld::Opcode::SetDepthStencilState,
+				{ .opSetDepthStencilState = depthState } });
+			blendState.enabled = true;
+			blendState.srcColor = Kld::BlendFactor::SrcAlpha;
+			blendState.dstColor = Kld::BlendFactor::OneMinusSrcAlpha;
+			blendState.colorOp = Kld::BlendOp::Add;
+			blendState.srcAlpha = Kld::BlendFactor::One;
+			blendState.dstAlpha = Kld::BlendFactor::OneMinusSrcAlpha;
+			blendState.alphaOp = Kld::BlendOp::Add;
+			commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
+			for (const auto& [matSlot, range] : translucentDraws) {
+				Lotte::Gfx::MaterialTextureHandles textures;
+				Lotte::Material::SurfaceConstants drawSurface = surface_;
+				drawSurface.baseColour.a = 0.6f;
+				if (matSlot < batchTextures_.size()) {
+					textures.baseColour = batchTextures_[matSlot].handle;
+					if (batchTextures_[matSlot].hasTransparency) {
+						drawSurface.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
+						drawSurface.surfaceParameters.w = 0.05f;
+					}
+				}
+				pass_.record(hdr_->sceneTarget(), frame_, drawSurface, meshView_, range,
+					shadowAtlasHandles, textures, options);
+				++recorded;
+			}
 		}
 	}
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()

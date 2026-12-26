@@ -193,6 +193,8 @@ JklMaterialImage JklMaterialImage::decode(std::span<const std::byte> bytes,
 			if (colormap != nullptr && colormap->isValid()) {
 				const std::size_t p = std::size_t(index) * 3u;
 				const std::uint8_t alpha = (transparent != 0u && index == 0u) ? 0u : 255u;
+				if (alpha < 255u)
+					out.hasTransparency = true;
 				dst[i] = Euph::Media::Image::PixelRGBA_U8 {
 					colormap->palette[p + 0u], colormap->palette[p + 1u],
 					colormap->palette[p + 2u], alpha
