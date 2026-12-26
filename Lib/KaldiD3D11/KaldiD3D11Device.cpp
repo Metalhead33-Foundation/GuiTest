@@ -48,6 +48,8 @@ Device::Device(const Kld::SystemWindowInfo& window)
 		native->height = geometry->height;
 		std::free(geometry);
 	}
+	// DXVK Native refuses to guess a WSI driver off Windows unless `DXVK_WSI_DRIVER` is set.
+	::setenv("DXVK_WSI_DRIVER", "XCB", 0);
 	context_ = new Context(native.get());
 #else
 	if (window.window == nullptr) {

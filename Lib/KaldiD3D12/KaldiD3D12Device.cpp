@@ -5,6 +5,7 @@
 #include "D3D12Capabilities.hpp"
 #include "D3D12CommandExecutor.hpp"
 #include "D3D12Context.hpp"
+#include <cstdlib>
 #endif
 
 namespace {
@@ -30,6 +31,8 @@ Device::Device(const Kld::SystemWindowInfo& window)
 	(void)window;
 	ContextConfig config;
 	config.offscreen = true;
+	// DXVK's DXGI refuses to guess a WSI driver off Windows unless `DXVK_WSI_DRIVER` is set.
+	::setenv("DXVK_WSI_DRIVER", "XCB", 0);
 	context_ = new Context(nullptr, config);
 #else
 	if (window.window == nullptr) {

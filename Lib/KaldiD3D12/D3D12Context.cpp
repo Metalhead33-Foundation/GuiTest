@@ -10,6 +10,8 @@
 // ID3D12Debug and D3D12GetDebugInterface live in the SDK-layers header, not in d3d12.h.
 #include <d3d12sdklayers.h>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <stdexcept>
 #include <thread>
 #include <string>
@@ -21,8 +23,9 @@ namespace {
 /** @brief Builds the exception message for a failed call. */
 [[noreturn]] void throwHResult(const char* step, HRESULT result)
 {
-	throw std::runtime_error(std::string("D3D12Context: ") + step + " failed (HRESULT 0x" +
-							 std::to_string(static_cast<unsigned long>(result)) + ")");
+	char code[16] {};
+	std::snprintf(code, sizeof(code), "%08x", static_cast<std::uint32_t>(result));
+	throw std::runtime_error(std::string("D3D12Context: ") + step + " failed (HRESULT 0x" + code + ")");
 }
 
 /** @brief Releases a COM pointer and nulls it. */

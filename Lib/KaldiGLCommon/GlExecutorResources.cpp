@@ -204,6 +204,7 @@ Kld::HalStatus CommandExecutor::createVertexArray(const Kld::OpCreateVertexArray
 
 void CommandExecutor::applyDefaultTextureParameters(GlTextureObject& object)
 {
+	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(object.target, object.name);
 	boundTextures_[0] = CachedTextureBinding {};
 	pendingBarrierMask_ = 0;
@@ -472,12 +473,25 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	}
 	applyDefaultTextureParameters(object);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	for (std::uint8_t level = 0; level < object.levels; ++level) {
-		glTexImage3D(GL_TEXTURE_3D, level, static_cast<GLint>(object.internalFormat),
-			     static_cast<GLsizei>(mipExtent(op.width, level)),
-			     static_cast<GLsizei>(mipExtent(op.height, level)),
-			     static_cast<GLsizei>(mipExtent(op.depth, level)), 0,
-			     translated->format, translated->type, level == 0 ? op.pixels : nullptr);
+	if (object.storage && glTexStorage3D != nullptr) {
+		glTexStorage3D(GL_TEXTURE_3D, static_cast<GLsizei>(object.levels), object.internalFormat,
+			       static_cast<GLsizei>(op.width), static_cast<GLsizei>(op.height),
+			       static_cast<GLsizei>(op.depth));
+		if (op.pixels != nullptr) {
+			glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, static_cast<GLsizei>(op.width),
+					static_cast<GLsizei>(op.height),
+					static_cast<GLsizei>(op.depth), translated->format,
+					translated->type, op.pixels);
+		}
+	} else {
+		for (std::uint8_t level = 0; level < object.levels; ++level) {
+			glTexImage3D(GL_TEXTURE_3D, level, static_cast<GLint>(object.internalFormat),
+				     static_cast<GLsizei>(mipExtent(op.width, level)),
+				     static_cast<GLsizei>(mipExtent(op.height, level)),
+				     static_cast<GLsizei>(mipExtent(op.depth, level)), 0,
+				     translated->format, translated->type,
+				     level == 0 ? op.pixels : nullptr);
+		}
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	if (op.generateMipmaps && object.levels > 1) {
@@ -555,18 +569,32 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 	object.depth = 1;
 	object.layers = op.layers;
 	object.levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	glGenTextures(1, &object.name);
 	if (object.name == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
 	}
 	applyDefaultTextureParameters(object);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	for (std::uint8_t level = 0; level < object.levels; ++level) {
-		glTexImage3D(GL_TEXTURE_2D_ARRAY, level, static_cast<GLint>(object.internalFormat),
-			     static_cast<GLsizei>(mipExtent(op.width, level)),
-			     static_cast<GLsizei>(mipExtent(op.height, level)),
-			     static_cast<GLsizei>(op.layers), 0, translated->format, translated->type,
-			     level == 0 ? op.pixels : nullptr);
+	if (object.storage && glTexStorage3D != nullptr) {
+		glTexStorage3D(GL_TEXTURE_2D_ARRAY, static_cast<GLsizei>(object.levels),
+			       object.internalFormat, static_cast<GLsizei>(op.width),
+			       static_cast<GLsizei>(op.height), static_cast<GLsizei>(op.layers));
+		if (op.pixels != nullptr) {
+			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0,
+					static_cast<GLsizei>(op.width),
+					static_cast<GLsizei>(op.height),
+					static_cast<GLsizei>(op.layers), translated->format,
+					translated->type, op.pixels);
+		}
+	} else {
+		for (std::uint8_t level = 0; level < object.levels; ++level) {
+			glTexImage3D(GL_TEXTURE_2D_ARRAY, level, static_cast<GLint>(object.internalFormat),
+				     static_cast<GLsizei>(mipExtent(op.width, level)),
+				     static_cast<GLsizei>(mipExtent(op.height, level)),
+				     static_cast<GLsizei>(op.layers), 0, translated->format,
+				     translated->type, level == 0 ? op.pixels : nullptr);
+		}
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	if (op.generateMipmaps && object.levels > 1) {
@@ -972,16 +1000,24 @@ Kld::HalStatus CommandExecutor::createImage2D(const Kld::OpCreateImage2D& op)
 	object.width = op.width;
 	object.height = op.height;
 	object.levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	glGenTextures(1, &object.name);
 	if (object.name == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
 	}
 	applyDefaultTextureParameters(object);
-	for (std::uint8_t level = 0; level < object.levels; ++level) {
-		glTexImage2D(GL_TEXTURE_2D, level, static_cast<GLint>(object.internalFormat),
-			     static_cast<GLsizei>(mipExtent(op.width, level)),
-			     static_cast<GLsizei>(mipExtent(op.height, level)), 0,
-			     translated->format, translated->type, nullptr);
+	// GLES 3.1+ requires immutable storage (`glTexStorage2D`) for `glBindImageTexture`;
+	// mutable `glTexImage2D` textures are image-incomplete and drop all compute writes.
+	if (object.storage && glTexStorage2D != nullptr) {
+		glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(object.levels), object.internalFormat,
+			       static_cast<GLsizei>(op.width), static_cast<GLsizei>(op.height));
+	} else {
+		for (std::uint8_t level = 0; level < object.levels; ++level) {
+			glTexImage2D(GL_TEXTURE_2D, level, static_cast<GLint>(object.internalFormat),
+				     static_cast<GLsizei>(mipExtent(op.width, level)),
+				     static_cast<GLsizei>(mipExtent(op.height, level)), 0,
+				     translated->format, translated->type, nullptr);
+		}
 	}
 	images_.emplace(op.id, object);
 	return Kld::HalOk;
@@ -1009,7 +1045,52 @@ Kld::HalStatus CommandExecutor::resizeImage2D(const Kld::OpResizeImage2D& op)
 	object->width = op.width;
 	object->height = op.height;
 	object->levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	if (object->storage && glTexStorage2D != nullptr) {
+		for (CachedTextureBinding& entry : boundTextures_) {
+			if (entry.name == object->name) {
+				entry = CachedTextureBinding {};
+			}
+		}
+		glDeleteTextures(1, &object->name);
+		object->name = 0;
+		glGenTextures(1, &object->name);
+		if (object->name == 0) {
+			return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
+		}
+		applyDefaultTextureParameters(*object);
+		glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(object->levels),
+			       object->internalFormat, static_cast<GLsizei>(op.width),
+			       static_cast<GLsizei>(op.height));
+		bool touchedFramebuffer = false;
+		for (auto& [fbId, fb] : framebuffers_) {
+			(void)fbId;
+			for (const GlFramebufferAttachment& attachment : fb.attachments) {
+				if (attachment.image != op.id) {
+					continue;
+				}
+				glBindFramebuffer(GL_FRAMEBUFFER, fb.name);
+				(void)attachImage(*object, GL_FRAMEBUFFER,
+						  detail::framebufferAttachment(
+							  attachment.role,
+							  attachment.index),
+						  0, 0);
+				touchedFramebuffer = true;
+			}
+		}
+		if (touchedFramebuffer) {
+			if (boundFramebuffer_ == Kld::DefaultFramebuffer) {
+				glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			} else if (GlFramebufferObject* fb = framebuffer(boundFramebuffer_)) {
+				glBindFramebuffer(GL_FRAMEBUFFER, fb->name);
+			} else {
+				glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			}
+		}
+		return Kld::HalOk;
+	}
+	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
 	for (std::uint8_t level = 0; level < object->levels; ++level) {
 		glTexImage2D(GL_TEXTURE_2D, level, static_cast<GLint>(object->internalFormat),
 			     static_cast<GLsizei>(mipExtent(op.width, level)),
