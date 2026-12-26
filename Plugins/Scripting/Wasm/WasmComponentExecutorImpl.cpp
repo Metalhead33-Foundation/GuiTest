@@ -159,8 +159,10 @@ void MhComponentExecutor::suspendCurrent(std::function<void()> resume)
 		throw std::invalid_argument("MhComponentExecutor::suspendCurrent requires a non-empty resume callback");
 	}
 
-	// If executing inside a native-stack Wasm continuation, yield the stack cleanly.
-	if (WASM::currentExecutionStatePointer() != nullptr) {
+	// If executing inside an active Wasm continuation, yield the stack cleanly.
+	// Checking `HostContinuation::inContinuation()` avoids calling `suspendCurrent`
+	// outside a continuation, which would record a pending trap and diagnostic.
+	if (WASM::HostContinuation::inContinuation()) {
 		std::int32_t resumedValue = 0;
 		const std::int32_t suspended = WASM::HostContinuation::suspendCurrent(suspensionTag_, 0, &resumedValue);
 		if (suspended != 0) {

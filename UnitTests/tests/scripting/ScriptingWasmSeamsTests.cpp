@@ -5,6 +5,7 @@
 #include <Scripting/Wasm/WasmAgentScheduler.hpp>
 #include <Scripting/Wasm/WasmComponentExecutorImpl.hpp>
 #include <WasmBase/WasmAgent.hpp>
+#include <WasmBase/WasmContinuation.hpp>
 #include <WasmBase/WasmModule.hpp>
 #include <WasmBase/WasmParseOptions.hpp>
 #include <WasmBase/WasmStore.hpp>
@@ -498,8 +499,13 @@ TEST_CASE("MhComponentExecutor runs multi-agent work, waitForWork/wake, and susp
 	exec.runUntilIdle();
 	REQUIRE(spawnedRan.load());
 
-	// suspendCurrent resumes cleanly without throwing
+	// suspendCurrent resumes cleanly without throwing or leaking a pending trap
+	// even when the calling thread already has an initialized ExecutionState.
+	(void)WASM::currentExecutionState();
+	REQUIRE_FALSE(WASM::HostContinuation::inContinuation());
+	REQUIRE_FALSE(WASM::trapPending());
 	std::atomic<bool> resumed{ false };
 	REQUIRE_NOTHROW(exec.suspendCurrent([&]() { resumed.store(true); }));
 	REQUIRE(resumed.load());
+	REQUIRE_FALSE(WASM::trapPending());
 }

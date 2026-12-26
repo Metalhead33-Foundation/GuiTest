@@ -31,11 +31,11 @@ compiled without Position-Independent Code (`-fPIC`)
 
 | Item | Value |
 |---|---|
-| qmake target | `KaldiGL` (`TEMPLATE = lib`, shared, C++20, no Qt) |
+| CMake target | `KaldiGL` (`MhLib::KaldiGL`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
 | Dialect macro | `GL_IMPLEMENTATION` (selects namespace `GL`, `<glad/gl.h>`) |
 | Files | `KaldiGLDevice.hpp` / `KaldiGLDevice.cpp` / `GlxContext.hpp` / `GlxContext.cpp` / `KldImplLib.h` (+ `WglContext.*` on Win32), plus the shared sources from `KaldiGLCommon` |
-| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; glad loader sources `Lib/glad/src/egl.c`, `Lib/glad/src/gl.c`, `Lib/glad/src/glx.c`, `Lib/glad/src/wgl.c`; links `Elvavena`, `X11` (Unix), and `spirv-cross-core`/`spirv-cross-glsl` for SPIR-V to GLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
+| Depends on | `MhLib::Kaldi` headers; glad loader sources `Lib/glad/src/egl.c`, `Lib/glad/src/gl.c`, `Lib/glad/src/glx.c`, `Lib/glad/src/wgl.c`; links `MhLib::Elvavena`, `X11` (Unix), and `spirv-cross-core`/`spirv-cross-glsl` for SPIR-V to GLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
 
 ## Implemented
 

@@ -70,7 +70,7 @@ TEST_CASE("the core build and package descriptors name no backend",
 			"|-(?:lLibJit|lAsmjit|lSljit|ljit)\\b",
 			std::regex::ECMAScript | std::regex::icase);
 
-	for (const char* file : { "WasmBase/WasmBase.pro", "WasmBase/wasmjit.pc.in" }) {
+	for (const char* file : { "WasmBase/CMakeLists.txt", "WasmBase/wasmjit.pc.in" }) {
 		INFO("file: " << file);
 		const std::string text = readTextFile(root / file);
 		REQUIRE_FALSE(std::regex_search(text, backendToken));

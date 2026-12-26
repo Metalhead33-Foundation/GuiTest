@@ -16,10 +16,10 @@ translation units plus a header-only utility, I/O, and networking surface.
 
 | Item | Value |
 |---|---|
-| qmake target | `Elvavena` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
+| CMake target | `Elvavena` (`MhLib::Elvavena`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_UTIL_EXPORT` while building, `MH_UTIL_API` for consumers |
 | Dependencies | C++20 standard library, POSIX `dl` (for `DynamicLibrary`) |
-| Consumer hook | `include(Lib/Elvavena/Elvavena.pri)` adds the include path and `-lElvavena` |
+| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Elvavena)` |
 
 Compiled units: `Io/ElvDataSerializationSchema.cpp`, `Io/ElvIoDeviceProxy.cpp`,
 `Io/ElvVersionedArchive.cpp`, `Io/ElvPackageManifest.cpp`, `Io/ElvPackageLinker.cpp`,

@@ -18,7 +18,7 @@ middleware linking `Elvavena`, `Euphemy`, `WasmJIT/WasmBase` and optional QuickJ
 | Carries `README.md` with `\page mod_<lowercase>` | Registered in [`modules/index.md`](modules/index.md) and checked by `UnitTests "[docs]"` |
 
 A plugin is **not** a `dlopen` runtime plug-in: no manifest or discovery scan loads it. It
-is an ordinary shared library built in `Project.pro` order — the word "plugin" means
+is an ordinary shared library built in `Plugins/CMakeLists.txt` order — the word "plugin" means
 *optional for core*, not *loaded dynamically*.
 
 ## 2. The eight plugins
@@ -44,26 +44,18 @@ block with its passes (`LteMaterialGpu`).
 
 ## 3. Build wiring
 
-`Project.pro` builds each plugin as a subdir after its dependencies:
+`Plugins/CMakeLists.txt` builds each plugin (gated by `MHLIB_PLUGIN_<NAME>`) after its dependencies:
 
-```qmake
-SUBDIRS = ... Lotte Gltf Assimp Procedural Bsp Jkl Build Daggerfall Scripting ...
-Gltf.subdir = Plugins/Gltf
-Gltf.depends = Lotte
-Scripting.subdir = Plugins/Scripting
-Scripting.depends = Elvavena Euphemy WasmJIT
+```cmake
+add_library(LotteGltf SHARED LteGltfIO.cpp LteGltfMesh.cpp)
+add_library(MhLib::Gltf ALIAS LotteGltf)
+target_include_directories(LotteGltf PUBLIC "${CMAKE_SOURCE_DIR}/Plugins")
+target_link_libraries(LotteGltf PUBLIC MhLib::Lotte ...)
 ```
 
-A consumer opts in with the plugin's `.pri`, which adds `Plugins/` to `INCLUDEPATH`, links
-the shared library, and pulls in its dependency `.pri` files:
-
-```qmake
-include($$PWD/../Plugins/Gltf/Gltf.pri)
-```
-
-Because binaries carry no rpath to sibling plugin build directories, `LD_LIBRARY_PATH` must
-include every linked `Plugins/<Name>` directory (plus `WasmJIT/WasmBase` for `Scripting`);
-see the root `README.md` for the full command lines.
+CMake consumers link `MhLib::<Name>` directly (propagating `Plugins/` includes and transitive
+dependencies plus `BUILD_RPATH` with zero `LD_LIBRARY_PATH`). The standalone QMake `Sandbox`
+receives every plugin through the generated `mhlib-consumer.pri`.
 
 ## 4. The shader question, recorded
 
@@ -76,14 +68,14 @@ name and table symbol ([`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.
 
 ## 5. Adding a plugin
 
-1. Create `Plugins/<Name>/` with `<Name>Lib.hpp` (`MH_<NAME>_API`), sources, and `<Name>.pro`
-   (`TEMPLATE = lib`, `TARGET = Lotte<Name>` or `Mh<Name>` for non-Lotte middleware,
-   `DEFINES += MH_<NAME>_EXPORT`, and the needed `.pri` includes).
-2. Add `<Name>.pri` as the consumer hook (§3).
+1. Create `Plugins/<Name>/` with `<Name>Lib.hpp` (`MH_<NAME>_API`), sources, and `CMakeLists.txt`
+   defining `Lotte<Name>` (or `Mh<Name>` for non-Lotte middleware) with alias `MhLib::<Name>`.
+2. Add an `MHLIB_PLUGIN_<NAME>` option in `cmake/MhOptions.cmake` and `add_subdirectory(<Name>)`
+   in `Plugins/CMakeLists.txt`.
 3. Write `README.md` following [`DOCUMENTATION.md`](DOCUMENTATION.md) §3 (`\page mod_<name>`,
    Status, build facts, Implemented, TODOs).
 4. Add one row in [`modules/index.md`](modules/index.md) (`UnitTests "[docs]"` enforces it).
-5. Wire `.subdir`, `.depends`, and consumer `.depends` in `Project.pro`.
+5. Add the library to `cmake/mhlib-consumer.pri.in` if standalone QMake `Sandbox` consumes it.
 
 ## References
 
@@ -93,4 +85,4 @@ name and table symbol ([`graphics/OFFLINE_SHADERS.md`](graphics/OFFLINE_SHADERS.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) §3 and §11 — module-page shape and checks.
 - [`PROCEDURAL.md`](PROCEDURAL.md) — design of the procedural-material library.
 - [`modules/index.md`](modules/index.md) — all module pages, including the eight plugins.
-- `Project.pro`, `Lib/Lotte/Lotte.pro` — build order and what Lotte links.
+- `CMakeLists.txt`, `Plugins/CMakeLists.txt`, `Lib/Lotte/CMakeLists.txt` — build order and what Lotte links.

@@ -32,9 +32,9 @@ eviction), procedural/icon CPU+GPU passes, and a full 3D, scene, and GUI stack:
 
 | Item | Value |
 |---|---|
-| qmake target | `Lotte` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
+| CMake target | `Lotte` (`MhLib::Lotte`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_LOTTE_EXPORT` while building, `MH_LOTTE_API` for consumers |
-| Consumer hook | `include(Lib/Lotte/Lotte.pri)` adds the include path and links `Lotte`, `Euphemy`, `Elvavena` |
+| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Lotte)` |
 | Dependencies | Elvavena, Euphemy, Kaldi headers (header-only via `Kaldi.pri`; do not link `-lKaldi`), GLM, utfcpp, HarfBuzz, libunibreak, vendored SheenBidi (`extern/sheenbidi.pri`), and optional libcss (`extern/netsurf`). Importers live in `Plugins/`; shader modules are embedded at build time by `ShaderGen` |
 
 Compiled sources live across `Asset/`, `Conf/`, `GFX/`, `Gui/{Access,Controls,Core,Models}/`,

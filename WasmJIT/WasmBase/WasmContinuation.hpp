@@ -316,6 +316,11 @@ public:
 	/** \brief Resumes and consumes this handle. \param arg Scalar resume argument for the narrow ABI. \param result Required output record receiving completion/suspension status. \return true when the continuation was resumed; false for an invalid handle or failed resume. */
 	bool resume(std::int32_t arg, ContinuationResumeResult* result) noexcept;
 
+	//! Returns true when the calling thread is currently running inside an
+	//! active Wasm continuation and `suspendCurrent` can yield it.
+	/** \brief Tests whether the current thread is executing inside an active continuation. \return true when a continuation worker is active on this thread. */
+	static bool inContinuation() noexcept;
+
 	//! Host-import entry point: suspend the current continuation.
 	/** \brief Suspends the currently running continuation from a native import. \param tag Suspension tag identifier. \param value Scalar tag payload. \param resumedValue Receives the scalar value supplied when resumed, when non-null. \return 1 when resumed; 0 when no continuation is active or the worker was cancelled. */
 	static std::int32_t suspendCurrent(std::int32_t tag, std::int32_t value,

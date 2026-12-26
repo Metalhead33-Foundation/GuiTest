@@ -26,12 +26,12 @@ The offline `mh.scripting/1` generator lives in `Tools/ScriptingGen` (`\ref mod_
 
 | Item | Value |
 |---|---|
-| qmake target | `MhScripting` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
+| CMake target | `MhScripting` (`MhLib::Scripting`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_SCRIPTING_EXPORT` while building, `MH_SCRIPTING_API` for consumers |
-| Consumer hook | `include(Plugins/Scripting/Scripting.pri)` adds `Plugins/` to include path, links `-lMhScripting`, pulls `Elvavena.pri`, `QuickJs.pri`, and `WasmJit.pri` |
-| QuickJS detection | `QuickJs.pri`: prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `QUICKJS_PREFIX` (`/usr/local`) |
-| Link dependencies | `Elvavena`, `Euphemy`, `WasmJIT/WasmBase` (`-lWasmBase`), plus optional `quickjs-ng` (`-lqjs`) or `QUICKJS_PREFIX` (`-lquickjs`) |
-| `Project.pro` subdir | `Scripting`, `.subdir = Plugins/Scripting`, `depends = Elvavena Euphemy WasmJIT` |
+| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Scripting)` (pulls `MhLib::Elvavena`, `MhLib::Euphemy`, `WasmJIT::WasmBase`, and QuickJS) |
+| QuickJS detection | Prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `-DMHLIB_QUICKJS_PREFIX=...` (`/usr/local`) |
+| Link dependencies | `MhLib::Elvavena`, `MhLib::Euphemy`, `WasmJIT::WasmBase`, plus optional `quickjs-ng` (`-lqjs`) or `MHLIB_QUICKJS_PREFIX` (`-lquickjs`) |
+| Build wiring | `Plugins/CMakeLists.txt` (`MHLIB_PLUGIN_SCRIPTING=ON`) |
 
 ## Implemented
 

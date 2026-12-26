@@ -21,9 +21,9 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 
 | Item | Value |
 |---|---|
-| qmake target | `Sepha` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
+| CMake target | `Sepha` (`MhLib::Sepha`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_SEPHA_EXPORT` while building, `MH_SEPHA_API` for consumers |
-| Consumer hook | `include(Lib/Sepha/Sepha.pri)` adds the include path and links `-lSepha`, `-lEuphemy` and `-lElvavena` |
+| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Sepha)` |
 | Dependency | **Kaldi - headers only**: `Lib/Kaldi/KldNativeWindow.hpp` defines the `Kld::SystemWindowInfo` descriptor this module produces, and Sepha links no Kaldi library. **Elvavena and Euphemy** provide shared string, file and memory helpers (`ElvStringUtil`, `Euph::Io::File`, etc.). A backend adds its own windowing library (`xcb`, `X11`, `user32`, `Cocoa`, `android`) |
 | Optional dependencies | One per backend, each gated by `MH_SEPHA_HAS_<SYSTEM>`, the same shape Euphemy uses for io_uring and Haruka for PortAudio: `xcb` + `xcb-keysyms` (XCB — no Xlib link), `x11` (Xlib), `win32` scope (Win32, linking `-limm32 -lshell32 -lole32 -luuid -lcomdlg32`), `macx` scope + `-framework Cocoa` (Cocoa), `android` scope + `-landroid` (Android). Additional optional helpers: `xkbcommon` (`xkbcommon-compose`), `xrandr`, `xi`, `xcursor`, `xscrnsaver`, `xcb-randr`, `xcb-xinput`, `xcb-cursor`, `xcb-render`, `xcb-xkb`, `xcb-imdkit`, `dbus-1`, and `wayland-client`/`wayland-egl`/`wayland-protocols` (incl. `text-input-unstable-v3` and fractional-scale XML). A build with no backend at all is supported: `createWindow()` then hands back the null window and the application still runs |
 

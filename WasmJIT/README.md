@@ -5,7 +5,7 @@
 `WasmJit` is an experimental WebAssembly runtime/JIT written in C++.
 
 > **In this repository:** WasmJIT is the top-level `WasmJIT/` module of MhLib. The
-> root [`Project.pro`](../Project.pro) builds it as a nested subdirs project after
+> root `CMakeLists.txt` builds it via `WasmJIT/CMakeLists.txt` after
 > `Elvavena` and `Euphemy`; its shared externs live in `../extern/`. The WasmJIT
 > note tree is the sibling `docs_wasmjit_index` node under the root documentation
 > tree; it starts at \ref docs_wasmjit_index.
@@ -266,8 +266,8 @@ WASM_SPEC_SCRIPTS=all ./WasmJit                              # full sweep (loud 
 
 ## Repository layout
 
-The module qmake project is [`WasmJIT.pro`](WasmJIT.pro); the root
-[`Project.pro`](../Project.pro) includes it as the `WasmJIT` subproject. It builds
+The module CMake project is [`CMakeLists.txt`](CMakeLists.txt); the root
+`CMakeLists.txt` includes it when `MHLIB_BUILD_WASMJIT=ON`. It builds
 one library per backend plus the test executable.
 
 | Path | What it is |
@@ -285,7 +285,7 @@ one library per backend plus the test executable.
 
 ## Status (snapshot 2026-11-10)
 
-- [`WasmJIT.pro`](WasmJIT.pro) is a `subdirs` project over `WasmBase`, `WasmStub`,
+- [`CMakeLists.txt`](CMakeLists.txt) builds `WasmBase`, `WasmStub`,
   `LibJit`, `Asmjit`, `Sljit`, `ExampleBackend` and `Test`; all three backends
   build, are selectable by name, and are green on the generic suite.
 - The test target links `libjit`, `libasmjit`, Catch2 and the project libraries;

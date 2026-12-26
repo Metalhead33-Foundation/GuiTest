@@ -12,8 +12,8 @@ Shared implementation details of the \ref mod_kaldid3d11 and
 
 | Item | Value |
 |---|---|
-| qmake target | None (shared `.pri` source list included by `KaldiD3D11` and `KaldiD3D12`) |
-| Consumer hook | `include(../KaldiD3DCommon/KaldiD3DCommon.pri)` exposes `$$KALDID3D_COMMON_SOURCES`, `$$KALDID3D_COMMON_WIN32_SOURCES` and `$$KALDID3D_COMMON_HEADERS` |
+| CMake target | None (shared source directory compiled directly into `KaldiD3D11` and `KaldiD3D12`) |
+| Consumer hook | Listed directly in `Lib/KaldiD3D11/CMakeLists.txt` and `Lib/KaldiD3D12/CMakeLists.txt` |
 | Depends on | Kaldi headers, SPIRV-Cross (`spirv-cross-core`, `spirv-cross-hlsl`), and `extern/directx-headers` (for `win32` and Linux native DXVK/vkd3d builds) |
 
 ## Implemented

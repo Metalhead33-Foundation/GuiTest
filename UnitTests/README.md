@@ -15,29 +15,29 @@ count and tag list come from `./UnitTests/UnitTests --list-tests`, which is auth
 ## Build and run
 
 ```sh
-cd build/Desktop-Debug
-/usr/bin/qmake6 ../../Project.pro
-env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:WasmJIT/Sljit:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests
+cmake --preset debug
+cmake --build build/cmake-debug --target UnitTests -j16
+ctest --test-dir build/cmake-debug --output-on-failure
+./build/cmake-debug/UnitTests/UnitTests "[docs]"
 ```
 
-`LD_LIBRARY_PATH` is required because sibling shared libraries are not resolved through an rpath
-everywhere. `KaldiVK` is linked for Vulkan translation tables (`VkUtil`) without creating a device.
+`BUILD_RPATH` resolves every sibling shared library automatically — no `LD_LIBRARY_PATH` is
+needed. `KaldiVK` is linked for Vulkan translation tables (`VkUtil`) without creating a device.
 
 ### `UnitTests`-only linkage and code generation
 
-- **Executing WasmJIT backend (`WasmJIT/Sljit`):** `UnitTests.pro` links `-lSljit` into `UnitTests`
-  **only** (not into engine libraries or `Sandbox`) so `[scripting][wasm][delegate]` and
-  `[scripting][wasm][phase5]` tests execute guest WebAssembly modules directly.
-- **`ScriptingGen` conformance suites:** `UnitTests.pro` runs `Tools/ScriptingGen/ScriptingGen` via
-  `QMAKE_EXTRA_COMPILERS += scriptinggen_conformance` to emit Catch2 conformance tests into
-  `$$OUT_PWD/generated/conformance/<Base>ConformanceTests.cpp` for:
+- **Executing WasmJIT backend (`WasmJIT/Sljit`):** `UnitTests/CMakeLists.txt` links `WasmJIT::Sljit`
+  into `UnitTests` **only** (with `-Wl,--no-as-needed`, not into engine libraries or `Sandbox`) so
+  `[scripting][wasm][delegate]` and `[scripting][wasm][phase5]` tests execute guest WebAssembly
+  modules directly.
+- **`ScriptingGen` conformance suites:** `UnitTests/CMakeLists.txt` runs `ScriptingGen` to emit
+  Catch2 conformance tests into `generated/conformance/<Base>ConformanceTests.cpp` for:
   - `Tools/ScriptingGen/examples/sample_widget.json`
   - `Sandbox/JS/Descriptors/Localization.json`
   - `Sandbox/JS/Descriptors/IO.json`
   - `Sandbox/JS/Descriptors/Audio.json`
-- **Catch2 dependency:** System installation via `CONFIG += link_pkgconfig` and
-  `PKGCONFIG += catch2-with-main` (Catch2 v3 provides `main()`). Nothing is vendored.
+- **Catch2 dependency:** System Catch2 v3 discovered via `find_package(Catch2 3)` with a
+  `pkg-config` (`catch2-with-main`) fallback. Nothing is vendored.
 
 ## Useful Catch2 filters
 

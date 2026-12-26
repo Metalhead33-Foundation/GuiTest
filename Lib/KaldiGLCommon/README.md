@@ -13,8 +13,8 @@ only target one GLSL dialect at a time.
 
 | Item | Value |
 |---|---|
-| qmake target | None (shared `.pri` source list included by `KaldiGL` and `KaldiGLES`) |
-| Consumer hook | `include(../KaldiGLCommon/KaldiGLCommon.pri)` exposes `$$KALDIGL_COMMON_SOURCES` and `$$KALDIGL_COMMON_HEADERS` |
+| CMake target | None (shared source directory compiled directly into `KaldiGL` and `KaldiGLES`) |
+| Consumer hook | Listed directly in `Lib/KaldiGL/CMakeLists.txt` and `Lib/KaldiGLES/CMakeLists.txt` |
 | Depends on | Kaldi headers, `Lib/glad/`, `Elvavena`, and SPIRV-Cross (`spirv-cross-core`, `spirv-cross-glsl`) |
 
 ## Implemented
@@ -169,7 +169,7 @@ values clamped, text re-parsed).
 tool; hand-written backend code must not be mixed into it.
 `Lib/KaldiGLCommon/` follows the same pattern the repository already uses for
 `Lib/Kaldi/Kaldi.pri`: an include path plus a source list that consuming projects
-pull in. Nothing here is a subproject, so `Project.pro` does not list it.
+pull in. Nothing here is a subproject, so `Lib/CMakeLists.txt` does not list it.
 
 ### Regenerating the loader
 

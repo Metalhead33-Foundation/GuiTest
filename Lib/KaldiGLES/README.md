@@ -29,11 +29,11 @@ compiled without Position-Independent Code (`-fPIC`)
 
 | Item | Value |
 |---|---|
-| qmake target | `KaldiGLES` (`TEMPLATE = lib`, shared, C++20, no Qt) |
+| CMake target | `KaldiGLES` (`MhLib::KaldiGLES`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
 | Dialect macro | `GLES_IMPLEMENTATION` (selects namespace `GLES`, `<glad/gles2.h>`) |
 | Files | `KaldiGLESDevice.hpp` / `KaldiGLESDevice.cpp` / `KldImplLib.h`, plus the shared sources from `KaldiGLCommon` |
-| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; glad loader sources `Lib/glad/src/egl.c`, `Lib/glad/src/gles2.c`; links `Elvavena`, `spirv-cross-core` and `spirv-cross-glsl` for SPIR-V to GLSL ES cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
+| Depends on | `MhLib::Kaldi` headers; glad loader sources `Lib/glad/src/egl.c`, `Lib/glad/src/gles2.c`; links `MhLib::Elvavena`, `spirv-cross-core` and `spirv-cross-glsl` for SPIR-V to GLSL ES cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
 
 ## Implemented
 

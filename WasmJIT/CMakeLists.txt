@@ -1,0 +1,12 @@
+add_subdirectory(WasmBase)
+add_subdirectory(WasmStub)
+add_subdirectory(LibJit)
+add_subdirectory(Asmjit)
+add_subdirectory(Sljit)
+add_subdirectory(Tools/Bindings)
+add_subdirectory(Tools/Managed)
+add_subdirectory(Test/ExampleBackend)
+
+if(MHLIB_BUILD_WASMJIT_TESTS)
+    add_subdirectory(Test)
+endif()

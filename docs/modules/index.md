@@ -73,5 +73,4 @@ exactly once, with no duplicated content ([`../DOCUMENTATION.md`](../DOCUMENTATI
 **Adding a module** takes three steps: create `<Module>/README.md` (in `Lib/`, `Plugins/`, `Tools/` or the
 root) in the shape of §3, put
 the `\page` line at its top, and add one row to the tables above. The `[docs]` test fails
-until all three are done. The module list as the build sees it is
-[`../../Project.pro`](../../Project.pro).
+until all three are done. The module list as the build sees it is `CMakeLists.txt`.

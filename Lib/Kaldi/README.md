@@ -29,8 +29,8 @@ vkd3d-proton blocks of their `.pro` files pending a native Windows SDK/hardware 
 
 | Item | Value |
 |---|---|
-| qmake target | `Kaldi` (no public linkable API; header-only contract + facade) |
-| Consumer hook | `include(Lib/Kaldi/Kaldi.pri)` adds the include path; do not link `-lKaldi` |
+| CMake target | `Kaldi` (`MhLib::Kaldi`, `INTERFACE` header-only contract + facade) |
+| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Kaldi)` (adds include path; no `-lKaldi`) |
 | Depends on | C++20 standard library (links no windowing library and no graphics API) |
 
 ## Implemented

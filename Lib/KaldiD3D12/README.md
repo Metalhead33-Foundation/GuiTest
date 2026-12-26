@@ -39,10 +39,10 @@ compiled without Position-Independent Code (`-fPIC`)
 
 | Item | Value |
 |---|---|
-| qmake target | `KaldiD3D12` (`TEMPLATE = lib`, shared, C++20, no Qt) |
+| CMake target | `KaldiD3D12` (`MhLib::KaldiD3D12`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
 | Files | `KaldiD3D12Device.*`, `KldImplLib.h`, `D3D12Context.*`, `D3D12Util.*`, `D3D12Capabilities.*`, `D3D12CommandExecutor.*`, `D3D12ExecutorResources.cpp`, `D3D12ExecutorPipelines.cpp`, `D3D12AbiShim.hpp`, `D3D12Modern.hpp` (win32; also the Linux vkd3d-proton build), plus the shared sources from `KaldiD3DCommon` |
-| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency). The previous `-lspirv-cross-glsl` link was wrong: this backend emits HLSL. |
+| Depends on | `MhLib::Kaldi` headers; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency). The previous `-lspirv-cross-glsl` link was wrong: this backend emits HLSL. |
 | Platform | Windows (Direct3D 12); the portable `.so` stub target is still generated on other hosts |
 
 ## Implemented
