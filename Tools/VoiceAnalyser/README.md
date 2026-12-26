@@ -30,12 +30,9 @@ otherwise `E` when `F2 >= 1500` else `U`. `F1` leads because it is the jaw; a vo
 held one only after two consecutive frames, and a closure keeps the held vowel for five frames.
 
 The `lpc` path reads the same chart off a *resonance* rather than off a peak of a
-long-term-normalised spectrum, and the two readings are not the same number: on the Dorn line
-the spectral path's `F1` sits around 670 Hz (median) where the LPC one sits around 480 Hz -
-which is the average male vowel's true `F1`. The same chart therefore puts more keys in `O`
-and fewer in `AA` there (`spectral`: `AA 749 E 625 O 131 U 129`; `lpc`: `AA 457 E 302 O 754
-U 119`, with the same `sil 272 M 565`). A frame whose envelope has no local maximum in
-250..1000 Hz has no `F1` to read at all and keeps the held vowel instead of guessing.
+long-term-normalised spectrum, so `F1` sits closer to the true vocal-tract resonance and shifts
+some frames from `AA` toward `O` relative to `spectral`. A frame whose envelope has no local
+maximum in 250..1000 Hz keeps the held vowel instead of guessing.
 
 Still not a phoneme recogniser: `spectral` and `lpc` read two formant frequencies, so `I`
 lands in `E`, `U` is rare, and a consonant closure is the level dipping rather than a stop -
@@ -92,8 +89,7 @@ VoiceAnalyser line.wav line.lvis --mode rhubarb --rhubarb build/rhubarb/rhubarb
 
 Nothing is written into the source tree: the binary lands in `build/rhubarb/rhubarb` with its
 `res/sphinx` (the en-us PocketSphinx model) copied beside it. With `rhubarb` on `PATH` the
-`--rhubarb` option can be left out. Built and run with Rhubarb 1.14.0: the Dorn line came out
-as `A 190 B 969 C 419 D 89 E 238 F 201 G 46 H 77 X 242` over 2471 keys.
+`--rhubarb` option can be left out.
 
 Rhubarb reads WAVE only and is launched as
 
@@ -101,11 +97,11 @@ Rhubarb reads WAVE only and is launched as
 rhubarb -q -f json --threads 1 -o <temp.json> <temp.wav>
 ```
 
-`--threads 1` is deliberate: rhubarb's default is a worker per core, and two runs on the same
-99 s line differed (32 s on every core, 105 s on one). A canonical `.lvis` has to be
-reproducible, so the tool pays the time for a byte-identical record.
+`--threads 1` is deliberate: rhubarb's default is a worker per core, and multi-threaded runs can
+differ slightly. A canonical `.lvis` has to be reproducible, so the tool pays the time for a
+byte-identical record.
 
-so `VoiceAnalyser` first writes the decoded line (any format libsndfile reads) as a 16-bit mono
+`VoiceAnalyser` first writes the decoded line (any format libsndfile reads) as a 16-bit mono
 WAVE through `writeWav`, and deletes it after the run. `--rhubarb-json <file>` skips the run
 and reads an export that already exists - the way to test the translation without the tool.
 Rhubarb's JSON is a `metadata` block (`soundFile`, `duration`) and a `mouthCues` array of
@@ -152,11 +148,11 @@ onto the rig's targets about like this (Rhubarb's phonetic notes in brackets):
 | `X` | rest, not speaking | empty (the rest pose) |
 
 The male head's converted directory carries `head_rhubarb.lvmap` and `teeth_rhubarb.lvmap` that
-follow this table, and the **MetaHuman Lip-Sync Demo's clips are the Rhubarb ones**:
-`dorn_line_rhubarb.lvis` expanded through those maps into `dorn_head_lip.lanim` /
-`dorn_teeth_lip.lanim`. The six-viseme spectral track (`dorn_line.lvis`) and its maps
-(`head.lvmap`, `teeth.lvmap`) stay beside them, and either pair expands into the same clip
-names.
+follow this table, and the **MetaHuman Lip-Sync Demo** expands `dorn_line_rhubarb.lvis` against
+them at load time (`Sandbox/GltfSceneView.cpp`, `initializeVisemeClips()`) rather than shipping
+cooked `dorn_head_lip.lanim` / `dorn_teeth_lip.lanim` clips. The six-viseme spectral track
+(`dorn_line.lvis`) and its maps (`head.lvmap`, `teeth.lvmap`) stay beside them as an alternate
+input.
 
 ## 3. What it reads
 

@@ -2,10 +2,21 @@
 
 # KaldiD3DCommon
 
-Shared implementation details of the [KaldiD3D11](../KaldiD3D11/README.md) and
-[KaldiD3D12](../KaldiD3D12/README.md) backends. **No library is built here** - like
-[`KaldiGLCommon`](../KaldiGLCommon/README.md), the sources are compiled into the consuming
-backend.
+Shared implementation details of the \ref mod_kaldid3d11 and
+\ref mod_kaldid3d12 backends. **No library is built here** - like
+\ref mod_kaldiglcommon, the sources are compiled into the consuming backend.
+
+**Status: implemented (shared backend sources; no library target).**
+
+## Build and consumption
+
+| Item | Value |
+|---|---|
+| qmake target | None (shared `.pri` source list included by `KaldiD3D11` and `KaldiD3D12`) |
+| Consumer hook | `include(../KaldiD3DCommon/KaldiD3DCommon.pri)` exposes `$$KALDID3D_COMMON_SOURCES`, `$$KALDID3D_COMMON_WIN32_SOURCES` and `$$KALDID3D_COMMON_HEADERS` |
+| Depends on | Kaldi headers, SPIRV-Cross (`spirv-cross-core`, `spirv-cross-hlsl`), and `extern/directx-headers` (for `win32` and Linux native DXVK/vkd3d builds) |
+
+## Implemented
 
 | File | Purpose |
 |---|---|
@@ -29,10 +40,11 @@ on every host. `D3DUtil.cpp` needs `<dxgiformat.h>` and is therefore built insid
 own backends because `D3D11_INPUT_ELEMENT_DESC` and `D3D12_INPUT_ELEMENT_DESC` are different
 types.
 
-The input is HLSL authored at Shader Model 4/5 level, compiled to Vulkan SPIR-V 1.0 by
-`dxc` at build time (through the `ShaderGen` subproject); this cross-compiler's Shader
-Model 5.0/5.1 output is what bounds which shader constructs the engine may use (no Shader
-Model 6 features). The authoring rules are in
+The general shader input is HLSL authored at Shader Model 4/5 level and compiled to Vulkan
+SPIR-V 1.0 by `dxc` at build time (through the `ShaderGen` subproject), so most stages stay
+within Shader Model 5.0/5.1 output. The DXC profile map in `D3DShaderCompiler.cpp` upgrades
+SM 5.x profiles to SM 6.0 for DXIL and preserves mesh/amplification stages at
+`ms_6_5`/`as_6_5` when a backend enables SM 6.5 mesh pipelines. The authoring rules are in
 [`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md).
 
 ## The feature report
@@ -56,7 +68,7 @@ one of five statuses:
 `BackendPending` is what keeps `Supported` truthful while an executor lacks a command: both
 Direct3D backends now have real capability probes, devices and executors, so the rows they
 translate report `Supported`, while commands that still have no handler (for example D3D11 tile
-mapping or D3D12 mip generation/mesh shaders) stay `BackendPending` instead of claiming support.
+mapping, mesh shaders, VRS, or sampler feedback) stay `BackendPending` instead of claiming support.
 The level and device checks come first, because "your hardware is too old" is a more useful answer
 than "my translator is missing".
 
@@ -110,3 +122,9 @@ declaration would still be memory corruption rather than a compile error. So:
    DXVK Native's header shims (`extern/dxvk/include/native/`) supply without a build.
 3. Only the DXGI-dependent translation units are `win32`-gated, because they need `windows.h` for
    the COM types; the SPIR-V -> HLSL half is portable and runs here.
+
+## TODOs and known gaps
+
+- [ ] **[Deferred]** Native Windows SDK header and COM vtable validation against a real
+      Windows toolchain (mingw-w64 headers in `extern/directx-headers` are not the SDK
+      authority).

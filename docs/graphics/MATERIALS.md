@@ -5,9 +5,8 @@ and the divergences each of them records*
 
 Status: design note - It owns the unified material description,
 the Lotte surface script dialect and its tutorial (§3.3) and divergence from Quake, the
-glTF 2.0 import and the dependency decision that currently keeps it switched off, the
-glTF 1.0 up-conversion plan, the full glTF PBR core/extension coverage matrix, and the
-animation/skin plan. The API
+glTF 2.0 plugin import (`Plugins/Gltf`), the glTF 1.0 up-conversion table, the full glTF PBR
+core/extension coverage matrix, and the animation/skin/instancing pipeline. The API
 reference is the headers
 ([`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp),
 [`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
@@ -618,7 +617,7 @@ becomes folklore:
 | `nopicmip`, `nomipmaps`, `tessSize`, `entityMergable`, `projectionShadow`, `clampTime` | **recorded as state** (`LegacySurfaceOptions`, `.lss` surface/stage directives) | A converted asset should not silently lose its engine hints: the script keeps the switches and `LegacyPipelineState` turns them into pipeline-facing state (sampler mip policy, tessellation level, animation time clamp, billboard flag), so a renderer can honour or ignore them by name |
 | `q3map_*` directives | **dropped** | Map *compiler* directives (light, lightmap scale, terrain...). They are not runtime data at all; a map converter writes them to its own settings |
 | `videomap`, `tcGen environment` cubemap | **dropped as written**, `uvSource environment` exists | A shader samples a reflection; a `videomap` played a video through texture units. The environment *source* is the honest equivalent and is implemented as a UV source, not as the GL1 cubemap hack |
-| `lightmap` stage, `fogparms`, `skyparms`, `portal` | **state only, machinery deferred** | The model can express "this pass samples the light map" and "this surface is a portal", but there is no light-map pass, no sky renderer and no portal renderer yet. Recording the vocabulary without pretending to implement it is the point |
+| `lightmap` stage, `fogparms`, `skyparms`, `portal` | **flags recorded; sky & portal passes landed** | `SkyboxPass` (`GFX/LteSkybox.hpp`) and `PortalChildPass` (`GFX/LtePortalConsumer.hpp`) are implemented; there is no baked light-map pass (dynamic probes/RC replace it) |
 | `deformVertexes autosprite2` | `autosprite2` stage switch (recorded in `LegacySurfaceOptions`) | Kept as the billboard flag `LegacyPipelineState::billboard`; `autoSprite` remains the generic deform |
 
 Two deliberate *additions*: `depthTest`/`depthWrite`/`alphaTest` are surface-level, not
@@ -674,7 +673,7 @@ a factor in `MaterialDescription` without importer and shader wiring is not cove
 
 | Property | glTF authoring | Model and reference | Renderer today |
 |---|---|---|---|
-| Alpha Coverage | Core `alphaMode` (`OPAQUE`/`MASK`/`BLEND`), `alphaCutoff` default `0.5`, base-colour alpha and `COLOR_0.a` | `AlphaMode`, `alphaCutoff`, `resolveRenderState`; alpha test compares `opacity >= cutoff` | Rendered: OPAQUE/MASK/BLEND, discard alpha test, sorted transparent queue; alpha-to-coverage/coverage masks are not wired |
+| Alpha Coverage | Core `alphaMode` (`OPAQUE`/`MASK`/`BLEND`), `alphaCutoff` default `0.5`, base-colour alpha and `COLOR_0.a` | `AlphaMode`, `alphaCutoff`, `resolveRenderState`; alpha test compares `opacity >= cutoff` | Rendered: OPAQUE/MASK/BLEND, discard alpha test, sorted transparent queue, screen-space & object-space hashed alpha, and `BlendState::alphaToCoverage` (`OpSetBlendState::alphaToCoverage`, `coverage_probe.frag.hlsl`) |
 | Ambient Occlusion | Core `occlusionTexture` red channel, `occlusionTexture.strength` | `TextureSlot::Occlusion`, `MaterialDescription::occlusionStrength`, `TextureBinding::factor` | Rendered: multiplies indirect diffuse, combined with screen-space AO |
 | Base Color | Core `pbrMetallicRoughness.baseColorFactor` RGBA, `baseColorTexture` sRGB, `COLOR_0` | `baseColourFactor`, `TextureSlot::BaseColour`, vertex colour product | Rendered: sRGB texture decode, factor and vertex colour product |
 | Emissive | Core `emissiveFactor` RGB and `emissiveTexture` sRGB | `emissiveFactor`, `TextureSlot::Emissive`, HDR emission | Rendered; `KHR_materials_emissive_strength` implemented below |
@@ -850,33 +849,13 @@ mesh format remain the long-term sources.
 
 ## 6. The dependency, and glTF 1.0
 
-### 6.1 fastgltf is installed, measured, and switched off
+### 6.1 fastgltf lives in `Plugins/Gltf`
 
-The importer is written against [fastgltf](https://github.com/spnda/fastgltf) 1.0.1 instead
-of a hand-written parser, because the parser was never the interesting part: the *model* is,
-and a spec-complete reader already exists. But fastgltf is not lean, and it is not
-self-contained:
-
-| Component | Version installed | Note |
-|---|---|---|
-| `libfastgltf.a` | 1.0.1 | 10.6 MB static archive, installed as a CMake package |
-| `simdjson` | 5.3.0 | fastgltf's floor is 5.3.0; found through `pkg-config` |
-| `simdutf` | 9.3.3 | floor 9.3.3; found through `pkg-config` |
-
-Three link-time dependencies for one asset loader in a graphics library is a decision that
-was postponed while the importer proved itself: it started behind a `GLTF=1` switch on
-`Lotte.pro`, and **the switch is gone - the importer is the glTF plugin now**
-([`PLUGINS.md`](../PLUGINS.md), [`mod_gltf`](../../Plugins/Gltf/README.md)).
-
-`Plugins/Gltf` (library `LotteGltf`) links fastgltf, simdjson and simdutf itself, and
-`Lotte.pro` mentions none of them: `libLotte.so` contains no glTF code at all. The harnesses
-and the converter opt in by including `Plugins/Gltf/Gltf.pri`, which is the same one-line
-change the switch asked for, without the switch. The importer's assertions (`[gltf]`) run
-against the plugin.
-
-The public header never names a fastgltf type. That was the condition for writing against it
-at all: a future replacement - our own reader, a different library, or a build-time
-converter that emits our own binary format - changes one translation unit.
+The importer uses [fastgltf](https://github.com/spnda/fastgltf) 1.0.1 (`simdjson` 5.3.0,
+`simdutf` 9.3.3). Rather than adding three link dependencies to `libLotte.so`, the importer
+lives unconditionally in `Plugins/Gltf` (`LotteGltf`, [`PLUGINS.md`](../PLUGINS.md),
+\ref mod_gltf): `libLotte.so` contains no glTF code at all, and harnesses opt in via
+`include(Plugins/Gltf/Gltf.pri)`. The public header never names a fastgltf type.
 
 ### 6.2 glTF 1.0 is detected and refused by name
 
@@ -949,13 +928,10 @@ palette (the last bullet below), so the plan below keeps the boundary honest:
   quaternions (sign-aligned, normalised once) and convert once, the same arithmetic
   `Shaders/skin_common.hlsl` implements for the GPU. The SSBO stays the default binding for
   both payload forms; the texture is the fallback for both.
-- **Assimp is the rig bridge.** Lotte already links Assimp at run time, and it provides what
-  this importer deliberately only summarises: `aiBone` chains with per-vertex
-  `mBoneWeights`, `aiAnimation` channels, and a material model a converter can map onto §5.
-  It is therefore the source for bones *and* a second opinion on materials - and, like
-  fastgltf, a dependency that may move to tooling later (deferred indefinitely, see §6.1).
-  Assimp does **not** cap influences per vertex, so the four-influence limit above is the
-  engine's, applied at import.
+- **Assimp is the rig bridge (plugin).** `Plugins/Assimp` (\ref mod_assimp; `Lotte` itself does
+  not link Assimp) converts `aiBone` chains with per-vertex `mBoneWeights`, `aiAnimation`
+  channels, and Assimp materials onto §5. Assimp does **not** cap influences per vertex, so
+  the four-influence limit above is applied at import.
 - **Keyframes are baked.** glTF's `LINEAR`, `STEP` and `CUBICSPLINE` channels become one flat
   sampler table per animation (times plus values, strides included), uploaded once and read
   by the same shader that skins. An animated node's TRS then replaces the static TRS the
@@ -977,15 +953,10 @@ palette (the last bullet below), so the plan below keeps the boundary honest:
   The Sandbox plays node TRS and material base-colour pointer clips by refreshing baked
   world-space vertex ranges (`UploadedMesh::recordVertexUpdate`) and the material surface, and a
   skinned primitive is re-baked through that palette the frame a joint moved (`RiggedFigure`,
-  `Fox` and `RecursiveSkeletons` animate that way). Morph weights have the
-  `UploadedMorphTargets`/morph vertex path above. What is still open is the *GPU* skinned draw
-  for the full material path: the skinned vertex modules interpolate position, normal and
-  colour only - no UV, no tangent - so they serve an untextured material. Every palette variant
-  already shares the *same* fragment module (`lambert.frag`, `shadow.frag`), so the difference
-  is entirely vertex-stage: giving them UV and tangent is a change to the four vertex bodies,
-  and a deferred layout (one fragment pass over a G-buffer, animated geometry fed by a matching
-  vertex stage) would make that difference even cheaper. That decision is deferred; it is a
-  pipeline variant decision either way, not a missing mesh path.
+  `Fox` and `RecursiveSkeletons` animate that way). **Full PBR GPU skinning is implemented:**
+  `Lib/Lotte/Shaders/lambert_skinned_body.hlsl` uses the 8-channel skinned vertex layout and
+  interpolates `UV0`, `UV1`, world-space normal, tangent with handedness, colour,
+  worldPosition, and objectPosition, sharing `lambert.frag` / `shadow.frag` with static draws.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -994,14 +965,16 @@ facts intact - the importer is not the part that is missing.
 ## 8. Instancing, batching and vertex formats
 
 `EXT_mesh_gpu_instancing` is a node extension, so the importer reports it per node
-(`GltfNode::instanced`) and leaves the data as accessor metadata like every other attribute.
-Two renderer strategies are planned and neither is implemented yet:
+(`GltfNode::instanced`) and leaves the data as accessor metadata like every other attribute:
 
-- **Instanced rendering**: one draw per (mesh, material) with
-  `MeshDrawRange::instanceCount` and the per-instance TRS from a dedicated buffer.
-- **Batching**: primitives sharing a material and a vertex layout are merged into one buffer;
-  the batch key is (material index, layout, topology), and `MeshDrawRange` records where each
-  original primitive ended up.
+- **Instanced rendering (implemented):** both vertex-stream (`Kld::VertexStepMode::Instance`,
+  `ShellPass`, `GrassDraw`) and SSBO (`ForwardPass::createInstanced`,
+  `ShadowPass::createInstanced`, `ForwardPass::createInstancedMorphed`,
+  `InstanceRecord`/`InstanceBuffer`) paths are implemented; Sandbox draws `SimpleInstancing`
+  under `bInstanced`.
+- **Batching (partial):** primitives sharing a material and vertex layout can be merged into
+  one buffer keyed by `(material index, layout, topology)`, with `MeshDrawRange` tracking each
+  original primitive.
 
 The importer's part in both is done: document indices stay intact so the builder can group by
 them.
@@ -1066,8 +1039,9 @@ and CPU weighted sum.
   scene render adapter connect the scene weights to the upload. Instanced morph is
   `ForwardPass::createInstancedMorphed` over `lambert_instanced_morph.vert`, and the
   previous-weight half of a morph motion vector is `MorphTargetSet::rememberWeights`/
-  `previousDisplacement`/`motionDelta` with `Gfx::MorphPreviousWeights`; a GPU motion-vector
-  pass that consumes that buffer is still the follow-up.
+  `previousDisplacement`/`motionDelta` with `Gfx::MorphPreviousWeights`, consumed on the GPU
+  by `VelocityPass::recordDynamic` + `velocity_dynamic_skinned.vert.hlsl`
+  (`GFX/LteMotionBlurPass.hpp`).
 
 ### 8.3 The mesh pipeline: three inputs, one type, one file
 
@@ -1169,28 +1143,19 @@ exposes `bProceduralMaterial` / `sProceduralRecipe` / `uProceduralSize`, `bIconC
 / `uIconSize`, and the existing `bWboit` / `bDof` post toggles with headless captures.
 
 **What is still a gap:** a custom `SurfaceMaterial` callback has no GPU recipe (built-in
-`IconMaterial` recipes are GPU-evaluated; custom callbacks need pre-baking or the CPU path); motion
-blur still needs a Sandbox velocity-texture producer. Those are recorded in
-`docs/graphics/RENDERING_ROADMAP.md` §11.
+`IconMaterial` recipes are GPU-evaluated; custom callbacks need pre-baking or the CPU path).
+`VelocityPass` + Sandbox `bMotionBlur` (`gpu-motionblur.json`) already provide the GPU
+motion-blur velocity producer. See [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §10.1 for
+remaining open rendering items.
 
 ## 10. What is tested
 
-| Suite | Covers |
-|---|---|
-| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler` extras and legacy/Assimp fields), the Quake aliases and their switch, diagnostic line numbers, recovery, a complete all-field `parse(write(parse(text)))` round trip, canonical texture-path ordering with comments dropped, script-to-material conversion, texture path resolution, the sampler resolution order, the enum name tables, and the nine example surfaces of the §3.3 tutorial (each parsed, diagnosed, and written as a fixed point) |
-| `VertexFormatTests.cpp` | primitive-type byte sizes against the Kaldi bitfield, offsets and stride for a channel set, packing (`F3x16`/`F2x16`/`UN8x4`), canonical ordering regardless of insertion order, channel override/removal, and that a copied or moved layout keeps its descriptor pointing at its own array |
-| `MeshDataTests.cpp` | channel packing round trips (including `F2x16` and `UN8x4` precision), refusal of a channel the layout lacks, submesh index/vertex ranges, stride-invariant vertex appends, half-float conversion |
-| `MeshFormatTests.cpp` | `.lmesh` round trip (layout, bytes, indices, submeshes, name), a foreign stream refused by magic, a layout-less mesh refused on write, and the zstd device composition |
-| `AssimpMeshTests.cpp` | `aiMesh` channel extraction, quad fan-triangulation, and the five-influence case capped to four and renormalised |
-| `AssimpMaterialTests.cpp` | `aiMaterial` legacy colours/Phong values/state and texture stacks with per-layer blend, operation, mapping, axis, flags and wrap modes |
-| `MeshUploadTests.cpp` | the two buffer creations (sizes, usages, and payloads that point at the mesh's own bytes), the view borrowing the mesh's layout, submesh→draw-range conversion, and the empty-mesh no-op |
-| `SkinPaletteTests.cpp` | `jointWorld * inverseBind` composition, resizing, the four-texels-per-matrix image, the SSBO creation and update operations, and the empty-palette no-op |
-| `MorphTargetTests.cpp` | delta-length validation, default/clamped weights, the weighted position/normal sums and an out-of-range vertex |
-| `ShadowMapTests.cpp` | the light orthographic projection, the bilinear-weighted PCF tap and bias path, and the depth-only pass's pipeline/uniform/draw order |
-| `GltfIOTests.cpp` (`Plugins/Gltf`) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries and channel clips, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
-
-The glTF cases link the `Plugins/Gltf` plugin ([`PLUGINS.md`](../PLUGINS.md)); the
-surface-script cases run in Lotte itself, because the dialect has no dependency.
+Key Catch2 suites and tags (see \ref mod_unittests for full layout):
+`SurfaceScriptTests.cpp` (`[material][script]`, including the nine `.lss` blocks in §3.3),
+`VertexFormatTests.cpp`, `MeshDataTests.cpp`, `MeshFormatTests.cpp`, `MeshUploadTests.cpp`,
+`SkinPaletteTests.cpp`, `MorphTargetTests.cpp`, `ShadowMapTests.cpp`,
+`AssimpMeshTests.cpp`, `AssimpMaterialTests.cpp` (`Plugins/Assimp`), and
+`GltfIOTests.cpp` (`Plugins/Gltf`).
 
 ## References
 
@@ -1208,11 +1173,10 @@ surface-script cases run in Lotte itself, because the dialect has no dependency.
   per-vertex vocabulary (§8.1) that `LteVertexFormat` generalises into channels.
 - [`LteVertexFormat.hpp`](../../Lib/Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
   the layout builder.
-- [`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp) - the model these notes
+- [`LteMaterialModel.hpp`](../../Lib/Lotte/Material/LteMaterialModel.hpp) - the model these notes describe.
 - [`LteProceduralMaterial.hpp`](../../Plugins/Procedural/LteProceduralMaterial.hpp) and
   [`LteMaterialGpu.hpp`](../../Lib/Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
   `MaterialDescription` bridge and the compute-shader material generator (§9).
-  describe.
 - [`LteSurfaceScript.hpp`](../../Lib/Lotte/Material/LteSurfaceScript.hpp),
   [`LteGltfIO.hpp`](../../Plugins/Gltf/LteGltfIO.hpp) and
   [`LteAssimpMaterial.hpp`](../../Plugins/Assimp/LteAssimpMaterial.hpp) - the three dialects' APIs.

@@ -60,6 +60,7 @@
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 #include <functional>
@@ -301,31 +302,66 @@ private:
 };
 
 /**
- * @brief The query-pool gate: the contract for Kaldi's occlusion queries.
+ * @brief Combines multiple occlusion gates behind one @ref OcclusionGate seam.
  *
- * The intended sequence per candidate, once a renderer wires this up, is the classic one:
+ * Returns `Unknown` when no child gate is ready, `Occluded` as soon as any ready child gate
+ * proves the box hidden, and `Visible` otherwise. Non-owning: callers retain every child gate.
+ */
+class MH_LOTTE_API CompositeOcclusionGate final : public OcclusionGate
+{
+public:
+	/// @brief Constructs an empty composite gate.
+	CompositeOcclusionGate() = default;
+
+	/**
+	 * @brief Appends a non-owning child gate (null pointers are ignored).
+	 * @param gate Child gate to consult; must outlive this composite gate.
+	 */
+	void addGate(const OcclusionGate* gate);
+	/// @brief Removes all registered child gates.
+	void clear() noexcept;
+	/// @brief Number of registered child gates.
+	[[nodiscard]] std::size_t gateCount() const noexcept { return gates_.size(); }
+
+	/**
+	 * @brief Reports whether at least one registered child gate is ready.
+	 * @return True when @ref test can produce a verdict.
+	 */
+	[[nodiscard]] bool isReady() const noexcept override;
+	/**
+	 * @brief Tests a box against every ready child gate.
+	 * @param bounds World-space bounds of the candidate.
+	 * @return `Occluded` if any ready child occludes @p bounds, `Visible` if all ready children
+	 *         keep it, or `Unknown` when no child is ready.
+	 */
+	[[nodiscard]] OcclusionVerdict test(const Elv::Util::Aabb& bounds) const override;
+
+private:
+	std::vector<const OcclusionGate*> gates_; ///< Non-owning child gates.
+};
+
+/**
+ * @brief The query-pool gate: Kaldi occlusion query recording, resolution and multi-frame ring.
  *
- * 1. `QueryPool::reset` the frame's range at the start of the frame;
- * 2. for each candidate, `QueryPool::begin(query)` and draw its bounding proxy (the
- *    simplified asset, or just a box) into the depth buffer;
- * 3. `QueryPool::end(query)`;
- * 4. `QueryPool::readResults` an earlier frame's range, because a query's answer is only
- *    available after the GPU finished that frame. The gate therefore lags by the number of
- *    frames in flight, and a candidate with no resolved result yet reads as `Unknown`.
+ * Supports both single-frame manual recording (`createPool`, `resetRange`, `begin`, `end`,
+ * `readResults`) and a multi-frame in-flight ring (`createPool(commands, queryCount, frames)`
+ * followed by `beginFrame`, `beginForFrame`, `endForFrame`, `endFrame`), which isolates each
+ * in-flight frame's query slots and reads back the oldest slot before resetting it for reuse.
  *
- * Until that wiring exists this gate reports `Unknown` for everything - which costs the
- * occlusion test and nothing else, because "unknown" means "draw".
- *
- * @warning Not wired to a backend. `Kaldi` exposes the whole vocabulary
- *          (`CreateQueryPool`, `ResetQueryPool`, `BeginQuery`, `EndQuery`,
- *          `ReadQueryResults`) and `Kld::HalCapabilities::supportsQueries` reports whether a
- *          device can do it, but no renderer records or resolves those queries yet.
+ * @note `test(const Elv::Util::Aabb&)` returns `Unknown` because an `Aabb` carries no query slot
+ *       id; query resolved slot verdicts with @ref testQuery.
  */
 class MH_LOTTE_API QueryOcclusionGate final : public OcclusionGate
 {
 public:
 	/// @brief Constructs a gate with no query results.
 	QueryOcclusionGate() = default;
+	/// @brief Destroys the gate.
+	~QueryOcclusionGate() override = default;
+	/// @brief Moves a gate and rebinds ring readback tags to this instance.
+	QueryOcclusionGate(QueryOcclusionGate&& other) noexcept;
+	/// @brief Move-assigns a gate and rebinds ring readback tags to this instance.
+	QueryOcclusionGate& operator=(QueryOcclusionGate&& other) noexcept;
 
 	/// @brief Resets the result table for @p queryCount query slots.
 	void reset(std::size_t queryCount);
@@ -341,10 +377,47 @@ public:
 	/**
 	 * @brief Creates the occlusion query pool and result table.
 	 * @param commands Command buffer that owns the pool handle.
-	 * @param queryCount Number of query slots in the pool.
+	 * @param queryCount Number of query slots per frame.
+	 * @param framesInFlight Number of ring slots in the pool (clamped to at least 1).
 	 * @return True when the pool was created.
 	 */
-	bool createPool(CommandBuffer& commands, std::size_t queryCount);
+	bool createPool(CommandBuffer& commands, std::size_t queryCount,
+			std::uint32_t framesInFlight = 1u);
+	/// @brief Number of in-flight frame slots allocated in the ring.
+	[[nodiscard]] std::uint32_t frameRingSize() const noexcept { return frameRingSize_; }
+	/// @brief Number of local query slots allocated per frame.
+	[[nodiscard]] std::size_t slotsPerFrame() const noexcept { return slotsPerFrame_; }
+	/// @brief Index of the active ring slot (`0 .. frameRingSize() - 1`).
+	[[nodiscard]] std::uint32_t currentFrameSlot() const noexcept { return frameCursor_; }
+	/**
+	 * @brief First pool query index belonging to @p frameSlot.
+	 * @param frameSlot Ring slot index (wrapped modulo @ref frameRingSize).
+	 * @return Base query index in the underlying query pool.
+	 */
+	[[nodiscard]] std::uint32_t frameQueryOffset(std::uint32_t frameSlot) const noexcept;
+	/**
+	 * @brief Reads back the oldest completed frame in the active ring slot (when warm) and resets
+	 *        the slot for this frame's queries.
+	 * @param commands Command buffer receiving `ReadQueryResults` and `ResetQueryPool`.
+	 */
+	void beginFrame(CommandBuffer& commands);
+	/**
+	 * @brief Records the beginning of local query @p localQuery inside the active frame slot.
+	 * @param commands Command buffer owning the pool.
+	 * @param localQuery Local slot in `0 .. slotsPerFrame() - 1`.
+	 */
+	void beginForFrame(CommandBuffer& commands, std::uint32_t localQuery) const;
+	/**
+	 * @brief Records the end of local query @p localQuery inside the active frame slot.
+	 * @param commands Command buffer owning the pool.
+	 * @param localQuery Local slot in `0 .. slotsPerFrame() - 1`.
+	 */
+	void endForFrame(CommandBuffer& commands, std::uint32_t localQuery) const;
+	/**
+	 * @brief Advances the ring cursor to the next in-flight frame slot.
+	 * @param commands Command buffer for the frame (unused for deferred ring readback).
+	 */
+	void endFrame(CommandBuffer& commands);
 	/** @brief Records a reset of @p queryCount queries starting at @p firstQuery. */
 	void resetRange(CommandBuffer& commands, std::uint32_t firstQuery = 0,
 			std::uint32_t queryCount = 0) const;
@@ -373,14 +446,27 @@ public:
 	[[nodiscard]] OcclusionVerdict test(const Elv::Util::Aabb& bounds) const override;
 	/**
 	 * @brief Tests query @p query against its resolved result.
+	 * @param query Query index to look up.
 	 * @return `Visible` for true, `Occluded` for false, `Unknown` when pending/out of range.
 	 */
 	[[nodiscard]] OcclusionVerdict testQuery(std::uint32_t query) const noexcept;
 private:
+	struct ReadbackTag {
+		QueryOcclusionGate* gate = nullptr;
+		std::uint32_t firstQuery = 0u;
+		bool ringMode = false;
+	};
+	void rebindRingTags() noexcept;
 	static void queryReadback(const std::uint64_t* values, std::uint32_t count, void* userData);
+	static void ringReadback(const std::uint64_t* values, std::uint32_t count, void* userData);
 	Lotte::QueryPool pool_;            ///< Owns the backend query pool once created.
 	std::vector<std::int8_t> results; ///< -1 pending, 0 occluded, 1 visible.
 	std::size_t resolved = 0;
+	std::size_t slotsPerFrame_ = 0;
+	std::uint32_t frameRingSize_ = 1u;
+	std::uint32_t frameCursor_ = 0u;
+	std::uint64_t framesRecorded_ = 0u;
+	std::vector<std::unique_ptr<ReadbackTag>> ringTags_;
 	mutable std::uint32_t lastFirstQuery = 0;  ///< First slot used by the last readResults call.
 };
 

@@ -225,6 +225,15 @@ FontAtlas* FontRepository::atlasForFamily(std::string_view family, bool bold)
 	return atlasFor(faceFor(family, bold));
 }
 
+void FontRepository::advanceFrame() noexcept
+{
+	for (auto& entry : atlases_) {
+		if (entry.second) {
+			entry.second->advanceFrame();
+		}
+	}
+}
+
 void FontRepository::setDefaultFaceId(std::string id)
 {
 	const Entry* entry = findEntry(id);
@@ -274,6 +283,25 @@ std::shared_ptr<PreprocessedFontFace> loadFontFace(Elv::Io::Device& device)
 	FontDataStream<> stream(device);
 	stream >> *face;
 	return face;
+}
+
+void saveFontFace(Elv::Io::System& iosys, const std::string& path,
+				  const PreprocessedFontFace& face)
+{
+	Elv::Io::uDevice device = iosys.openUnique(path.c_str(), Elv::Io::Mode::WRITE);
+	if (!device || !device->isValid()) {
+		throw std::runtime_error("FontRepository: cannot open '" + path + "' for writing");
+	}
+	saveFontFace(*device, face);
+}
+
+void saveFontFace(Elv::Io::Device& device, const PreprocessedFontFace& face)
+{
+	if (!device.isValid()) {
+		throw std::runtime_error("FontRepository: cannot write to an invalid device");
+	}
+	FontDataStream<> stream(device);
+	stream << face;
 }
 
 } // namespace Text

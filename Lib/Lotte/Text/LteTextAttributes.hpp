@@ -73,6 +73,13 @@ struct TextAttributes {
 	bool underline = false;
 	/** @brief Strikethrough: draw a line through the run. */
 	bool strikethrough = false;
+	/**
+	 * @brief Optional BCP-47 language tag (for example `"en"`, `"tr"`, `"ja"`, `"ar"`).
+	 *
+	 * Passed to HarfBuzz during shaping so locale-sensitive OpenType `locl`
+	 * substitutions and positioning apply. Empty inherits @ref TextLayoutOptions::language.
+	 */
+	std::string language;
 
 	/**
 	 * @brief Resolves @ref weight with the legacy @ref bold flag.

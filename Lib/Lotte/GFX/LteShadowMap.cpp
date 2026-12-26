@@ -582,7 +582,7 @@ struct ShadowPass::Layout {
 		6, static_cast<std::uint32_t>(sizeof(glm::fvec4)),
 		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
 	};
-	Kld::StorageBufferBindingLayout storageBuffers[2] {};
+	Kld::StorageBufferBindingLayout storageBuffers[3] {};
 	/// @brief The palette texture fallback (`skin_common.hlsl`): vertex stage, declared only
 	///        by a pass created with `SkinPaletteBinding::Texture`.
 	Kld::SampledTextureBindingLayout paletteTexture {
@@ -630,6 +630,13 @@ ShadowPass ShadowPass::createMorphedSkinned(ResourceFactory& factory,
 	return build(factory, pipeline, true, form, binding, false, true, cache);
 }
 
+ShadowPass ShadowPass::createInstancedSkinned(ResourceFactory& factory,
+		const Pipeline& pipeline, SkinPaletteForm form, SkinPaletteBinding binding,
+		GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, true, form, binding, true, false, cache);
+}
+
 ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 			SkinPaletteForm paletteForm, SkinPaletteBinding paletteBinding,
 			bool instanced, bool morphing, GraphicsPipelineCache* cache)
@@ -656,7 +663,7 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 	// palette storage buffer at all - the whole point of the fallback is a device without one.
 	if (skinned && paletteBinding == SkinPaletteBinding::StorageBuffer)
 		layout->storageBuffers[storageCount++] = layout->palette;
-	else if (instanced)
+	if (instanced)
 		layout->storageBuffers[storageCount++] = layout->instances;
 	if (morphing)
 		layout->storageBuffers[storageCount++] = layout->morph;
@@ -761,6 +768,15 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 						const InstanceBuffer& instances, const RenderPassOptions& options)
 {
 	recordInternal(target, lightViewProjection, mesh, range, nullptr, nullptr, options,
+				   nullptr, &instances);
+}
+
+void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						UploadedSkinPalette& palette, const InstanceBuffer& instances,
+						const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, &palette, nullptr, options,
 				   nullptr, &instances);
 }
 

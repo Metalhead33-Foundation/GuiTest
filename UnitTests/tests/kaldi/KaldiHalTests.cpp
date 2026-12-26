@@ -51,12 +51,10 @@ TEST_CASE("Detached capability snapshots report no usable limits", "[kaldi][capa
 	CHECK_FALSE(capabilities.supportsStorageResources);
 	CHECK_FALSE(capabilities.supportsMultisampleResolve);
 	CHECK_FALSE(capabilities.supportsExplicitSwapchains);
-	// The zero value of the HAL 1.2 field is the OpenGL/Direct3D convention, so a
-	// consumer that never sees a probed device keeps the pre-1.2 assumption.
+	// The zero value of `clipSpaceYAxis` is the OpenGL/Direct3D convention.
 	CHECK(capabilities.clipSpaceYAxis == Kld::ClipSpaceYAxis::Up);
 
 	CHECK(Kld::kDefaultMaxFramesInFlight > 0);
-	// HAL 1.3's tessellation flag is false here like every other capability.
 	CHECK_FALSE(capabilities.supportsTessellation);
 }
 
@@ -82,38 +80,25 @@ TEST_CASE("Default-constructed capability snapshots use portable fallbacks", "[k
 	CHECK(capabilities.clipSpaceYAxis == Kld::ClipSpaceYAxis::Up);
 }
 
-TEST_CASE("The HAL 1.3 additions are additive only", "[kaldi][capabilities]")
+TEST_CASE("The unified HAL 1.0 baseline defaults are consistent", "[kaldi][capabilities]")
 {
-	CHECK(Kld::KaldiHalVersion1_3.major == 1);
-	CHECK(Kld::KaldiHalVersion1_3.minor == 3);
-	// A 1.3 backend still reads as "at least 1.0/1.1/1.2" to every version comparison.
-	CHECK(Kld::KaldiHalVersion1_3.major == Kld::KaldiHalVersion1_2.major);
-	CHECK(Kld::KaldiHalVersion1_3.minor > Kld::KaldiHalVersion1_2.minor);
-}
+	CHECK(Kld::KaldiHalVersion1_0.major == 1);
+	CHECK(Kld::KaldiHalVersion1_0.minor == 0);
+	CHECK(Kld::KaldiHalVersion1_0.patch == 0);
 
-TEST_CASE("The HAL 1.4 additions are additive only", "[kaldi][capabilities]")
-{
-	CHECK(Kld::KaldiHalVersion1_4.major == 1);
-	CHECK(Kld::KaldiHalVersion1_4.minor == 4);
-	CHECK(Kld::KaldiHalVersion1_4.patch == 0);
-	// A 1.4 backend still reads as "at least 1.0..1.3" to every version comparison.
-	CHECK(Kld::KaldiHalVersion1_4.major == Kld::KaldiHalVersion1_3.major);
-	CHECK(Kld::KaldiHalVersion1_4.minor > Kld::KaldiHalVersion1_3.minor);
+	// Backend-owned handles live above every caller allocation, and above the two
+	// reserved default handles.
+	CHECK(Kld::BackendHandleBase > Kld::DefaultFramebuffer);
+	CHECK(Kld::BackendHandleBase > Kld::DefaultSwapchain);
+	CHECK(Kld::BackendHandleBase == 0x80000000u);
+
+	// The two clip-space conventions are distinct values so a switch over them is exhaustive.
+	CHECK(Kld::ClipSpaceYAxis::Up != Kld::ClipSpaceYAxis::Down);
+
 	// Zero-initialised capabilities keep the 8-bit defaults: no format reported, no ten-bit storage.
-	const Kld::HalCapabilities capabilities = Kld::halCapabilitiesNone();
-	CHECK(capabilities.presentationFormat == Kld::TextureFormat::INVALID);
-	CHECK_FALSE(capabilities.supportsTenBitStorageImage);
-}
-
-TEST_CASE("The HAL 1.5 timestamp and GPU memory telemetry additions are additive", "[kaldi][capabilities]")
-{
-	CHECK(Kld::KaldiHalVersion1_5.major == 1);
-	CHECK(Kld::KaldiHalVersion1_5.minor == 5);
-	CHECK(Kld::KaldiHalVersion1_5.patch == 0);
-	CHECK(Kld::KaldiHalVersion1_5.major == Kld::KaldiHalVersion1_4.major);
-	CHECK(Kld::KaldiHalVersion1_5.minor > Kld::KaldiHalVersion1_4.minor);
-
 	const Kld::HalCapabilities detached = Kld::halCapabilitiesNone();
+	CHECK(detached.presentationFormat == Kld::TextureFormat::INVALID);
+	CHECK_FALSE(detached.supportsTenBitStorageImage);
 	CHECK(detached.timestampPeriodNs == 0.0f);
 	CHECK(Kld::timestampTicksToNanoseconds(1000, 0.0f) == 0.0);
 	CHECK(Kld::timestampTicksToNanoseconds(400, 2.5f) == 1000.0);
@@ -134,6 +119,20 @@ TEST_CASE("The HAL 1.5 timestamp and GPU memory telemetry additions are additive
 	const Kld::GpuMemoryTelemetry vkMem = detachedVk.queryMemoryTelemetry();
 	CHECK_FALSE(vkMem.budgetAvailable);
 	CHECK(vkMem.deviceLocalBlockBytes == 0);
+}
+
+TEST_CASE("The HAL 1.1 input-attachment and async-upload additions are additive", "[kaldi][capabilities]")
+{
+	CHECK(Kld::KaldiHalVersion1_1.major == 1);
+	CHECK(Kld::KaldiHalVersion1_1.minor == 1);
+	CHECK(Kld::KaldiHalVersion1_1.patch == 0);
+	CHECK(Kld::KaldiHalVersion1_1.major == Kld::KaldiHalVersion1_0.major);
+	CHECK(Kld::KaldiHalVersion1_1.minor > Kld::KaldiHalVersion1_0.minor);
+
+	const Kld::HalCapabilities detached = Kld::halCapabilitiesNone();
+	CHECK_FALSE(detached.supportsInputAttachments);
+	CHECK(detached.maxInputAttachments == 0u);
+	CHECK_FALSE(detached.supportsAsyncTransferQueue);
 }
 
 TEST_CASE("Present mode flags, DeviceLost status, creation defaults, and diagnostic breadcrumbs", "[kaldi][capabilities]")
@@ -161,35 +160,6 @@ TEST_CASE("Present mode flags, DeviceLost status, creation defaults, and diagnos
 
 	Vk::Device detachedVk;
 	CHECK(std::strcmp(detachedVk.lastDiagnosticBreadcrumb(), "") == 0);
-}
-
-TEST_CASE("The HAL 1.2 additions are additive only", "[kaldi][capabilities]")
-{
-	CHECK(Kld::KaldiHalVersion1_2.major == 1);
-	CHECK(Kld::KaldiHalVersion1_2.minor == 2);
-	CHECK(Kld::KaldiHalVersion1_2.patch == 0);
-	// Reading "at least 1.0"/"at least 1.1" must stay true for a 1.2 backend.
-	CHECK(Kld::KaldiHalVersion1_2.major == Kld::KaldiHalVersion1_1.major);
-	CHECK(Kld::KaldiHalVersion1_2.minor > Kld::KaldiHalVersion1_1.minor);
-
-	// The two conventions are distinct values so a switch over them is exhaustive.
-	CHECK(Kld::ClipSpaceYAxis::Up != Kld::ClipSpaceYAxis::Down);
-}
-
-TEST_CASE("The HAL 1.1 additions are additive only", "[kaldi][capabilities]")
-{
-	CHECK(Kld::KaldiHalVersion1_1.major == 1);
-	CHECK(Kld::KaldiHalVersion1_1.minor == 1);
-	CHECK(Kld::KaldiHalVersion1_1.patch == 0);
-	// 1.1 must be readable as "at least 1.0" by anyone comparing versions.
-	CHECK(Kld::KaldiHalVersion1_1.major == Kld::KaldiHalVersion1_0.major);
-	CHECK(Kld::KaldiHalVersion1_1.minor > Kld::KaldiHalVersion1_0.minor);
-
-	// Backend-owned handles live above every caller allocation, and above the two
-	// reserved default handles.
-	CHECK(Kld::BackendHandleBase > Kld::DefaultFramebuffer);
-	CHECK(Kld::BackendHandleBase > Kld::DefaultSwapchain);
-	CHECK(Kld::BackendHandleBase == 0x80000000u);
 }
 
 /**

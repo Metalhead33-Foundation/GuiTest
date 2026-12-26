@@ -242,6 +242,8 @@ public:
 	std::size_t faceCount() const noexcept { return entries_.size(); }
 	/** @brief Number of atlases created so far. */
 	std::size_t atlasCount() const noexcept { return atlases_.size(); }
+	/** @brief Advances the LRU frame counter on every owned @ref FontAtlas. */
+	void advanceFrame() noexcept;
 	/** @brief Factory that records atlas commands. */
 	Gfx::ResourceFactory& factory() const noexcept { return *factory_; }
 	/** @brief Page layout used for new atlases. */
@@ -302,6 +304,29 @@ std::shared_ptr<PreprocessedFontFace> MH_LOTTE_API loadFontFace(
  *         parsed.
  */
 std::shared_ptr<PreprocessedFontFace> MH_LOTTE_API loadFontFace(Elv::Io::Device& device);
+
+/**
+ * @brief Saves one `.wodf` font face through an @ref Elv::Io::System.
+ *
+ * Reuses `FontDataStream<>` (`Elv::Io::DataStream` with little-endian encoding)
+ * so version 5 headers, tables, metrics and glyph payloads match @ref loadFontFace.
+ * @param iosys I/O system that opens @p path for writing.
+ * @param path Virtual path resolved by @p iosys.
+ * @param face Face to serialize.
+ * @throws std::runtime_error When the system cannot open the file or writing fails.
+ */
+MH_LOTTE_API void saveFontFace(
+	Elv::Io::System& iosys, const std::string& path, const PreprocessedFontFace& face);
+
+/**
+ * @brief Saves one `.wodf` font face to an already-open writable device.
+ *
+ * The device is written from its current position and remains owned by the caller.
+ * @param device Open writable device.
+ * @param face Face to serialize.
+ * @throws std::runtime_error When @p device is invalid or writing fails.
+ */
+MH_LOTTE_API void saveFontFace(Elv::Io::Device& device, const PreprocessedFontFace& face);
 
 } // namespace Text
 } // namespace Lotte

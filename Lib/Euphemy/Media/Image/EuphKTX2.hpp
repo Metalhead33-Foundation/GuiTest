@@ -43,11 +43,22 @@
 #include <Euphemy/Config/EuphLib.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace Euph {
 namespace Media {
 namespace Image {
 namespace KTX2 {
+
+/** @brief Basis Universal supercompression/DFD format carried by a KTX 2.0 container. */
+enum class BasisFormat : std::uint8_t {
+	None = 0,  ///< Direct GPU or uncompressed format (no Basis transcoding needed).
+	Etc1s = 1, ///< ETC1S / BasisLZ (`colorModel == 163`, scheme `1`).
+	Uastc = 2  ///< UASTC (`colorModel == 166`, scheme `0`, `2` Zstd, or `3` ZLIB).
+};
 
 /**
  * @struct ImageInfo
@@ -64,13 +75,16 @@ struct MH_EUPH_API ImageInfo {
 	bool cubemap = false;                     ///< True when `faceCount == 6`.
 	bool volume = false;                      ///< True when `pixelDepth > 1`.
 	std::uint32_t vkFormat = 0;               ///< Raw Vulkan format id from the header.
-	std::uint32_t supercompressionScheme = 0; ///< 0 none, 2 Zstandard, 3 ZLIB.
+	std::uint32_t supercompressionScheme = 0; ///< 0 none, 1 BasisLZ, 2 Zstandard, 3 ZLIB.
 	std::uint32_t typeSize = 1;               ///< Header `typeSize`, validated against the format.
 	std::size_t levelIndexOffset = 80;        ///< File offset of the level index (always 80).
 	std::size_t dfdByteOffset = 0;            ///< File offset of the Data Format Descriptor.
 	std::size_t dfdByteLength = 0;            ///< Byte length of the DFD.
 	std::size_t kvdByteOffset = 0;            ///< File offset of the Key/Value Data.
 	std::size_t kvdByteLength = 0;            ///< Byte length of the Key/Value Data.
+	BasisFormat basisFormat = BasisFormat::None; ///< Basis Universal model when present.
+	std::size_t sgdByteOffset = 0;            ///< File offset of Supercompression Global Data.
+	std::size_t sgdByteLength = 0;            ///< Byte length of Supercompression Global Data.
 
 	/**
 	 * @brief Number of frames @ref decode will emit for this file.
@@ -79,12 +93,42 @@ struct MH_EUPH_API ImageInfo {
 	[[nodiscard]] std::size_t surfaceCount() const noexcept;
 };
 
+/** @brief Payload handed to a registered @ref BasisTranscoder callback. */
+struct BasisTranscodeRequest {
+	ImageInfo info {};                             ///< Parsed container metadata.
+	Format targetFormat = Format::RGBA8U;          ///< Desired output format.
+	std::span<const std::byte> sgdBytes;           ///< Raw Supercompression Global Data bytes.
+	std::vector<std::vector<std::byte>> levelData; ///< Per-mip bytes (Zstd/ZLIB already decompressed).
+};
+
+/**
+ * @brief Callback implementing Basis Universal (`ETC1S`/`UASTC`) transcoding into @p destination.
+ * @return True on success; on false populate @p errorMessage.
+ */
+using BasisTranscoder = std::function<bool(const BasisTranscodeRequest& request,
+		DecodeTarget& destination, std::string& errorMessage)>;
+
+/** @brief Registers or clears (empty callback) the process-wide Basis Universal transcoder. */
+MH_EUPH_API void registerBasisTranscoder(BasisTranscoder transcoder);
+
+/** @brief Returns true when a @ref BasisTranscoder is currently registered. */
+[[nodiscard]] MH_EUPH_API bool hasBasisTranscoder() noexcept;
+
+/**
+ * @brief Reads and validates the KTX 2.0 header, level index, DFD and KVD, including Basis models.
+ *
+ * Unlike @ref inspect, this function accepts `ETC1S`/`BasisLZ` and `UASTC` containers even when
+ * no transcoder is registered, populating @ref ImageInfo::basisFormat, @ref ImageInfo::sgdByteOffset
+ * and @ref ImageInfo::sgdByteLength.
+ */
+[[nodiscard]] MH_EUPH_API ImageInfo inspectContainer(Elv::Io::Device& iodev);
+
 /**
  * @brief Reads and validates the KTX 2.0 header, level index, DFD and KVD without reading payloads.
  * @param iodev Device to read from; its position is not preserved.
  * @return The resolved layout.
- * @throws std::runtime_error On a bad identifier, an unsupported scheme, a Basis Universal DFD,
- *         an unknown `vkFormat`, a malformed DFD/KVD, or a truncated file.
+ * @throws std::runtime_error On a bad identifier, an unsupported scheme, a Basis Universal DFD
+ *         without a registered transcoder, an unknown `vkFormat`, a malformed DFD/KVD, or a truncated file.
  */
 MH_EUPH_API ImageInfo inspect(Elv::Io::Device& iodev);
 
@@ -96,6 +140,16 @@ MH_EUPH_API ImageInfo inspect(Elv::Io::Device& iodev);
  *         fails to decompress to its declared uncompressed length.
  */
 MH_EUPH_API void decode(Elv::Io::Device& iodev, DecodeTarget& destination);
+
+/**
+ * @brief Decodes a KTX 2.0 file, forwarding Basis (`ETC1S`/`UASTC`) payloads to the registered transcoder.
+ * @param iodev Device to read from.
+ * @param destination Target that receives decoded or transcoded frames.
+ * @param preferredTargetFormat Desired output format passed to the @ref BasisTranscoder.
+ * @throws std::runtime_error When no transcoder is registered for a Basis file or transcoding fails.
+ */
+MH_EUPH_API void decode(Elv::Io::Device& iodev, DecodeTarget& destination,
+		Format preferredTargetFormat);
 
 /**
  * @brief Maps a Vulkan `VkFormat` id to a Euphemy format.

@@ -20,7 +20,7 @@ is stated in the report instead of being dropped silently.
 
 | File | Role |
 |---|---|
-| `AssetConverter.pro` | A console qmake project: `CONFIG += console c++2a link_pkgconfig`, `include(Lib/Lotte/Lotte.pri)`, `PKGCONFIG += nlohmann_json`, `LIBS += -lassimp` |
+| `AssetConverter.pro` | A console qmake project: `CONFIG += console c++2a link_pkgconfig`, `include(Plugins/Gltf/Gltf.pri)`, `include(Plugins/Assimp/Assimp.pri)`, `LIBS += -lassimp` (no `nlohmann_json`) |
 | `main.cpp` | The command line: `to-canonical`, `to-gltf`, `to-assimp`, `expand-visemes`, `--version` |
 | `AssetConvert.hpp` / `.cpp` | The conversion API, the material-script inverse (`surfaceScriptFromMaterial`) and the import direction (glTF and Assimp to `.lmesh`/`.lss`) |
 | `GltfWrite.cpp` | The canonical-to-glTF writer: one binary buffer, accessors per attribute, one primitive per submesh, materials with the Khronos extensions the model supports |
@@ -90,25 +90,21 @@ Texture bindings are remapped to script-local paths on the way in:
 
 ## 5. Build and licence
 
-The tool links `Lib/Lotte` for the shared model types (`Gfx::MeshData`,
-`Material::MaterialDescription`), the glTF importer and the Assimp bridges, and is built by
-`Project.pro` (`AssetConverter.subdir = Tools/AssetConverter`, `AssetConverter.depends =
-Lotte`). That is the permitted case of the licence policy in
-[`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §3.2: a permissively licensed tool
-may link the Apache-2.0 engine libraries. The **runtime** importers in
-`Lib/Lotte/Asset/` are untouched by this tool - the pipeline is tooling-first, and the
-runtime link stays until the plugin seam is ready (§3).
+The tool links `Plugins/Gltf`, `Plugins/Assimp`, and `Lib/Lotte` (via the plugin `.pri` files)
+for the shared model types (`Gfx::MeshData`, `Material::MaterialDescription`), the glTF importer
+and the Assimp bridges, and is built by `Project.pro` (`AssetConverter.subdir =
+Tools/AssetConverter`, `AssetConverter.depends = Lotte Gltf Assimp`). That is the permitted case
+of the licence policy in [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) §3.2: a
+permissively licensed tool may link the Apache-2.0 engine libraries. The optional **runtime**
+importer plugins (`Plugins/Gltf` and `Plugins/Assimp`) are already separated from `Lib/Lotte`,
+which links neither fastgltf nor Assimp (§3).
 
 ## 6. TODO
 
-- **Lip-sync:** `expand-visemes` turns a `.lvis` track (from `Tools/VoiceAnalyser`) and a
-  `.lvmap` map into an ordinary `.lanim` weights clip against a `.lmorph`; a viseme the map
-  does not name contributes zeros and is not an error, and a target name the morph set does
-  not have is skipped silently. It is the cook-time route: the Sandbox lip-sync demo expands
-  the same track at load time (`GltfSceneView::initializeVisemeClips`) and ships no `.lanim`.
-- **A canonical scene binding:** which mesh uses which material, skin and morph record is still
-  the host's (glTF's `node.skin`); `to-gltf` binds every skinned mesh to the first skin and
-  says so in its report. §2.3.2 leaves that record open.
+- **Canonical `.lmodel` converter wiring:** `Lib/Lotte/Asset/LteModelFormat.{hpp,cpp}` already
+  exists, but wiring `AssetConverter` to emit and read `.lmodel` scene bindings (which mesh uses
+  which material, skin and morph record) is still open; `to-gltf` binds every skinned mesh to the
+  first skin and says so in its report. §2.3.2 leaves that binding step open.
 - **Texture payloads:** a texture binding is a path today. Converting the image itself
   (PNG to canonical PNG, GPU surfaces to DDS) is the next row of the §3.1 roadmap table.
 - **Material attribute requirements:** a material plus a mesh to a diagnostic (`.lss` slot
@@ -126,5 +122,9 @@ runtime link stays until the plugin seam is ready (§3).
   formats.
 - [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) — the material model,
   the `.lss` dialect and the glTF/Assimp field tables.
-- [`Lib/Lotte/README.md`](../../Lib/Lotte/README.md) — the glTF importer, the Assimp bridges
-  and `writeSurfaceScripts`, which this tool calls.
+- [`Plugins/Gltf/README.md`](../../Plugins/Gltf/README.md) — the glTF 2.0 importer plugin called
+  by this tool.
+- [`Plugins/Assimp/README.md`](../../Plugins/Assimp/README.md) — the Assimp bridge plugin called
+  by this tool.
+- [`Lib/Lotte/README.md`](../../Lib/Lotte/README.md) — the canonical model/record formats and
+  `writeSurfaceScripts`.

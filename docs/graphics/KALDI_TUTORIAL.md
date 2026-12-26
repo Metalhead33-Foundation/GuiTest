@@ -215,7 +215,7 @@ Five things worth internalising:
 - **The backends validate.** A draw without a bound pipeline answers
   "no graphics pipeline is bound" instead of guessing.
 - **Destroy order does not matter.** Destroy commands are retirement requests, so
-  they never have to wait for the last draw; the backend owns the GPU lifetime (5).
+  they never have to wait for the last draw; the backend owns the GPU lifetime (§5).
 
 ### 2.4 Readback
 
@@ -261,7 +261,8 @@ reports:
 ### 2.5 The C ABI
 
 A backend builds into a shared library that exports a tiny C surface
-(`Kld/KldImplLib.h`):
+(types in `Lib/Kaldi/KaldiLib.h`, backend entry points declared in each
+`Lib/Kaldi<Backend>/KldImplLib.h`):
 
 ```cpp
 MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window,
@@ -497,7 +498,7 @@ Practical consequences:
 10. **Clip-space y is not portable.** The viewport *rectangle* uses the OpenGL
     convention everywhere (origin bottom-left), but the NDC y direction differs:
     Vulkan's `y = +1` is the bottom of the framebuffer, OpenGL's and Direct3D's is
-    the top. Read `HalCapabilities::clipSpaceYAxis` (HAL 1.2) before building a UI
+    the top. Read `HalCapabilities::clipSpaceYAxis` (HAL 1.0) before building a UI
     transform or a projection matrix - otherwise the same vertices render
     vertically flipped on one backend. This is the classic reason a Vulkan port of
     an OpenGL renderer shows everything upside down. Lotte bundles the whole family

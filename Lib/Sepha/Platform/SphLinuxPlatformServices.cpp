@@ -17,6 +17,12 @@
 #ifdef MH_SEPHA_HAS_XRANDR
 #include <X11/extensions/Xrandr.h>
 #endif
+#ifdef MH_SEPHA_HAS_XSS
+#include <X11/extensions/scrnsaver.h>
+#endif
+#ifdef MH_SEPHA_HAS_DBUS
+#include <dbus/dbus.h>
+#endif
 
 namespace Sph {
 namespace {
@@ -189,7 +195,119 @@ PowerStatus readSysfsPower()
 
 } // namespace
 
-LinuxPlatformServices::LinuxPlatformServices() = default;
+struct LinuxPlatformServices::IdleState {
+#ifdef MH_SEPHA_HAS_DBUS
+	DBusConnection* dbus = nullptr;
+	dbus_uint32_t dbusCookie = 0;
+#endif
+#ifdef MH_SEPHA_HAS_XSS
+	Display* xssDisplay = nullptr;
+	bool xssSuspended = false;
+#endif
+
+	void acquire(std::string_view reason)
+	{
+#ifdef MH_SEPHA_HAS_DBUS
+		if (dbusCookie == 0) {
+			DBusError error;
+			dbus_error_init(&error);
+			dbus = dbus_bus_get(DBUS_BUS_SESSION, &error);
+			if (dbus_error_is_set(&error)) {
+				dbus_error_free(&error);
+				dbus = nullptr;
+			}
+			if (dbus != nullptr) {
+				DBusMessage* msg = dbus_message_new_method_call(
+					"org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+					"org.freedesktop.ScreenSaver", "Inhibit");
+				if (msg != nullptr) {
+					const char* app = "MhLib";
+					const std::string reasonStr(reason);
+					const char* reasonPtr = reasonStr.c_str();
+					dbus_message_append_args(msg, DBUS_TYPE_STRING, &app,
+						DBUS_TYPE_STRING, &reasonPtr, DBUS_TYPE_INVALID);
+					DBusMessage* reply = dbus_connection_send_with_reply_and_block(
+						dbus, msg, 500, &error);
+					dbus_message_unref(msg);
+					if (reply != nullptr) {
+						dbus_uint32_t cookie = 0;
+						if (dbus_message_get_args(reply, &error, DBUS_TYPE_UINT32, &cookie,
+								DBUS_TYPE_INVALID)) {
+							dbusCookie = cookie;
+						}
+						dbus_message_unref(reply);
+					}
+					if (dbus_error_is_set(&error)) {
+						dbus_error_free(&error);
+					}
+				}
+			}
+		}
+#else
+		(void)reason;
+#endif
+#ifdef MH_SEPHA_HAS_XSS
+		if (!xssSuspended) {
+			xssDisplay = XOpenDisplay(nullptr);
+			if (xssDisplay != nullptr) {
+				int eventBase = 0;
+				int errorBase = 0;
+				if (XScreenSaverQueryExtension(xssDisplay, &eventBase, &errorBase) != 0) {
+					XScreenSaverSuspend(xssDisplay, True);
+					XFlush(xssDisplay);
+					xssSuspended = true;
+				} else {
+					XCloseDisplay(xssDisplay);
+					xssDisplay = nullptr;
+				}
+			}
+		}
+#endif
+	}
+
+	void release() noexcept
+	{
+#ifdef MH_SEPHA_HAS_DBUS
+		if (dbus != nullptr && dbusCookie != 0) {
+			DBusMessage* msg = dbus_message_new_method_call(
+				"org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+				"org.freedesktop.ScreenSaver", "UnInhibit");
+			if (msg != nullptr) {
+				dbus_message_append_args(msg, DBUS_TYPE_UINT32, &dbusCookie, DBUS_TYPE_INVALID);
+				dbus_connection_send(dbus, msg, nullptr);
+				dbus_connection_flush(dbus);
+				dbus_message_unref(msg);
+			}
+			dbusCookie = 0;
+		}
+		if (dbus != nullptr) {
+			dbus_connection_unref(dbus);
+			dbus = nullptr;
+		}
+#endif
+#ifdef MH_SEPHA_HAS_XSS
+		if (xssSuspended && xssDisplay != nullptr) {
+			XScreenSaverSuspend(xssDisplay, False);
+			XFlush(xssDisplay);
+			XCloseDisplay(xssDisplay);
+			xssDisplay = nullptr;
+			xssSuspended = false;
+		}
+#endif
+	}
+};
+
+LinuxPlatformServices::LinuxPlatformServices()
+	: idleState_(std::make_unique<IdleState>())
+{
+}
+
+LinuxPlatformServices::~LinuxPlatformServices()
+{
+	if (idleState_) {
+		idleState_->release();
+	}
+}
 
 void LinuxPlatformServices::setDialogHandler(DialogHandler handler)
 {
@@ -249,6 +367,119 @@ monitor.size.width, monitor.size.height)) {
 		result.push_back(fallback);
 	}
 	return result;
+}
+
+std::vector<DisplayMode> LinuxPlatformServices::displayModes(std::string_view monitorId) const
+{
+	std::vector<DisplayMode> result;
+#ifdef MH_SEPHA_HAS_XRANDR
+	Display* display = XOpenDisplay(nullptr);
+	if (display != nullptr) {
+		const ::Window root = DefaultRootWindow(display);
+		XRRScreenResources* resources = XRRGetScreenResourcesCurrent(display, root);
+		if (resources != nullptr) {
+			const RROutput primary = XRRGetOutputPrimary(display, root);
+			for (int index = 0; index < resources->noutput; ++index) {
+				XRROutputInfo* output = XRRGetOutputInfo(display, resources,
+					resources->outputs[index]);
+				if (output == nullptr) {
+					continue;
+				}
+				const std::string_view outName = output->name != nullptr ? output->name : "";
+				const bool matches = monitorId.empty()
+					? (resources->outputs[index] == primary || output->connection == RR_Connected)
+					: (outName == monitorId);
+				if (matches && output->connection == RR_Connected) {
+					RRMode currentMode = None;
+					if (output->crtc != None) {
+						XRRCrtcInfo* crtc = XRRGetCrtcInfo(display, resources, output->crtc);
+						if (crtc != nullptr) {
+							currentMode = crtc->mode;
+							XRRFreeCrtcInfo(crtc);
+						}
+					}
+					for (int m = 0; m < output->nmode; ++m) {
+						const RRMode modeId = output->modes[m];
+						for (int r = 0; r < resources->nmode; ++r) {
+							const XRRModeInfo& info = resources->modes[r];
+							if (info.id != modeId) {
+								continue;
+							}
+							const std::uint32_t mhz = computeRefreshMillihertz(
+								static_cast<std::uint64_t>(info.dotClock),
+								info.hTotal, info.vTotal,
+								(info.modeFlags & RR_Interlace) != 0,
+								(info.modeFlags & RR_DoubleScan) != 0);
+							DisplayMode mode;
+							mode.width = static_cast<int>(info.width);
+							mode.height = static_cast<int>(info.height);
+							mode.refreshMillihertz = mhz;
+							mode.bitsPerPixel = DefaultDepth(display, DefaultScreen(display));
+							mode.current = (info.id == currentMode);
+							auto dup = std::find_if(result.begin(), result.end(),
+								[&mode](const DisplayMode& existing) {
+									return existing.width == mode.width
+										&& existing.height == mode.height
+										&& existing.refreshMillihertz == mode.refreshMillihertz;
+								});
+							if (dup == result.end()) {
+								result.push_back(mode);
+							} else if (mode.current) {
+								dup->current = true;
+							}
+							break;
+						}
+					}
+					XRRFreeOutputInfo(output);
+					if (!monitorId.empty() || !result.empty()) {
+						break;
+					}
+					continue;
+				}
+				XRRFreeOutputInfo(output);
+			}
+			XRRFreeScreenResources(resources);
+		}
+		XCloseDisplay(display);
+	}
+#endif
+	if (result.empty()) {
+		const std::vector<MonitorInfo> mons = monitors();
+		for (const MonitorInfo& m : mons) {
+			if (monitorId.empty() || m.id == monitorId) {
+				result.push_back(DisplayMode { m.size.width, m.size.height, 60000, 32, true });
+				break;
+			}
+		}
+	}
+	std::sort(result.begin(), result.end(), [](const DisplayMode& a, const DisplayMode& b) {
+		if (a.width != b.width) return a.width > b.width;
+		if (a.height != b.height) return a.height > b.height;
+		return a.refreshMillihertz > b.refreshMillihertz;
+	});
+	return result;
+}
+
+std::uint64_t LinuxPlatformServices::acquireIdleInhibit(std::string_view reason)
+{
+	const std::uint64_t token = nextIdleToken_++;
+	const bool wasEmpty = idleTokens_.empty();
+	idleTokens_.emplace(token, std::string(reason));
+	if (wasEmpty && idleState_) {
+		idleState_->acquire(reason);
+	}
+	return token;
+}
+
+bool LinuxPlatformServices::releaseIdleInhibit(std::uint64_t token)
+{
+	if (idleTokens_.erase(token) == 0) {
+		return false;
+	}
+	if (idleTokens_.empty() && idleState_) {
+		idleState_->release();
+	}
+	return true;
 }
 
 PowerStatus LinuxPlatformServices::powerStatus() const

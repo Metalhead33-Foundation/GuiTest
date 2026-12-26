@@ -15,13 +15,13 @@ feature, a texture slot or a deferred path.
 
 ## 1. The ceiling, counted
 
-The forward fragment module `Shaders/lambert.frag.hlsl` declares **29** sampled textures
-(`Gfx::ForwardPassSampledTextureSlotCount = 29`) against a limit of **32**
+The forward fragment module `Shaders/lambert.frag.hlsl` declares **32** sampled textures
+(`Gfx::ForwardPassSampledTextureSlotCount = 32`) against a limit of **32**
 (`ForwardPassSampledTextureSlotLimit = 32`) — every OpenGL profile the tree targets caps the
 fragment stage at `GL_MAX_TEXTURE_IMAGE_UNITS` = 32, and NVidia's driver refuses a program
 with more ("profile doesn't support more than 32 samplers"). SPIR-V to GLSL turns every
 statically used image into one combined sampler, so **the number of declared slots is the
-number of samplers**: 32 of 32, no units left.
+number of samplers**: 32 of 32, zero headroom left.
 
 | Group | Set-0 binding | Register | Slot |
 |---|---|---|---|
@@ -29,6 +29,7 @@ number of samplers**: 32 of 32, no units left.
 | Spot shadow atlas | 9 | t11 | `spotShadowMap` (one 2x2 atlas for four spot slots) |
 | Environment | 10 | t12 | `environmentCube` |
 | Point shadow atlas | 11 | t13 | `pointShadowAtlas` (one 6x4 multi-light atlas for four point slots) |
+| IBL prefilter & BRDF LUT | 12, 13, 14 | t14..t16 | `irradianceCube`, `prefilteredCube` (6-layer `Texture2DArray`s), `brdfLutTexture` |
 | Cluster lights | 6 | t6 | `clusterLights` |
 | Portal/mirror target | 32 | t32 | `portalTexture` |
 | Core material | 1, 2, 3, 4, 5 | t1..t5 | `baseColour`, `metallicRoughness`, `normal`, `occlusion`, `emissive` |
@@ -40,14 +41,15 @@ number of samplers**: 32 of 32, no units left.
 | Anisotropy / specular / scatter | 26, 27, 28, 29 | t26..t29 | `anisotropy`, `specular`, `specularColour`, `multiscatterColour` |
 | Detail / macro | 30, 31 | t30, t31 | `detail`, `macro` (slot 30 also carries `detailNormal` when the detail normal layer is active) |
 
-The table is 8 view/frame slots and **21 material slots**. `Material::TextureSlot` has 28
-entries: the first 20 (`MaterialUniformSlotCount = 20`) carry per-slot UV rows, `Macro` is
-slot 27 with its own two factors, and the seven legacy slots (`Ambient` through `Unknown`)
-are carried by the model and `.lss` but never bound by the forward pass.
+The table is 11 view/frame/IBL slots and **21 material slots** (32 total). `Material::TextureSlot`
+has **29** entries (`TextureSlotCount = 29`, including `DetailNormal`): the first 20
+(`MaterialUniformSlotCount = 20`) carry per-slot UV rows, `Macro` is slot 27 with its own two
+factors, and the seven legacy slots (`Ambient` through `Unknown`) are carried by the model and
+`.lss` but never bound by the forward pass.
 
 The four spot-shadow slots share one 2x2 atlas at binding 9 and the four point-shadow slots
 share one 6x4 multi-light face atlas at binding 11, so the multi-light arrays spend no new
-samplers. Binding numbers 12..16 are *holes* in the index range — they buy nothing, because the
+samplers. Binding numbers 15..16 are *holes* in the index range — they buy nothing, because the
 ceiling is the sampler **count**, not the highest index. The headroom is zero slots; a future
 surface feature (area-light maps, reflection probes) has to fold into an existing atlas or array
 or replace a binding.
@@ -177,11 +179,11 @@ free-channel rows compete for the same channels, so a real plan picks one per fe
 
 - **Without new conventions: two slots.** The ORM and the clearcoat merges are what the glTF
   schemas already intend, and the importer can detect them from one image handle appearing in
-  two slots. That moves the forward pass from 29 to 27 of 32.
+  two slots. That moves the forward pass from 32 to 30 of 32.
 - **With an authoring convention (a packing step in the asset build, or an `.lss` directive
   that names the channel routing): up to eight slots** — the ten one-channel scalars fit
   into the five free core channels plus one RGBA mask, taking the material slots from 21 to
-  about 13 and the pass from 29 to about 21.
+  about 13 and the pass from 32 to about 24.
 - **The floor is not zero.** The sRGB colour maps (`BaseColour`, `Emissive`, `SheenColour`,
   `SpecularColour`, `MultiscatterColour`), the two normals and the two tiling multipliers are
   three-channel maps in different transfer classes; they cannot share channels without hand
@@ -207,7 +209,7 @@ branch on the sentinel skips the fetch instead of sampling a white texel.
 | Vulkan | `VK_IMAGE_VIEW_TYPE_2D_ARRAY` in `VkUtil`; `VkExecutorPipelines` checks that an `ArrayTexture2D` slot is bound to a 2D-array view |
 | OpenGL / GLES | `GL_TEXTURE_2D_ARRAY`, `glTexImage3D` per level, `glGenerateMipmap(GL_TEXTURE_2D_ARRAY)`; **compressed array formats are refused** ("the requested array format cannot be expressed in this GL dialect") |
 | Direct3D 11 / 12 | `createTexture2DArray` / `updateTexture2DArray` implemented per backend |
-| Lotte | **nothing yet**: `ResourceFactory` has no array call, no forward binding is `ArrayTexture2D`, and the material model has no slice index |
+| Lotte | **partial**: `ResourceFactory::createTexture2DArray` (`LteResourceFactory.hpp`) and IBL 6-layer `Texture2DArray` bindings (slots 12–13) exist; only the **material-slot** array planner, `ArrayTexture2D` material binding, and slice-index block remain open |
 
 So the HAL prerequisite is met on every backend; what is missing is Lotte's half: a factory
 call, an `ArrayTexture2D` binding, a per-material slice block in `MaterialSurfaceUniforms`,
@@ -242,7 +244,7 @@ the per-slice UV transform that packing has to give up.
 | Linear multipliers | `Detail`, `Macro` (different tiling, same format — arrays allow that) | 2 → 1 | 1 |
 
 What is left as a singleton: `MetallicRoughness` (G/B), `Anisotropy` (RG/B) and `HeightMap`
-(precision). So **21 material slots become 7** and the forward pass drops from 29 to 15 of 32 —
+(precision). So **21 material slots become 7** and the forward pass drops from 32 to 18 of 32 —
 more than packing can free, and with no authoring convention. *If the maps agree*: the grouping
 key is (format, resolution, sampler state), so a set whose colour maps are 2048² and masks are
 256² forms a separate array per bucket, or pads the small slices up to the big extent. The
@@ -293,39 +295,27 @@ lets a single material exceed the shared 32 without the others paying.
 mask: `clearcoatFactor > 0`, `scatterStrength > 0 && transmissionFactor > 0`,
 `alphaTestParameters.x` (hashed alpha), `environmentParameters.x`, `portal.x`,
 `shadowParameters.x`, `spotShadowParameters.x` / `.w`, `pointShadowParameters.x` / `.w`, and
-the cluster mode. One fragment module, two vertex modules (`lambert.vert`,
-`lambert_skinned.vert`), and the backend creates one pipeline variant per render-pass
-attachment set and blend/depth state — a Sponza frame is three `LotteForwardPass` variants.
+the cluster mode. One fragment module paired with the forward vertex family (`lambert.vert`, four skinned
+variants `lambert_skinned[_dq][_tex].vert`, `lambert_instanced.vert`,
+`lambert_instanced_morph.vert`, `lambert_morph.vert`, and four skinned-morph variants), and the
+backend creates one pipeline variant per render-pass attachment set and blend/depth state.
 
 | Pros | Cons |
 |---|---|
-| One code path to read, test and document; the `[shading]` parity tests pin one transcription | Every draw binds all 29 slots, unbound ones to the 1x1 fallbacks |
-| No pipeline explosion, no first-use driver compile for a new material | The 32-sampler budget is **shared**: every program declares all 29 slots, so the feature *set* grows only by the three free slots or by packing |
+| One code path to read, test and document; the `[shading]` parity tests pin one transcription | Every draw binds all 32 slots, unbound ones to the 1x1 fallbacks |
+| No pipeline explosion, no first-use driver compile for a new material | The 32-sampler budget is **exhausted** (32/32): new surface features must reuse an atlas/array or pack channels |
 | The GL/Vulkan parity work (`docs/graphics/SHADERS.md`) is one module | The unused lobes still sit in the instruction stream; register pressure is the worst case's |
 
 ### 7.2 B: permutations — a module per feature combination, assembled on demand
 
-`MaterialFeature` has 11 bits: Clearcoat, Sheen, Transmission, Volume, Iridescence,
-Anisotropy, Dispersion, Specular, Ior, Scatter, Detail. The extensions constrain them —
-volume requires a transmitting extension, dispersion requires volume/IOR, scatter requires
-transmission — which cuts the reachable masks from 2048 to **896**: seven independent bits
-(128 combinations) times the seven valid states of the transmission chain. Multiplying by
-the vertex stages (`lambert.vert`, `lambert_skinned.vert` = 2) and the target sets (scene
-MRT, transmissive-surface MRT = 2) gives the worst case:
-
-| Multiplier | Count |
-|---|---|
-| Reachable feature masks | 896 |
-| Vertex stages | 2 |
-| Target sets | 2 |
-| **Possible variants, upper bound** | **3584** |
-
-That number is the whole objection to a *precompiled* permutation matrix and no longer the
-whole story. With the graph path the variant is **assembled when a material first needs it**,
-so what a scene pays is the number of masks its materials actually use — tens, not thousands
-— and the upper bound only says how many a pathological scene could provoke. A precompiled
-text matrix has to embed all 3584 into `LotteShaders.cpp` (71 modules today); a graph has to
-be able to *express* them.
+`MaterialFeature` now has **14 bits** (`Clearcoat`, `Sheen`, `Transmission`, `Volume`,
+`Iridescence`, `Anisotropy`, `Dispersion`, `Specular`, `Ior`, `Scatter`, `Detail`,
+`RefractionCubemap`, `RefractionThin`, `DetailNormal`). Extension dependencies prune invalid
+combinations, yet a full precompiled matrix multiplied across the vertex stage family and
+target sets remains far too large to embed in `LotteShaders.cpp` (**154 embedded modules**
+today across the whole renderer). With a graph assembler the variant is instead **assembled
+when a material first needs it**, so a scene pays only for the masks its materials actually
+use.
 
 What a permutation buys that packing cannot: **a per-material sampler budget.** A glass
 material's variant declares base colour, metallic-roughness, normal, occlusion, emissive,
@@ -410,7 +400,7 @@ The argument, in one line each:
   free the most bindings with no authoring change (21 material slots to about 7 if format,
   resolution and sampler agree, §6.3), at the price of an array planner and an index block.
   Packing is invisible to the asset and reduces fetches, but needs a channel-routing
-  convention and only covers what glTF already packs for free (ORM, clearcoat: 29 to 27). A
+  convention and only covers what glTF already packs for free (ORM, clearcoat: 32 to 30). A
   per-material permutation is the only lever that lets one material exceed the shared budget.
 - A *precompiled* permutation matrix stays refused: 896 masks times 2 stages times 2 targets is
   3584 embedded modules, and it still only helps the simple materials.
@@ -456,18 +446,18 @@ Each is cheap to measure, and any of them moves the balance between the two path
 - **Compressed array textures on GL/GLES** (`createTexture2DArray` refuses them today): the
   cost of the colour and normal arrays on the GL path drops from "uncompressed or per-texture"
   to "compressed like everything else".
-- **Deferred texturing lands** (a material id in the G-buffer and a resolve pass over many
-  materials): the per-material sampler budget and the slice index block become the default
-  rather than an optimisation (§8).
+- **Deferred shading landed** (`GFX/LteDeferredPass.{hpp,cpp}`, `gbuffer.frag.hlsl`,
+  `deferred_lighting.comp.hlsl`); deferred *texturing* (storing a material id and evaluating
+  many materials in one resolve) remains optional future work.
 
 ## 11. References
 
 - `Shaders/lambert.frag.hlsl` - the 32 sampled-texture bindings, the per-draw uniform blocks
   and the uniform branches the study counts.
-- `GFX/LteForwardPass.hpp` - `ForwardPassSampledTextureSlotCount` (29),
+- `GFX/LteForwardPass.hpp` - `ForwardPassSampledTextureSlotCount` (32),
   `ForwardPassSampledTextureSlotLimit` (32), the slot-table comment and the fallback textures.
-- `Material/LteMaterialModel.hpp` - `TextureSlot` (28 entries), `TextureSlotCount`,
-  `MaterialUniformSlotCount` (20), `MaterialFeature` (11 bits), `SurfaceFlag`.
+- `Material/LteMaterialModel.hpp` - `TextureSlot` (29 entries), `TextureSlotCount`,
+  `MaterialUniformSlotCount` (20), `MaterialFeature` (14 bits), `SurfaceFlag`.
 - `Material/LteMaterialModel.cpp` - `textureSlotChannelContract()`, the channel contract §3
   quotes.
 - `GFX/LtePipelineCache.cpp` - `pipelineKeyFor` and `GraphicsPipelineCache::acquire`: what a

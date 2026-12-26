@@ -425,8 +425,24 @@ void SceneStaticMesh::setMeshResource(std::shared_ptr<const SceneMeshResource> r
 	markBoundsDirty();
 }
 
+void SceneStaticMesh::setLocalBoundsOverride(const Elv::Util::Aabb& bounds) noexcept
+{
+	localBoundsOverride_ = bounds;
+	hasLocalBoundsOverride_ = true;
+	markBoundsDirty();
+}
+
+void SceneStaticMesh::clearLocalBoundsOverride() noexcept
+{
+	hasLocalBoundsOverride_ = false;
+	localBoundsOverride_ = {};
+	markBoundsDirty();
+}
+
 Elv::Util::Aabb SceneStaticMesh::localBounds() const noexcept
 {
+	if (hasLocalBoundsOverride_)
+		return localBoundsOverride_;
 	if (!resource_ || !resource_->isValid())
 		return {};
 	return meshBounds(*resource_->mesh);

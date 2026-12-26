@@ -56,10 +56,10 @@ VkShaderStageFlagBits shaderStage(Kld::ShaderStage stage) noexcept
 Kld::HalStatus CommandExecutor::createPipelineLayout(VkPipelineObject& object,
 						      const Kld::PipelineBindingLayout* layout)
 {
-	constexpr std::array<VkDescriptorType, 5> kindTypes {
+	constexpr std::array<VkDescriptorType, 6> kindTypes {
 		VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
 		VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-		VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+		VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT
 	};
 	// A zero count is the HAL's "unbounded array". Vulkan can only express that with
 	// `VK_EXT_descriptor_indexing` (variable descriptor count plus an update-after-bind pool),
@@ -127,9 +127,21 @@ Kld::HalStatus CommandExecutor::createPipelineLayout(VkPipelineObject& object,
 			const Kld::StorageImageBindingLayout& entry = layout->storageImages[index];
 			addSlot(4, entry.slot, entry.count, shaderStage(entry.stages));
 		}
+		for (std::uint32_t index = 0; index < layout->inputAttachmentCount; ++index) {
+			const Kld::InputAttachmentBindingLayout& entry = layout->inputAttachments[index];
+			const VkShaderStageFlags stageFlags = shaderStage(entry.stages);
+			object.slotsByKind[5].push_back(VkDescriptorSlot {
+				entry.slot, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1u, stageFlags,
+				entry.inputAttachmentIndex
+			});
+		}
 	}
 	std::map<VkDescriptorType, std::uint32_t> poolSizes;
 	for (std::size_t kind = 0; kind < object.slotsByKind.size(); ++kind) {
+		if (kind == 5 && object.slotsByKind[5].empty()) {
+			object.setLayouts[5] = VK_NULL_HANDLE;
+			continue;
+		}
 		std::vector<VkDescriptorSetLayoutBinding> bindings;
 		for (const VkDescriptorSlot& slot : object.slotsByKind[kind]) {
 			VkDescriptorSetLayoutBinding binding {};
@@ -162,7 +174,7 @@ Kld::HalStatus CommandExecutor::createPipelineLayout(VkPipelineObject& object,
 	}
 	VkPipelineLayoutCreateInfo pipelineLayoutInfo {};
 	pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	pipelineLayoutInfo.setLayoutCount = static_cast<std::uint32_t>(object.setLayouts.size());
+	pipelineLayoutInfo.setLayoutCount = object.slotsByKind[5].empty() ? 5u : 6u;
 	pipelineLayoutInfo.pSetLayouts = object.setLayouts.data();
 	if (vkCreatePipelineLayout(context_.device(), &pipelineLayoutInfo, nullptr, &object.layout)
 	    != VK_SUCCESS) {
@@ -989,6 +1001,10 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 		return status;
 	}
 	for (std::size_t kind = 0; kind < object.slotsByKind.size(); ++kind) {
+		if (kind == 5 && object.slotsByKind[5].empty()) {
+			object.setLayouts[5] = VK_NULL_HANDLE;
+			continue;
+		}
 		const std::vector<VkDescriptorSlot>& slots = object.slotsByKind[kind];
 		if (slots.empty()) {
 			continue;
@@ -1000,7 +1016,8 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 			: kind == 1			   ? VK_DESCRIPTOR_TYPE_SAMPLER
 			: kind == 2			   ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
 			: kind == 3			   ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-							   : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+			: kind == 4			   ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+							   : VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
 		for (const VkDescriptorSlot& slot : slots) {
 			need[kindType] += slot.count;
 		}
@@ -1112,6 +1129,16 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 										: bound->view;
 								} else {
 									info.imageView = bound->view;
+								}
+							}
+						}
+						if (kind == 5) {
+							const auto inputs = passPlan_.inputAttachmentIndices();
+							const VkFramebufferObject* fb = framebuffer(boundFramebuffer_);
+							if (fb != nullptr && slot.inputAttachmentIndex < inputs.size()) {
+								const std::uint32_t colorIndex = inputs[slot.inputAttachmentIndex];
+								if (colorIndex < fb->colorViews.size()) {
+									info.imageView = fb->colorViews[colorIndex];
 								}
 							}
 						}

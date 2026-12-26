@@ -63,10 +63,12 @@
  *       host adapter's), plus the window events a host must react to (resize, move, focus,
  *       close, display scale, input language).
  */
+#include <Euphemy/Media/Image/EuphPixelFormat.hpp>
 #include <Kaldi/KldNativeWindow.hpp>
 #include <Sepha/SephaLib.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace Sph {
@@ -415,6 +417,46 @@ inline constexpr bool hasModifier(KeyModifiers modifiers, KeyModifier modifier) 
 	return (modifiers & static_cast<KeyModifiers>(modifier)) != 0;
 }
 
+/** @brief Standard system cursor shapes.
+ *
+ * The six editing/navigation shapes match `Lotte::Gui::PointerCursor` directly (kept separate
+ * because Sepha sits below Lotte, `docs/REUSE.md` §3.2).
+ */
+enum class PointerCursorShape : std::uint8_t {
+	Arrow,            /**< Standard arrow pointer. */
+	Text,             /**< I-beam over selectable/editable text. */
+	Hand,             /**< Pointing hand for links or buttons. */
+	Crosshair,        /**< Precision crosshair. */
+	Wait,             /**< Busy/wait spinner. */
+	Progress,         /**< Working in background (arrow + spinner). */
+	ResizeHorizontal, /**< Horizontal resize / splitter. */
+	ResizeVertical,   /**< Vertical resize / splitter. */
+	ResizeNwSe,       /**< Diagonal resize (top-left to bottom-right). */
+	ResizeNeSw,       /**< Diagonal resize (top-right to bottom-left). */
+	ResizeAll,        /**< Four-way move cursor. */
+	NotAllowed        /**< Action unavailable / forbidden. */
+};
+
+/** @brief Non-owning RGBA8 bitmap and hotspot for a custom hardware cursor. */
+struct CursorBitmap {
+	int width = 0;  /**< Width in pixels; must be positive. */
+	int height = 0; /**< Height in pixels; must be positive. */
+	int hotspotX = 0; /**< Active click column in `[0, width - 1]`. */
+	int hotspotY = 0; /**< Active click row in `[0, height - 1]`. */
+	/** @brief Row-major straight-alpha RGBA8 pixels (`width * height` entries). */
+	std::span<const Euph::Media::Image::PixelRGBA_U8> pixels;
+
+	/**
+	 * @brief Reports whether the dimensions and pixel buffer describe a usable cursor.
+	 * @return True when dimensions are positive and `pixels` holds at least `width * height` texels.
+	 */
+	[[nodiscard]] constexpr bool valid() const noexcept
+	{
+		return width > 0 && height > 0
+			&& pixels.size() >= static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+	}
+};
+
 /** @brief A mouse button; the order is the one a host indexes a per-button table with. */
 enum class MouseButton : std::uint8_t {
 	Left,   /**< Primary button. */
@@ -440,7 +482,9 @@ enum class WindowEventKind : std::uint8_t {
 	FocusLost,  /**< The window lost the keyboard focus; hosts release held keys here. */
 	Exposed,    /**< The drawable must be redrawn after being uncovered. */
 	Minimized,  /**< The window was iconified. */
-	Restored,   /**< The window came back from the iconified state. */
+	Maximized,  /**< The window was maximized. */
+	Restored,   /**< The window came back from the iconified or maximized state. */
+	Occluded,   /**< Window visibility/occlusion changed; @ref WindowEvent::occluded holds the state. */
 	ScaleChanged, /**< The display or text scale changed; @ref WindowEvent::scale holds the new value. */
 	InputLanguageChanged /**< The keyboard input language changed; @ref WindowEvent::language holds the tag. */
 };
@@ -457,6 +501,15 @@ struct WindowEvent {
 	WindowScale scale {};
 	/** @brief New keyboard input language, valid for @ref WindowEventKind::InputLanguageChanged. */
 	LanguageEvent language {};
+	/** @brief True when fully occluded/hidden, valid for @ref WindowEventKind::Occluded. */
+	bool occluded = false;
+};
+
+/** @brief Fullscreen presentation policy requested for a window. */
+enum class FullscreenMode : std::uint8_t {
+	Windowed,             /**< Normal decorated window. */
+	BorderlessFullscreen, /**< Fullscreen covering the monitor without bypassing the compositor. */
+	ExclusiveFullscreen   /**< Fullscreen requesting compositor bypass where supported. */
 };
 
 /** @brief One key press or release. */
@@ -545,6 +598,12 @@ struct MouseMoveEvent {
 	int dx = 0;
 	/** @brief Vertical delta since the previous motion. */
 	int dy = 0;
+	/** @brief Unaccelerated fractional horizontal delta when @ref raw is true. */
+	float rawDx = 0.0f;
+	/** @brief Unaccelerated fractional vertical delta when @ref raw is true. */
+	float rawDy = 0.0f;
+	/** @brief True when this event carries unaccelerated raw pointer motion. */
+	bool raw = false;
 	/** @brief Modifiers held during the motion. */
 	KeyModifiers modifiers = 0;
 };
@@ -657,6 +716,14 @@ struct GamepadAxisEvent {
 	GamepadAxis axis = GamepadAxis::LeftX;
 	/** @brief Current value; sticks are `-1..1`, triggers `0..1`. */
 	float value = 0.0f;
+};
+
+/** @brief A gamepad connection or disconnection notification. */
+struct GamepadDeviceEvent {
+	/** @brief Zero-based pad identifier. */
+	std::uint32_t pad = 0;
+	/** @brief True when the pad became available, false when it disconnected. */
+	bool connected = false;
 };
 
 /** @brief High-level gesture kinds a platform recognizer can report. */
@@ -779,8 +846,9 @@ enum class EventKind : std::uint8_t {
 	MouseWheel,  /**< A @ref MouseWheelEvent. */
 	Touch,       /**< A @ref TouchEvent. */
 	GamepadButton, /**< A @ref GamepadButtonEvent. */
-	GamepadAxis, /**< A @ref GamepadAxisEvent. */
-	Gesture      /**< A @ref GestureEvent. */
+	GamepadAxis,   /**< A @ref GamepadAxisEvent. */
+	GamepadDevice, /**< A @ref GamepadDeviceEvent (hotplug connect/disconnect). */
+	Gesture        /**< A @ref GestureEvent. */
 };
 
 /**
@@ -821,6 +889,8 @@ struct Event {
 	GamepadButtonEvent gamepadButton;
 	/** @brief Gamepad axis, valid when @ref kind is @ref EventKind::GamepadAxis. */
 	GamepadAxisEvent gamepadAxis;
+	/** @brief Gamepad hotplug change, valid when @ref kind is @ref EventKind::GamepadDevice. */
+	GamepadDeviceEvent gamepadDevice;
 	/** @brief Gesture, valid when @ref kind is @ref EventKind::Gesture. */
 	GestureEvent gesture;
 };
@@ -960,10 +1030,60 @@ public:
 	virtual bool isFullscreen() const = 0;
 
 	/**
+	 * @brief Selects windowed, borderless-fullscreen or exclusive-fullscreen mode.
+	 * @param mode Desired presentation mode.
+	 */
+	virtual void setFullscreenMode(FullscreenMode mode)
+	{
+		setFullscreen(mode != FullscreenMode::Windowed);
+	}
+
+	/**
+	 * @brief Returns the fullscreen mode last requested.
+	 * @return Current @ref FullscreenMode.
+	 */
+	virtual FullscreenMode fullscreenMode() const
+	{
+		return isFullscreen() ? FullscreenMode::BorderlessFullscreen : FullscreenMode::Windowed;
+	}
+
+	/**
 	 * @brief Shows or hides the system pointer over the client area.
 	 * @param visible False hides it, for a host that draws its own cursor.
 	 */
 	virtual void setCursorVisible(bool visible) = 0;
+
+	/**
+	 * @brief Selects a standard OS hardware cursor shape.
+	 * @param shape Cursor role to display when visible and not overridden by a custom bitmap.
+	 */
+	virtual void setCursorShape(PointerCursorShape shape) { (void)shape; }
+
+	/**
+	 * @brief Returns the standard cursor shape last selected on this window.
+	 * @return Current @ref PointerCursorShape (defaults to @ref PointerCursorShape::Arrow).
+	 */
+	virtual PointerCursorShape cursorShape() const { return PointerCursorShape::Arrow; }
+
+	/**
+	 * @brief Installs a custom RGBA8 hardware cursor bitmap with hotspot.
+	 * @param bitmap Pixel buffer and hotspot; invalid bitmaps are rejected.
+	 * @return True when the backend installed the custom cursor, false when unsupported or invalid.
+	 */
+	virtual bool setCustomCursor(const CursorBitmap& bitmap)
+	{
+		(void)bitmap;
+		return false;
+	}
+
+	/** @brief Clears any custom cursor bitmap and restores the selected @ref PointerCursorShape. */
+	virtual void clearCustomCursor() {}
+
+	/**
+	 * @brief Reports whether a custom hardware cursor is currently installed.
+	 * @return True while a custom cursor bitmap is active.
+	 */
+	virtual bool hasCustomCursor() const { return false; }
 
 	/**
 	 * @brief Asks for *relative* pointer motion: deltas with no edge to hit.
@@ -983,6 +1103,13 @@ public:
 	 * far better one than a build that refuses to start.
 	 */
 	virtual void setRelativePointerMode(bool enabled) { (void)enabled; }
+
+	/**
+	 * @brief True while relative pointer mode was requested on this window.
+	 *
+	 * Backends that do not track relative pointer mode return @c false.
+	 */
+	virtual bool isRelativePointerMode() const { return false; }
 
 	/**
 	 * @brief Turns platform text input (IME, dead keys) on or off.

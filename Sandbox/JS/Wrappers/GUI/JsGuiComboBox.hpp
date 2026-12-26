@@ -4,12 +4,10 @@
  * @file JsGuiComboBox.hpp
  * @brief Declares `GUI.ComboBox`: a header button with a drop-down list of choices.
  *
- * The list is a `ScrollArea` of `Button`s inside the combo's own rectangle, so the wrapper's
- * `height` is the height the control occupies **while the list is open**. That is the one piece of
- * geometry a script has to know, and the constructor derives it from the row count when it is not
- * given, so `new GUI.ComboBox({ items })` is already usable.
+ * The list is a popup surface hanging below the header button, so the control's default height is
+ * just its header height.
  */
-#include <JS/JsUtil.hpp>
+#include <quickjs.h>
 
 namespace Sandbox {
 class ScriptHost;
@@ -18,13 +16,13 @@ class ScriptHost;
 namespace JS {
 
 /**
- * @brief Registers `GUI.ComboBox` on a module object.
+ * @brief Registers `GUI.ComboBox` on a raw QuickJS module object.
  * @param cx Context that owns every object created here.
- * @param global Module object to define the class on.
+ * @param moduleObj Module object to define the class on.
  * @param host Engine services the class talks to; must outlive the context.
  */
-void RegisterGuiComboBoxClass(JSContext* cx, const JS::HandleObject& global, Sandbox::ScriptHost& host);
+void RegisterGuiComboBoxClass(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host);
 
-}
+} // namespace JS
 
 #endif // JSGUICOMBOBOX_HPP

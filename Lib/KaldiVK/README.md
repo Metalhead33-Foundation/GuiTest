@@ -4,9 +4,9 @@
 
 ![Mascot](KaldiVK.jpg)
 
-Vulkan backend for the Kaldi graphics HAL (see [Kaldi](../Kaldi/README.md)).
+Vulkan backend for the Kaldi graphics HAL (see \ref mod_kaldi).
 
-**Status: complete executor, HAL 1.2.** The library builds and exports the backend C ABI,
+**Status: implemented (HAL 1.1).** The library builds and exports the backend C ABI,
 `Vk::Device` owns the context and a `CommandExecutor`, and `processCommandQueue()` records
 into one of three frame slots and submits **without waiting**: a slot is only waited on when
 it is reused, or when a command needs host-visible results. Every opcode in `Kld::Opcode` is
@@ -31,6 +31,7 @@ the portable slot number as the binding:
 | 2 | uniform buffers (`BindUniformBuffer`) | `@group(2) @binding(slot) var<uniform> u: ...` |
 | 3 | storage buffers (`BindStorageBuffer`) | `@group(3) @binding(slot) var<storage, read_write> b: ...` |
 | 4 | storage images (`BindStorageImage`) | `@group(4) @binding(slot) var i: texture_storage_2d<rgba8unorm, write>` or `texture_storage_3d` for a storage-capable 3D texture (`OpCreateTexture3D::usage`) |
+| 5 | tile-local input attachments (`RenderPassSubpass`, HAL 1.1) | `VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT` (`[[vk::input_attachment_index(slot)]] SubpassInput`) |
 
 That is exactly what the offline step's compilers emit for those attributes: in HLSL a
 `[[vk::binding(slot, set)]]` attribute, in WGSL a `@group(set) @binding(slot)`, becomes the
@@ -92,7 +93,7 @@ Constraints worth knowing:
 ## Memory
 
 Allocation goes through [VulkanMemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator)
-(vendored as the system header `vk_mem_alloc.h`; see [VkMemory.hpp](VkMemory.hpp)),
+(the system header `vk_mem_alloc.h`, not vendored in this tree; see [VkMemory.hpp](VkMemory.hpp)),
 so the backend never picks a memory type, tracks `memoryTypeBits` or owns a
 suballocator itself. What it does decide is **where a resource lives**:
 
@@ -118,9 +119,9 @@ through the ring, keeping the portable map/modify semantics intact.
 Base-instance draws (Vulkan 1.0 has no such draw parameter without
 `VK_KHR_shader_draw_parameters`), vertex instance divisors above 1
 (`VK_EXT_vertex_attribute_divisor`), per-sampler LOD bias (a Vulkan 1.1 feature),
-mip generation for depth/stencil and block-compressed images, blits and readback
-of depth/stencil images, readback of block-compressed images, and block-compressed
-uploads whose extents are not multiples of four.
+mip generation for depth/stencil and block-compressed images, blits of depth/stencil
+images, readback of block-compressed images, and block-compressed uploads whose
+extents are not multiples of four.
 
 The newer HAL commands go through the optional device extensions `Vk::Context` enables when the
 device offers them: it asks for `VK_EXT_transform_feedback`, `VK_EXT_mesh_shader`,
@@ -167,16 +168,16 @@ attachment ops, which Vulkan's render-pass compatibility rule lets one pipeline 
 Vulkan consumes SPIR-V directly, so this backend needs no shader cross-compiler: it takes
 the words straight out of `Kld::ShaderBinaryDescriptor`.
 
-## Build
+## Build and consumption
 
 | Item | Value |
 |---|---|
 | qmake target | `KaldiVK` (`TEMPLATE = lib`, shared, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
-| Files | `KaldiVulkanDevice.hpp` / `KaldiVulkanDevice.cpp` / `VkPlatform.hpp` / `VkContext.hpp` / `VkMemory.hpp` / `VkCapabilities.hpp` / `VkUtil.hpp` (+ `.cpp`) / `KldImplLib.h`; the executor is split across `VkCommandExecutor.cpp`, `VkExecutorFrames.cpp`, `VkExecutorSwapchains.cpp`, `VkExecutorResources.cpp`, `VkExecutorPipelines.cpp` and `VkExecutorTransfer.cpp` |
-| Depends on | Kaldi headers via `include(../Kaldi.pri)`; the glad Vulkan 1.0 loader from `../glad/src/vulkan.c`; the VulkanMemoryAllocator header `vk_mem_alloc.h` (expected in the compiler's default include path, normally `/usr/local/include`); `libEuphemy`/`libElvavena` at link time, because `CreateTexture2DFromDecodeTarget` consumes a Euphemy `DecodeTarget` |
+| Files | `KaldiVulkanDevice.hpp` / `KaldiVulkanDevice.cpp` / `VkPlatform.hpp` / `VkContext.hpp` / `VkMemory.hpp` / `VkPipelineCache.hpp` / `VkCapabilities.hpp` / `VkUtil.hpp` (+ `.cpp`) / `KldImplLib.h`; the executor is split across `VkCommandExecutor.hpp` / `VkCommandExecutor.cpp`, `VkExecutorFrames.cpp`, `VkExecutorSwapchains.cpp`, `VkExecutorResources.cpp`, `VkExecutorPipelines.cpp` and `VkExecutorTransfer.cpp` |
+| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; the glad Vulkan 1.0 loader from `../glad/src/vulkan.c`; the VulkanMemoryAllocator header `vk_mem_alloc.h` (expected in the compiler's default include path, normally `/usr/local/include`); `libEuphemy`/`libElvavena` at link time, because `CreateTexture2DFromDecodeTarget` consumes a Euphemy `DecodeTarget` |
 
-## What exists today
+## Implemented
 
 | File | State |
 |---|---|
@@ -188,35 +189,24 @@ the words straight out of `Kld::ShaderBinaryDescriptor`.
 | `VkExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, 2D and multisampled images, samplers, framebuffers (a base render pass per attachment set plus the cached load/store variants a `BeginRenderPass` selects), the per-slot staging ring, mip chains and blits |
 | `VkExecutorPipelines.cpp` | SPIR-V shader modules, descriptor set layouts per binding kind, graphics pipeline variants, compute pipelines, resource bindings, every draw form (including tessellated patch draws) and compute dispatch |
 | `VkExecutorTransfer.cpp` | Occlusion/timestamp queries, buffer and image copies, and buffer/image readback through staging |
-| `VkCapabilities.hpp` / `.cpp` | `Vk::probeCapabilities(const Context&)`: maps `VkPhysicalDeviceLimits`, queue-family compute support and BC1/BC3 format support onto `Kld::HalCapabilities`; `supportsDebugLabels` stays false until the debug-marker extensions are enabled. HAL 1.4's `presentationFormat` and `supportsTenBitStorageImage` come from the surface formats (`Vk::chooseSurfaceFormat`, the rule `createSwapchainObjects` uses) and the `VK_FORMAT_A2B10G10R10_UNORM_PACK32` format features, gated by `ContextConfig::tenBitOutput` |
+| `VkCapabilities.hpp` / `.cpp` | `Vk::probeCapabilities(const Context&)`: maps `VkPhysicalDeviceLimits`, queue-family compute support, BC1/BC3 format support, `supportsDebugLabels` (via `VK_EXT_debug_utils`), `presentationFormat`/`supportsTenBitStorageImage` (`Vk::chooseSurfaceFormat` and `VK_FORMAT_A2B10G10R10_UNORM_PACK32` features gated by `ContextConfig::tenBitOutput`), `timestampPeriodNs`, `supportedPresentModes`, and HAL 1.1 `supportsInputAttachments`/`maxInputAttachments`/`supportsAsyncTransferQueue` onto `Kld::HalCapabilities` |
 | `VkPlatform.hpp` / `.cpp` | Lib/glad/Vulkan bootstrap and `VkSurfaceKHR` creation from `Kld::SystemWindowInfo` (`VK_KHR_xlib_surface`, `VK_KHR_xcb_surface`, `VK_KHR_wayland_surface`, `VK_KHR_win32_surface`, `VK_KHR_android_surface`), plus `resultName()` |
-| `VkContext.hpp` / `.cpp` | Instance creation (with optional `VK_LAYER_KHRONOS_validation`), physical-device scoring, graphics/present queue selection, logical device and queue retrieval |
+| `VkContext.hpp` / `.cpp` | Instance creation (with optional `VK_LAYER_KHRONOS_validation`), physical-device scoring, graphics/present and optional dedicated async transfer-only queue selection (`supportsAsyncTransferQueue`), optional device extensions (`VK_EXT_mesh_shader`, `VK_EXT_transform_feedback`, `VK_EXT_conservative_rasterization`, `VK_KHR_fragment_shading_rate`, `VK_EXT_fragment_shader_interlock`, `VK_EXT_debug_utils`), logical device and queue retrieval |
 | `VkMemory.hpp` / `.cpp` | The `VmaAllocator` owner (`Vk::MemoryAllocator`) plus the single `VMA_IMPLEMENTATION` translation unit; documents why VMA is pinned to Vulkan 1.0 and to glad's function loading |
 | `VkPipelineCache.hpp` / `.cpp` | `Vk::PipelineCacheStore`: on-disk `VkPipelineCache` persistence under `<dir>/vk/<key>.bin` wired through `kld_attach_shader_cache` |
-| `KaldiVulkanDevice.cpp` | Stub exports: create returns `nullptr`, destroy is a no-op, renderer name is `"Vulkan Renderer"`, version is `"0.0.1"`, last error is `nullptr` |
 | `VkUtil.hpp` / `VkUtil.cpp` | The Vulkan counterpart of `Lib/KaldiGLCommon/GlUtil`: Euphemy `Format` and `Kld::PrimitiveType` -> `VkFormat`, vertex binding/attribute descriptions, image/view types, sampler state, image usage, image layouts and access/stage masks |
 
 `VkUtil` is a pure translation layer - no `VkDevice`, no allocation, no command buffer - so
 it is unit-testable and reusable by any tooling that needs the same mappings.
 
-## TODO
+## TODOs and known gaps
 
-- [x] Implement `Device::capabilities()` and report the probed HAL version with limits from `VkPhysicalDevice`.
-- [x] Add the command executor core: frame slots, fence-driven retirement, host-visible buffers, the default swapchain lifecycle, render state, clears, render passes and barriers.
-- [x] Create instance/device/queues and a swapchain from the native surface (`VK_KHR_surface` + platform surface extension).
-- [x] Port the resource handlers: 1D/2D/3D/array/cube textures, 2D and multisampled images, create/update/readback, mip chains, samplers and user framebuffers.
-- [x] Port the pipeline half: descriptor set layouts from `Kld::PipelineBindingLayout`, graphics pipeline variants (topology/blend/depth/stencil/cull/depth bias), compute pipelines, bindings and every draw/indirect form.
-- [x] Port transfers and queries: buffer/image copies, readback through staging, occlusion/timestamp queries and indirect dispatch.
-- [x] Implement `Device::processCommandQueue(std::span<const GfxOp>)` for the whole Kaldi opcode set.
-- [x] Validate a textured, tinted triangle with per-pixel readback on NVIDIA and lavapipe.
-- [x] Implement frames in flight and replace the synchronous submit-and-wait with fences and a deferred retirement queue.
-- [x] Replace the descriptor-set-per-draw allocation with a ring of sets (per frame slot).
-- [x] Implement explicit swapchain objects (`OpCreateSwapchain` and friends) on top of `Vk::Context`'s surface.
-- [x] Enable and use a debug-marker extension (`VK_EXT_debug_utils`) so `supportsDebugLabels` becomes true.
-- [x] Support multisampled framebuffer attachments and `vkCmdResolveImage`-backed resolves.
-- [x] Move static resources to device-local memory through a staging ring, with allocation routed through VulkanMemoryAllocator.
-- [x] Support depth/stencil readback. Vulkan copies one aspect at a time, so the depth and stencil planes are gathered separately and interleaved on the host into the portable texel (`DEPTH_COMPONENT16/24/32/32F`, `DEPTH24_STENCIL8`, `DEPTH32F_STENCIL8`, `STENCIL_INDEX8`); the format features are checked first, and the image-usage filtering that makes depth/stencil attachment creation valid (`X8_D24` cannot be a storage image) landed with it.
-- [x] Validate the explicit-swapchain resize/destroy flow on lavapipe: a mapped XCB window under Xvfb with `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` acquires, clears, presents, resizes, presents again and destroys the explicit swapchain successfully (the surface format used is `BGRA8U`; lavapipe's XCB surface does not advertise `RGBA8U`).
-- [x] Report HAL 1.5 `timestampPeriodNs` (`VkPhysicalDeviceLimits::timestampPeriod`) and override `Device::queryMemoryTelemetry()` via VMA `vmaGetHeapBudgets()` across device-local heaps.
-- [x] Persist `VkPipelineCache` blobs to `<dir>/vk/<key>.bin` via `kld_attach_shader_cache` (`VkPipelineCache.hpp`, `[kaldi][vk][cache]`).
-- [x] Honour `ContextConfig::presentMode` / `maxFramesInFlight`, report `supportedPresentModes`, return `SwapchainLost` on zero-area minimized extents, map `VK_ERROR_DEVICE_LOST` to `HalStatusCode::DeviceLost`, and expose debug-label/opcode breadcrumbs via `Device::lastDiagnosticBreadcrumb()`.
+No active Linux implementation items remain open; the known limits are:
+
+- [ ] Vulkan 1.0 deliberate refusals listed above (`OpBindTile`/sparse textures,
+      `forcedSampleCount`, variable-count storage image arrays, `feedbackMap`, base-instance
+      draws without `VK_KHR_shader_draw_parameters`, instance divisors > 1, per-sampler LOD
+      bias, compressed readback, depth/stencil/compressed mip generation, and explicit
+      swapchains with a depth attachment).
+- [ ] **[Deferred]** Non-Linux live validation (Windows `VK_KHR_win32_surface`, Android
+      `VK_KHR_android_surface`, Wayland `VK_KHR_wayland_surface`).

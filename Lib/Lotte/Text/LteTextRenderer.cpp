@@ -20,6 +20,14 @@ std::vector<Kld::AttributeDescriptor> attributesOf(const Kld::VertexDescriptor& 
 												 descriptor.descriptors.end());
 }
 
+/** @brief Compares two pixel rectangles within a small floating-point tolerance. */
+bool sameRect(const Gfx::PixelRect& a, const Gfx::PixelRect& b) noexcept
+{
+	constexpr float eps = 1e-4f;
+	return std::abs(a.x - b.x) <= eps && std::abs(a.y - b.y) <= eps
+		&& std::abs(a.width - b.width) <= eps && std::abs(a.height - b.height) <= eps;
+}
+
 } // namespace
 
 TextRenderer::TextRenderer(Gfx::ResourceFactory& factory, FontRepository& repository,
@@ -92,17 +100,69 @@ glm::fvec2 TextRenderer::viewportSize() const noexcept
 	return glm::fvec2(float(viewportWidth_), float(viewportHeight_));
 }
 
+Gfx::PixelRect TextRenderer::clipRect() const noexcept
+{
+	Gfx::PixelRect rect { 0.0f, 0.0f, static_cast<float>(viewportWidth_),
+						  static_cast<float>(viewportHeight_) };
+	for (const Gfx::PixelRect& clip : clipStack_) {
+		const float left = std::max(rect.x, clip.x);
+		const float top = std::max(rect.y, clip.y);
+		const float right = std::min(rect.right(), clip.right());
+		const float bottom = std::min(rect.bottom(), clip.bottom());
+		rect = Gfx::PixelRect { left, top, std::max(right - left, 0.0f),
+								std::max(bottom - top, 0.0f) };
+	}
+	return rect;
+}
+
+void TextRenderer::pushClip(const Gfx::PixelRect& rect)
+{
+	clipStack_.push_back(rect);
+}
+
+void TextRenderer::popClip()
+{
+	if (!clipStack_.empty()) {
+		clipStack_.pop_back();
+	}
+}
+
 void TextRenderer::beginFrame()
 {
 	batch_.clear();
 	runs_.clear();
+	clipStack_.clear();
 	activeTexture_ = 0;
 	queuedGlyphs_ = 0;
+	if (repository_ != nullptr) {
+		repository_->advanceFrame();
+	}
 }
 
 bool TextRenderer::prepare(const TextLayout& layout)
 {
 	std::vector<FontAtlas*> atlases;
+	// First mark pages referenced by already-cached glyphs as hot so loading
+	// missing glyphs later in the same layout cannot evict a page this frame needs.
+	for (const PlacedGlyph& glyph : layout.glyphs) {
+		if (glyph.faceIndex >= layout.faces.size()) {
+			continue;
+		}
+		const PreprocessedFontFace* face = layout.faces[glyph.faceIndex];
+		if (face == nullptr) {
+			continue;
+		}
+		FontAtlas* atlas = repository_->atlasFor(face);
+		if (atlas == nullptr) {
+			continue;
+		}
+		const FontAtlasGlyph* cached = glyph.glyphIndex.has_value()
+			? atlas->findGlyphIndex(*glyph.glyphIndex)
+			: atlas->findGlyph(glyph.codePoint);
+		if (cached != nullptr) {
+			atlas->touchPage(cached->page);
+		}
+	}
 	for (const PlacedGlyph& glyph : layout.glyphs) {
 		if (glyph.faceIndex >= layout.faces.size()) {
 			continue;
@@ -160,12 +220,14 @@ float TextRenderer::effectiveDistanceRange(const PreprocessedFontFace& face, boo
 
 void TextRenderer::useTexture(Kld::HandleId texture)
 {
-	if (!runs_.empty() && activeTexture_ == texture) {
+	const Gfx::PixelRect activeClip = clipRect();
+	if (!runs_.empty() && activeTexture_ == texture && sameRect(runs_.back().scissor, activeClip)) {
 		return;
 	}
 	activeTexture_ = texture;
 	PageRun run;
 	run.texture = texture;
+	run.scissor = activeClip;
 	run.indexBegin = static_cast<std::uint32_t>(batch_.getIndices().size());
 	runs_.push_back(run);
 }
@@ -212,6 +274,10 @@ void TextRenderer::appendDecorationQuad(glm::fvec2 from, glm::fvec2 to, float th
 
 std::size_t TextRenderer::render(const TextLayout& layout)
 {
+	const Gfx::PixelRect activeClip = clipRect();
+	if (activeClip.width <= 0.0f || activeClip.height <= 0.0f) {
+		return 0;
+	}
 	const std::size_t before = queuedGlyphs_;
 
 	for (const PlacedGlyph& glyph : layout.glyphs) {
@@ -276,10 +342,11 @@ void TextRenderer::recordDrawState()
 		float(viewportHeight_));
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width,
 							  viewport.height, 0.0f, 1.0f);
-	KldOopDetail::setScissor(commands, static_cast<std::uint32_t>(viewport.x),
-							 static_cast<std::uint32_t>(viewport.y),
-							 static_cast<std::uint32_t>(viewport.width),
-							 static_cast<std::uint32_t>(viewport.height));
+	const Gfx::PixelRect scissor = conventions_.halRect(clipRect(), float(viewportHeight_));
+	KldOopDetail::setScissor(commands, static_cast<std::int32_t>(std::lround(scissor.x)),
+							 static_cast<std::int32_t>(std::lround(scissor.y)),
+							 static_cast<std::uint32_t>(std::max(scissor.width, 0.0f)),
+							 static_cast<std::uint32_t>(std::max(scissor.height, 0.0f)));
 	KldOopDetail::setBlendState(commands, blend_);
 }
 
@@ -295,9 +362,21 @@ void TextRenderer::flush()
 	batch_.recordUpload(commands);
 	batch_.recordBind(commands);
 	sampler_.bind(0);
+	bool hasScissor = false;
+	Gfx::PixelRect activeScissor {};
 	for (const PageRun& run : runs_) {
 		if (run.texture == 0 || run.indexCount == 0) {
 			continue;
+		}
+		if (!hasScissor || !sameRect(activeScissor, run.scissor)) {
+			const Gfx::PixelRect scissor = conventions_.halRect(run.scissor, float(viewportHeight_));
+			KldOopDetail::setScissor(commands,
+									 static_cast<std::int32_t>(std::lround(scissor.x)),
+									 static_cast<std::int32_t>(std::lround(scissor.y)),
+									 static_cast<std::uint32_t>(std::max(scissor.width, 0.0f)),
+									 static_cast<std::uint32_t>(std::max(scissor.height, 0.0f)));
+			activeScissor = run.scissor;
+			hasScissor = true;
 		}
 		commands.push({ Kld::Opcode::BindTexture,
 						{ .opBindTexture = { 0u, run.texture, Kld::TextureBindingType::Texture2D } } });

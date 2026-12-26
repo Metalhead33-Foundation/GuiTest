@@ -8,7 +8,7 @@
  * class: the widget owns the tick, the hover state and the press/release rule, and the script
  * only names the rectangle, the caption and what to do when the value changes.
  */
-#include <JS/JsUtil.hpp>
+#include <quickjs.h>
 
 namespace Sandbox {
 class ScriptHost;
@@ -17,13 +17,13 @@ class ScriptHost;
 namespace JS {
 
 /**
- * @brief Registers `GUI.CheckBox` on a module object.
+ * @brief Registers `GUI.CheckBox` on a raw QuickJS module object.
  * @param cx Context that owns every object created here.
- * @param global Module object to define the class on.
+ * @param moduleObj Module object to define the class on.
  * @param host Engine services the class talks to; must outlive the context.
  */
-void RegisterGuiCheckBoxClass(JSContext* cx, const JS::HandleObject& global, Sandbox::ScriptHost& host);
+void RegisterGuiCheckBoxClass(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host);
 
-}
+} // namespace JS
 
 #endif // JSGUICHECKBOX_HPP

@@ -1,0 +1,16 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "Localization",
+  "cppNamespace": "Sandbox::JsLoc",
+  "headers": ["JS/Wrappers/Localization/LocalizationHost.hpp"],
+  "functions": [
+    {
+      "name": "get",
+      "cppName": "get",
+      "params": [
+        { "name": "key", "type": "string" }
+      ],
+      "returns": "string"
+    }
+  ]
+}

@@ -52,9 +52,11 @@
 #include "ThemeDemo.hpp"
 #include "ThemeJson.hpp"
 #include "GuiAtlasJson.hpp"
-#include "JS/JsCore.hpp"
-#include "JS/Wrappers/Audio/JsAudioPlayer.hpp"
-#include "JS/Wrappers/Audio/JsSound.hpp"
+#include <Scripting/QuickJS/JsCore.hpp>
+#include <Scripting/Binary/BinaryQuickJs.hpp>
+#include "AudioQuickJs.hpp"
+#include "IOQuickJs.hpp"
+#include "LocalizationQuickJs.hpp"
 #include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
@@ -69,9 +71,8 @@
 #include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
 #include "JS/Wrappers/GUI/JsGuiWidget.hpp"
 #include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
-#include "JS/Wrappers/Io/JsIO.hpp"
-#include "JS/Wrappers/Localization/JsLocalization.hpp"
 #include "JS/Wrappers/System/JsSystem.hpp"
+#include "JS/Wrappers/Util/JsRandom.hpp"
 
 namespace {
 
@@ -835,70 +836,79 @@ void GameSystem::startScript()
 	installLabelLayout();
 
 	jsCore = std::make_unique<JS::Core>(iosys);
-	jsCore->insertModule("CONFIG", [this](JSContext& ctx, JS::RootedObject& obj) {
-	for( auto it = std::begin(config) ; it != std::end(config) ; ++it ) {
-		JS::RootedObject section(&ctx, JS_NewPlainObject(&ctx));
-		for( auto zt = std::begin(it->second) ; zt != std::end(it->second) ; ++zt ) {
-			switch (zt->second.type) {
-				case Euph::Conf::ConfigurationElementType::CONF_BOOL: {
-					JS::RootedValue rootedBool(&ctx, zt->second.storage.b ? JS::TrueValue() : JS::FalseValue() );
-					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedBool, JSPROP_READONLY | JSPROP_ENUMERATE);
-					break; }
-				case Euph::Conf::ConfigurationElementType::CONF_FLOAT: {
-					JS::RootedValue rootedFloat(&ctx, JS::NumberValue(zt->second.storage.f) );
-					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedFloat, JSPROP_READONLY | JSPROP_ENUMERATE );
-					break;  }
-				case Euph::Conf::ConfigurationElementType::CONF_INT: {
-					JS::RootedValue rootedInt(&ctx, JS::NumberValue(zt->second.storage.i) );
-					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedInt, JSPROP_READONLY | JSPROP_ENUMERATE );
-					break; }
-				case Euph::Conf::ConfigurationElementType::CONF_UINT: {
-					JS::RootedValue rootedUint(&ctx, JS::NumberValue(zt->second.storage.u) );
-					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedUint, JSPROP_READONLY  | JSPROP_ENUMERATE);
-					break; }
-				case Euph::Conf::ConfigurationElementType::CONF_STRING: {
-					auto strview = zt->second.storage.s.asStringView();
-					JS::UTF8Chars uChars( strview.data(), strview.size() );
-					JS::RootedString rootedString(&ctx, JS_NewStringCopyUTF8N(&ctx, uChars) );
-					JS_DefineProperty(&ctx, section, zt->first.c_str(), rootedString, JSPROP_READONLY | JSPROP_ENUMERATE );
-					break; }
-				default: break;
+	jsCore->insertRawModule("random", [](JSContext* ctx, JSValueConst obj) {
+		JS::RegisterRandomModule(ctx, obj);
+	});
+	jsCore->insertRawModule("CONFIG", [this](JSContext* ctx, JSValueConst obj) {
+		for (auto it = std::begin(config); it != std::end(config); ++it) {
+			JSValue section = JS_NewObjectProto(ctx, JS_NULL);
+			for (auto zt = std::begin(it->second); zt != std::end(it->second); ++zt) {
+				switch (zt->second.type) {
+					case Euph::Conf::ConfigurationElementType::CONF_BOOL:
+						JS_DefinePropertyValueStr(ctx, section, zt->first.c_str(),
+							JS_NewBool(ctx, zt->second.storage.b), JS_PROP_ENUMERABLE);
+						break;
+					case Euph::Conf::ConfigurationElementType::CONF_FLOAT:
+						JS_DefinePropertyValueStr(ctx, section, zt->first.c_str(),
+							JS_NewFloat64(ctx, double(zt->second.storage.f)), JS_PROP_ENUMERABLE);
+						break;
+					case Euph::Conf::ConfigurationElementType::CONF_INT:
+						JS_DefinePropertyValueStr(ctx, section, zt->first.c_str(),
+							JS_NewInt32(ctx, zt->second.storage.i), JS_PROP_ENUMERABLE);
+						break;
+					case Euph::Conf::ConfigurationElementType::CONF_UINT:
+						JS_DefinePropertyValueStr(ctx, section, zt->first.c_str(),
+							JS_NewUint32(ctx, zt->second.storage.u), JS_PROP_ENUMERABLE);
+						break;
+					case Euph::Conf::ConfigurationElementType::CONF_STRING: {
+						auto strview = zt->second.storage.s.asStringView();
+						JS_DefinePropertyValueStr(ctx, section, zt->first.c_str(),
+							JS_NewStringLen(ctx, strview.data(), strview.size()), JS_PROP_ENUMERABLE);
+						break;
+					}
+					default: break;
+				}
 			}
+			JS_DefinePropertyValueStr(ctx, obj, it->first.c_str(), section, JS_PROP_ENUMERABLE);
 		}
-		JS_DefineProperty(&ctx,obj, it->first.c_str(), section, JSPROP_READONLY | JSPROP_ENUMERATE);
-	}
 	});
-	jsCore->insertModule("System", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::RegisterSystemClasses(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("System", [this](JSContext* ctx, JSValueConst obj) {
+		JS::RegisterSystemModule(ctx, obj, *scriptHost);
 	});
-	jsCore->insertModule("Audio", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::RegisterAudioPlayerClasses(&ctx, obj, *scriptHost);
-		JS::RegisterAudioSoundClass(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("Audio", [this](JSContext* ctx, JSValueConst obj) {
+		Sandbox::JsAudio::setHost(*scriptHost);
+		Mh::Scripting::Generated::Audio::registerAudioQuickJsModule(ctx, obj);
 	});
-	jsCore->insertModule("GUI", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::RegisterGuiClasses(&ctx, obj, *scriptHost);
-		JS::RegisterGuiSliderClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiDialClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiLabelClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiLayoutClass(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("GUI", [this](JSContext* ctx, JSValueConst obj) {
+		JS::RegisterGuiClasses(ctx, obj, *scriptHost);
+		JS::RegisterGuiSliderClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiDialClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiLabelClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiLayoutClass(ctx, obj, *scriptHost);
 		// The first script-visible Lotte control: it exercises the widget renderer, the
 		// scene's TextPainter bridge and the window's key/text routing at once.
-		JS::RegisterGuiTextInputClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiCheckBoxClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiMenuBarClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiSplitterClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiTextInputClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiCheckBoxClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiComboBoxClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiMenuBarClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiSplitterClass(ctx, obj, *scriptHost);
 		// The delegation surface: models and composite widgets are implemented by the
 		// script, so they are registered after the concrete controls their children use.
-		JS::RegisterGuiModelClasses(&ctx, obj, *scriptHost);
-		JS::RegisterGuiListBoxClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiWidgetClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiModelClasses(ctx, obj, *scriptHost);
+		JS::RegisterGuiListBoxClass(ctx, obj, *scriptHost);
+		JS::RegisterGuiWidgetClass(ctx, obj, *scriptHost);
 	});
-	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::CreateIOClasses(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("IO", [this](JSContext* ctx, JSValueConst obj) {
+		Sandbox::JsIo::setHost(*scriptHost);
+		Mh::Scripting::Generated::IO::registerIOQuickJsModule(ctx, obj);
 	});
-	jsCore->insertModule("Localization", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::RegisterLocalizationModule(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("Binary", [](JSContext* ctx, JSValueConst obj) {
+		Mh::Scripting::Binary::registerBinaryQuickJsModule(ctx, obj);
+	});
+	jsCore->insertRawModule("Localization", [this](JSContext* ctx, JSValueConst obj) {
+		Sandbox::JsLoc::setHost(*scriptHost);
+		Mh::Scripting::Generated::Localization::registerLocalizationQuickJsModule(ctx, obj);
+		Sandbox::JsLoc::exportDynamicKeys(ctx, obj, *scriptHost);
 	});
 
 	try {

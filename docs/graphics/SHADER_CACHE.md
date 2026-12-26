@@ -2,16 +2,13 @@
 
 *What is cached today, in the OpenGL backends, and what the retired front-end cache taught*
 
-Status: note - the per-driver program-binary cache (`gl/`, `gles/`) is active; the earlier runtime-compiler cache was retired with runtime compilation.
-the OpenGL and OpenGL ES backends store the driver's linked program and install it again
-on the next launch, which is the only artefact that removes the driver's own compile.
-The front-end SPIR-V cache of the `naga-experiment` branch is **gone**, because the
-compiler it existed to hide is gone (`offline-shaders-experiment`, see
-[`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md)). §5 is its record, kept because it answers a
-question that keeps coming back - "is start-up slow because of the shader compiler?" - and
-because the code that survived grew out of it.
-Audience: anyone touching `Lib/KaldiGLCommon/GlProgramCache.*`, profiling a start-up, or
-wondering where a `.bin` under `overwrite/shadercache/` comes from.
+Status: note - the per-driver caches for OpenGL (`gl/`), OpenGL ES (`gles/`), and Vulkan
+(`vk/`) are active through `kld_attach_shader_cache`; the earlier runtime-compiler cache was
+retired with runtime compilation (`offline-shaders-experiment`, see
+[`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md)). §5 keeps the retired front-end cache record
+because it answers whether start-up is slow due to shader compilation.
+Audience: anyone touching `Lib/KaldiGLCommon/GlProgramCache.*` or `Lib/KaldiVK/VkPipelineCache.*`,
+profiling a start-up, or wondering where a `.bin` under `overwrite/shadercache/` comes from.
 
 ## 1. What is cached today
 
@@ -25,7 +22,8 @@ wondering where a `.bin` under `overwrite/shadercache/` comes from.
 |---|---|
 | `glGetProgramBinary` / `glProgramBinary` (core GL 4.1) | `GlExecutorPipelines::linkProgram` |
 | `glGetProgramBinaryOES` / `glProgramBinaryOES` (ES) | the same function under `KALDIGL_IS_GLES` |
-| Store, keys, entry format, counters | `Lib/KaldiGLCommon/GlProgramCache.{hpp,cpp}` |
+| GL store, keys, entry format, counters | `Lib/KaldiGLCommon/GlProgramCache.{hpp,cpp}` |
+| Vulkan pipeline cache (`vk/<key>.bin`, header `'K','V','K','P'`) | `Lib/KaldiVK/VkPipelineCache.{hpp,cpp}` (keyed on `vendorID`, `deviceID`, `driverVersion`, `pipelineCacheUUID`) |
 | The seam the host attaches it through | optional `kld_attach_shader_cache` export, probed by `Lotte::Gfx::KaldiContext`, fed from `KaldiContextSettings::shaderCacheSystem`/`-Directory`/`-Log` |
 | The switch | `[Graphics] bShaderCache` in the Sandbox's `config.ini` |
 
@@ -154,12 +152,9 @@ which became §1.
 
 ## 6. What is *not* cached, and why
 
-- **Vulkan pipeline caches.** Implemented via `Lib/KaldiVK/VkPipelineCache.{hpp,cpp}`
-  (`vk/<key>.bin`, header `'K','V','K','P'`, keyed on `vendorID`, `deviceID`,
-  `driverVersion`, and `pipelineCacheUUID`) through the same `kld_attach_shader_cache`
-  host binding.
-- **D3D pipeline libraries / DXIL.** The D3D backends are stubs (§`mod_kaldid3d11`), and
-  the artefact would need the same HAL channel as Vulkan's.
+- **D3D pipeline libraries / DXIL.** Both D3D11 and D3D12 now have full command executors
+  (\ref mod_kaldid3d11, \ref mod_kaldid3d12), but disk PSO/shader caching is still deferred
+  until native Windows validation (`ID3D12PipelineLibrary`).
 - **Cross-compiled GLSL and HLSL.** `SPIRV-Cross` costs microseconds for these shaders and
   its output changes with the library version, so caching it would add a key dimension to
   save nothing measurable.
@@ -167,14 +162,16 @@ which became §1.
 ## References
 
 - [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md) - the experiment that removed the run-time
-  compiler and left this cache as the only live one.
+  compiler and left the driver caches as the only live ones.
 - [`SHADERS.md`](SHADERS.md) - the shader pipeline, and §4's record of the
   `GL_ARB_gl_spirv` attempt.
-- [`../../KaldiGLCommon/GlProgramCache.hpp`](../../Lib/KaldiGLCommon/GlProgramCache.hpp) -
-  the store, documented where it lives.
-- [`../../KaldiGLCommon/GlExecutorPipelines.cpp`](../../Lib/KaldiGLCommon/GlExecutorPipelines.cpp) -
-  `linkProgram()`, the only caller.
-- [`../../Kaldi/KaldiLib.h`](../../Lib/Kaldi/KaldiLib.h) - `MhShaderCacheBinding` and the
+- [`../../Lib/KaldiGLCommon/GlProgramCache.hpp`](../../Lib/KaldiGLCommon/GlProgramCache.hpp) -
+  the GL/GLES store, documented where it lives.
+- [`../../Lib/KaldiGLCommon/GlExecutorPipelines.cpp`](../../Lib/KaldiGLCommon/GlExecutorPipelines.cpp) -
+  `linkProgram()`, the GL/GLES caller.
+- [`../../Lib/KaldiVK/VkPipelineCache.hpp`](../../Lib/KaldiVK/VkPipelineCache.hpp) -
+  the Vulkan `VkPipelineCache` store.
+- [`../../Lib/Kaldi/KaldiLib.h`](../../Lib/Kaldi/KaldiLib.h) - `MhShaderCacheBinding` and the
   optional `kld_attach_shader_cache` export.
-- [`../../Lotte/GFX/LteKaldiContext.hpp`](../../Lib/Lotte/GFX/LteKaldiContext.hpp) - the host
+- [`../../Lib/Lotte/GFX/LteKaldiContext.hpp`](../../Lib/Lotte/GFX/LteKaldiContext.hpp) - the host
   half of that seam.

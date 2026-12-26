@@ -79,6 +79,7 @@ NullPlatformServices::NullPlatformServices()
 	monitor.workAreaSize = Extent { 1920, 1040 };
 	monitor.primary = true;
 	monitors_.push_back(monitor);
+	displayModes_["primary"] = { DisplayMode { 1920, 1080, 60000, 32, true } };
 	power_.source = PowerSource::Ac;
 	power_.batteryPercent = 1.0f;
 }
@@ -86,6 +87,44 @@ NullPlatformServices::NullPlatformServices()
 void NullPlatformServices::setMonitors(std::vector<MonitorInfo> value)
 {
 	monitors_ = std::move(value);
+}
+
+void NullPlatformServices::setDisplayModes(std::string_view monitorId, std::vector<DisplayMode> modes)
+{
+	displayModes_[std::string(monitorId)] = std::move(modes);
+}
+
+std::vector<DisplayMode> NullPlatformServices::displayModes(std::string_view monitorId) const
+{
+	std::string key(monitorId);
+	if (key.empty()) {
+		for (const MonitorInfo& monitor : monitors_) {
+			if (monitor.primary) {
+				key = monitor.id;
+				break;
+			}
+		}
+		if (key.empty() && !monitors_.empty()) {
+			key = monitors_.front().id;
+		}
+	}
+	const auto it = displayModes_.find(key);
+	if (it != displayModes_.end()) {
+		return it->second;
+	}
+	return {};
+}
+
+std::uint64_t NullPlatformServices::acquireIdleInhibit(std::string_view reason)
+{
+	const std::uint64_t token = nextIdleToken_++;
+	idleTokens_.emplace(token, std::string(reason));
+	return token;
+}
+
+bool NullPlatformServices::releaseIdleInhibit(std::uint64_t token)
+{
+	return idleTokens_.erase(token) > 0;
 }
 
 void NullPlatformServices::queueDialogResult(NativeDialogResult value)

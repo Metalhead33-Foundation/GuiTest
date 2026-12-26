@@ -148,6 +148,23 @@ class MH_LOTTE_API SceneSkinNode : public SceneNode
 	[[nodiscard]] const Gfx::SkinPalette& palette() const noexcept { return palette_; }
 
 	/**
+	 * @brief The previous frame's skinning palette (for dynamic motion-vector passes).
+	 * @return The snapshot captured before the most recent pose update.
+	 */
+	[[nodiscard]] const Gfx::SkinPalette& previousPalette() const noexcept
+	{
+		return previousPalette_;
+	}
+
+	/**
+	 * @brief Copies the current @ref palette into @ref previousPalette.
+	 *
+	 * Call once per frame on skins whose joints did not move so dynamic velocity shaders emit
+	 * zero skeletal motion on static frames.
+	 */
+	void rememberPreviousPalette();
+
+	/**
 	 * @brief A token that changes whenever the palette may differ.
 	 * @return The revision, bumped by @ref setJoints, @ref setInverseBindMatrices and by every
 	 *         @ref update that wrote a new matrix.
@@ -161,6 +178,8 @@ class MH_LOTTE_API SceneSkinNode : public SceneNode
 	std::vector<glm::mat4> inverseBindMatrices_;
 	/// @brief `jointWorld * inverseBind` per joint, as of the last @ref update.
 	Gfx::SkinPalette palette_;
+	/// @brief Previous frame's palette snapshot for dynamic velocity computation.
+	Gfx::SkinPalette previousPalette_;
 	/// @brief The joint world matrices the palette was composed from, all-zero until the first
 	///        update: a valid affine matrix always ends with the row `(0, 0, 0, 1)`.
 	std::vector<glm::mat4> lastJointWorld_;

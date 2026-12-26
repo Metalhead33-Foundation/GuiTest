@@ -7,7 +7,7 @@
 **Status: Implemented.**
 
 `Plugins/Daggerfall` is the seventh plugin ([`docs/PLUGINS.md`](../../docs/PLUGINS.md)). Completing
-the spatial-partitioning triad alongside [`Plugins/Bsp`](../Bsp/README.md) (BSP + PVS),
+the spatial-partitioning quartet alongside [`Plugins/Bsp`](../Bsp/README.md) (BSP + PVS),
 [`Plugins/Jkl`](../Jkl/README.md) (true 3D sectors/portals) and [`Plugins/Build`](../Build/README.md)
 (2.5D sectors/portals), `Plugins/Daggerfall` demonstrates a **streaming 2D cell-grid open world**:
 the 1000x500 Iliac Bay heightmap continent in `WOODS.WLD` is streamed cell by cell from disk around
@@ -35,6 +35,11 @@ reusing `Elv::Io::Device`, `Elv::Io::DataStream`, `Elv::Util::Aabb`, `Elv::Util:
 | `LteDaggerfallTex.hpp` / `.cpp` | `DaggerfallPalette` (`PAL.PAL` / `OLDPAL.PAL`) and `DaggerfallTextureFile` (`TEXTURE.XXX` 256-stride uncompressed records decoded to `Lotte::Gfx::Rgba8Image`) |
 | `LteDaggerfallWoods.hpp` / `.cpp` | `WoodsReader`: indexes `WOODS.WLD` once (header + macro elevation map) and streams per-cell `5x5` detail blocks on demand through `Elv::Io::Device` |
 | `LteDaggerfallGrid.hpp` / `.cpp` | `DaggerfallGrid`: streaming 2D cell-grid manager (`update` loads cells within `loadRadius` and evicts beyond `evictRadius`, returning `DaggerfallStreamDelta`) and per-cell frustum culler (`cull`) with crack-free boundary stitching and elevation/slope biome colouring |
+
+`DaggerfallScene` (`Sandbox/DaggerfallScene.{hpp,cpp}`) hosts this plugin behind
+`Sandbox::SceneSurface`: it drives `DaggerfallGrid::update` and `cull` each frame over the
+streaming `WOODS.WLD` terrain, and wires a `Lotte::Scene::SceneGraph` alongside a live
+`Lotte::Gfx::HiZOcclusionConsumer`.
 
 ## TODOs and known gaps
 

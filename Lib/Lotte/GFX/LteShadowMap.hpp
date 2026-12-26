@@ -618,6 +618,19 @@ public:
 	static ShadowPass createMorphedSkinned(ResourceFactory& factory, const Pipeline& pipeline,
 			SkinPaletteForm form, SkinPaletteBinding binding,
 			GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates an instanced hard-skinned caster pass (`shadow_instanced_skinned.vert`).
+	 * @param factory Resource factory.
+	 * @param pipeline `shadow_instanced_skinned.vert` + `shadow.frag`.
+	 * @param form Matrix or dual-quaternion payload.
+	 * @param binding Storage buffer or `RGBA32F` texture.
+	 * @param cache Optional pipeline cache.
+	 * @return The pass.
+	 */
+	static ShadowPass createInstancedSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+			SkinPaletteForm form = SkinPaletteForm::Matrix,
+			SkinPaletteBinding binding = SkinPaletteBinding::StorageBuffer,
+			GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
@@ -719,6 +732,21 @@ public:
 	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
 				const MeshView& mesh, const MeshDrawRange& range,
 				const InstanceBuffer& instances, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one instanced hard-skinned depth-only pass.
+	 * @param target Target whose depth attachment becomes the map.
+	 * @param lightViewProjection Light camera matrix.
+	 * @param mesh Skinned caster mesh.
+	 * @param range Submesh range; `range.instanceCount` is the instance count.
+	 * @param palette Uploaded joint palette.
+	 * @param instances Uploaded per-instance records.
+	 * @param options Clear choices.
+	 */
+	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+				const MeshView& mesh, const MeshDrawRange& range,
+				UploadedSkinPalette& palette, const InstanceBuffer& instances,
+				const RenderPassOptions& options = {});
 
 	/**
 	 * @brief Records one instanced depth-only pass into a rectangular tile of @p target.

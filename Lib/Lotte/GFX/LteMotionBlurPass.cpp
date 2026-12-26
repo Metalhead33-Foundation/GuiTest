@@ -67,7 +67,48 @@ struct VelocityLayout {
 	Kld::PipelineBindingLayout binding {};
 };
 
+struct DynamicVelocityLayout {
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::UniformBufferBindingLayout, 2> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 288u, Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 5, static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+			Kld::ShaderStage::Vertex },
+	} };
+	std::array<Kld::StorageBufferBindingLayout, 4> storageBuffers { {
+		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+		Kld::StorageBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+		Kld::StorageBufferBindingLayout { 6, static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+		Kld::StorageBufferBindingLayout { 7, static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
 } // namespace
+
+glm::fvec2 dynamicScreenVelocity(glm::fvec3 currentWorld, glm::fvec3 previousWorld,
+		const glm::mat4& currentCanonicalViewProjection,
+		const glm::mat4& previousCanonicalViewProjection,
+		ClipSpaceConventions conventions) noexcept
+{
+	const glm::fvec4 curClip = currentCanonicalViewProjection * glm::fvec4(currentWorld, 1.0f);
+	const glm::fvec4 prevClip = previousCanonicalViewProjection * glm::fvec4(previousWorld, 1.0f);
+	if (curClip.w <= 1e-5f || prevClip.w <= 1e-5f)
+		return glm::fvec2(0.0f);
+	const glm::fvec2 curNdc(curClip.x / curClip.w, curClip.y / curClip.w);
+	const glm::fvec2 prevNdc(prevClip.x / prevClip.w, prevClip.y / prevClip.w);
+	glm::fvec2 curUv(curNdc.x * 0.5f + 0.5f, 0.5f - curNdc.y * 0.5f);
+	glm::fvec2 prevUv(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+	if (!conventions.yDown()) {
+		curUv.y = 1.0f - curUv.y;
+		prevUv.y = 1.0f - prevUv.y;
+	}
+	return curUv - prevUv;
+}
 
 glm::fvec3 motionBlurPixel(std::span<const glm::fvec3> colour,
 		std::span<const glm::fvec2> velocity, std::uint32_t width, std::uint32_t height,
@@ -181,7 +222,7 @@ VelocityPass::VelocityPass(VelocityPass&&) noexcept = default;
 VelocityPass& VelocityPass::operator=(VelocityPass&&) noexcept = default;
 
 VelocityPass VelocityPass::create(ResourceFactory& factory, std::uint16_t width,
-		std::uint16_t height, ClipSpaceConventions conventions)
+		std::uint16_t height, ClipSpaceConventions conventions, Kld::HandleId sharedDepth)
 {
 	if (width == 0 || height == 0)
 		throw std::invalid_argument("VelocityPass: the target extent is zero");
@@ -208,7 +249,8 @@ VelocityPass VelocityPass::create(ResourceFactory& factory, std::uint16_t width,
 	description.width = width;
 	description.height = height;
 	description.colorFormat = Kld::TextureFormat::RG16F;
-	description.depth = false;
+	description.depth = sharedDepth != 0;
+	description.externalDepth = sharedDepth;
 	description.mipLevels = 1;
 	description.sampleable = true;
 	pass.velocity_ = RenderTarget::create(factory, description);
@@ -218,6 +260,47 @@ VelocityPass VelocityPass::create(ResourceFactory& factory, std::uint16_t width,
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
 	return pass;
+}
+
+void VelocityPass::setDynamicPipelines(const Pipeline& rigidPipeline,
+		const Pipeline& skinnedPipeline)
+{
+	if (!isValid() || factory_ == nullptr)
+		throw std::logic_error("VelocityPass: the pass is invalid");
+	if (rigidPipeline.shaderBinaries().empty())
+		throw std::invalid_argument("VelocityPass: the rigid dynamic pipeline has no shader binary");
+	rigidDynamicPipeline_ = rigidPipeline;
+	auto rigidLayout = std::make_shared<DynamicVelocityLayout>();
+	rigidLayout->binaries = rigidDynamicPipeline_.shaderDescriptors();
+	rigidLayout->vertexInput = rigidDynamicPipeline_.vertexInput();
+	rigidLayout->binding.uniformBuffers = rigidLayout->uniforms.data();
+	rigidLayout->binding.uniformBufferCount = 1u;
+	factory_->retain(rigidLayout);
+	rigidDynamicHandle_ = factory_->createPipeline("LotteVelocityDynamicRigid",
+		rigidLayout->binaries.data(), static_cast<std::uint32_t>(rigidLayout->binaries.size()),
+		&rigidLayout->vertexInput, &rigidLayout->binding);
+
+	if (!skinnedPipeline.shaderBinaries().empty()) {
+		skinnedDynamicPipeline_ = skinnedPipeline;
+		auto skinLayout = std::make_shared<DynamicVelocityLayout>();
+		skinLayout->binaries = skinnedDynamicPipeline_.shaderDescriptors();
+		skinLayout->vertexInput = skinnedDynamicPipeline_.vertexInput();
+		skinLayout->binding.uniformBuffers = skinLayout->uniforms.data();
+		skinLayout->binding.uniformBufferCount = 2u;
+		skinLayout->binding.storageBuffers = skinLayout->storageBuffers.data();
+		skinLayout->binding.storageBufferCount = 4u;
+		factory_->retain(skinLayout);
+		skinnedDynamicHandle_ = factory_->createPipeline("LotteVelocityDynamicSkinned",
+			skinLayout->binaries.data(), static_cast<std::uint32_t>(skinLayout->binaries.size()),
+			&skinLayout->vertexInput, &skinLayout->binding);
+		morphFallback_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::BUFFER_USAGE_STORAGE);
+		morphPrevFallback_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::BUFFER_USAGE_STORAGE);
+	} else {
+		skinnedDynamicPipeline_ = Pipeline();
+		skinnedDynamicHandle_ = Lotte::Pipeline();
+	}
 }
 
 void VelocityPass::record(Kld::HandleId sceneDepth, const glm::mat4& inverseViewProjection,
@@ -247,6 +330,148 @@ void VelocityPass::record(Kld::HandleId sceneDepth, const glm::mat4& inverseView
 		Kld::PIPELINE_STAGE_COMPUTE_SHADER,
 		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
 		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+}
+
+void VelocityPass::recordDynamic(const glm::mat4& currentViewProjection,
+		const glm::mat4& previousViewProjection, std::span<const DynamicVelocityDraw> draws,
+		glm::fvec3 currentWorldOrigin, glm::fvec3 previousWorldOrigin)
+{
+	if (!isValid() || factory_ == nullptr)
+		throw std::logic_error("VelocityPass: the pass is invalid");
+	if (draws.empty()) return;
+	for (const DynamicVelocityDraw& draw : draws) {
+		if (!draw.mesh.isValid() || draw.range.indexCount == 0) continue;
+		const bool skinned = draw.currentSkin != nullptr;
+		if (skinned && !hasSkinnedDynamicPipeline())
+			throw std::logic_error("VelocityPass: skinned dynamic pipeline is not installed");
+		if (!skinned && !hasDynamicPipelines())
+			throw std::logic_error("VelocityPass: rigid dynamic pipeline is not installed");
+		if (skinned && !draw.currentSkin->isValid())
+			throw std::logic_error("VelocityPass: current skin palette is invalid");
+	}
+
+	CommandBuffer& commands = factory_->commands();
+	// Update any dirty skin palettes and allocate per-draw uniform buffers BEFORE opening the
+	// render pass (Vulkan forbids buffer creation/updates inside BeginRenderPass..EndRenderPass).
+	const float yUp = conventions_.yDown() ? 0.0f : 1.0f;
+	dynamicUniformBuffers_.clear();
+	dynamicUniformPayloads_.clear();
+	morphUniformBuffers_.clear();
+	morphUniformPayloads_.clear();
+	for (const DynamicVelocityDraw& draw : draws) {
+		if (!draw.mesh.isValid() || draw.range.indexCount == 0) continue;
+		if (draw.currentSkin != nullptr) draw.currentSkin->recordUpdate(commands);
+		if (draw.previousSkin != nullptr && draw.previousSkin != draw.currentSkin)
+			draw.previousSkin->recordUpdate(commands);
+
+		auto dynData = std::make_shared<DynamicUniforms>();
+		dynData->currentViewProjection = currentViewProjection;
+		dynData->previousViewProjection = previousViewProjection;
+		dynData->currentModel = draw.currentModel;
+		dynData->previousModel = draw.previousModel;
+		dynData->currentWorldOrigin = glm::fvec4(currentWorldOrigin, yUp);
+		dynData->previousWorldOrigin = glm::fvec4(previousWorldOrigin, 0.0f);
+		dynamicUniformBuffers_.push_back(factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(DynamicUniforms)),
+			Kld::BUFFER_USAGE_UNIFORM, dynData.get(), dynData));
+		dynamicUniformPayloads_.push_back(std::move(dynData));
+
+		if (draw.currentSkin != nullptr) {
+			const bool hasMorph = draw.morphTargets != nullptr && draw.morphTargets->isValid();
+			auto morphData = std::make_shared<MorphUniforms>(
+				hasMorph ? draw.morphTargets->uniforms(draw.morphVertexBase) : MorphUniforms {});
+			morphUniformBuffers_.push_back(factory_->createBuffer(
+				static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+				Kld::BUFFER_USAGE_UNIFORM, morphData.get(), morphData));
+			morphUniformPayloads_.push_back(std::move(morphData));
+		}
+	}
+	if (dynamicUniformBuffers_.empty()) return;
+
+	RenderPassOptions passOptions;
+	passOptions.clearColor = false;
+	passOptions.clearDepth = false;
+	passOptions.storeColor = true;
+	passOptions.storeDepth = true;
+	RenderPassScope scope = velocity_.beginPass(commands, passOptions);
+
+	const float height = static_cast<float>(velocity_.height());
+	const PixelRect viewport = conventions_.halRect(
+		PixelRect { 0.0f, 0.0f, static_cast<float>(velocity_.width()), height }, height);
+	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
+		0.0f, 1.0f);
+
+	const bool hasDepth = velocity_.description().depth;
+	Kld::OpSetDepthStencilState depth {};
+	depth.depthTestEnabled = hasDepth;
+	depth.depthWriteEnabled = false;
+	depth.depthCompare = hasDepth ? Kld::CompareOp::LessOrEqual : Kld::CompareOp::AlwaysPass;
+	depth.stencilTestEnabled = false;
+	commands.push({ Kld::Opcode::SetDepthStencilState, { .opSetDepthStencilState = depth } });
+
+	Kld::OpSetRasterizerState raster {};
+	raster.cullMode = Kld::CullMode::NoCulling;
+	raster.frontFace = conventions_.frontFace(Kld::FrontFace::CounterClockwise);
+	raster.polygonMode = Kld::PolygonMode::Fill;
+	commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = raster } });
+
+	Kld::OpSetBlendState blend {};
+	blend.enabled = false;
+	blend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
+	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blend } });
+
+	Kld::HandleId boundPipeline = 0;
+	std::size_t drawIndex = 0;
+	std::size_t skinIndex = 0;
+	for (const DynamicVelocityDraw& draw : draws) {
+		if (!draw.mesh.isValid() || draw.range.indexCount == 0) continue;
+		const bool skinned = draw.currentSkin != nullptr;
+		const Kld::HandleId pipe = skinned ? skinnedDynamicHandle_.id() : rigidDynamicHandle_.id();
+		if (pipe != boundPipeline) {
+			commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipe } } });
+			boundPipeline = pipe;
+		}
+
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 0, dynamicUniformBuffers_[drawIndex++].id(), 0,
+				static_cast<std::uint32_t>(sizeof(DynamicUniforms)) } } });
+
+		Lotte::Gfx::recordBind(commands, draw.mesh);
+		if (skinned) {
+			UploadedSkinPalette* prev = (draw.previousSkin != nullptr && draw.previousSkin->isValid())
+				? draw.previousSkin : draw.currentSkin;
+			commands.push({ Kld::Opcode::BindStorageBuffer,
+				{ .opBindStorageBuffer = { 0, draw.currentSkin->bufferHandle(), 0,
+					draw.currentSkin->sizeBytes(), Kld::StorageAccess::ReadOnly } } });
+			commands.push({ Kld::Opcode::BindStorageBuffer,
+				{ .opBindStorageBuffer = { 1, prev->bufferHandle(), 0,
+					prev->sizeBytes(), Kld::StorageAccess::ReadOnly } } });
+
+			const bool hasMorph = draw.morphTargets != nullptr && draw.morphTargets->isValid();
+			const bool hasPrevMorph = hasMorph && draw.previousMorphWeights != nullptr
+				&& draw.previousMorphWeights->isValid();
+			commands.push({ Kld::Opcode::BindUniformBuffer,
+				{ .opBindUniformBuffer = { 5, morphUniformBuffers_[skinIndex++].id(), 0,
+					static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+			commands.push({ Kld::Opcode::BindStorageBuffer,
+				{ .opBindStorageBuffer = { 6, hasMorph ? draw.morphTargets->handle() : morphFallback_.id(), 0,
+					hasMorph ? draw.morphTargets->byteSize() : static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+					Kld::StorageAccess::ReadOnly } } });
+			commands.push({ Kld::Opcode::BindStorageBuffer,
+				{ .opBindStorageBuffer = { 7,
+					hasPrevMorph ? draw.previousMorphWeights->handle() : morphPrevFallback_.id(), 0,
+					hasPrevMorph ? draw.previousMorphWeights->byteSize()
+						: static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+					Kld::StorageAccess::ReadOnly } } });
+		}
+		Lotte::Gfx::recordDraw(commands, draw.mesh, draw.range);
+	}
+	scope.end();
+	recordImageBarrier(commands, velocity_.colorImage().id(),
+		Kld::ResourceState::ColorAttachment, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_COLOR_ATTACHMENT_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 } // namespace Gfx

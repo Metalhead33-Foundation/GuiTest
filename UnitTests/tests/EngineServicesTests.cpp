@@ -19,6 +19,7 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteHiZTrace.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
 #include <Lotte/GFX/LtePortalConsumer.hpp>
@@ -1064,4 +1065,84 @@ Elv::Util::ClipDepthRange::MinusOneToOne);
 	CHECK(countOps(ops, Kld::Opcode::ReadBuffer) == 1u);
 	CHECK(pass.record(commands, viewProjection, unbuilt, boxes) == 0u);
 	CHECK_THROWS(HiZTracePass::create(factory, 0, 64));
+}
+
+TEST_CASE("Hi-Z mip-chain trace samples Texture2D directly and keeps frame history",
+  "[occlusion][hiztrace][mip]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	const glm::mat4 camera = glm::orthoRH_ZO(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 10.0f);
+	Elv::Util::Aabb behind;
+	behind.minimum = glm::vec3(-0.5f, -0.5f, -9.5f);
+	behind.maximum = glm::vec3(0.5f, 0.5f, -9.0f);
+	Elv::Util::Aabb front;
+	front.minimum = glm::vec3(-0.2f, -0.2f, -2.5f);
+	front.maximum = glm::vec3(0.2f, 0.2f, -2.0f);
+	const std::array<Elv::Util::Aabb, 2> boxes { behind, front };
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	HdrChainDescription desc;
+	desc.width = 32;
+	desc.height = 16;
+	desc.transmissionEnabled = false;
+	desc.depthHierarchyEnabled = true;
+	HdrChain chain = HdrChain::create(factory, desc);
+	REQUIRE(chain.isValid());
+	CHECK(chain.depthHierarchyFarthestImage() != 0u);
+	CHECK(chain.depthHierarchyLevels() > 1u);
+	chain.recordDepthHierarchy(chain.sceneTarget().depthImage().id());
+
+	HiZOcclusionConsumer consumer = HiZOcclusionConsumer::create(factory, 8, 64, 2u);
+	REQUIRE(consumer.isValid());
+	CHECK(consumer.frameRingSize() == 2u);
+	CHECK(consumer.frameHistoryCount() == 0u);
+
+	CommandBuffer frame0;
+	CHECK(consumer.recordHierarchy(frame0, camera, chain.depthHierarchyFarthestImage(),
+		32u, 16u, chain.depthHierarchyLevels(), boxes) == 2u);
+	const std::vector<Kld::GfxOp> ops0 = writeOps(frame0);
+	CHECK(countOps(ops0, Kld::Opcode::BindComputePipeline) == 1u);
+	CHECK(countOps(ops0, Kld::Opcode::BindTexture) == 1u);
+	CHECK(countOps(ops0, Kld::Opcode::BindStorageBuffer) == 3u);
+	CHECK(countOps(ops0, Kld::Opcode::DispatchCompute) == 1u);
+	const Kld::GfxOp* rb0 = nullptr;
+	for (const Kld::GfxOp& op : ops0) {
+		if (op.opcode == Kld::Opcode::ReadBuffer)
+			rb0 = &op;
+	}
+	REQUIRE(rb0 != nullptr);
+	const std::array<std::uint32_t, 2> w0 { 1u, 0u };
+	rb0->opt.opReadBuffer.callback(w0.data(), sizeof(w0), rb0->opt.opReadBuffer.userData);
+	CHECK(consumer.frameHistoryCount() == 1u);
+	CHECK(consumer.verdict(0u) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdict(1u) == OcclusionVerdict::Visible);
+
+	CommandBuffer frame1;
+	CHECK(consumer.recordHierarchy(frame1, camera, chain.depthHierarchyFarthestImage(),
+		32u, 16u, chain.depthHierarchyLevels(), boxes) == 2u);
+	const std::vector<Kld::GfxOp> ops1 = writeOps(frame1);
+	const Kld::GfxOp* rb1 = nullptr;
+	for (const Kld::GfxOp& op : ops1) {
+		if (op.opcode == Kld::Opcode::ReadBuffer)
+			rb1 = &op;
+	}
+	REQUIRE(rb1 != nullptr);
+	CHECK(rb1->opt.opReadBuffer.buffer != rb0->opt.opReadBuffer.buffer);
+	const std::array<std::uint32_t, 2> w1 { 0u, 1u };
+	rb1->opt.opReadBuffer.callback(w1.data(), sizeof(w1), rb1->opt.opReadBuffer.userData);
+	CHECK(consumer.frameHistoryCount() == 2u);
+	CHECK(consumer.verdictAtHistory(0u, 0u) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdictAtHistory(0u, 1u) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdictAtHistory(1u, 0u) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdictAtHistory(1u, 1u) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdictAtHistory(2u, 0u) == OcclusionVerdict::Unknown);
+
+	// Moving the consumer rebinds readback tags safely.
+	HiZOcclusionConsumer moved(std::move(consumer));
+	const std::array<std::uint32_t, 2> w2 { 1u, 1u };
+	rb0->opt.opReadBuffer.callback(w2.data(), sizeof(w2), rb0->opt.opReadBuffer.userData);
+	CHECK(moved.verdict(0u) == OcclusionVerdict::Occluded);
+	CHECK(moved.verdict(1u) == OcclusionVerdict::Occluded);
 }

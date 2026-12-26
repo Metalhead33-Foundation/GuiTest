@@ -271,14 +271,24 @@ SceneCullVisitor::SceneCullVisitor(const Gfx::Camera& camera, SceneCullSettings 
 
 bool SceneCullVisitor::visibleInFrustum(const SceneNode& node) const noexcept
 {
-	if (!settings_.frustumCulling || camera_ == nullptr)
+	if (camera_ == nullptr)
 		return true;
 	const Elv::Util::Aabb& bounds = node.worldBounds();
-	if (bounds.isEmpty())
-		return true;
-	if (isOutside(frustum_, bounds))
+	if (settings_.frustumCulling && !bounds.isEmpty()) {
+		if (isOutside(frustum_, bounds))
+			return false;
+		if (settings_.maxDistance > 0.0f && distanceTo(node) > settings_.maxDistance)
+			return false;
+	}
+	if (settings_.sectorVisibility != nullptr
+			&& !settings_.sectorVisibility->isNodeVisible(node.id(), bounds))
 		return false;
-	if (settings_.maxDistance > 0.0f && distanceTo(node) > settings_.maxDistance)
+	if (settings_.antiPortals != nullptr && !bounds.isEmpty()
+			&& settings_.antiPortals->isOccluded(bounds))
+		return false;
+	if (settings_.occlusionGate != nullptr && settings_.occlusionGate->isReady()
+			&& !bounds.isEmpty()
+			&& settings_.occlusionGate->test(bounds) == Gfx::OcclusionVerdict::Occluded)
 		return false;
 	return true;
 }
@@ -359,6 +369,8 @@ void SceneCullVisitor::emit(SceneStaticMesh& node)
 	updateNodeWorld(node);
 	if (!node.visible() || !visibleInFrustum(node))
 		return;
+	if (settings_.nodeOcclusion && settings_.nodeOcclusion(node) == Gfx::OcclusionVerdict::Occluded)
+		return;
 	if (settings_.shadowCastersOnly && !node.castsShadow())
 		return;
 	const std::shared_ptr<const SceneMeshResource>& resource = node.meshResource();
@@ -390,6 +402,8 @@ void SceneCullVisitor::emit(SceneInstancedMesh& node)
 {
 	updateNodeWorld(node);
 	if (!node.visible() || !visibleInFrustum(node))
+		return;
+	if (settings_.nodeOcclusion && settings_.nodeOcclusion(node) == Gfx::OcclusionVerdict::Occluded)
 		return;
 	if (settings_.shadowCastersOnly && !node.castsShadow())
 		return;

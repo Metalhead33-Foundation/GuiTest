@@ -49,11 +49,17 @@ include($$PWD/../Plugins/Bsp/Bsp.pri)
 include($$PWD/../Plugins/Jkl/Jkl.pri)
 include($$PWD/../Plugins/Build/Build.pri)
 include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
+include($$PWD/../Plugins/Scripting/Scripting.pri)
+# Link the executing SLJIT WasmJIT backend into UnitTests ONLY so `[scripting][wasm][delegate]`
+# can instantiate and run real Wasm modules without coupling `libMhScripting` to a codegen backend.
+LIBS += -L$$OUT_PWD/../WasmJIT/Sljit -Wl,--no-as-needed -lSljit -Wl,--as-needed
+unix: LIBS += -Wl,-rpath,$$OUT_PWD/../WasmJIT/Sljit
 # AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
 LIBS += -lassimp
 # `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
 # of `Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp`), and Euphemy keeps its own copy private.
 LIBS += -lphysfs
+LIBS += -lcrypto
 LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: the suite pins the abstract contract, the null window, the
 # factory's native-else-null fallback, and - when a server is reachable - a real window's
@@ -92,6 +98,7 @@ PKGCONFIG += nlohmann_json yaml-0.1
 INCLUDEPATH += $$PWD/../Sandbox
 SOURCES += ../Sandbox/ThemeJson.cpp
 SOURCES += ../Sandbox/GuiAtlasJson.cpp
+SOURCES += ../Sandbox/CursorJson.cpp
 # The localization loader is the one YAML consumer in the tree, and it lives in the
 # Sandbox for the same reason: no library may depend on a parser.
 SOURCES += ../Sandbox/LocalizationYaml.cpp
@@ -121,6 +128,33 @@ SOURCES += ../Tools/AssetConverter/AssimpExport.cpp
 SOURCES += ../Tools/AssetConverter/RecordConvert.cpp
 INCLUDEPATH += $$PWD/../Tools/VoiceAnalyser
 SOURCES += ../Tools/VoiceAnalyser/VoiceAnalysis.cpp
+INCLUDEPATH += $$PWD/../Tools/ScriptingGen
+SOURCES += ../Tools/ScriptingGen/DescriptorIr.cpp
+SOURCES += ../Tools/ScriptingGen/EmitQuickJs.cpp
+SOURCES += ../Tools/ScriptingGen/EmitTypeScript.cpp
+SOURCES += ../Tools/ScriptingGen/EmitWasmJit.cpp
+SOURCES += ../Tools/ScriptingGen/EmitConformanceTests.cpp
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Generated Catch2 conformance suites (`Tools/ScriptingGen --emit conformance-tests`)
+# ─────────────────────────────────────────────────────────────────────────────
+SCRIPTING_GEN_CLI = $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
+SCRIPTING_CONFORMANCE_DIR = $$OUT_PWD/generated/conformance
+SCRIPTING_CONFORMANCE_DESCRIPTORS = \
+    $$PWD/../Tools/ScriptingGen/examples/sample_widget.json \
+    $$PWD/../Sandbox/JS/Descriptors/Localization.json \
+    $$PWD/../Sandbox/JS/Descriptors/IO.json \
+    $$PWD/../Sandbox/JS/Descriptors/Audio.json
+
+scriptinggen_conformance.name = ScriptingGen conformance $$QMAKE_FILE_IN
+scriptinggen_conformance.input = SCRIPTING_CONFORMANCE_DESCRIPTORS
+scriptinggen_conformance.output = $$SCRIPTING_CONFORMANCE_DIR/${QMAKE_FILE_BASE}ConformanceTests.cpp
+scriptinggen_conformance.commands = $$QMAKE_MKDIR $$SCRIPTING_CONFORMANCE_DIR && $$SCRIPTING_GEN_CLI ${QMAKE_FILE_IN} --emit conformance-tests --output ${QMAKE_FILE_OUT}
+scriptinggen_conformance.depends = $$SCRIPTING_GEN_CLI
+scriptinggen_conformance.variable_out = SOURCES
+scriptinggen_conformance.dependency_type = TYPE_C
+scriptinggen_conformance.CONFIG += target_predeps
+QMAKE_EXTRA_COMPILERS += scriptinggen_conformance
 
 SOURCES += ../Lib/KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -498,6 +532,12 @@ SOURCES += \
     tests/asset/JklTests.cpp \
     tests/asset/BuildTests.cpp \
     tests/asset/DaggerfallTests.cpp \
+    tests/scripting/ScriptingQuickJsTests.cpp \
+    tests/scripting/ScriptingBindingRuntimeTests.cpp \
+    tests/scripting/ScriptingGenTests.cpp \
+    tests/scripting/ScriptingBinaryAndWasm5ATests.cpp \
+    tests/scripting/ScriptingWasmSeamsTests.cpp \
+    tests/scripting/ScriptingWasmDelegateTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
@@ -530,8 +570,12 @@ SOURCES += \
     tests/elvavena/ProfilerTests.cpp \
     tests/elvavena/SpatialMathTests.cpp \
     tests/text/FontRoundTripTests.cpp \
+    tests/graphics/Batch7Tests.cpp \
+    tests/graphics/Batch8CTests.cpp \
+    tests/graphics/Batch8DTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \
+    tests/graphics/SceneVisibilityTests.cpp \
     tests/graphics/SceneSeamsTests.cpp \
     tests/graphics/RendererGeometryTests.cpp \
     tests/EngineServicesTests.cpp \
@@ -545,6 +589,7 @@ SOURCES += \
     tests/gui/widgets/GuiTabberTests.cpp \
     tests/gui/input/GuiDialogTests.cpp \
     tests/gui/input/GuiFocusTests.cpp \
+    tests/gui/GuiBatch8Tests.cpp \
     tests/gui/widgets/GuiListSelectionTests.cpp \
     tests/gui/widgets/GuiListViewTests.cpp \
     tests/gui/widgets/GuiGridTests.cpp \
@@ -596,6 +641,7 @@ SOURCES += \
     tests/audio/HarukaAdvancedAudioTests.cpp \
     tests/audio/HarukaStreamerRingTests.cpp \
     tests/net/HttpTests.cpp \
+    tests/net/EuphBatch6Tests.cpp \
     tests/euphemy/ImageLossyCodecTests.cpp \
     tests/euphemy/ImageCodecTests.cpp \
     tests/kaldi/KaldiCommandBufferTests.cpp \
@@ -625,6 +671,7 @@ SOURCES += \
     tests/euphemy/NeuronProgramTests.cpp \
     tests/euphemy/NoiseTests.cpp \
     tests/euphemy/PackageArchiveTests.cpp \
+    tests/euphemy/Batch8ETests.cpp \
     tests/euphemy/SaveStorageTests.cpp \
     tests/euphemy/WaveMetadataTests.cpp \
     tests/graphics/OcclusionTests.cpp \
@@ -641,6 +688,7 @@ SOURCES += \
     tests/graphics/shaders/SpirvGraphTests.cpp \
     tests/platform/SephaTests.cpp \
     tests/platform/SephaInputContractTests.cpp \
+    tests/platform/SephaBatch5Tests.cpp \
     tests/audio/SoundPlaybackTests.cpp \
     tests/elvavena/StreamBufferTests.cpp \
     tests/graphics/materials/SurfaceScriptTests.cpp \
@@ -705,6 +753,16 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
     $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
     $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
-    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so
+    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so \
+    $$OUT_PWD/../Plugins/Scripting/libMhScripting.so \
+    $$OUT_PWD/../WasmJIT/WasmBase/libWasmBase.so \
+    $$OUT_PWD/../WasmJIT/Sljit/libSljit.so \
+    $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
 
     shaders/provenance/rust/src/lib.rs
+
+system(pkg-config --exists vpx opus) {
+    CONFIG += link_pkgconfig
+    PKGCONFIG += vpx opus
+    DEFINES += MH_EUPH_HAS_WEBM_CODECS
+}

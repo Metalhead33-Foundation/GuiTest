@@ -47,6 +47,31 @@ unix:!macx:system(pkg-config --exists xi) {
     DEFINES += MH_SEPHA_HAS_XI2
 }
 
+unix:!macx:system(pkg-config --exists xcursor) {
+    PKGCONFIG += xcursor
+    DEFINES += MH_SEPHA_HAS_XCURSOR
+}
+
+unix:!macx:system(pkg-config --exists xcb-cursor) {
+    PKGCONFIG += xcb-cursor
+    DEFINES += MH_SEPHA_HAS_XCB_CURSOR
+}
+
+unix:!macx:system(pkg-config --exists xcb-render) {
+    PKGCONFIG += xcb-render
+    DEFINES += MH_SEPHA_HAS_XCB_RENDER
+}
+
+unix:!macx:system(pkg-config --exists xcb-xkb) {
+    PKGCONFIG += xcb-xkb
+    DEFINES += MH_SEPHA_HAS_XCB_XKB
+}
+
+unix:!macx:system(pkg-config --exists xscrnsaver) {
+    PKGCONFIG += xscrnsaver
+    DEFINES += MH_SEPHA_HAS_XSS
+}
+
 # Xlib. The connection type Kaldi's GLX path and VK_KHR_xlib_surface take, so it is the shortest
 # route from a window to a rendered frame - and the fallback when XCB is not installed.
 unix:!macx:system(pkg-config --exists x11) {
@@ -179,6 +204,7 @@ SOURCES += \
     Access/SphAtSpi.cpp \
     Access/SphAtSpiDbus.cpp \
     Platform/SphClipboard.cpp \
+    Platform/SphGamepad.cpp \
     Platform/SphPlatformAdapters.cpp
 
 HEADERS += \
@@ -197,6 +223,7 @@ HEADERS += \
     Access/SphAtSpi.hpp \
     Access/SphAtSpiDbus.hpp \
     Platform/SphClipboard.hpp \
+    Platform/SphGamepad.hpp \
     Platform/SphPlatformAdapters.hpp
 
 DISTFILES += \

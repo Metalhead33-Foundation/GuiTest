@@ -1,0 +1,68 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "Audio",
+  "cppNamespace": "Sandbox::JsAudio",
+  "headers": ["JS/Wrappers/Audio/AudioHost.hpp"],
+  "objects": [
+    {
+      "name": "Sound",
+      "version": 1,
+      "cppType": "Sandbox::JsAudio::SoundHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }],
+          "optionsBag": {
+            "fields": [
+              { "name": "volume", "type": "f32", "default": 1.0, "cppSetter": "setVolume" }
+            ]
+          }
+        }
+      ],
+      "properties": [
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" },
+        { "name": "duration", "type": "f64", "cppGet": "duration" }
+      ],
+      "methods": [
+        { "name": "play", "cppName": "play", "params": [], "returns": "bool" }
+      ]
+    },
+    {
+      "name": "Module",
+      "version": 1,
+      "cppType": "Sandbox::JsAudio::ModuleHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "lockPolicy": "::Sandbox::JsAudio::AudioLockPolicy",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }],
+          "optionsBag": {
+            "fields": [
+              { "name": "volume", "type": "f32", "default": 0.5, "cppSetter": "setInitialVolume" },
+              { "name": "repeating", "type": "bool", "default": false, "cppSetter": "setInitialRepeating" },
+              { "name": "playing", "type": "bool", "default": true, "cppSetter": "setInitialPlaying" }
+            ]
+          },
+          "postInit": "attachToMixer"
+        }
+      ],
+      "properties": [
+        { "name": "playing", "type": "bool", "cppGet": "playing", "cppSet": "setPlaying" },
+        { "name": "paused", "type": "bool", "cppGet": "paused", "cppSet": "setPaused" },
+        { "name": "status", "type": "i32", "cppGet": "status" },
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" },
+        { "name": "repeating", "type": "bool", "cppGet": "repeating", "cppSet": "setRepeating" },
+        { "name": "cursor", "type": "f64", "cppGet": "cursor", "cppSet": "setCursor" }
+      ],
+      "methods": [
+        { "name": "stop", "cppName": "stop", "params": [], "returns": "void" }
+      ]
+    }
+  ]
+}

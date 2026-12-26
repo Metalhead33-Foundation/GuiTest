@@ -22,6 +22,8 @@ struct XcbXim::Impl {
 	xcb_xic_t ic = 0;
 	bool open = false;
 	bool focused = false;
+	std::int16_t spotX = 0;
+	std::int16_t spotY = 0;
 	std::string preedit;
 	std::int32_t preeditCaret = -1;
 	Callbacks callbacks;
@@ -78,8 +80,8 @@ void XcbXim::Impl::onOpen(xcb_xim_t* im, void* userData)
 	// positioned by an IM that wants to.
 	std::uint32_t inputStyle = XCB_IM_PreeditNothing | XCB_IM_StatusNothing;
 	xcb_point_t spot {};
-	spot.x = 0;
-	spot.y = 0;
+	spot.x = self->spotX;
+	spot.y = self->spotY;
 	xcb_xim_nested_list nested =
 		xcb_xim_create_nested_list(im, XCB_XIM_XNSpotLocation, &spot, nullptr);
 	xcb_xim_create_ic(im, &Impl::onCreateIc, self, XCB_XIM_XNInputStyle, &inputStyle,
@@ -288,6 +290,31 @@ void XcbXim::setFocus(bool focused)
 	}
 #else
 	(void)focused;
+#endif
+}
+
+void XcbXim::setSpotLocation(std::int16_t x, std::int16_t y)
+{
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	if (!isValid()) {
+		return;
+	}
+	impl_->spotX = x;
+	impl_->spotY = y;
+	if (impl_->ic == 0) {
+		return;
+	}
+	xcb_point_t spot {};
+	spot.x = x;
+	spot.y = y;
+	xcb_xim_nested_list nested =
+		xcb_xim_create_nested_list(impl_->im, XCB_XIM_XNSpotLocation, &spot, nullptr);
+	xcb_xim_set_ic_values(impl_->im, impl_->ic, nullptr, nullptr,
+		XCB_XIM_XNPreeditAttributes, &nested, nullptr);
+	std::free(nested.data);
+#else
+	(void)x;
+	(void)y;
 #endif
 }
 

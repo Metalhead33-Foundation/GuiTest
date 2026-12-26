@@ -98,144 +98,18 @@ used two different existing types. A header whose entry in the §7 inventory alr
 question needs no table of its own; the inventory is the tree-wide version of the same statement,
 and duplicating it per header would be the kind of copy this note is about.
 
-## 5. The incidents, written down so they are not repeated
+## 5. Incidents condensed (why the rule is enforced)
 
-### 5.1 The colour LUT (fixed)
+Each duplication below was real, shipped a subtle divergence or bug, and was collapsed back
+into one owner:
 
-The colour-LUT type (`EuphClut`) was first written as a self-contained class: a
-`std::pmr::vector<std::byte>`, a `kVoxelBytes = 4` constant, a `value * 255 + 0.5` conversion,
-a `std::byte*` + width + height atlas parameter, and an eight-term lerp ladder for the
-trilinear sample.
-
-Every one of those already had an owner in the same directory or one header deeper:
-
-| Written | Already existed |
-|---|---|
-| `std::pmr::vector<std::byte>` with `* 4` indexing | `std::pmr::vector<PixelRGBA_U8>` |
-| `value * 255 + 0.5` / `/ 255` | `PixelRGBA_U8::fromKernel` / `toKernel` |
-| `std::byte*` + width + height | `Image2D<PixelRGBA_U8>` + `ImageDimensions` |
-| the lerp ladder | `Elv::Util::TrilinearWeights<float>` |
-
-The duplicates were not merely redundant, they were *worse*: the hand-rolled encoder ignored
-the dithering path the pixel type already had, the raw-pointer atlas lost the row stride, and
-the ladder hard-coded one interpolation order instead of using the one the image sampler uses
-for its bilinear case. All four were replaced.
-
-### 5.2 The Lotte GUI/procedural image path (fixed)
-
-The same question was then asked of `Lib/Lotte/Procedural` and `Lib/Lotte/GFX`, and the answer is
-mixed - which is exactly why the audit is written down instead of assumed.
-
-**What already follows the rule:** the procedural recipes use `Euph::Util::Noise`
-(`latticeGradientFbm2D`, `smoothStep`) rather than their own noise, the atlas blit uses
-`Elv::Util::fromUnorm8`/`toUnorm8`, and the export path produces a real
-`Euph::Media::Image::DecodeTarget`. No second hash, no second fBm, no second colour type.
-
-**What does not:**
-
-| Lotte | Already exists | Cost of the duplicate |
-|---|---|---|
-| `Gfx::Rgba8Image` (`std::vector<std::uint8_t>` + `width`/`height` + `* 4` indexing) | `Euph::Media::Image::Image2D<PixelRGBA_U8>` | a fourth "image" type in the tree; every byte index is hand-multiplied and every consumer re-derives the stride |
-| `Gfx::toRgba8(DecodeTarget)` living in `Lib/Lotte/GFX/LteImageConvert.hpp` | nothing yet in Euphemy - so this is a **new converter in the wrong module**, not a duplicate | a pure image-format concern owned by the renderer, which then grows format knowledge it should not have |
-| `Procedural::toDecodeTarget(Rgba8Image)` | `Euph::Media::Image::fromImageToDecodeTarget(Image2D<...>)` | a second image-to-decode-target bridge |
-| the canvas' private `toByte(value)` | `Elv::Util::toUnorm8`, and `PixelRGBA_U8::fromKernel`/`fromKernelDithered` | the final write silently skips the **dithered** quantisation the pixel type exists to provide |
-
-**What was done about it**, in dependency order - one change, not four:
-
-1. `Lib/Euphemy/Media/Image/EuphImageConvert.{hpp,cpp}` now owns the conversion
-   (`isRgba8Convertible`, `toRgba8(DecodeTarget) -> Image2D<PixelRGBA_U8>`), and Lotte's header
-   is reduced to the alias plus a throwing wrapper.
-2. `Gfx::Rgba8Image` is **gone**: it is a `using` for `Image2D<PixelRGBA_U8>`, and every site
-   (`LteCursor`, `LteSurfaceCanvas`, `LteGuiAtlas`, `LteWriteableTexture2D`, `LteFontAtlas`,
-   `Sandbox/GuiScene`, `Sandbox/GameSystem`, `Sandbox/ThemeDemo`, `ProceduralAtlasTests`,
-   `ThemedWidgetTests`) now names that type.
-3. `Procedural::toDecodeTarget` delegates to `fromImageToDecodeTarget`; the canvas writes
-   through the typed pixel instead of byte arithmetic; the atlas blit composites in kernel
-   space (`toKernel`/`fromKernel`), which also means the 8-bit quantisation is the pixel
-   type's.
-
-**One latent bug had to be fixed first**, and it is the reason this was not a rename: the
-field list of `PixelRGBA` was copied from `PixelBGRA`, so a `PixelRGBA_U8` claimed
-`Format::RGBA8U` while storing B,G,R,A. A typed image therefore uploaded with red and blue
-swapped. The fields are R,G,B,A in memory now, which is what the format id promises and what
-`Image2D<PixelRGBA_U8>` needs to be the thing Lotte stores.
-
-### 5.3 The two unorm encoders (fixed)
-
-`ElvNormDenorm.hpp` owns "value becomes a normalized float and back" and came first.
-`ElvMathUtil.hpp` later grew `toUnorm8`/`fromUnorm8` for 8-bit channels. Two headers, one
-conversion, and - worse than redundancy - the two disagreed:
-
-| Written | Already existed | What the duplicate got wrong |
-|---|---|---|
-| `fromUnorm8(byte)` as `value * (1.0f / 255.0f)` | `fnormalize(std::uint8_t)`, which computes exactly that from `recMaxF` | nothing - it was a byte-for-byte second copy of the formula |
-| `toUnorm8(value)` as `clamp01(value) * 255 + 0.5f` | `fdenormalize<std::uint8_t>` | the opposite problem: the existing one had **no clamp and no rounding**, so `fromKernel` truncated every channel half a step dark, and `1.5f * 255` left the type's range entirely - undefined behaviour that wrapped white to near-black on the HDR path |
-
-The tempting fix - make the general encoder round, and delete `toUnorm8` - would have broken the
-*dithered* path: `Elv::Util::OrderedDither` adds a sub-step offset and relies on truncation to
-place its threshold in the fractional part. Rounding to nearest moves every sample half a step
-and dissolves the pattern.
-
-**What was done**, so both callers keep the behaviour they need and only one implementation exists:
-
-1. `ElvNormDenorm.hpp` gained `Rounding::{Truncate, Nearest}`, with `Truncate` as the default (the
-   historical behaviour and what dithering expects).
-2. `_fnorm_fdenorm<T>::denormalize` now **clamps** `[-1, 1]` before scaling for integral targets -
-   saturating instead of wrapping - and honours the rounding policy. The `float`/`double`/`half`
-   specialisations stay identity and stay unclamped, because HDR radiance above 1 is data.
-3. `ElvMathUtil::toUnorm8` forwards with `Rounding::Nearest`; `fromUnorm8` uses
-   `_fnorm_fdenorm<std::uint8_t>::recMaxF` so the `255` exists once. Both are documented as
-   spellings, not encoders.
-4. `UnitTests '[elvavena][math][normdenorm]'` asserts the two spellings agree with the owner, pins
-   truncate-versus-nearest per value, and pins saturation at both ends.
-
-The lesson generalises: when the "duplicate" is *almost* the original, the difference is the part
-worth keeping, and the fix is to make the difference a parameter of the owner rather than a second
-function in a second header.
-
-### 5.4 The atlas packer (extended, not forked)
-
-The GUI atlas had its layout rule in `LteShelfPack.hpp` and the renderer was about to need the
-same question answered at run time ("where does this glyph go, and where does the freed space
-come back from?"). The tempting shape was a second packer next to the first - a `RectPacker`
-beside `ShelfPack`, with its own scoring constants and its own guillotine split.
-
-What was done instead, in the order §1 asks for:
-
-| Written | Already existed |
-|---|---|
-| a placement record with x/y/width/height per request | `ShelfPlacement` (`LteShelfPack.hpp`) |
-| a "best fit" score ladder | the survey's rule names, now owned by `LteRectPacking.hpp` as `RectPackHeuristic` |
-| a guillotine split decision | `rectPackSplitIsHorizontal()`, called by both the offline packer and the runtime allocator |
-| a second shelf loop | the shelf family of `packRectangles()`; `shelfPack()` is now its next-fit configuration |
-
-`LteAtlasAllocator.hpp` adds only what a static packer cannot have (the free operation, the
-dynamic policies, the mip/uv rules). It reuses the scoring and split arithmetic through the two
-functions `LteRectPacking.hpp` exports for that purpose, which is why "best area fit" has one
-implementation and not two.
-
-### 5.5 The hand-rolled endian readers and writers (fixed)
-
-Across `Lib/` (`ElvVersionedArchive.cpp`, `EuphSaveStorage.cpp`, `EuphSnappy.cpp`,
-`EuphWaveMetadata.cpp`, `GlProgramCache.cpp`, `VkPipelineCache.cpp`) and ten `UnitTests/` files
-(`BspTests.cpp`, `JklTests.cpp`, `RecordFormatTests.cpp`, `HarukaAdvancedAudioTests.cpp`,
-`SoundPlaybackTests.cpp`, `PackageArchiveTests.cpp`, `WaveMetadataTests.cpp`,
-`CompressedTextureTests.cpp`, `Ktx2Tests.cpp`, `FontRoundTripTests.cpp`), private helpers kept
-reappearing under names like `readLe32`, `writeLe32`, `appendU16`, `appendU32`, `putLE32`,
-`readWord` and `writeWord`.
-
-All sixteen files were refactored to use `Elv::Io::DataStream<Elv::Util::Endian::Little>` or
-`Elv::Io::DataStream<Elv::Util::Endian::Big>` over `Elv::Io::Device&`,
-`Euph::Io::MemoryDevice`, `Euph::Io::StaticBufferWrapper`, `Euph::Io::ConstBufferDevice` (or local
-`DeviceLike` adapters inside `Elvavena`, which sits below `Euphemy`), and `Elv::Util::convert_endian`
-where only an in-place word swap is needed.
-
-Why it kept happening: the old §7.1 line for `ElvDataStream.hpp` emphasized LEB128 varints,
-`AGENTS.md` did not name `DataStream` explicitly, and nothing rejected a new `readLe32` in CI.
-All three are now fixed, alongside a workspace skill
-(`.agents/skills/mhlib-reuse-and-binary-io/SKILL.md`) and an automated `[docs][reuse]` check in
-`UnitTests/tests/meta/DocumentationTests.cpp` that fails whenever a hand-rolled endian helper
-function or lambda is added under `Lib/`, `Plugins/`, `Sandbox/`, or `UnitTests/`.
+| Incident | Duplicated surface | Owner used / extended | Key lesson |
+|---|---|---|---|
+| **5.1 Colour LUT (`EuphClut`)** | `std::pmr::vector<std::byte>` with `* 4` indexing, `value * 255 + 0.5`, raw pointer atlas, 8-term lerp ladder | `Image2D<PixelRGBA_U8>`, `PixelRGBA_U8::fromKernel`/`toKernel`, `Elv::Util::TrilinearWeights<float>` | Hand-rolled pixel math drops dithering and row stride |
+| **5.2 Lotte GUI/procedural image path** | `Gfx::Rgba8Image`, `toRgba8` in Lotte, `toDecodeTarget` bridge, private `toByte()` (also fixed swapped `PixelRGBA` B,G,R,A field order!) | `EuphImageConvert.{hpp,cpp}`, `using Rgba8Image = Image2D<PixelRGBA_U8>`, `fromImageToDecodeTarget`, `PixelRGBA_U8::fromKernel` | Put image converters in Euphemy and verify channel layout before aliasing |
+| **5.3 Two unorm encoders** | `ElvMathUtil::toUnorm8`/`fromUnorm8` disagreed with `ElvNormDenorm::fdenormalize` (truncate vs round + clamp) | `ElvNormDenorm` gained `Rounding::{Truncate, Nearest}` + integral clamping; `ElvMathUtil` forwards | Parameterize the owner rather than forking (preserves `OrderedDither` truncation) |
+| **5.4 Atlas packer** | Tempting second `RectPacker` beside `ShelfPack` | `LteRectPacking.hpp` owns scoring + `rectPackSplitIsHorizontal()`; `shelfPack()` configures it; `LteAtlasAllocator.hpp` adds free/dynamic policies only | Extract shared scoring/split helpers once; keep dynamic state separate |
+| **5.5 Hand-rolled endian I/O** | 16 files across `Lib/` and `UnitTests/` grew `readLe32`/`writeLe32`/`appendU16`/`putLE*`/`readWord`/`writeWord` | `Elv::Io::DataStream<Endian::Little>` / `<Endian::Big>` over `Device`, `MemoryDevice`, `StaticBufferWrapper`, `ConstBufferDevice` + `convert_endian` | Enforced in `AGENTS.md`, `.agents/skills/mhlib-reuse-and-binary-io/SKILL.md`, and `UnitTests "[docs][reuse]"` |
 
 ## 6. What this rule is not
 
@@ -269,10 +143,10 @@ so a reviewer can recognise it on sight.
 | [`ElvFft.hpp`](../Lib/Elvavena/Util/Math/ElvFft.hpp) | you need a radix-2 1D/2D complex FFT over `glm::fvec2` samples, or the power-of-two test | a private Cooley-Tukey loop, a direct DFT, or the audio `audiofft` library on renderer data |
 | [`ElvFixedPoint.hpp`](../Lib/Elvavena/Util/Math/ElvFixedPoint.hpp) | you need deterministic fixed-point arithmetic | a `float` scaled by 1000 and called "fixed point" |
 | [`ElvFixedStack.hpp`](../Lib/Elvavena/Util/Containers/ElvFixedStack.hpp) | you need scratch frames with LIFO lifetime and no allocation | a `std::vector` plus a saved index |
-| [`ElvInputMapping.hpp`](../Lib/Elvavena/Input/ElvInputMapping.hpp) | `InputDevice`, `InputActionKind`, `InputBinding`, `InputEvent`, `InputActionValue`, `InputMap` | how do I bind keys, mouse and gamepad input to named actions in contexts? |
+| [`ElvInputMapping.hpp`](../Lib/Elvavena/Input/ElvInputMapping.hpp) | you bind keys, mouse and gamepad input to named actions in contexts (`InputDevice`, `InputActionKind`, `InputBinding`, `InputEvent`, `InputActionValue`, `InputMap`) | a bespoke per-screen key-map table |
 | [`ElvIntegralIterator.hpp`](../Lib/Elvavena/Util/Containers/ElvIntegralIterator.hpp) | you loop over a count (channels, samples, slots) | an `int` loop with an invented index typedef |
-| [`ElvLaunchOptions.hpp`](../Lib/Elvavena/Util/Runtime/ElvLaunchOptions.hpp) | `LaunchOptions` | how do I parse launch URL/command-line options into typed values? |
-| [`ElvLogging.hpp`](../Lib/Elvavena/Util/Runtime/ElvLogging.hpp) | `LogSeverity`, `LogRecord`, `LogSink`, `MemoryLogSink`, `CallbackLogSink`, `LogBus`, `ProgressState`, `ProgressReporter`, `SubsystemCommands` | how do I route log records, progress and subsystem commands without a logging library? |
+| [`ElvLaunchOptions.hpp`](../Lib/Elvavena/Util/Runtime/ElvLaunchOptions.hpp) | you parse launch URL/command-line options into typed values (`LaunchOptions`) | an ad-hoc `argv` loop |
+| [`ElvLogging.hpp`](../Lib/Elvavena/Util/Runtime/ElvLogging.hpp) | you route log records, progress and subsystem commands without a logging library (`LogSeverity`, `LogRecord`, `LogSink`, `MemoryLogSink`, `CallbackLogSink`, `LogBus`, `ProgressState`, `ProgressReporter`, `SubsystemCommands`) | a private `printf` wrapper or callback registry |
 | [`ElvLuminance.hpp`](../Lib/Elvavena/Util/Math/ElvLuminance.hpp) | `rec709Luminance` | a `0.2126 r + 0.7152 g + 0.0722 b` in every caller |
 | [`ElvMathUtil.hpp`](../Lib/Elvavena/Util/Math/ElvMathUtil.hpp) | `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `exponentialSmooth`, `div_ceil` | a private `clamp`, a `* 255 + 0.5`, a hand-rolled smoothstep, a per-frame lerp weight |
 | [`ElvNormDenorm.hpp`](../Lib/Elvavena/Util/Math/ElvNormDenorm.hpp) | a value becomes a normalized float, or a float becomes a quantised value | `/ 255` and `* 255` inside a pixel or colour type |
@@ -391,7 +265,7 @@ failure this section exists to catch.
 | [`ElvObserv.hpp`](../Lib/Elvavena/Util/Core/ElvObserv.hpp) | `Observer`, `Observable`, `Progress`, `NotifyPropertyChanged` | how do I notify dependents when a value changes? |
 | [`ElvPollingEventLoop.hpp`](../Lib/Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp) | `PollingEventLoop` | how do I run a loop over an `EventPoller` with a wakeup handle? |
 | [`ElvProfiler.hpp`](../Lib/Elvavena/Util/Runtime/ElvProfiler.hpp) | `Profiler`, `ProfileZone`, `ProfileSink`, `ProfileFrame`, `ProfileSample`, `ProfileCounter` | how do I profile scoped CPU zones, counters and frames and export Chrome `trace_event` JSON? |
-| [`ElvRay.hpp`](../Lib/Elvavena/Util/Math/ElvRay.hpp) | `Ray`, `RayHit`, `intersect`, `intersects` | how do I represent a ray and test it against an `Aabb` or `Sphere`? |
+| [`ElvRay.hpp`](../Lib/Elvavena/Util/Math/ElvRay.hpp) | `Ray`, `RayHit`, `TriangleRayHit`, `intersect`, `intersects`, `intersectTriangle` | how do I represent a ray and test it against an `Aabb`, `Sphere`, `Obb`, `Capsule` or triangle? |
 | [`ElvSpatialHash.hpp`](../Lib/Elvavena/Util/Math/ElvSpatialHash.hpp) | `SpatialHash`, `SpatialCell`, `SpatialCellHash` | how do I get unique candidate indices for a query box without walking the whole scene? |
 | [`ElvRingBuffer.hpp`](../Lib/Elvavena/Util/Containers/ElvRingBuffer.hpp) | `RingBuffer` | how do I keep the last N samples cheaply? |
 | [`ElvRng.hpp`](../Lib/Elvavena/Util/Core/ElvRng.hpp) | `Rng`, engine concepts | which random generator does the tree use instead of `std::mt19937`? |
@@ -423,6 +297,7 @@ failure this section exists to catch.
 | [`EuphNullDevice.hpp`](../Lib/Euphemy/Io/EuphNullDevice.hpp) | `NullDevice` | how do I discard writes or read zeroes on purpose? |
 | [`EuphPackageArchive.hpp`](../Lib/Euphemy/Io/EuphPackageArchive.hpp) | `PackageArchiveWriter`, `PackageArchiveReader`, `PackageArchiveEntryDevice`, `PackageArchiveSource`, `PackageArchiveDeviceSource`, `PackageArchiveEntry`, `PackageArchiveStatus` | how do I write or read an `.epak` container (Zstd chunks, `VersionedArchive` manifest, TOC)? |
 | [`EuphPackageArchivePhysFs.hpp`](../Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp) | `registerPackageArchiveArchiver`, `unregisterPackageArchiveArchiver`, `setPackageArchiveKeyProvider`, `PackageArchiveKeyProvider` | how do I mount an `.epak` through PhysicsFS? |
+| [`EuphPackageVariant.hpp`](../Lib/Euphemy/Io/EuphPackageVariant.hpp) | `PackageVariantResolver`, `TextureTargetProfile`, `PackageVariantProfile`, `describePackageVariant` | how do I resolve platform/API/texture-variant `.epak` archives and entries? |
 | [`EuphPlatformDependentFileBase.hpp`](../Lib/Euphemy/Io/EuphPlatformDependentFileBase.hpp) | `PlatformDependentFileBase`, `PlatformDependentFileHandleBase`, `TemporaryFileCreationMode` | where is the shared POSIX/Win32 file-handle plumbing? |
 | [`EuphPmrMemoryDevice.hpp`](../Lib/Euphemy/Io/EuphPmrMemoryDevice.hpp) | `PmrMemoryDevice` | how do I back a memory device with a `pmr` resource? |
 | [`EuphRandomDevice.hpp`](../Lib/Euphemy/Io/EuphRandomDevice.hpp) | `RandomDevice`, `RandomSource` | where do I read cryptographically random bytes? |
@@ -431,6 +306,7 @@ failure this section exists to catch.
 | [`EuphSocket.hpp`](../Lib/Euphemy/Io/EuphSocket.hpp) | `Socket`, `SocketHandle`, `SocketLength`, `SocketState`, `SocketSystemInitializer`, `AddressFamily`, `SocketType` | where is the portable socket wrapper? |
 | [`EuphStdfileWrapper.hpp`](../Lib/Euphemy/Io/EuphStdfileWrapper.hpp) | `StdfileWrapper` | how do I treat stdin/stdout/stderr as devices? |
 | [`EuphTempFile.hpp`](../Lib/Euphemy/Io/EuphTempFile.hpp) | `TempFile`, `MemoryMappedTempFile` | how do I get a temporary file (or a mapped one) that cleans itself up? |
+| [`EuphTlsDevice.hpp`](../Lib/Euphemy/Io/EuphTlsDevice.hpp) | `TlsDevice`, `TlsConfig`, `TlsRole`, `TlsMinVersion` | how do I wrap any `Elv::Io::Device` in an OpenSSL 3.x TLS stream? |
 | [`EuphZstd.hpp`](../Lib/Euphemy/Io/EuphZstd.hpp) | `ZstdCompressor`, `ZstdDecompressor` | how do I wrap a stream in Zstd compression? |
 | [`EuphZlib.hpp`](../Lib/Euphemy/Io/EuphZlib.hpp) | `ZlibCompressor`, `ZlibDecompressor` | how do I wrap a stream in standard zlib compression/decompression? |
 | [`PhysFS.hpp`](../Lib/Euphemy/Io/PhysFS.hpp) | `Device`, `System` | how do I read from a PhysFS archive as a device? |
@@ -447,8 +323,9 @@ failure this section exists to catch.
 | [`EuphImageConvert.hpp`](../Lib/Euphemy/Media/Image/EuphImageConvert.hpp) | `toRgba8`, `isRgba8Convertible` | how do I turn any decoded image into packed `RGBA8U`? |
 | [`EuphImageDecodeTarget.hpp`](../Lib/Euphemy/Media/Image/EuphImageDecodeTarget.hpp) | `DecodeTarget`, `Frame`, `Palette` | what does an image decoder hand back? |
 | [`EuphImageType.hpp`](../Lib/Euphemy/Media/Image/EuphImageType.hpp) | `Format`, `ImageView`, `BlockCompressionLayout`, `TextureFiltering`, `AlphaBlending`, `Wrap` | what are the format ids, views and sampling enums? |
+| [`EuphWebmStream.hpp`](../Lib/Euphemy/Media/Video/EuphWebmStream.hpp) | `WebmDemuxer`, `VideoStreamDecoder`, `VideoFrame`, `AudioPcmPacket`, `VideoSyncClock`, `writeWebmStream` | how do I demux and decode royalty-free WebM VP8/VP9 video + Opus audio streams? |
 | [`EuphJPEG.hpp`](../Lib/Euphemy/Media/Image/EuphJPEG.hpp) | `SubsamplingMethod` | how do I encode/decode JPEG, and choose subsampling? |
-| [`EuphKTX2.hpp`](../Lib/Euphemy/Media/Image/EuphKTX2.hpp) | `KTX2::inspect`, `KTX2::decode`, `KTX2::formatFromVkFormat`, `KTX2::ImageInfo` | how do I read a KTX 2.0 container, and which schemes/formats are refused? |
+| [`EuphKTX2.hpp`](../Lib/Euphemy/Media/Image/EuphKTX2.hpp) | `KTX2::inspect`, `KTX2::decode`, `KTX2::formatFromVkFormat`, `KTX2::ImageInfo`, `BasisFormat`, `BasisTranscoder` | how do I read a KTX 2.0 container (including Basis `ETC1S`/`UASTC` metadata and pluggable transcoder seam)? |
 | [`EuphPKM.hpp`](../Lib/Euphemy/Media/Image/EuphPKM.hpp) | `read` | how do I read a PKM (ETC1/ETC2/EAC) container? |
 | [`EuphPNG.hpp`](../Lib/Euphemy/Media/Image/EuphPNG.hpp) | `PNG::decode`, `PNG::encode` | how do I encode/decode PNG? |
 | [`EuphPixelFormat.hpp`](../Lib/Euphemy/Media/Image/EuphPixelFormat.hpp) | `PixelGreyscale`, `PixelRG`, `PixelRGB`, `PixelRGBA`, `PixelBGRA`, `PixelARGB`, `PixelRGB565`, ... | which pixel layout is this, and how does it convert to/from a kernel? |
@@ -486,8 +363,11 @@ failure this section exists to catch.
 | Header | Types | Question it answers |
 |---|---|---|
 | [`EuphHttpClient.hpp`](../Lib/Euphemy/Net/EuphHttpClient.hpp) | `HttpClient`, `HttpClientOptions`, `HttpResult` | how do I make one HTTP request over TCP or UDP? |
+| [`EuphHttpCodecs.hpp`](../Lib/Euphemy/Net/EuphHttpCodecs.hpp) | `ChunkedCodecOptions`, `HttpsClientTransportOptions`, `makeChunkedHttpBodyCodec`, `shouldKeepAlive`, `makeKeepAliveHook`, `makeHttpsClientTransport`, `makeHttpsServerUpgrade` | how do I add RFC 9112 chunked transfer encoding, keep-alive policy and HTTPS/TLS factories to `HttpClient`/`HttpServer`? |
 | [`EuphHttpConnection.hpp`](../Lib/Euphemy/Net/EuphHttpConnection.hpp) | `HttpConnection` | how do I read/write an HTTP message over a socket? |
 | [`EuphHttpServer.hpp`](../Lib/Euphemy/Net/EuphHttpServer.hpp) | `HttpServer`, `HttpServerOptions`, `HttpRequestHandler`, `HttpServerHooks` | where is the small HTTP server scaffold? |
+| [`EuphNetSecurity.hpp`](../Lib/Euphemy/Net/EuphNetSecurity.hpp) | `AeadCipher`, `ReplayWindow`, `X25519KeyPair`, `AeadKeyMaterial`, `AeadDirectionalKeys`, `AeadSessionSecurity`, `makeAeadUdpSecurityPolicy` | how do I protect `Session` or `UdpTransport` datagrams with OpenSSL AEAD, X25519 and replay checks? |
+| [`EuphStunNatTraversal.hpp`](../Lib/Euphemy/Net/EuphStunNatTraversal.hpp) | `StunNatTraversal`, `StunNatTraversalConfig`, `StunMessage`, `encodeStunBindingRequest`, `encodeStunBindingResponse`, `decodeStunMessage` | how do I discover a reflexive endpoint via RFC 5389 STUN and send UDP hole-punch probes? |
 | [`EuphUdpTransport.hpp`](../Lib/Euphemy/Net/EuphUdpTransport.hpp) | `UdpTransport`, `UdpSecurityPolicy` | what implements `Elv::Net::DatagramTransport` over UDP? |
 | [`EuphEpollPoller.hpp`](../Lib/Euphemy/Platform/EuphEpollPoller.hpp) | `EpollPoller` | what is the Linux `EventPoller`? |
 | [`EuphEventLoopWakeup.hpp`](../Lib/Euphemy/Platform/EuphEventLoopWakeup.hpp) | `WakeupEvent` | what is the platform wakeup primitive? |
@@ -505,7 +385,6 @@ failure this section exists to catch.
 
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) — the comment policy these `@section` blocks obey,
   and the `[docs]` checks that keep the note tree consistent.
-  enum rules, and one provider per concept.
 - [`Lib/Euphemy/Media/Image/EuphClut.hpp`](../Lib/Euphemy/Media/Image/EuphClut.hpp) — the worked
   `@section euph_clut_reuse` table of §4.
 - [`Lib/Elvavena/Util/Math/ElvInterpolation.hpp`](../Lib/Elvavena/Util/Math/ElvInterpolation.hpp) — `blerp`,

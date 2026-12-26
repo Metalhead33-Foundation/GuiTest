@@ -111,6 +111,33 @@ MH_LOTTE_API std::vector<ShapedGlyph> shapeText(
 	TextDirection direction = TextDirection::Auto, std::string_view language = {},
 	std::span<const VariationSetting> variations = {});
 
+/**
+ * @brief Shapes a slice of a larger logical text run while keeping neighbouring context.
+ *
+ * Cross-run styling changes (for example colour, underline or italic changing in
+ * the middle of a kerning pair, ligature or Arabic joining word) can hand the
+ * full contiguous text line to HarfBuzz and request only the glyphs belonging to
+ * `[itemOffset, itemOffset + itemLength)`. The returned @ref ShapedGlyph::cluster
+ * values are shifted back to be relative to @p itemOffset so callers can index
+ * their own run slice directly.
+ * @param face Face whose `openTypeTables` build the HarfBuzz face.
+ * @param fullText Full logical context containing the target slice.
+ * @param itemOffset Start code-point index of the slice to shape inside @p fullText.
+ * @param itemLength Number of code points in the slice to shape.
+ * @param referencePixelSize Em size in pixels the face metrics are expressed in.
+ * @param direction Shaping direction; `Auto` lets HarfBuzz guess it from the text.
+ * @param language Optional BCP-47 language tag for language-specific features.
+ * @param variations Variable-font coordinates in user space.
+ * @return One entry per shaped glyph covering the slice, or an empty vector when
+ *         the face has no stored tables, the slice is empty/out of range, or
+ *         HarfBuzz cannot shape the run.
+ */
+MH_LOTTE_API std::vector<ShapedGlyph> shapeTextInContext(
+	const PreprocessedFontFace& face, std::u32string_view fullText,
+	std::size_t itemOffset, std::size_t itemLength, float referencePixelSize,
+	TextDirection direction = TextDirection::Auto, std::string_view language = {},
+	std::span<const VariationSetting> variations = {});
+
 } // namespace Text
 } // namespace Lotte
 

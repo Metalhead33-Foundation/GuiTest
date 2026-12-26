@@ -24,8 +24,22 @@ bool SceneProxy::requestLoad(double distance, std::uint64_t frame)
 	request.node = id();
 	request.pageKey = pageKey_;
 	request.distance = distance;
-	std::shared_ptr<SceneNode> node = provider_->load(request);
-	if (!node || !addChild(node))
+	std::shared_ptr<SceneNode> node;
+	if (provider_->isAsync()) {
+		bool stillLoading = false;
+		node = provider_->pollLoad(request, stillLoading);
+		if (!node) {
+			loading_ = stillLoading;
+			return false;
+		}
+		loading_ = false;
+	} else {
+		node = provider_->load(request);
+		loading_ = false;
+		if (!node)
+			return false;
+	}
+	if (!addChild(node))
 		return false;
 	loadedNode_ = std::move(node);
 	return true;
@@ -33,6 +47,15 @@ bool SceneProxy::requestLoad(double distance, std::uint64_t frame)
 
 void SceneProxy::unload()
 {
+	if (loading_) {
+		if (provider_ != nullptr) {
+			ScenePageRequest request;
+			request.node = id();
+			request.pageKey = pageKey_;
+			provider_->cancelLoad(request);
+		}
+		loading_ = false;
+	}
 	if (loadedNode_ == nullptr)
 		return;
 	if (provider_ != nullptr) {
@@ -116,6 +139,14 @@ std::size_t ScenePager::residentCount() const noexcept
 		}));
 }
 
+std::size_t ScenePager::loadingCount() const noexcept
+{
+	return static_cast<std::size_t>(std::count_if(proxies_.begin(), proxies_.end(),
+		[](const std::shared_ptr<SceneProxy>& proxy) {
+			return proxy != nullptr && proxy->loading();
+		}));
+}
+
 ScenePagerStats ScenePager::update(const glm::dvec3& viewPosition, std::uint64_t frame,
 		const ScenePagePolicy& policy)
 {
@@ -141,11 +172,17 @@ ScenePagerStats ScenePager::update(const glm::dvec3& viewPosition, std::uint64_t
 	}
 	ScenePagerStats stats;
 
-	// 1. Distance eviction: a resident page outside the range is released at once.
+	// 1. Distance eviction: a resident page outside the range is released at once, and any
+	//    in-flight async load outside the range is canceled.
 	for (const Entry& entry : entries) {
-		if (entry.proxy->loaded() && !entry.wanted) {
+		if (!entry.wanted && (entry.proxy->loaded() || entry.proxy->loading())) {
+			const bool wasLoaded = entry.proxy->loaded();
+			const bool wasLoading = entry.proxy->loading();
 			entry.proxy->unload();
-			++stats.unloaded;
+			if (wasLoaded)
+				++stats.unloaded;
+			if (wasLoading)
+				++stats.canceled;
 		}
 	}
 
@@ -174,25 +211,38 @@ ScenePagerStats ScenePager::update(const glm::dvec3& viewPosition, std::uint64_t
 		}
 	}
 
-	// 3. Loading: the wanted non-resident pages, nearest first, while the budget lasts.
+	// 3. Loading: poll already-loading pages first, then wanted unloaded pages nearest first,
+	//    while the budget lasts.
 	std::vector<Entry> candidates;
 	for (const Entry& entry : entries) {
 		if (entry.wanted && !entry.proxy->loaded())
 			candidates.push_back(entry);
 	}
 	std::sort(candidates.begin(), candidates.end(), [](const Entry& a, const Entry& b) {
+		const bool aLoading = a.proxy->loading();
+		const bool bLoading = b.proxy->loading();
+		if (aLoading != bLoading)
+			return aLoading;
 		if (a.distance != b.distance)
 			return a.distance < b.distance;
 		return a.touched > b.touched;
 	});
 	std::size_t resident = static_cast<std::size_t>(std::count_if(entries.begin(), entries.end(),
 		[](const Entry& entry) { return entry.proxy->loaded(); }));
+	std::size_t inFlight = 0;
 	for (const Entry& candidate : candidates) {
-		if (policy.maxResidentPages > 0 && resident >= policy.maxResidentPages)
-			break;
+		if (policy.maxResidentPages > 0 && resident + inFlight >= policy.maxResidentPages) {
+			if (candidate.proxy->loading()) {
+				candidate.proxy->unload();
+				++stats.canceled;
+			}
+			continue;
+		}
 		if (candidate.proxy->requestLoad(candidate.distance, frame)) {
 			++stats.loaded;
 			++resident;
+		} else if (candidate.proxy->loading()) {
+			++inFlight;
 		}
 	}
 
@@ -202,6 +252,7 @@ ScenePagerStats ScenePager::update(const glm::dvec3& viewPosition, std::uint64_t
 			entry.proxy->touch(frame);
 	}
 	stats.resident = resident;
+	stats.loading = inFlight;
 	return stats;
 }
 

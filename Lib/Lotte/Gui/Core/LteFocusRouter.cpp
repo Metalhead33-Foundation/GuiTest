@@ -1,10 +1,25 @@
 #include "Lotte/Gui/Core/LteFocusRouter.hpp"
 #include "Lotte/Gui/Core/LteControlPaint.hpp"
 #include <algorithm>
+#include <cmath>
 #include <functional>
+#include <limits>
 
 namespace Lotte {
 namespace Gui {
+
+std::optional<FocusDirection> directionFromAxis(glm::fvec2 stick, float deadzone) noexcept
+{
+	const float lengthSq = stick.x * stick.x + stick.y * stick.y;
+	const float clampedDeadzone = std::max(0.0f, deadzone);
+	if (lengthSq < clampedDeadzone * clampedDeadzone) {
+		return std::nullopt;
+	}
+	if (std::abs(stick.x) >= std::abs(stick.y)) {
+		return stick.x < 0.0f ? FocusDirection::Left : FocusDirection::Right;
+	}
+	return stick.y < 0.0f ? FocusDirection::Up : FocusDirection::Down;
+}
 
 void FocusRouter::setRoots(Roots roots)
 {
@@ -157,6 +172,99 @@ bool FocusRouter::focusNext(bool forward, bool wrap)
 		}
 	}
 	return landsSomewhere;
+}
+
+bool FocusRouter::focusDirection(FocusDirection direction, bool wrap)
+{
+	const Roots widgets = chain();
+	if (widgets.empty()) {
+		return false;
+	}
+	if (current == nullptr || std::find(widgets.begin(), widgets.end(), current) == widgets.end()) {
+		const FocusOutcome outcome = requestFocus(widgets.front());
+		return outcome != FocusOutcome::Denied || focusGuard_ != nullptr;
+	}
+
+	const glm::fvec2 currentMin = glm::min(current->topLeft(), current->bottomRight());
+	const glm::fvec2 currentMax = glm::max(current->topLeft(), current->bottomRight());
+	const glm::fvec2 currentCenter = (currentMin + currentMax) * 0.5f;
+	const bool horizontal = (direction == FocusDirection::Left || direction == FocusDirection::Right);
+
+	Widget* bestForward = nullptr;
+	float bestForwardScore = std::numeric_limits<float>::max();
+	Widget* bestWrap = nullptr;
+	float bestWrapScore = std::numeric_limits<float>::max();
+
+	for (Widget* candidate : widgets) {
+		if (candidate == nullptr || candidate == current) {
+			continue;
+		}
+		const glm::fvec2 candMin = glm::min(candidate->topLeft(), candidate->bottomRight());
+		const glm::fvec2 candMax = glm::max(candidate->topLeft(), candidate->bottomRight());
+		const glm::fvec2 candCenter = (candMin + candMax) * 0.5f;
+
+		float primary = 0.0f;
+		switch (direction) {
+		case FocusDirection::Right: primary = candCenter.x - currentCenter.x; break;
+		case FocusDirection::Left:  primary = currentCenter.x - candCenter.x; break;
+		case FocusDirection::Down:  primary = candCenter.y - currentCenter.y; break;
+		case FocusDirection::Up:    primary = currentCenter.y - candCenter.y; break;
+		}
+		const float perp = horizontal
+			? std::abs(candCenter.y - currentCenter.y)
+			: std::abs(candCenter.x - currentCenter.x);
+		const bool overlap = horizontal
+			? (candMin.y < currentMax.y && candMax.y > currentMin.y)
+			: (candMin.x < currentMax.x && candMax.x > currentMin.x);
+
+		if (primary > 1e-3f) {
+			const float score = primary + (overlap ? 0.5f : 2.5f) * perp;
+			if (score < bestForwardScore) {
+				bestForwardScore = score;
+				bestForward = candidate;
+			}
+		} else if (wrap) {
+			const float score = (overlap ? 0.0f : 10000.0f) + perp * 2.5f + primary;
+			if (score < bestWrapScore) {
+				bestWrapScore = score;
+				bestWrap = candidate;
+			}
+		}
+	}
+
+	Widget* target = bestForward != nullptr ? bestForward : (wrap ? bestWrap : nullptr);
+	if (target == nullptr) {
+		return false;
+	}
+	const FocusOutcome outcome = requestFocus(target);
+	return outcome == FocusOutcome::Changed || outcome == FocusOutcome::Denied;
+}
+
+bool FocusRouter::gamepadAction(GamepadNavAction action, bool wrap)
+{
+	switch (action) {
+	case GamepadNavAction::Up:       return focusDirection(FocusDirection::Up, wrap);
+	case GamepadNavAction::Down:     return focusDirection(FocusDirection::Down, wrap);
+	case GamepadNavAction::Left:     return focusDirection(FocusDirection::Left, wrap);
+	case GamepadNavAction::Right:    return focusDirection(FocusDirection::Right, wrap);
+	case GamepadNavAction::NextPage: return focusNext(true, true);
+	case GamepadNavAction::PrevPage: return focusNext(false, true);
+	case GamepadNavAction::Confirm:
+		if (current != nullptr) {
+			return current->activate();
+		}
+		return focusNext(true, true);
+	case GamepadNavAction::Cancel:
+		if (current != nullptr) {
+			const KeyEvent escape { KeyCode::Escape, 0, 0, true, false };
+			if (current->keyPress(escape)) {
+				return true;
+			}
+		}
+		cancelRequested.emit();
+		return true;
+	}
+	return false;
 }
 
 bool FocusRouter::keyPress(const KeyEvent& event)

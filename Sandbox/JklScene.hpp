@@ -30,6 +30,7 @@
 #include <Jkl/LteJklMaterial.hpp>
 #include <Lotte/GFX/LteColorGrading.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteHiZTrace.hpp>
 #include <Lotte/GFX/LteIblPrefilter.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
@@ -40,12 +41,15 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteSkybox.hpp>
 #include <Lotte/Material/LteLighting.hpp>
+#include <Lotte/Scene/LteSceneNode.hpp>
+#include <Lotte/Scene/LteSceneTraversal.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Lotte {
@@ -113,6 +117,8 @@ public:
 
 	/** @brief The last frame's sector-portal culling result. */
 	[[nodiscard]] const Lotte::Jkl::JklDrawList& drawList() const noexcept { return drawList_; }
+	/** @brief The scene graph populated with the level's light and material batch nodes. */
+	[[nodiscard]] const Lotte::Scene::SceneGraph& sceneGraph() const noexcept { return sceneGraph_; }
 
 private:
 	struct BatchTexture {
@@ -147,7 +153,17 @@ private:
 	Lotte::Jkl::JklMap map_;
 	Lotte::Jkl::JklCuller culler_;
 	Lotte::Jkl::JklDrawList drawList_;
-	std::optional<Lotte::Gfx::MeshData> vertexData_;
+	std::shared_ptr<Lotte::Gfx::MeshData> vertexData_;
+	std::shared_ptr<Lotte::Scene::SceneMeshResource> levelMeshResource_;
+	Lotte::Scene::SceneGraph sceneGraph_;
+	std::shared_ptr<Lotte::Scene::SceneLight> sunLight_;
+	std::vector<std::shared_ptr<Lotte::Scene::SceneStaticMesh>> batchNodes_;
+	std::unordered_map<Lotte::Scene::SceneNodeId, std::uint32_t> nodeToBatchSlot_;
+	std::unique_ptr<Lotte::Gfx::HiZOcclusionConsumer> hiZConsumer_;
+	std::vector<Elv::Util::Aabb> hiZCandidateBounds_;
+	glm::fvec3 previousOcclusionEye_ { 0.0f };
+	glm::fvec3 previousOcclusionForward_ { 0.0f, 0.0f, -1.0f };
+	bool previousOcclusionPoseValid_ = false;
 	Lotte::Gfx::MeshView meshView_;
 	Lotte::Gfx::MeshView shadowMeshView_;
 	std::optional<Lotte::Buffer> vertexBuffer_;

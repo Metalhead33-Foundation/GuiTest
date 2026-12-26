@@ -257,7 +257,7 @@ $BROWSER build/doxygen/html/index.html
 
 # 2. Enforce the note tree and the module pages (part of the default suite).
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[docs]"
+LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[docs]"
 
 # 3. The strict pass: measures the two things the default render cannot, because
 #    EXTRACT_ALL switches them off — a declaration with no block at all, and a
@@ -295,23 +295,15 @@ visible on the run rather than silently ignored.
 
 ## 9. Why this is necessary
 
-1. **The headers are the API reference.** There is no hand-written reference manual and
-   there should not be one: it would be a second copy of the same facts, updated by
-   whoever remembers. `docs/` carries the *design reasoning*; the headers carry the
-   *contract*. If the contract is not rendered, a consumer's only option is to read the
-   source, and a review can only check what a reviewer happens to open.
-2. **A prose-only rule drifts, and this tree has the receipts.** `Lib/Kaldi/KldCommandBuffer.hpp`
-   carries the lifetime and deferred-destruction contract in comments because a header is
-   where a caller looks; the tutorial in `docs/graphics/KALDI_TUTORIAL.md` is the prose
-   half. When those two drifted apart, nothing failed — comments cannot fail a build. The
-   `[docs]` test is the same lesson applied *before* the drift, and the render gate is the
-   other half of it.
-3. **It makes the missing documentation visible.** With `EXTRACT_ALL` and a clean run,
-   the reference shows every declaration, documented or not. The gaps are then a
-   deliberate list (§10) instead of an invisible part of the tree.
-4. **It is what the tools already assume.** The backend C ABI, the Kaldi command
-   vocabulary and the plugin-facing headers are read by people and by tooling; a header
-   that renders is a header a backend author can navigate.
+1. **Headers are the API reference** — no hand-written manual duplicates them; `docs/` holds
+   design reasoning and headers hold contracts.
+2. **Prose drifts unless gated** — comments cannot fail a build, so `doxygen Doxyfile` and
+   `UnitTests "[docs]"` catch broken links, malformed tables and stale tree membership
+   immediately.
+3. **Gaps stay visible** — `EXTRACT_ALL` exposes undocumented declarations as an explicit
+   work list (§10) rather than hiding them.
+4. **Tooling and contributors share one source** — the Kaldi contract, backend C ABI and
+   plugin headers all render from the declarations themselves.
 
 
 ## 10. What is deliberately not done
@@ -345,12 +337,12 @@ what a flat tree is. The root hierarchy is therefore built by six index pages:
 
 | Index page | Id | Children |
 |---|---|---|
-| [`index.md`](index.md) | `docs_index` | The five root folder nodes, the WasmJIT note-tree node, and the seven notes that live in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `BINARY_FORMATS.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
-| [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The seventeen graphics notes |
-| [`gui/index.md`](gui/index.md) | `docs_gui_index` | The four GUI notes |
-| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the nineteen module `README.md` files under `Lib/` and `Tools/` and at the root |
-| [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note and the platform I/O note |
-| [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lib/Lotte/Text/`) |
+| [`index.md`](index.md) | `docs_index` | The five root folder nodes, the WasmJIT note-tree node, and the top-level notes directly in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `BINARY_FORMATS.md`, `DOCUMENTATION.md`, `LEVEL_FORMATS.md`, `PLUGINS.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`, `SDK_ROADMAP.md`) |
+| [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The graphics notes |
+| [`gui/index.md`](gui/index.md) | `docs_gui_index` | The GUI notes |
+| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: every module `README.md` under `Lib/`, `Plugins/`, `Tools/` and the root |
+| [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode, HTTP and platform I/O notes |
+| [`text/index.md`](text/index.md) | `docs_text_index` | The MML specification (with CSS study, in `Lib/Lotte/Text/`) and `FONT_SHAPING.md` |
 
 `WasmJIT/README.md` is one of those module pages, and the imported module keeps its own
 self-contained note tree under `WasmJIT/docs/`. Its root `docs_wasmjit_index` is a
@@ -371,33 +363,8 @@ A note declares its own id on the title line, and its folder's index lists that 
 | \subpage doc_kaldi_tutorial | ... |                  <- docs/graphics/index.md
 ```
 
-which produces:
-
-```text
-MhLib                     (README.md, the main page)
-├── Overview              (the README's own sections, grouped)
-└── Documentation         (docs/index.md)
-    ├── Asset pipeline, Asset streaming, Documentation policy, Procedural content, Reuse before invention, Scripting the sandbox
-    ├── Graphics          (docs/graphics/index.md)
-    │   ├── Using Kaldi
-    │   ├── Shader pipeline
-    │   └── …             (seventeen notes in all)
-    ├── GUI               (docs/gui/index.md)
-    │   ├── GUI tutorial
-    │   ├── Control model
-    │   ├── Delegation
-    │   └── Render surfaces
-    ├── Modules           (docs/modules/index.md)
-    │   ├── Elvavena, Euphemy, Haruka, Kaldi, …
-    │   └── WasmJIT, UnitTests, Sandbox
-    ├── WasmJIT docs      (WasmJIT/docs/index.md)
-    ├── Networking        (docs/networking/index.md)
-    │   ├── Netcode foundation
-    │   ├── HTTP
-    │   └── Platform I/O
-    └── Text              (docs/text/index.md)
-        └── MML (specification + CSS study)
-```
+The index tables above are the live hierarchy (no duplicated ASCII mirror here, so adding a
+note never drifts a second copy).
 
 **Adding a note** takes two steps: create the file with `{#doc_what_it_is}` appended to
 its `# Title` line, and add one row to its folder's index. **Adding a folder** takes one
@@ -439,7 +406,7 @@ line is visible in a Markdown preview, exactly as a `{#id}` anchor is; the gener
 is the arbiter. The `[docs]` test requires the line, requires the id to match the folder
 name, and requires the page to be listed in `docs/modules/index.md` — so a new module
 cannot be added without becoming part of the tree. Its module scan reads the immediate
-subdirectories of the root, `Lib/` and `Tools/` (`moduleFolders()` in
+subdirectories of the root, `Lib/`, `Tools/` and `Plugins/` (`moduleFolders()` in
 `UnitTests/tests/meta/DocumentationTests.cpp`).
 
 Because of the directory-reference resolution, a **link to a module page is `@ref

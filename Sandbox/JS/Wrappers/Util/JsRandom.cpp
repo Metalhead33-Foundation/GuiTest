@@ -1,156 +1,145 @@
 #include "JsRandom.hpp"
-#include <JS/JsUtil.hpp>
-#include <iostream>
-#include <string>
-#include <cstring>
+#include <Scripting/QuickJS/JsBindingRuntime.hpp>
+#include <cstdint>
+#include <memory>
+#include <random>
 
 namespace JS {
-template <typename engine> struct RNG_JS_ADAPTER {
-	static std::string name;
-	static ClassCreator creator;
-	static bool isInitialized;
-	static bool js_constructor(JSContext* cx, unsigned argc, JS::Value* vp) {
-		return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp){
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		JS::RootedObject obj(cx, JS_NewObjectWithGivenProto(cx,&creator.protoClass,*creator.prototype));
-		if(argc >= 1) {
-			JS_SetReservedSlot(obj, 0, JS::PrivateValue( new engine( args.get(0).toInt32() ) ));
-		} else {
-			JS_SetReservedSlot(obj, 0, JS::PrivateValue( new engine() ));
-		}
-		//JS_DefineFunctions(cx,obj,creator.fs.data());
-		args.rval().setObject(*obj);
-		return true;
-		}, cx, argc, vp);
-	}
-	static bool js_call(JSContext* cx, unsigned argc, JS::Value* vp) {
-		return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp){
-			(void)cx;
-			JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-			engine* rnd = JS::GetMaybePtrFromReservedSlot<engine>(args.calleev().toObjectOrNull(), 0);
-			args.rval().setNumber(rnd->operator()());
-			return true;
-		}, cx, argc, vp);
-	}
-	static bool js_call2(JSContext* cx, unsigned argc, JS::Value* vp) {
-		return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp){
-			(void)cx;
-			JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-			engine* rnd = JS::GetMaybePtrFromReservedSlot<engine>(args.thisv().toObjectOrNull(), 0);
-			args.rval().setNumber(rnd->operator()());
-			return true;
-		}, cx, argc, vp);
-	}
-	static bool js_discard(JSContext* cx, unsigned argc, JS::Value* vp) {
-		return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp){
-			(void)cx;
-			JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-			engine* rnd = JS::GetMaybePtrFromReservedSlot<engine>(args.thisv().toObjectOrNull(), 0);
-			if(argc >= 1) {
-				rnd->discard( args.get(0).toInt32() );
+
+namespace {
+
+template <typename Engine>
+struct RngAdapter {
+	using Holder = Mh::Scripting::Qjs::NativeHolder<Engine, Mh::Scripting::Qjs::NativeOwnership::Unique>;
+
+	static inline JSClassID classId = 0;
+
+	static JSValue construct(JSContext* cx, JSValueConst newTarget, int argc, JSValueConst* argv)
+	{
+		try {
+			std::unique_ptr<Engine> engine;
+			if (argc >= 1 && !JS_IsUndefined(argv[0])) {
+				std::int32_t seed = 0;
+				if (JS_ToInt32(cx, &seed, argv[0]) < 0) {
+					return JS_EXCEPTION;
+				}
+				engine = std::make_unique<Engine>(static_cast<typename Engine::result_type>(seed));
 			} else {
-				rnd->discard(1);
+				engine = std::make_unique<Engine>();
 			}
-			args.rval().setUndefined();
-			return true;
-		}, cx, argc, vp);
-	}
-	static bool js_min(JSContext* cx, unsigned argc, JS::Value* vp) {
-		return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp){
-			(void)cx;
-			JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-			args.rval().setNumber(engine::min());
-			return true;
-		}, cx, argc, vp);
-	}
-	static bool js_max(JSContext* cx, unsigned argc, JS::Value* vp) {
-		return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp){
-			(void)cx;
-			JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-			args.rval().setNumber(engine::max());
-			return true;
-		}, cx, argc, vp);
-	}
-	static void js_finalizer(JS::GCContext* cx, JSObject* obj) {
-		(void)cx;
-		if(!obj) return;
-		engine* privval = JS::GetMaybePtrFromReservedSlot<engine>(obj, 0);
-		if(!privval) return;
-		delete privval;
-	}
-	static JSObject* initialize(JSContext* cx, const JS::HandleObject &global, const std::string& sname) {
-		if(!isInitialized) {
-		name = sname;
-		std::memset(&creator.protoClass, 0, sizeof(JSClass));
-		std::memset(&creator.ops, 0, sizeof(JSClassOps));
-		creator.ops.finalize = js_finalizer;
-		creator.ops.call = js_call;
-		creator.ops.construct = js_constructor;
-		creator.protoClass.name = name.c_str();
-		creator.protoClass.cOps = &creator.ops;
-		creator.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1) | JSCLASS_BACKGROUND_FINALIZE;
-		creator.constructor = js_constructor;
-		creator.fs.push_back(JS_FN("generate",js_call2,0,0));
-		creator.fs.push_back(JS_FN("discard",js_discard,0,0));
-		creator.fs.push_back(JS_FN("min",js_min,0,0));
-		creator.fs.push_back(JS_FN("max",js_max,0,0));
-		creator.fs.push_back(JS_FS_END);
-		creator.static_fs.push_back(JS_FN("create",js_constructor,0,0));
-		creator.static_fs.push_back(JS_FN("min",js_min,0,0));
-		creator.static_fs.push_back(JS_FN("max",js_max,0,0));
-		creator.static_fs.push_back(JS_FS_END);
-		creator.ps.push_back(JS_PS_END);
-		creator.static_ps.push_back(JS_PS_END);
-		creator.nargs = 0;
-		creator.prototype = std::make_unique<JS::RootedObject>(cx, JS_NewObject(cx,&creator.protoClass));
-		isInitialized = true;
+			JSValue proto = JS_GetPropertyStr(cx, newTarget, "prototype");
+			if (JS_IsException(proto)) return JS_EXCEPTION;
+			JSValue obj = JS_NewObjectProtoClass(cx, proto, classId);
+			JS_FreeValue(cx, proto);
+			if (JS_IsException(obj)) return JS_EXCEPTION;
+			JS_SetOpaque(obj, new Holder(cx, std::move(engine)));
+			return obj;
+		} catch (...) {
+			return Mh::Scripting::Qjs::translateCurrentException(cx);
 		}
-		auto toReturn = creator.registerToJS(cx, global, *creator.prototype);
-		auto reg = JS::RootedValue(cx,JS::ObjectOrNullValue(toReturn) );
-		auto rootedReg = JS::RootedObject(cx,toReturn);
-		JS_SetProperty(cx, global, name.c_str(), reg );
-		return toReturn;
+	}
+
+	static JSValue generate(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
+	{
+		try {
+			Holder* holder = Mh::Scripting::Qjs::requireHolder<Holder>(cx, classId, thisVal);
+			return JS_NewFloat64(cx, static_cast<double>((*holder->raw())()));
+		} catch (...) {
+			return Mh::Scripting::Qjs::translateCurrentException(cx);
+		}
+	}
+
+	static JSValue discard(JSContext* cx, JSValueConst thisVal, int argc, JSValueConst* argv)
+	{
+		try {
+			Holder* holder = Mh::Scripting::Qjs::requireHolder<Holder>(cx, classId, thisVal);
+			std::int64_t count = 1;
+			if (argc >= 1 && !JS_IsUndefined(argv[0])) {
+				if (JS_ToInt64(cx, &count, argv[0]) < 0) return JS_EXCEPTION;
+			}
+			if (count > 0) {
+				holder->raw()->discard(static_cast<unsigned long long>(count));
+			}
+			return JS_UNDEFINED;
+		} catch (...) {
+			return Mh::Scripting::Qjs::translateCurrentException(cx);
+		}
+	}
+
+	static JSValue minVal(JSContext* cx, JSValueConst, int, JSValueConst*)
+	{
+		return JS_NewFloat64(cx, static_cast<double>(Engine::min()));
+	}
+
+	static JSValue maxVal(JSContext* cx, JSValueConst, int, JSValueConst*)
+	{
+		return JS_NewFloat64(cx, static_cast<double>(Engine::max()));
+	}
+
+	static JSValue createStatic(JSContext* cx, JSValueConst thisVal, int argc, JSValueConst* argv)
+	{
+		return construct(cx, thisVal, argc, argv);
+	}
+
+	static JSValue validGetter(JSContext* cx, JSValueConst thisVal)
+	{
+		return Mh::Scripting::Qjs::qjsValidGetter<Holder>(cx, classId, thisVal);
+	}
+
+	static JSValue disposeMethod(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
+	{
+		return Mh::Scripting::Qjs::qjsDisposeMethod<Holder>(cx, classId, thisVal);
+	}
+
+	static void registerClass(JSContext* cx, JSValueConst targetObj, const char* name)
+	{
+		if (classId == 0) {
+			Mh::Scripting::Qjs::qjsNewClassId(cx, &classId);
+		}
+		JSClassDef def{};
+		def.class_name = name;
+		def.finalizer = &Mh::Scripting::Qjs::qjsClassFinalizer<Holder>;
+		if (!JS_IsRegisteredClass(JS_GetRuntime(cx), classId)) {
+			JS_NewClass(JS_GetRuntime(cx), classId, &def);
+		}
+		static const JSCFunctionListEntry kProto[] = {
+			JS_CGETSET_DEF("valid", validGetter, nullptr),
+			JS_CFUNC_DEF("dispose", 0, disposeMethod),
+			JS_CFUNC_DEF("generate", 0, generate),
+			JS_CFUNC_DEF("discard", 1, discard),
+			JS_CFUNC_DEF("min", 0, minVal),
+			JS_CFUNC_DEF("max", 0, maxVal),
+		};
+		static const JSCFunctionListEntry kStatic[] = {
+			JS_CFUNC_DEF("create", 1, createStatic),
+			JS_CFUNC_DEF("min", 0, minVal),
+			JS_CFUNC_DEF("max", 0, maxVal),
+		};
+		JSValue proto = JS_NewObjectProto(cx, JS_NULL);
+		JS_SetPropertyFunctionList(cx, proto, kProto, static_cast<int>(sizeof(kProto) / sizeof(kProto[0])));
+		JSValue ctor = JS_NewCFunction2(cx, construct, name, 1, JS_CFUNC_constructor, 0);
+		JS_SetPropertyFunctionList(cx, ctor, kStatic, static_cast<int>(sizeof(kStatic) / sizeof(kStatic[0])));
+		JS_SetConstructor(cx, ctor, proto);
+		JS_SetClassProto(cx, classId, proto);
+		JS_SetPropertyStr(cx, targetObj, name, ctor);
 	}
 };
 
-template <> std::string RNG_JS_ADAPTER<std::minstd_rand0>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::minstd_rand0>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::minstd_rand0>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::minstd_rand>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::minstd_rand>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::minstd_rand>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::mt19937>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::mt19937>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::mt19937>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::mt19937_64>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::mt19937_64>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::mt19937_64>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::ranlux24_base>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::ranlux24_base>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::ranlux24_base>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::ranlux48_base>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::ranlux48_base>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::ranlux48_base>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::ranlux24>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::ranlux24>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::ranlux24>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::ranlux48>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::ranlux48>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::ranlux48>::isInitialized = false;
-template <> std::string RNG_JS_ADAPTER<std::knuth_b>::name = "";
-template <> ClassCreator RNG_JS_ADAPTER<std::knuth_b>::creator = {};
-template <> bool RNG_JS_ADAPTER<std::knuth_b>::isInitialized = false;
+} // namespace
 
-bool CreateRandomIzerClass(JSContext* cx, const JS::HandleObject &global) {
-	RNG_JS_ADAPTER<std::minstd_rand0>::initialize(cx,global,"minstd_rand0");
-	RNG_JS_ADAPTER<std::minstd_rand>::initialize(cx,global,"minstd_rand");
-	RNG_JS_ADAPTER<std::mt19937>::initialize(cx,global,"mt19937");
-	RNG_JS_ADAPTER<std::mt19937_64>::initialize(cx,global,"mt19937_64");
-	RNG_JS_ADAPTER<std::ranlux24_base>::initialize(cx,global,"ranlux24_base");
-	RNG_JS_ADAPTER<std::ranlux48_base>::initialize(cx,global,"ranlux48_base");
-	RNG_JS_ADAPTER<std::ranlux24>::initialize(cx,global,"ranlux24");
-	RNG_JS_ADAPTER<std::ranlux48>::initialize(cx,global,"ranlux48");
-	RNG_JS_ADAPTER<std::knuth_b>::initialize(cx,global,"knuth_b");
+bool RegisterRandomModule(JSContext* cx, JSValueConst targetObj)
+{
+	if (cx == nullptr || !JS_IsObject(targetObj)) return false;
+	RngAdapter<std::minstd_rand0>::registerClass(cx, targetObj, "minstd_rand0");
+	RngAdapter<std::minstd_rand>::registerClass(cx, targetObj, "minstd_rand");
+	RngAdapter<std::mt19937>::registerClass(cx, targetObj, "mt19937");
+	RngAdapter<std::mt19937_64>::registerClass(cx, targetObj, "mt19937_64");
+	RngAdapter<std::ranlux24_base>::registerClass(cx, targetObj, "ranlux24_base");
+	RngAdapter<std::ranlux48_base>::registerClass(cx, targetObj, "ranlux48_base");
+	RngAdapter<std::ranlux24>::registerClass(cx, targetObj, "ranlux24");
+	RngAdapter<std::ranlux48>::registerClass(cx, targetObj, "ranlux48");
+	RngAdapter<std::knuth_b>::registerClass(cx, targetObj, "knuth_b");
 	return true;
 }
-}
+
+} // namespace JS

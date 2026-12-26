@@ -27,16 +27,12 @@ include($$PWD/../Plugins/Bsp/Bsp.pri)
 include($$PWD/../Plugins/Jkl/Jkl.pri)
 include($$PWD/../Plugins/Build/Build.pri)
 include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
+include($$PWD/../Plugins/Scripting/Scripting.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
-# QuickJS is the Sandbox script engine. The installed library lives under
-# /usr/local/{include,lib}/quickjs; vendoring bellard/quickjs is an alternative
-# (see Sandbox/README.md and docs/SCRIPTING.md). Override QUICKJS_PREFIX when
-# using a vendored or non-standard install.
-isEmpty(QUICKJS_PREFIX): QUICKJS_PREFIX = /usr/local
-QMAKE_CXXFLAGS += -isystem $$QUICKJS_PREFIX/include/quickjs
-LIBS += -L$$QUICKJS_PREFIX/lib/quickjs -lquickjs -lm -ldl -lpthread
+# QuickJS is supplied by `Plugins/Scripting/Scripting.pri` (`QuickJs.pri`), which prefers
+# shared `quickjs-ng` via pkg-config and falls back to `QUICKJS_PREFIX` (`/usr/local`).
 
 # Lotte's dependencies come in through the library; nothing here compiles shaders at
 # run time any more. The offline-shader rule below calls `dxc` from PATH (override with
@@ -55,6 +51,31 @@ PKGCONFIG += nlohmann_json yaml-0.1
 INCLUDEPATH += $$PWD/../Lib
 INCLUDEPATH += $$PWD/..
 
+# ─────────────────────────────────────────────────────────────────────────────
+# mh.scripting/1 -> direct-QuickJS bindings (`Tools/ScriptingGen`)
+# ─────────────────────────────────────────────────────────────────────────────
+SCRIPTING_GEN_CLI = $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
+SCRIPTING_GEN_DIR = $$OUT_PWD/generated
+SCRIPTING_DESCRIPTORS = $$files($$PWD/JS/Descriptors/*.json)
+INCLUDEPATH += $$SCRIPTING_GEN_DIR
+
+scriptinggen_hpp.name = ScriptingGen header $$QMAKE_FILE_IN
+scriptinggen_hpp.input = SCRIPTING_DESCRIPTORS
+scriptinggen_hpp.output = $$SCRIPTING_GEN_DIR/${QMAKE_FILE_BASE}QuickJs.hpp
+scriptinggen_hpp.commands = $$QMAKE_MKDIR $$SCRIPTING_GEN_DIR && $$SCRIPTING_GEN_CLI ${QMAKE_FILE_IN} --emit quickjs-hpp --output ${QMAKE_FILE_OUT}
+scriptinggen_hpp.dependency_type = TYPE_C
+scriptinggen_hpp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += scriptinggen_hpp
+
+scriptinggen_cpp.name = ScriptingGen source $$QMAKE_FILE_IN
+scriptinggen_cpp.input = SCRIPTING_DESCRIPTORS
+scriptinggen_cpp.output = $$SCRIPTING_GEN_DIR/${QMAKE_FILE_BASE}QuickJs.cpp
+scriptinggen_cpp.commands = $$QMAKE_MKDIR $$SCRIPTING_GEN_DIR && $$SCRIPTING_GEN_CLI ${QMAKE_FILE_IN} --emit quickjs-cpp --output ${QMAKE_FILE_OUT}
+scriptinggen_cpp.variable_out = SOURCES
+scriptinggen_cpp.dependency_type = TYPE_C
+scriptinggen_cpp.CONFIG += target_predeps
+QMAKE_EXTRA_COMPILERS += scriptinggen_cpp
+
 SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
     SceneView.cpp \
@@ -71,16 +92,11 @@ SOURCES += main.cpp sandbox.cpp \
     IconDemo.cpp \
     IconSetJson.cpp \
     IconGpuView.cpp \
+    CursorJson.cpp \
     GuiAtlasJson.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
-    JS/JsCompat.cpp \
-    JS/JsCore.cpp \
-    JS/JsException.cpp \
-    JS/JsUtil.cpp \
-    JS/Wrappers/Audio/JsAudioPlayer.cpp \
-    JS/Wrappers/Audio/JsSound.cpp \
     JS/Wrappers/GUI/JsGuiCheckBox.cpp \
     JS/Wrappers/GUI/JsGuiComboBox.cpp \
     JS/Wrappers/GUI/JsGuiMenuBar.cpp \
@@ -93,8 +109,6 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/GUI/JsGuiSlider.cpp \
     JS/Wrappers/GUI/JsGuiDial.cpp \
     JS/Wrappers/GUI/JsGuiWrappers.cpp \
-    JS/Wrappers/Io/JsIO.cpp \
-    JS/Wrappers/Localization/JsLocalization.cpp \
     JS/Wrappers/System/JsSystem.cpp \
     JS/Wrappers/Util/JsRandom.cpp
 HEADERS += sandbox.hpp \
@@ -115,18 +129,15 @@ HEADERS += sandbox.hpp \
     IconDemo.hpp \
     IconSetJson.hpp \
     IconGpuView.hpp \
+    CursorJson.hpp \
     GuiAtlasJson.hpp \
     Log.hpp \
     LocalizationYaml.hpp \
     ThemeDemo.hpp \
     ThemeJson.hpp \
     ScriptHost.hpp \
-    JS/JsCore.hpp \
-    JS/JsDelegate.hpp \
-    JS/JsException.hpp \
-    JS/JsUtil.hpp \
-    JS/Wrappers/Audio/JsAudioPlayer.hpp \
-    JS/Wrappers/Audio/JsSound.hpp \
+    JS/Wrappers/Audio/AudioHost.hpp \
+    JS/Wrappers/GUI/GuiWidgetBridge.hpp \
     JS/Wrappers/GUI/JsGuiCheckBox.hpp \
     JS/Wrappers/GUI/JsGuiComboBox.hpp \
     JS/Wrappers/GUI/JsGuiMenuBar.hpp \
@@ -139,8 +150,8 @@ HEADERS += sandbox.hpp \
     JS/Wrappers/GUI/JsGuiSlider.hpp \
     JS/Wrappers/GUI/JsGuiDial.hpp \
     JS/Wrappers/GUI/JsGuiWrappers.hpp \
-    JS/Wrappers/Io/JsIO.hpp \
-    JS/Wrappers/Localization/JsLocalization.hpp \
+    JS/Wrappers/Io/IoHost.hpp \
+    JS/Wrappers/Localization/LocalizationHost.hpp \
     JS/Wrappers/System/JsSystem.hpp \
     JS/Wrappers/Util/JsRandom.hpp
 
@@ -213,6 +224,9 @@ QMAKE_EXTRA_COMPILERS += sandbox_shader
 
 DISTFILES += \
     README.md \
+    JS/Descriptors/Audio.json \
+    JS/Descriptors/IO.json \
+    JS/Descriptors/Localization.json \
     package.json \
     scripts/main.ts \
     scripts/tsconfig.json \
@@ -256,4 +270,7 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
     $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
     $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
-    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so
+    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so \
+    $$OUT_PWD/../Plugins/Scripting/libMhScripting.so \
+    $$OUT_PWD/../WasmJIT/WasmBase/libWasmBase.so \
+    $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen

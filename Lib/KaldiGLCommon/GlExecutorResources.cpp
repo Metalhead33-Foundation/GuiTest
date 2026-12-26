@@ -53,6 +53,7 @@ Kld::HalStatus CommandExecutor::destroyBuffer(const Kld::OpDestroy& op)
 	if (found == buffers_.end()) {
 		return failInvalidHandle("buffer", op.id);
 	}
+	uploadQueue_.cancelForHandle(op.id);
 	// GL unbinds a deleted buffer from every binding point, so the tracker has to
 	// forget it as well: `reapplyVertexState()` would otherwise re-bind a name that
 	// no longer exists on the next pipeline bind.
@@ -92,6 +93,12 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 	}
 	if (op.data == nullptr || op.offset > object->size || op.size > object->size - op.offset) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "buffer update range is outside the buffer");
+	}
+	if (!executingAsyncUpload_ && uploadQueue_.isBudgeted()) {
+		const auto* bytes = static_cast<const std::byte*>(op.data);
+		uploadQueue_.enqueueBufferUpdate(op.id, op.offset,
+			std::span<const std::byte>(bytes, op.size));
+		return Kld::HalOk;
 	}
 	glBindBuffer(object->target, object->name);
 	glBufferSubData(object->target, op.offset, op.size, op.data);
@@ -531,6 +538,7 @@ Kld::HalStatus CommandExecutor::destroyTexture(const Kld::OpDestroy& op)
 	if (found == textures_.end()) {
 		return failInvalidHandle("texture", op.id);
 	}
+	uploadQueue_.cancelForHandle(op.id);
 	glDeleteTextures(1, &found->second.name);
 	textures_.erase(found);
 	return Kld::HalOk;
@@ -594,12 +602,58 @@ Kld::HalStatus CommandExecutor::updateTexture2D(const Kld::OpUpdateTexture2D& op
 	if (op.pixels == nullptr) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "the texture update has no pixel data");
 	}
+	if (!executingAsyncUpload_ && uploadQueue_.isBudgeted()) {
+		const std::size_t texel = pixelByteSize(op.format);
+		const std::size_t byteSize = static_cast<std::size_t>(op.width) * op.height * texel;
+		const auto* bytes = static_cast<const std::byte*>(op.pixels);
+		uploadQueue_.enqueueTexture2DUpdate(op.id, op.format, op.mipLevel, op.x, op.y,
+			op.width, op.height, std::span<const std::byte>(bytes, byteSize));
+		return Kld::HalOk;
+	}
 	glBindTexture(GL_TEXTURE_2D, object->name);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height,
 			translated->format, translated->type, op.pixels);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::executeStagedUpload(const Kld::StagedUploadRequest& request)
+{
+	const bool prev = executingAsyncUpload_;
+	executingAsyncUpload_ = true;
+	Kld::HalStatus status = Kld::HalOk;
+	if (request.kind == Kld::StagedUploadKind::BufferUpdate) {
+		Kld::OpUpdateBufferObject op {};
+		op.id = request.handle;
+		op.offset = request.offset;
+		op.size = static_cast<std::uint32_t>(request.payload.size());
+		op.data = request.payload.empty() ? nullptr : request.payload.data();
+		status = updateBuffer(op);
+	} else {
+		Kld::OpUpdateTexture2D op {};
+		op.id = request.handle;
+		op.format = request.format;
+		op.mipLevel = request.mipLevel;
+		op.x = request.x;
+		op.y = request.y;
+		op.width = request.width;
+		op.height = request.height;
+		op.pixels = request.payload.empty() ? nullptr : request.payload.data();
+		status = updateTexture2D(op);
+	}
+	executingAsyncUpload_ = prev;
+	return status;
+}
+
+Kld::HalStatus CommandExecutor::flushAsyncUploads()
+{
+	if (uploadQueue_.empty()) {
+		return Kld::HalOk;
+	}
+	return uploadQueue_.flush([this](const Kld::StagedUploadRequest& request) {
+		return executeStagedUpload(request);
+	});
 }
 
 Kld::HalStatus CommandExecutor::bindTile(const Kld::OpBindTile& op)

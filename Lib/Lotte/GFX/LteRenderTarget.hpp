@@ -168,6 +168,8 @@ struct RenderSubpassDescription {
 	std::uint32_t colorAttachmentCount = 0;
 	/** @brief True when the subpass uses the target's depth attachment. */
 	bool usesDepthStencil = true;
+	/** @brief Colour attachment indices read tile-locally as input attachments in this subpass. */
+	std::vector<std::uint32_t> inputAttachments;
 };
 
 class RenderTarget;

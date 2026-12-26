@@ -51,6 +51,11 @@ struct RequiredModule {
 constexpr RequiredModule requiredModules[] = {
 	{ "gui.colour.vert", Kld::ShaderStage::Vertex },
 	{ "gui.colour.frag", Kld::ShaderStage::Fragment },
+	{ "debug_line.vert", Kld::ShaderStage::Vertex },
+	{ "debug_line.frag", Kld::ShaderStage::Fragment },
+	{ "velocity_dynamic.vert", Kld::ShaderStage::Vertex },
+	{ "velocity_dynamic_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "velocity_dynamic.frag", Kld::ShaderStage::Fragment },
 	{ "gui.textured.vert", Kld::ShaderStage::Vertex },
 	{ "gui.textured.frag", Kld::ShaderStage::Fragment },
 	{ "text.vert", Kld::ShaderStage::Vertex },
@@ -64,6 +69,8 @@ constexpr RequiredModule requiredModules[] = {
 	{ "lambert_skinned_dq.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_skinned_dq_tex.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_instanced.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_instanced_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_instanced_morph_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_morph.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_morph_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_morph_skinned_tex.vert", Kld::ShaderStage::Vertex },
@@ -79,6 +86,7 @@ constexpr RequiredModule requiredModules[] = {
 	{ "moment_composite.frag", Kld::ShaderStage::Fragment },
 	{ "moment.resolve", Kld::ShaderStage::Compute },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_instanced_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_skinned_tex.vert", Kld::ShaderStage::Vertex },
 	{ "shadow_skinned_dq.vert", Kld::ShaderStage::Vertex },
@@ -138,6 +146,8 @@ constexpr RequiredModule requiredModules[] = {
 	{ "transmission.resolve", Kld::ShaderStage::Compute },
 	{ "ssr.comp", Kld::ShaderStage::Compute },
 	{ "depth_hierarchy.comp", Kld::ShaderStage::Compute },
+	{ "hiz_trace.comp", Kld::ShaderStage::Compute },
+	{ "hiz_trace_mip.comp", Kld::ShaderStage::Compute },
 	{ "decal.comp", Kld::ShaderStage::Compute },
 	{ "skybox.comp", Kld::ShaderStage::Compute },
 };
@@ -245,6 +255,34 @@ TEST_CASE("The GL combined-sampler map keeps per-binding sampler units",
 	CHECK(unitsFor(11) == std::vector<std::uint32_t> { 26, 29 });
 	CHECK(unitsFor(13) == std::vector<std::uint32_t> { 30 });
 	CHECK(unitsFor(15) == std::vector<std::uint32_t> { 33 });
+}
+
+TEST_CASE("The forward shader keeps radiance-cascade SSBO slots clear of the morph buffer",
+		  "[shader][embedded][gl]")
+{
+	using namespace Lotte::Gfx;
+	GL::GlslOptions desktop;
+	desktop.version = 430;
+	desktop.es = false;
+
+	const std::string morphVert =
+		GL::spirvToGlsl(embeddedShader("lambert_morph.vert").descriptor(), desktop);
+	REQUIRE(morphVert.find("layout(binding = 6, std430)") != std::string::npos);
+	CHECK(morphVert.find("morphTexels") != std::string::npos);
+
+	const std::string frag =
+		GL::spirvToGlsl(embeddedShader("lambert.frag").descriptor(), desktop);
+	// Slot 6 belongs exclusively to the vertex-stage morph buffer; OpenGL shares SSBO binding
+	// points across stages, so reusing slot 6 in the fragment shader made float morph weights
+	// read as huge cascade level counts (Xid 109 GPU hang).
+	CHECK(frag.find("layout(binding = 6, std430)") == std::string::npos);
+	CHECK(frag.find("layout(binding = 7, std430) readonly buffer type_StructuredBuffer_CascadeLevelInfo")
+		!= std::string::npos);
+	CHECK(frag.find("cascadeLadder") != std::string::npos);
+	CHECK(frag.find("layout(binding = 8, std430) readonly buffer cascadeIntervals")
+		!= std::string::npos);
+	// Defensive upper-bound clamp matching ForwardPassCascadeMaxLevels (8).
+	CHECK(frag.find("min(cascadeLadder._m0[0u]._layout.x, 8u)") != std::string::npos);
 }
 
 TEST_CASE("The coverage probe writes the sample mask and GL gates it on sample shading",

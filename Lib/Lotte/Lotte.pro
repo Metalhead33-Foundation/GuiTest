@@ -47,6 +47,7 @@ include($$PWD/../../extern/netsurf/netsurf.pri)
 SOURCES += \
     Asset/LteAnimationMetadata.cpp \
     Asset/LteClipFormat.cpp \
+    Asset/LteModelFormat.cpp \
     Asset/LteMorphFormat.cpp \
     Asset/LteRecordFormat.cpp \
     Asset/LteSkeletonFormat.cpp \
@@ -59,19 +60,24 @@ SOURCES += \
     Scene/LteSceneAnimation.cpp \
     Scene/LteSceneRender.cpp \
     Scene/LteScenePaging.cpp \
+    Scene/LteSceneStreaming.cpp \
     Scene/LteSceneTerrain.cpp \
     Scene/LteSceneParticles.cpp \
     Scene/LteSceneManipulator.cpp \
     Scene/LteSceneVolume.cpp \
     Scene/LteSceneSkin.cpp \
+    Scene/LteScenePose.cpp \
+    Scene/LteSceneVisibility.cpp \
     GFX/LteMorphUpload.cpp \
     GFX/LteDecalMeshPass.cpp \
+    GFX/LteDebugDraw.cpp \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
     GFX/LteHiZTrace.cpp \
     GFX/LteDepthHierarchy.cpp \
     GFX/LteOccluderPass.cpp \
     GFX/LteDeferredDetail.cpp \
+    GFX/LteDeferredPass.cpp \
     Gui/Controls/LteAssetPicker.cpp \
     Material/LteLegacyOracle.cpp \
     Gui/Core/LtePropertyModel.cpp \
@@ -123,6 +129,8 @@ SOURCES += \
     GFX/LteGodRays.cpp \
     GFX/LteFlares.cpp \
     GFX/LteWorldData.cpp \
+    GFX/LteWorldDataFormat.cpp \
+    GFX/LteLod.cpp \
     Procedural/LteMaterialGpu.cpp \
     Procedural/LteIconGpu.cpp \
     Procedural/LteIconGpuRenderer.cpp \
@@ -137,12 +145,14 @@ SOURCES += \
     GFX/LteVertexFormat.cpp \
     GFX/LteEmbeddedShader.cpp \
     GFX/LteFrameGraph.cpp \
+    GFX/LteFrameGraphExecutor.cpp \
     GFX/LteImageDecode.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/Core/LteControlPaint.cpp \
     Gui/Core/LteCursor.cpp \
     Gui/Core/LteFocusRouter.cpp \
     Gui/Core/LteGuiRenderable.cpp \
+    Gui/Core/LteGuiLayoutFormat.cpp \
     Gui/Core/LteGuiRootNode.cpp \
     Gui/Core/LteTexturedWidget.cpp \
     Gui/Core/LteWidget.cpp \
@@ -168,6 +178,7 @@ SOURCES += \
     Gui/Controls/LteLabel.cpp \
     Gui/Controls/LteLabelAnimation.cpp \
     Gui/Controls/LteWidgetAnimation.cpp \
+    Gui/Controls/LteWindowFrame.cpp \
     Gui/Controls/LteButton.cpp \
     Gui/Controls/LteCheckBox.cpp \
     Gui/Controls/LteScrollBar.cpp \
@@ -210,6 +221,7 @@ SOURCES += \
     Gui/Controls/LteProgressBar.cpp \
     Gui/Controls/LteLoadingScreen.cpp \
     Gui/Controls/LteGroupBox.cpp \
+    Gui/Controls/LteTextArea.cpp \
     Gui/Controls/LteTextInput.cpp \
     Gui/Controls/LteSpinBox.cpp \
     Material/LteAtmosphere.cpp \
@@ -246,6 +258,7 @@ SOURCES += \
 HEADERS += \
     Asset/LteAnimationMetadata.hpp \
     Asset/LteClipFormat.hpp \
+    Asset/LteModelFormat.hpp \
     Asset/LteMorphFormat.hpp \
     Asset/LteRecordFormat.hpp \
     Asset/LteSkeletonFormat.hpp \
@@ -261,19 +274,24 @@ HEADERS += \
     Scene/LteSceneAnimation.hpp \
     Scene/LteSceneRender.hpp \
     Scene/LteScenePaging.hpp \
+    Scene/LteSceneStreaming.hpp \
     Scene/LteSceneTerrain.hpp \
     Scene/LteSceneParticles.hpp \
     Scene/LteSceneManipulator.hpp \
     Scene/LteSceneVolume.hpp \
     Scene/LteSceneSkin.hpp \
+    Scene/LteScenePose.hpp \
+    Scene/LteSceneVisibility.hpp \
     GFX/LteMorphUpload.hpp \
     GFX/LteDecalMeshPass.hpp \
+    GFX/LteDebugDraw.hpp \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \
     GFX/LteHiZTrace.hpp \
     GFX/LteDepthHierarchy.hpp \
     GFX/LteOccluderPass.hpp \
     GFX/LteDeferredDetail.hpp \
+    GFX/LteDeferredPass.hpp \
     Gui/Controls/LteAssetPicker.hpp \
     Material/LteLegacyOracle.hpp \
     Gui/Core/LteLabelEdit.hpp \
@@ -330,6 +348,7 @@ HEADERS += \
     GFX/LteGodRays.hpp \
     GFX/LteFlares.hpp \
     GFX/LteWorldData.hpp \
+    GFX/LteWorldDataFormat.hpp \
     Procedural/LteMaterialGpu.hpp \
     Procedural/LteIconGpu.hpp \
     Procedural/LteIconGpuRenderer.hpp \
@@ -347,11 +366,13 @@ HEADERS += \
     GFX/LteResourceFactory.hpp \
     GFX/LteEmbeddedShader.hpp \
     GFX/LteFrameGraph.hpp \
+    GFX/LteFrameGraphExecutor.hpp \
     GFX/LteImageDecode.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/Core/LteControlPaint.hpp \
     Gui/Core/LteCursor.hpp \
     Gui/Core/LteGuiRenderable.hpp \
+    Gui/Core/LteGuiLayoutFormat.hpp \
     Gui/Core/LteGuiRootNode.hpp \
     Gui/Core/LteDpiScale.hpp \
     Gui/Access/LteAccessible.hpp \
@@ -383,6 +404,7 @@ HEADERS += \
     Gui/Controls/LteLabel.hpp \
     Gui/Controls/LteLabelAnimation.hpp \
     Gui/Controls/LteWidgetAnimation.hpp \
+    Gui/Controls/LteWindowFrame.hpp \
     Gui/Controls/LteButton.hpp \
     Gui/Controls/LteCheckBox.hpp \
     Gui/Core/LteRangeValue.hpp \
@@ -427,6 +449,7 @@ HEADERS += \
     Gui/Controls/LteProgressBar.hpp \
     Gui/Controls/LteLoadingScreen.hpp \
     Gui/Controls/LteGroupBox.hpp \
+    Gui/Controls/LteTextArea.hpp \
     Gui/Controls/LteTextInput.hpp \
     Gui/Controls/LteSpinBox.hpp \
     Material/LteMaterialModel.hpp \

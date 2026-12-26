@@ -58,3 +58,14 @@ counts and the uncompressed/on-disk sizes.
 - [ ] `--password` is a key derivation, not a memory-hard one: a weak password on a shipped archive
       is only as strong as 100000 PBKDF2 rounds make it (see `ASSET_STREAMING.md` §4 on what
       encryption here is and is not).
+- [ ] No CLI flags for `EuphPackageVariant` (`variant.*` manifest metadata) yet; variant resolution
+      already lives in `Lib/Euphemy/Io/EuphPackageVariant.{hpp,cpp}`.
+
+## References
+
+- [`docs/ASSET_PIPELINE.md`](../../docs/ASSET_PIPELINE.md) — packaging stage (§1).
+- [`docs/ASSET_STREAMING.md`](../../docs/ASSET_STREAMING.md) — `.epak` container and encryption (§4).
+- [`Lib/Euphemy/Io/EuphPackageVariant.hpp`](../../Lib/Euphemy/Io/EuphPackageVariant.hpp) —
+  platform/graphics/texture variant resolution.
+- [`Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp`](../../Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp) —
+  runtime PhysFS mounting.

@@ -1461,6 +1461,9 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		// pass, whose march skips with the farthest channel.
 		chain.depthHierarchy_ = DepthHierarchyPass::create(factory, description.width,
 			description.height);
+	} else if (description.depthHierarchyEnabled) {
+		chain.depthHierarchy_ = DepthHierarchyPass::create(factory, description.width,
+			description.height);
 	}
 
 	// The display-referred intermediate exists only so the AA pass has a full-resolution, LDR image
@@ -1591,6 +1594,7 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		depthHierarchyRecorded_ = false;
 		sceneColour = transmissionTarget_.colorImage().id();
 	}
+	depthHierarchyRecorded_ = false;
 
 	// 0b1. Optional weighted-blended OIT resolve. The caller fills the pass-owned accumulation
 	// and revealage targets with transparent draws; this composites them over the opaque scene.
@@ -1765,7 +1769,7 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	graph.addPass(scenePass);
 
 	FrameGraphResourceId transmissionId = sceneId;
-	if (description_.transmissionEnabled) {
+	if (description_.transmissionEnabled || description_.depthHierarchyEnabled) {
 		// The scene's two-channel Hi-Z chain: the transmission march skips with its farthest
 		// channel (bytes: the two R32F chains at level 0, one per channel).
 		FrameGraphResourceDesc hierarchy;
@@ -1779,16 +1783,18 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		hierarchyPass.writes = { hierarchyId };
 		hierarchyPass.queue = FrameGraphQueue::Compute;
 		graph.addPass(hierarchyPass);
-		FrameGraphResourceDesc transmission;
-		transmission.name = "transmission";
-		transmission.kind = FrameGraphResourceKind::RenderTarget;
-		transmission.bytes = sceneBytes;
-		transmissionId = graph.declareResource(transmission);
-		FrameGraphPassDesc transmissionPass;
-		transmissionPass.name = "transmission";
-		transmissionPass.reads = { sceneId, hierarchyId };
-		transmissionPass.writes = { transmissionId };
-		graph.addPass(transmissionPass);
+		if (description_.transmissionEnabled) {
+			FrameGraphResourceDesc transmission;
+			transmission.name = "transmission";
+			transmission.kind = FrameGraphResourceKind::RenderTarget;
+			transmission.bytes = sceneBytes;
+			transmissionId = graph.declareResource(transmission);
+			FrameGraphPassDesc transmissionPass;
+			transmissionPass.name = "transmission";
+			transmissionPass.reads = { sceneId, hierarchyId };
+			transmissionPass.writes = { transmissionId };
+			graph.addPass(transmissionPass);
+		}
 	}
 
 	FrameGraphResourceId sceneColourId = transmissionId;

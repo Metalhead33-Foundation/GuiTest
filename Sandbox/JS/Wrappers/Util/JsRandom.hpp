@@ -1,16 +1,21 @@
-#ifndef JSRANDOM_H
-#define JSRANDOM_H
-#include <JS/JsCompat.hpp>
-#include <random>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
+#ifndef JSRANDOM_HPP
+#define JSRANDOM_HPP
+/**
+ * @file JsRandom.hpp
+ * @brief Direct-QuickJS bindings for standard C++ `<random>` engines (zero `JsCompat`).
+ */
+#include <quickjs.h>
 
 namespace JS {
-bool CreateRandomIzerClass(JSContext* cx, const JS::HandleObject &global);
-}
 
-#endif // JSRANDOM_H
+/**
+ * @brief Registers the standard C++ PRNG engine classes onto @p targetObj.
+ * @param cx Active QuickJS context.
+ * @param targetObj Module exports object for `"random"`.
+ * @return True on success.
+ */
+bool RegisterRandomModule(JSContext* cx, JSValueConst targetObj);
+
+} // namespace JS
+
+#endif // JSRANDOM_HPP

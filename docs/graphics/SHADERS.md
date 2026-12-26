@@ -17,7 +17,7 @@ touching `ShaderGen`.
 | Embedding | `ShaderGen` → `LotteShaders.cpp` | one `const std::uint32_t` array per module plus an `EmbeddedShader` table, generated into the build tree and linked into `libLotte.so` |
 | Lookup | `Lotte::Gfx::embeddedShader("name")` | a linear scan of that table; the name is the manifest name |
 | Vulkan | `KaldiVK` | consumes the SPIR-V words as-is (`Kld::ShaderBinaryDescriptor`), no cross-compiler |
-| OpenGL / OpenGL ES | `Lib/KaldiGLCommon/GlSpirvShader` | SPIR-V → GLSL through SPIRV-Cross. Desktop GL could load the module directly through `GL_ARB_gl_spirv`; that was tried and rendered black, so the translation is still the only path (§5.1) |
+| OpenGL / OpenGL ES | `Lib/KaldiGLCommon/GlSpirvShader` | SPIR-V → GLSL through SPIRV-Cross. Desktop GL could load the module directly through `GL_ARB_gl_spirv`; that was tried and rendered black, so the translation is still the only path (§4) |
 | Direct3D 11 / 12 | `Lib/KaldiD3DCommon/D3DSpirvShader` | SPIR-V → HLSL through SPIRV-Cross (Shader Model 5.0 / 5.1) |
 
 The consequences that matter when authoring a shader:
@@ -48,70 +48,31 @@ The consequences that matter when authoring a shader:
   `UnitTests "[embedded]"` plus a reflection check of the embedded modules is what keeps
   them there.
 - **A framebuffer effect is a compute dispatch, not a fullscreen fragment pass.** Every effect
-  whose vertex stage only emitted the full-screen triangle is now a compute shader: `blur.comp`,
-  the three `bloom.*` stages, `grade.composite`, the three SMAA stages (`smaa.edge`, `smaa.weights`,
-  `smaa.resolve`, sharing `smaa_common.hlsl`), the IBL prefilter stages (`ibl.irradiance`,
-  `ibl.prefilter`, `ibl.brdf`, sharing `ibl_common.hlsl`), `fog.fill` (the cluster-grid 3D
-  storage volume fill) and `fog.comp` (the bounded view-ray composite), `fxaa.resolve`, `taa.comp`,
-  `dof.comp`, the four bokeh stages (`bokeh_coc.comp`, `bokeh_fill.comp`, `bokeh_gather.comp`,
-  `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
-  `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),
-  `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`, `transmission.resolve`, `ssr.comp`,
-  `moment_emit.frag` / `moment_composite.frag` / `moment.resolve` (the moment-based OIT tier: the absorbance-moment emit, the transmittance-weighted composite that samples the moments, and the renormalising resolve), `wboit_accumulate.frag` and `wboit_accumulate_layered.frag` (the one-pass-per-layer WBOIT emit
-  stage, sharing `wboit_common.hlsl` and `lambert.vert`; both are MRT writers - attachment 0 is the
-  weighted colour with the coverage in `a`, attachment 1 the weight sum, and the layered variant
-  adds attachment 2, the weighted depth moment), `wboit_resolve_layered.comp` (up to three
-  stochastic layers sorted by mean depth), `outline.comp` (the selection-outline mask edge
-  composite),
-  `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:
-  `luminance.hlsl` (the Rec. 709 dot product the grading, bloom, AA, bokeh and histogram stages
-  use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and
-  functions shared by `lambert.frag` and the shell `shell.frag`), `ltc_quad.hlsl` (the 64 x 64
-  Heitz LTC table lookup, edge polynomial, horizon clip and transformed-quad integral shared by
-  `lambert.frag`; the table is the storage buffer at slot 3 of set 3, twin of
-  `Material::LtcTable`/`LtcDetail::evaluateQuad`), `procedural_noise.hlsl` (the
-  cell hash and `procInterleavedGradientNoise` the forward, grading and shell stages use), and
-  `shell_common.hlsl` (`ShellConstants` plus the shell layer/coverage/AO formulas),
-  `clip_volume.hlsl` (`procClipBoxVisible`, the GPU twin of `Elv::Util::clipBoxVisible`, shared
-  by `gpu_cull.comp`), `frame_constants.hlsl` (the `FrameUniforms` block, included by
-  `shell_common.hlsl`, `shadow_visibility.hlsl`, `ocean_common.hlsl`, `water_common.hlsl` and the
-  grass stages), `grass_common.hlsl` (`GrassInstance`, `GrassConstants`, used by
-  `grass.vert`/`grass.frag`), `wboit_common.hlsl` (the emit info block, the weight and stochastic
-  layer twins, and the one-sun shade the two WBOIT emit fragments share),
-  `instance_common.hlsl` (`InstanceTexel`/`instanceRecord`, the `Gfx::InstanceRecord` texel
-  decode shared by `lambert_instanced.vert` and `shadow_instanced.vert`),
-  `shadow_visibility.hlsl` (the cascade/spot/point shadow lookups
-  shared by `lambert.frag` and `water.frag`), `ocean_common.hlsl` (`OceanFftBlock` and the JONSWAP
-  / TMA / dispersion / evolve twins of `GFX/LteOcean.hpp`, used by the four `ocean_*.comp`
-  modules) and `water_common.hlsl` (`WaterBlock` and the water normal/Fresnel/scatter twins of
-  `Material/LteWater.hpp`). `pbr_shading.hlsl` also owns `shadeDirectionalPbr` - the one-sun core
-  of `Material::shadePbr` that `shell.frag` and `grass.frag` share. The non-compute stages are
-  the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned, shadow (static, skinned and
-  instanced), decal, occluder, bezier and particle pairs, `outline.frag` (the constant
-  selection-mask fragment paired with `lambert.vert`/`lambert_instanced.vert`),
-  `coverage_probe.frag` (the stochastic-transparency probe: a forward surface fragment on
-  `lambert.vert` that runs per sample under `SV_SampleIndex` and writes the coverage mask
-  through `SV_Coverage`), `gui.*`, `text.*`),
-  the shell pair (`shell.vert`/`shell.frag`, draw
-  attributes at locations 0..2 plus a per-instance attribute at location 3), the grass pair
-  (`grass.vert`/`grass.frag`, blade mesh channels at locations 0..2, instanced over the
-  `grass_scatter.comp` storage buffer with the `GpuCullPass` visibility buffer) and the water pair
-  (`water.vert`/`water.frag`, one `POSITION` channel, sampling the cascade `Texture2DArray`s the
-  ocean kernels write). The array-writing ocean stages (`ocean_fft.comp` is in-place over a
-  storage buffer; `ocean_assemble.comp` writes layered `RWTexture2DArray` storage images). The compute
-  module writes its
-  destination through a storage image in **set 4**
-  (`[[vk::binding(0, 4)]] RWTexture2D<float4>`) and dispatches an 8 x 8 grid; there is no
-  `grade.fullscreen` vertex stage left. The old fullscreen triangle's attribute `uv` at memory
-  texel `(x, y)` was `((x + 0.5) / W, 1 - (y + 0.5) / H)` on **both** APIs (its `+y` landed on
-  the high row index on OpenGL and Vulkan alike), so each compute shader starts from that same
-  `uv0` and keeps the pass's existing flip flag (`texelSize.z` / `flipV` / `skyParameters.y`, 1
-  on the y-up backend) for the passes that unproject depth. That preserves the previous
-  per-backend picture bit for bit; getting a flag wrong still shows up as a vertically inverted
-  3D frame while the 2D interface stays upright, because the GUI draws in pixel space. A pass
-  that writes into a caller-supplied target (`ColorGradingPass`, the two AA passes, SSAO, fog,
-  transmission, SSR and the skybox) takes the storage-capable destination image as an explicit
-  `record` argument; every `RenderTarget` colour attachment is created with
+  whose vertex stage only emitted the full-screen triangle is a compute shader writing to a
+  storage image in **set 4** (`[[vk::binding(0, 4)]] RWTexture2D<float4>`) with an 8 x 8
+  workgroup; there is no `grade.fullscreen` vertex stage left. Pass families live in
+  `Lib/Lotte/Shaders/` (154 embedded modules total — `shaders.manifest` is the authoritative
+  inventory):
+  - **Shared includes:** `luminance.hlsl`, `pbr_shading.hlsl`, `ltc_quad.hlsl`,
+    `procedural_noise.hlsl`, `shell_common.hlsl`, `clip_volume.hlsl`, `frame_constants.hlsl`,
+    `grass_common.hlsl`, `wboit_common.hlsl`, `instance_common.hlsl`, `shadow_visibility.hlsl`,
+    `ocean_common.hlsl`, `water_common.hlsl`, `smaa_common.hlsl`, `ibl_common.hlsl`.
+  - **Geometry & forward/deferred:** `lambert.*` (plus skinned/morph/instanced variants),
+    `gbuffer.frag`, `deferred_lighting.comp`, `shadow*`, `decal*`, `occluder*`, `outline.*`,
+    `coverage_probe.frag`, `shell.*`, `grass.*`, `water.*`, `gui.*`, `text.*`,
+    `wboit_accumulate*.frag`, `moment_{emit,composite}.frag`.
+  - **Compute passes:** `blur.comp`, `dual_kawase.comp`, `bloom_*`, `grading.comp`,
+    `exposure_{histogram,adapt}.comp`, `smaa_*`, `fxaa.resolve`, `taa.comp`, `dof.comp`,
+    `bokeh_*`, `motion_blur.comp`, `velocity*`, `ssao.comp`, `ssr.comp`, `transmission.resolve`,
+    `wboit.resolve`, `wboit_resolve_layered.comp`, `moment.resolve`, `outline.comp`,
+    `ibl_*`, `probe_update.comp`, `radiance_cascade*`, `skybox.comp`, `fog.{fill,comp}`,
+    `volume.comp`, `god_rays.comp`, `lens_flare.comp`, `light_cluster.comp`, `gpu_cull.comp`,
+    `hiz_trace*.comp`, `ocean_*.comp`, `grass_{scatter,cull,compact}.comp`,
+    `procedural_material*.comp`, `terrain_material.comp`.
+  Because the old fullscreen triangle's attribute `uv` at memory texel `(x, y)` was
+  `((x + 0.5) / W, 1 - (y + 0.5) / H)` on **both** APIs, each compute shader starts from that
+  same `uv0` and keeps its flip flag (`texelSize.z` / `flipV` / `skyParameters.y`, 1 on the
+  y-up backend) for depth unprojection. Every `RenderTarget` colour attachment is created with
   `IMAGE_USAGE_STORAGE` (`GFX/LteRenderTarget.hpp`) so any colour target can be a dispatch
   destination, and `recordBindStorageImage` / `RenderTarget::bindStorage` are the two seams that
   bind it.
@@ -219,7 +180,7 @@ These are the invariants a reviewer checks, in the order they are usually broken
    produces still goes into `build/`, and a new tool invocation is a line in `ShaderGen`
    or a `.pro` rule.
 5. **`glslang` has exactly one future job**: GLSL → **OpenGL** SPIR-V for precaching on
-   `GL_ARB_gl_spirv` (§5.1). Vulkan SPIR-V is not accepted there, it is documented and
+   `GL_ARB_gl_spirv` (§4). Vulkan SPIR-V is not accepted there, it is documented and
    not wired up, and it must never appear as `-lglslang` on a runtime link line.
 6. **The only other way to produce a module is assembling one**, and that route accepts
    no text at all ([`SPIRV_ASM.md`](SPIRV_ASM.md)). A module that needs a compiler belongs
@@ -272,8 +233,6 @@ Two things, both out of scope and both documented:
   own compile.
 - **Pipeline objects**, by the driver, from the SPIR-V above. Nothing in this tree can
   avoid that.
-
-## 3. History: the glslang era, then the Naga era
 
 ## 3. Rejected compiler paths
 
@@ -330,9 +289,9 @@ qmake. Per-backend shader variants and a D3D program-binary cache (once
   it measured, what it deleted, what it kept.
 - [`../../Tools/ShaderGen/ShaderGen.cpp`](../../Tools/ShaderGen/ShaderGen.cpp) — the only program
   in the tree that runs a shader compiler.
-- [`../../Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the
+- [`../../Lib/Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the
   modules a build contains, and their language.
-- [`../../Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) —
+- [`../../Lib/Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) —
   the lookup the renderers use.
 - \ref mod_shadergen — the offline compiler and the tooling contract (`dxc` and
   `naga` are host tools; the tree vendors neither).

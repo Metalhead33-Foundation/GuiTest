@@ -994,6 +994,13 @@ Kld::HalStatus CommandExecutor::applySubpassDrawBuffers()
 	} else {
 		glDrawBuffers(static_cast<GLsizei>(buffers.size()), buffers.data());
 	}
+	if (!passPlan_.inputAttachmentIndices().empty() && glMemoryBarrier != nullptr) {
+		GLbitfield barrier = GL_TEXTURE_FETCH_BARRIER_BIT;
+#ifdef GL_FRAMEBUFFER_BARRIER_BIT
+		barrier |= GL_FRAMEBUFFER_BARRIER_BIT;
+#endif
+		glMemoryBarrier(barrier);
+	}
 	return Kld::HalOk;
 }
 

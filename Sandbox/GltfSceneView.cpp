@@ -759,6 +759,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.taa.enabled = view->taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
+	hdrDescription.depthHierarchyEnabled = true;
 	// `bAutoExposure`: the histogram and adapt passes run over the pre-bloom colour and the
 	// grading pass multiplies the derived exposure in; the 1x1 state is read back below.
 	hdrDescription.autoExposure.enabled = view->autoExposure_;
@@ -795,6 +796,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the HDR chain could not be created");
 		return view;
 	}
+	view->hiZConsumer_ = std::make_unique<Lotte::Gfx::HiZOcclusionConsumer>(
+		Lotte::Gfx::HiZOcclusionConsumer::create(context.resources(), 4096u, 64u, 2u));
 	// ACES compresses the highlight shoulder instead of letting the sRGB encode clip it, which is
 	// what turned the first HDR-less pass into a nearly uniform white wall. Exposure stays below
 	// one so the authored albedo and the lamp falloff still read as contrast rather than haze.
@@ -3181,6 +3184,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.taa.enabled = taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
+	hdrDescription.depthHierarchyEnabled = true;
 	// `bAutoExposure`: the histogram and adapt passes run over the pre-bloom colour and the
 	// grading pass multiplies the derived exposure in; the 1x1 state is read back below.
 	hdrDescription.autoExposure.enabled = autoExposure_;
@@ -3211,6 +3215,9 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	// The new chain owns fresh passes; their pipelines have to be installed again.
 	installWboitEmit();
 	installOutlineMask();
+	if (hiZConsumer_)
+		hiZConsumer_->clearVerdicts();
+	previousOcclusionPoseValid_ = false;
 	buildFrameGraph();
 	++revision_;
 }
@@ -3866,6 +3873,35 @@ void GltfSceneView::render()
 	};
 	std::vector<VisibleRef> opaqueRefs;
 	std::vector<VisibleRef> transparentRefs;
+	// Rebuild the flat candidate list whenever draw/item topology changes so Hi-Z indices stay aligned.
+	std::size_t totalItems = 0u;
+	for (const std::unique_ptr<MaterialDraw>& draw : draws_)
+		totalItems += draw->items.size();
+	if (drawItemCandidateOffsets_.size() != draws_.size()
+			|| hiZCandidateBounds_.size() != totalItems) {
+		drawItemCandidateOffsets_.assign(draws_.size(), 0u);
+		hiZCandidateBounds_.clear();
+		hiZCandidateBounds_.reserve(totalItems);
+		for (std::size_t d = 0u; d < draws_.size(); ++d) {
+			drawItemCandidateOffsets_[d] = static_cast<std::uint32_t>(hiZCandidateBounds_.size());
+			for (const DrawItem& item : draws_[d]->items)
+				hiZCandidateBounds_.push_back(item.bounds);
+		}
+		if (hiZConsumer_)
+			hiZConsumer_->clearVerdicts();
+		previousOcclusionPoseValid_ = false;
+	} else {
+		for (std::size_t d = 0u; d < draws_.size(); ++d) {
+			const std::uint32_t base = drawItemCandidateOffsets_[d];
+			for (std::size_t i = 0u; i < draws_[d]->items.size(); ++i)
+				hiZCandidateBounds_[base + i] = draws_[d]->items[i].bounds;
+		}
+	}
+	const bool applyHiZVerdicts = hiZConsumer_ && hiZConsumer_->hasVerdicts()
+		&& previousOcclusionPoseValid_ && !animationsActive
+		&& glm::length(eye - previousOcclusionEye_) <= 0.5f
+		&& glm::dot(camera_->forward(), previousOcclusionForward_) >= 0.995f;
+	occludedItems_ = 0u;
 	const auto collectReference = [&](std::size_t drawIndex, std::size_t itemIndex) {
 		if (drawIndex >= draws_.size())
 			return;
@@ -3876,6 +3912,13 @@ void GltfSceneView::render()
 		const DrawItem& item = draw.items[itemIndex];
 		if (!animationsActive && Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
 			return;
+		if (applyHiZVerdicts && drawIndex < drawItemCandidateOffsets_.size()) {
+			const std::size_t candidate = drawItemCandidateOffsets_[drawIndex] + itemIndex;
+			if (hiZConsumer_->verdict(candidate) == Lotte::Gfx::OcclusionVerdict::Occluded) {
+				++occludedItems_;
+				return;
+			}
+		}
 		if (draw.state.blend.enabled || draw.state.queue == Lotte::Material::RenderQueue::Transparent)
 			transparentRefs.push_back(VisibleRef { drawIndex, itemIndex });
 		else
@@ -3914,6 +3957,20 @@ void GltfSceneView::render()
 		});
 	for (const VisibleRef& reference : opaqueRefs)
 		drawReference(reference.draw, reference.item);
+	// Record the GPU Hi-Z chain and mip-level occlusion trace over the opaque depth buffer so
+	// subsequent frames can drop proven-occluded items with zero CPU depth readback.
+	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
+			&& hdr_->depthHierarchyFarthestImage() != 0u) {
+		hdr_->recordDepthHierarchy(hdr_->sceneTarget().depthImage().id());
+		hiZConsumer_->recordHierarchy(commands, canonicalViewProjection,
+			hdr_->depthHierarchyFarthestImage(), hdr_->sceneTarget().width(),
+			hdr_->sceneTarget().height(), hdr_->depthHierarchyLevels(),
+			hiZCandidateBounds_, Lotte::Gfx::DepthPolarity::ZeroIsNear,
+			Elv::Util::ClipDepthRange::ZeroToOne, !context_->resources().conventions().yDown());
+	}
+	previousOcclusionEye_ = eye;
+	previousOcclusionForward_ = camera_->forward();
+	previousOcclusionPoseValid_ = true;
 	if (wboitActive) {
 		// Advance the stochastic layer seed per frame; with more than one layer the noise pattern
 		// changes every frame and a temporal resolve averages the layers to full coverage.

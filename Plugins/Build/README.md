@@ -37,6 +37,11 @@ culler were written from scratch in C++20 against the published format specifica
 | `LteBuildMap.hpp` / `.cpp` | `BuildMap::parse` (`.MAP` v7 header, sectors, walls, sprite count validation) and `BuildMap::heightAt` (exact sloped floor/ceiling height evaluation) |
 | `LteBuildCull.hpp` / `.cpp` | `BuildCuller`: emits solid/upper/lower walls, hole-bridged ear-clipped sloped floors and ceilings (skipping parallax sky caps), builds the portal graph, locates the camera's sector (`sectorAt`), and runs recursive portal-frustum clipping into `BuildDrawList` |
 
+`BuildScene` (`Sandbox/BuildScene.{hpp,cpp}`) hosts this plugin behind `Sandbox::SceneSurface`: it
+uploads the triangulated world geometry once, rewrites one dynamic index buffer per frame from
+`BuildDrawList`, and populates a `Lotte::Scene::SceneGraph` (one leaf per `picnum` batch) paired
+with a live `Lotte::Gfx::HiZOcclusionConsumer`.
+
 ## TODOs and known gaps
 
 - [ ] **Sprites and masked/transparent walls are not rendered yet.** Only solid/portal wall quads

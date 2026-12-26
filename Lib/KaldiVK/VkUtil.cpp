@@ -386,7 +386,10 @@ VkImageUsageFlags toVkImageUsage(uint32_t imageUsage) noexcept
 {
 	VkImageUsageFlags flags = 0;
 	if (imageUsage & Kld::IMAGE_USAGE_COLOR_ATTACHMENT) {
-		flags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+		flags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+	}
+	if (imageUsage & Kld::IMAGE_USAGE_INPUT_ATTACHMENT) {
+		flags |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
 	}
 	if (imageUsage & Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) {
 		flags |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
@@ -560,6 +563,9 @@ VkAccessFlags toVkAccessFlags(uint32_t accessMask) noexcept
 	}
 	if (accessMask & Kld::ACCESS_HOST_WRITE) {
 		flags |= VK_ACCESS_HOST_WRITE_BIT;
+	}
+	if (accessMask & Kld::ACCESS_INPUT_ATTACHMENT_READ) {
+		flags |= VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
 	}
 	return flags;
 }

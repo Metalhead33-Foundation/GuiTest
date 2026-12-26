@@ -107,10 +107,16 @@ public:
 	VkQueue graphicsQueue() const noexcept { return graphicsQueue_; }
 	/** @brief Queue used for presentation (may equal graphicsQueue()). */
 	VkQueue presentQueue() const noexcept { return presentQueue_; }
+	/** @brief Queue used for staged transfers (dedicated family when available). */
+	VkQueue transferQueue() const noexcept { return transferQueue_; }
 	/** @brief Queue family index of graphicsQueue(). */
 	uint32_t graphicsQueueFamily() const noexcept { return graphicsQueueFamily_; }
 	/** @brief Queue family index of presentQueue(). */
 	uint32_t presentQueueFamily() const noexcept { return presentQueueFamily_; }
+	/** @brief Queue family index of transferQueue(). */
+	uint32_t transferQueueFamily() const noexcept { return transferQueueFamily_; }
+	/** @brief True when a dedicated transfer-only queue family was selected. */
+	bool hasDedicatedTransferQueue() const noexcept { return dedicatedTransferQueue_; }
 	/** @brief `VkPhysicalDeviceProperties` of the chosen device. */
 	const VkPhysicalDeviceProperties& properties() const noexcept { return properties_; }
 	/**
@@ -193,8 +199,11 @@ private:
 	VkDevice device_ = VK_NULL_HANDLE;
 	VkQueue graphicsQueue_ = VK_NULL_HANDLE;
 	VkQueue presentQueue_ = VK_NULL_HANDLE;
+	VkQueue transferQueue_ = VK_NULL_HANDLE;
 	uint32_t graphicsQueueFamily_ = 0;
 	uint32_t presentQueueFamily_ = 0;
+	uint32_t transferQueueFamily_ = 0;
+	bool dedicatedTransferQueue_ = false;
 	VkPhysicalDeviceProperties properties_{};
 	VkPhysicalDeviceFeatures features_{};
 	/** @brief True when `VK_EXT_debug_utils` was enabled on the instance. */

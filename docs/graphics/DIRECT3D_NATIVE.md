@@ -84,7 +84,7 @@ to *run* a probe; they are kept as the record of what was measured:
 
 ```bash
 env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
-  -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
+  -I. -Ibuild/dxvk-native/install/include/dxvk -ILib/KaldiD3D11 -ILib/KaldiD3DCommon \
   /tmp/d3d11_fake_probe.cpp Lib/KaldiD3D11/*.cpp Lib/KaldiD3DCommon/D3DUtil.cpp \
   -Lbuild/Desktop-Debug/Lib/Sepha -lSepha -Lbuild/Desktop-Debug/Lib/Euphemy -lEuphemy \
   -Lbuild/Desktop-Debug/Lib/Elvavena -lElvavena \
@@ -165,7 +165,7 @@ uses - with real `Kld::GfxOp` spans, and reads its output back.
 
 ```bash
 env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
-  -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
+  -I. -Ibuild/dxvk-native/install/include/dxvk -ILib/KaldiD3D11 -ILib/KaldiD3DCommon \
   /tmp/d3d11_executor_probe.cpp Lib/KaldiD3D11/D3D11{Context,Capabilities,Util,CommandExecutor}.cpp \
   Lib/KaldiD3D11/D3D11Executor{Resources,Pipelines}.cpp Lib/KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
   -Lbuild/Desktop-Debug/Lib/{Sepha,Euphemy,Elvavena} -lSepha -lEuphemy -lElvavena \
@@ -216,7 +216,7 @@ never asks for a swap chain. With it, the same kind of probe runs the **whole D3
 ```bash
 env /usr/bin/g++ -std=gnu++2a -DKALDI_D3D12_WINE_ABI -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
   -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk \
-  -I. -IKaldiD3D12 -IKaldiD3DCommon /tmp/d3d12_executor_probe.cpp \
+  -I. -ILib/KaldiD3D12 -ILib/KaldiD3DCommon /tmp/d3d12_executor_probe.cpp \
   Lib/KaldiD3D12/D3D12{Context,Capabilities,Util,CommandExecutor}.cpp \
   Lib/KaldiD3D12/D3D12Executor{Resources,Pipelines}.cpp \
   Lib/KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
@@ -302,12 +302,12 @@ cd /home/legacy/programok/System/GuiTest
 # D3D11: DXVK Native headers + a tiny Win32 shim (GetClientRect/CreateEvent/CloseHandle/WaitForSingleObjectEx)
 for f in D3D11ExecutorPipelines D3D11ExecutorResources D3D11CommandExecutor; do
   env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DDXVK_WSI_XCB -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
-    -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon Lib/KaldiD3D11/$f.cpp
+    -I. -Ibuild/dxvk-native/install/include/dxvk -ILib/KaldiD3D11 -ILib/KaldiD3DCommon Lib/KaldiD3D11/$f.cpp
 done
 # D3D12: the vendored directx-headers + the Wine ABI shim
 for f in D3D12ExecutorPipelines D3D12ExecutorResources D3D12CommandExecutor; do
   env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DKALDI_D3D12_WINE_ABI -include Lib/KaldiD3DCommon/NativeWin32Shim.hpp \
-    -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk -I. -IKaldiD3D12 -IKaldiD3DCommon \
+    -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk -I. -ILib/KaldiD3D12 -ILib/KaldiD3DCommon \
     Lib/KaldiD3D12/$f.cpp
 done
 ```

@@ -12,8 +12,9 @@ GUI batch intact.
 
 A **render surface** produces one sampleable image. It owns whatever the image needs - a colour
 target, an optional depth target, a frame graph, a scene graph, effect passes - and records its
-own rendering. `SceneView` is the first implementation; `IconBaker` and a future in-world screen
-can be others.
+own rendering. `Sandbox::SceneSurface` (implemented by `GltfSceneView`, `BspScene`, and
+`DaggerfallScene`) is the 3D scene producer; `Sandbox::IconGpuView` produces cached icon
+images, and a future in-world screen can be another.
 
 A **view** presents that image as a GUI leaf. `Lotte::Gui::TextureView` is the generic presenter:
 it samples a `GuiTextureBinding`, applies a source window, a fit mode, a V flip and a tint, and

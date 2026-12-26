@@ -58,6 +58,8 @@ std::uint32_t window, Callbacks callbacks);
 	void forwardEvent(const void* keyEvent);
 	/** @brief Tells the IM whether the window has keyboard focus. */
 	void setFocus(bool focused);
+	/** @brief Updates the candidate-window spot anchor in client pixels. */
+	void setSpotLocation(std::int16_t x, std::int16_t y);
 
 private:
 	struct Impl;

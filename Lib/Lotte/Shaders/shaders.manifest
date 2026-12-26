@@ -33,6 +33,8 @@ lambert_skinned_dq.vert    hlsl      vertex     main   lambert_skinned_dq.vert.h
 lambert_skinned_tex.vert   hlsl      vertex     main   lambert_skinned_tex.vert.hlsl
 lambert_instanced.vert hlsl   vertex     main   lambert_instanced.vert.hlsl
 lambert_instanced_morph.vert hlsl vertex main lambert_instanced_morph.vert.hlsl
+lambert_instanced_skinned.vert hlsl vertex main lambert_instanced_skinned.vert.hlsl
+lambert_instanced_morph_skinned.vert hlsl vertex main lambert_instanced_morph_skinned.vert.hlsl
 lambert_morph.vert  hlsl      vertex     main   lambert_morph.vert.hlsl
 lambert_morph_skinned.vert hlsl vertex    main   lambert_morph_skinned.vert.hlsl
 lambert_morph_skinned_dq_tex.vert hlsl      vertex     main   lambert_morph_skinned_dq_tex.vert.hlsl
@@ -45,6 +47,7 @@ shadow_skinned_dq_tex.vert hlsl      vertex     main   shadow_skinned_dq_tex.ver
 shadow_skinned_dq.vert     hlsl      vertex     main   shadow_skinned_dq.vert.hlsl
 shadow_skinned_tex.vert    hlsl      vertex     main   shadow_skinned_tex.vert.hlsl
 shadow_instanced.vert hlsl    vertex     main   shadow_instanced.vert.hlsl
+shadow_instanced_skinned.vert hlsl vertex main shadow_instanced_skinned.vert.hlsl
 shadow_morph.vert   hlsl      vertex     main   shadow_morph.vert.hlsl
 shadow_morph_skinned.vert hlsl vertex    main   shadow_morph_skinned.vert.hlsl
 shadow_morph_skinned_dq_tex.vert hlsl      vertex     main   shadow_morph_skinned_dq_tex.vert.hlsl
@@ -146,6 +149,7 @@ bezier.hull         hlsl      tess-control main bezier.hull.hlsl
 bezier.domain       hlsl      tess-evaluation main bezier.domain.hlsl
 bezier.frag         hlsl      fragment   main   bezier.frag.hlsl
 hiz_trace.comp      hlsl      compute    main   hiz_trace.comp.hlsl
+hiz_trace_mip.comp  hlsl      compute    main   hiz_trace_mip.comp.hlsl
 occluder.vert       hlsl      vertex     main   occluder.vert.hlsl
 occluder.frag       hlsl      fragment   main   occluder.frag.hlsl
 shell.vert          hlsl      vertex     main   shell.vert.hlsl
@@ -163,3 +167,10 @@ water.vert          hlsl      vertex     main   water.vert.hlsl
 water.frag          hlsl      fragment   main   water.frag.hlsl
 water_surface.frag  hlsl      fragment   main   water_surface.frag.hlsl
 depth_hierarchy.comp hlsl     compute    main   depth_hierarchy.comp.hlsl
+debug_line.vert     hlsl      vertex     main   debug_line.vert.hlsl
+debug_line.frag     hlsl      fragment   main   debug_line.frag.hlsl
+velocity_dynamic.vert hlsl    vertex     main   velocity_dynamic.vert.hlsl
+velocity_dynamic_skinned.vert hlsl vertex main  velocity_dynamic_skinned.vert.hlsl
+velocity_dynamic.frag hlsl    fragment   main   velocity_dynamic.frag.hlsl
+gbuffer.frag        hlsl      fragment   main   gbuffer.frag.hlsl
+deferred_lighting.comp hlsl   compute    main   deferred_lighting.comp.hlsl

@@ -668,6 +668,9 @@ struct HdrChainDescription {
 	TransmissionSettings transmission;
 	/// @brief Enables @ref transmission and its resolved scene-colour target.
 	bool transmissionEnabled = false;
+	/// @brief Allocates the two-channel GPU Hi-Z chain (`DepthHierarchyPass`) even when
+	///        @ref transmissionEnabled is false (for live occlusion culling or SSR).
+	bool depthHierarchyEnabled = false;
 	/// @brief Optional weighted-blended OIT resolve before fog/TAA; disabled by default.
 	bool wboitEnabled = false;
 	/// @brief WBOIT layers per pixel, `1..Material::kWboitMaxLayers` (`Material/LteTransparency.hpp`).
@@ -755,6 +758,7 @@ public:
 			&& fxaa_.isValid()
 			&& (!description_.fog.enabled || (fog_.isValid() && fogTarget_.isValid()))
 			&& (!description_.taa.enabled || taa_.isValid())
+			&& (!description_.depthHierarchyEnabled || depthHierarchy_.isValid())
 			&& (!description_.transmissionEnabled
 				|| (transmission_.isValid() && transmissionTarget_.isValid()
 					&& transmissionSurface_.isValid() && depthHierarchy_.isValid()))

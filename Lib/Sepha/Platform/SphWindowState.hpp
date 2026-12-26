@@ -30,8 +30,28 @@ struct WindowState {
 	bool visible = false;
 	/** @brief True while the window should be fullscreen. */
 	bool fullscreen = false;
+	/** @brief Requested fullscreen mode. */
+	FullscreenMode fullscreenMode = FullscreenMode::Windowed;
+	/** @brief True while the window holds keyboard focus. */
+	bool focused = false;
+	/** @brief True while the window is iconified/minimized. */
+	bool minimized = false;
+	/** @brief True while the window is maximized. */
+	bool maximized = false;
+	/** @brief True while the window is fully occluded. */
+	bool occluded = false;
 	/** @brief True while the system pointer should be shown over the client area. */
 	bool cursorVisible = true;
+	/** @brief Standard hardware cursor shape last selected. */
+	PointerCursorShape cursorShape = PointerCursorShape::Arrow;
+	/** @brief True while a custom hardware cursor bitmap is installed. */
+	bool customCursor = false;
+	/** @brief Dimensions of the installed custom cursor bitmap. */
+	Extent customCursorSize {};
+	/** @brief Clamped hotspot of the installed custom cursor bitmap. */
+	Position customCursorHotspot {};
+	/** @brief True while relative pointer capture is requested. */
+	bool relativePointerMode = false;
 	/** @brief True while platform text input should be composed. */
 	bool textInputEnabled = false;
 	/** @brief True when a close was requested and not yet reported. */
@@ -62,6 +82,8 @@ inline WindowState windowStateFrom(const WindowDescriptor& descriptor)
 	// A descriptor that asks to start hidden stays unmapped until `show()`.
 	state.visible = !descriptor.hidden;
 	state.fullscreen = descriptor.fullscreen;
+	state.fullscreenMode = descriptor.fullscreen
+		? FullscreenMode::BorderlessFullscreen : FullscreenMode::Windowed;
 	return state;
 }
 

@@ -90,7 +90,7 @@ with runtime device re-selection are in place.
 | `HrkRingBufferedStreamer.hpp` / `.cpp` | `RingBufferedStreamer` - base for pull-based decoders with a seekable ring buffer and decoder/state-cursor synchronisation; storage is `Elv::Util::ContiguousRingBuffer<float>` |
 | `HrkSoundStreamer.hpp` / `.cpp` | `SoundStreamer` - `RingBufferedStreamer` backed by `Euph::Media::Audio::SoundFile` (libsndfile) |
 | `HrkModuleStreamer.hpp` / `.cpp` | `ModuleStreamer` - `RingBufferedStreamer` backed by `Euph::Media::Audio::ModuleRenderer` (libopenmpt); `isValid()` exposes whether the underlying module parsed |
-| `HrkPortAudioDevice.hpp` / `.cpp` | `PortAudioDevice` - one PortAudio output stream that pulls a `Playable` from its callback, plus `portAudioAvailable()` and `outputDeviceNames()`. The stream opens **paused**, `lock()`/`unlock()` give the "callback is not running" guarantee through two atomics, and `isValid()`/`errorMessage()` report a missing host API, sound card or PortAudio build. Device choice is **verified and routed**: candidates must deliver a callback, routed session sinks (`pipewire`/`pulse`/`jack`/`dmix`) are preferred over `sysdefault`/`hw:`, and `deviceIndex`/`preferredName` pin one. A supervisor thread watches `Pa_IsStreamActive` and callback progress while the device is wanted; on device loss it closes the stream, rebuilds the same candidate policy without the lost sink first, verifies and resumes the replacement (or leaves `isValid()` false with `errorMessage()` while retrying). `reconnects()`, `autoReconnect()`/`setAutoReconnect()` and `stallTimeoutMilliseconds()`/`setStallTimeoutMilliseconds()` expose and control the policy |
+| `HrkPortAudioDevice.hpp` / `.cpp` | `PortAudioDevice` - PortAudio output stream pulling a `Playable` from its callback, with `portAudioAvailable()`, `outputDeviceNames()`, paused open, atomic `lock()`/`unlock()`, callback-verified sink routing (`pipewire`/`pulse`/`jack`/`dmix` over `sysdefault`/`hw:`), and a supervisor thread for hot-unplug reconnect (`reconnects()`, `autoReconnect()`, `stallTimeoutMilliseconds()`) |
 
 
 ### Audio RAM budget
@@ -155,5 +155,6 @@ costs RAM too. `HrAudioBudget.hpp` bridges all Haruka PMR allocations to Euphemy
       vocal morpher; each is optional and none is scheduled.
 - [ ] `PortAudioDevice` reports no stream latency and exposes no buffer-count hint, so a host
       cannot read the device's reported latency to compensate its own scheduling.
-- [ ] `GeometricAcoustics` returns one `AcousticResponse` per query; a multi-band response or a
-      list of acoustic paths for a multi-band material solver is not modelled.
+- [ ] `GeometricAcoustics` returns one `AcousticResponse` per query with a fixed-size array of up
+      to `maxAcousticPaths` (8) `AcousticPath` entries; multi-band frequency-dependent material
+      responses or dynamically sized path lists are not modelled.

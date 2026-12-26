@@ -54,6 +54,10 @@ public:
 				target.colorAttachmentIndices.assign(source.colorAttachmentIndices,
 						source.colorAttachmentIndices + source.colorAttachmentCount);
 			}
+			if (source.inputAttachmentIndices != nullptr && source.inputAttachmentCount > 0u) {
+				target.inputAttachmentIndices.assign(source.inputAttachmentIndices,
+						source.inputAttachmentIndices + source.inputAttachmentCount);
+			}
 		}
 	}
 
@@ -79,6 +83,15 @@ public:
 		return subpasses_[active_].colorAttachmentIndices;
 	}
 
+	/** @brief Tile-local input attachment indices of the active subpass. */
+	[[nodiscard]] std::span<const std::uint32_t> inputAttachmentIndices() const noexcept
+	{
+		if (subpasses_.empty()) {
+			return {};
+		}
+		return subpasses_[active_].inputAttachmentIndices;
+	}
+
 	/** @brief Whether the active subpass uses the depth attachment; true for the implicit subpass. */
 	[[nodiscard]] bool usesDepthStencil() const noexcept
 	{
@@ -101,6 +114,7 @@ public:
 private:
 	struct Subpass {
 		std::vector<std::uint32_t> colorAttachmentIndices;
+		std::vector<std::uint32_t> inputAttachmentIndices;
 		bool usesDepthStencil = true;
 	};
 	std::vector<Subpass> subpasses_;

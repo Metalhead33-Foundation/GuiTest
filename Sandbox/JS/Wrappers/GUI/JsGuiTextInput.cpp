@@ -1,8 +1,9 @@
 #include "JsGuiTextInput.hpp"
-#include <ScriptHost.hpp>
+#include "GuiWidgetBridge.hpp"
 #include <GuiScene.hpp>
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
-#include <cstring>
+#include <ScriptHost.hpp>
+#include <Scripting/QuickJS/JsBindingRuntime.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -11,44 +12,12 @@ namespace JS {
 
 namespace {
 
-/// @brief The host the registered functions talk to; see `JsSystem.cpp`.
+using TextInputHolder = Mh::Scripting::Qjs::NativeHolder<
+	Lotte::Gui::TextInput, Mh::Scripting::Qjs::NativeOwnership::Shared>;
+
 Sandbox::ScriptHost* gHost = nullptr;
+JSClassID gTextInputClassId = 0;
 
-/// @brief The `GUI.TextInput` wrapper class.
-ClassCreator TextInputClass;
-
-/// @brief Reads a numeric property, falling back when it is missing or not a number.
-double numberProperty(JSContext* cx, JS::HandleObject object, const char* name, double fallback)
-{
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isNumber()) {
-		return fallback;
-	}
-	return value.toNumber();
-}
-
-/// @brief Reads a boolean property, falling back when it is missing.
-bool boolProperty(JSContext* cx, JS::HandleObject object, const char* name, bool fallback)
-{
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || value.isUndefined()) {
-		return fallback;
-	}
-	return value.toBoolean();
-}
-
-/// @brief Reads a string property, falling back when it is missing or not a string.
-std::string stringProperty(JSContext* cx, JS::HandleObject object, const char* name,
-						   const std::string& fallback)
-{
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isString()) {
-		return fallback;
-	}
-	return JsToNativeString(cx, value.toString());
-}
-
-/// @brief Maps the script's `inputMode` string to the native mode.
 Lotte::Gui::TextInputMode inputModeFromString(const std::string& value)
 {
 	if (value == "integer") return Lotte::Gui::TextInputMode::Integer;
@@ -57,7 +26,6 @@ Lotte::Gui::TextInputMode inputModeFromString(const std::string& value)
 	return Lotte::Gui::TextInputMode::Text;
 }
 
-/// @brief The script spelling of a native input mode.
 const char* inputModeName(Lotte::Gui::TextInputMode mode) noexcept
 {
 	switch (mode) {
@@ -69,50 +37,35 @@ const char* inputModeName(Lotte::Gui::TextInputMode mode) noexcept
 	return "text";
 }
 
-/// @brief The text field behind `this`, never null.
-std::shared_ptr<Lotte::Gui::TextInput> inputFromThis(JS::CallArgs& args)
+Lotte::Gui::TextInput* inputFromThis(JSContext* cx, JSValueConst thisVal)
 {
-	auto holder = getNativePointer<std::shared_ptr<Lotte::Gui::TextInput>>(
-		args.thisv().toObjectOrNull());
-	if (!holder || !*holder) {
-		throw std::runtime_error("GUI.TextInput: the field is not valid");
-	}
-	return *holder;
+	return Mh::Scripting::Qjs::requireHolder<TextInputHolder>(cx, gTextInputClassId, thisVal)->raw();
 }
 
-/// @brief `new GUI.TextInput(options)`.
-bool js_text_input_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_constructor(JSContext* cx, JSValueConst newTarget, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.TextInput: graphics is not available");
 		}
-		if (argc < 1 || !args.get(0).isObject()) {
+		if (argc < 1 || !JS_IsObject(argv[0])) {
 			throw std::runtime_error("GUI.TextInput: expected an options object");
 		}
-		JS::RootedObject options(cx, &args.get(0).toObject());
+		const JSValueConst options = argv[0];
 
 		auto input = std::make_shared<Lotte::Gui::TextInput>(
-			boolProperty(cx, options, "multiline", false));
-		Sandbox::CanvasRect rect;
-		rect.origin.x = static_cast<float>(numberProperty(cx, options, "x", 0.0));
-		rect.origin.y = static_cast<float>(numberProperty(cx, options, "y", 0.0));
-		rect.size.x = static_cast<float>(numberProperty(cx, options, "width", 220.0));
-		rect.size.y = static_cast<float>(numberProperty(cx, options, "height", 28.0));
+			Sandbox::JsGui::optBool(cx, options, "multiline", false));
+		const Sandbox::CanvasRect rect =
+			Sandbox::JsGui::optCanvasRect(cx, options, glm::fvec2(220.0f, 28.0f));
 		host->gui->setCanvasRect(*input, rect);
-		input->setHidden(boolProperty(cx, options, "hidden", false));
-		input->setPlaceholder(stringProperty(cx, options, "placeholder", std::string()));
-		input->setText(stringProperty(cx, options, "text", std::string()));
-		input->setFocus(boolProperty(cx, options, "focused", false));
+		input->setHidden(Sandbox::JsGui::optBool(cx, options, "hidden", false));
+		input->setPlaceholder(Sandbox::JsGui::optString(cx, options, "placeholder"));
+		input->setText(Sandbox::JsGui::optString(cx, options, "text"));
+		input->setFocus(Sandbox::JsGui::optBool(cx, options, "focused", false));
 		input->setInputMode(inputModeFromString(
-			stringProperty(cx, options, "inputMode", "text")));
-		// The scene's painter routes the buffer and the caret through the label/text pass; the
-		// theme (when one is loaded) decides the frame.
+			Sandbox::JsGui::optString(cx, options, "inputMode", "text")));
 		input->setPainter(host->gui->textPainter());
-		// One string stands in for the platform clipboard. The host outlives the widgets (see
-		// `GameSystem::stopScript`), so capturing it here cannot dangle.
 		input->setClipboard([host]() { return host->clipboardText; },
 							[host](std::string_view text) {
 								host->clipboardText = std::string(text);
@@ -121,191 +74,164 @@ bool js_text_input_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 			input->setTheme(host->theme);
 		}
 
-		JS::RootedObject object(cx,
-			JS_NewObjectWithGivenProto(cx, &TextInputClass.protoClass, *TextInputClass.prototype));
-		setNativePointer(object, new std::shared_ptr<Lotte::Gui::TextInput>(input));
-		JS_SetReservedSlot(object, 1,
-			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(input.get())));
-		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
-		JS_DefineProperty(cx, object, "__isWidget", isWidget,
-			JSPROP_READONLY | JSPROP_PERMANENT);
-		// One handler for "the buffer changed", with the widget argument projected away: the
-		// script owns exactly one field per handler.
-		connectProjectedSignalToJS(cx, object, "onChange", input->textChanged,
-			[](Lotte::Gui::TextInput*, const std::string& text) { return text; });
-		if (boolProperty(cx, options, "attach", true)) {
+		JSValue obj = Sandbox::JsGui::newInstanceForTarget(cx, newTarget, gTextInputClassId);
+		if (JS_IsException(obj)) {
+			return JS_EXCEPTION;
+		}
+		auto* holder = new TextInputHolder(cx, input);
+		JS_SetOpaque(obj, holder);
+		Mh::Scripting::Qjs::connectProjectedQjsSignal(
+			cx, obj, "onChange", input->textChanged,
+			[](Lotte::Gui::TextInput*, const std::string& text) { return text; }, *holder);
+		if (Sandbox::JsGui::optBool(cx, options, "attach", true)) {
 			host->gui->addWidget(input);
 		}
-		args.rval().setObject(*object);
-		return true;
-	}, cx, argc, vp);
+		return obj;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief Finalizer of `GUI.TextInput`: drops the shared field.
-void js_text_input_finalizer(JS::GCContext* gcx, JSObject* obj)
+JSValue js_text_input_get_valid(JSContext* cx, JSValueConst thisVal)
 {
-	finalizeNative<std::shared_ptr<Lotte::Gui::TextInput>>(gcx, obj);
+	return Mh::Scripting::Qjs::qjsValidGetter<TextInputHolder>(cx, gTextInputClassId, thisVal);
 }
 
-/// @brief `input.text`.
-bool js_text_input_get_text(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_dispose(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		const std::string& text = inputFromThis(args)->text();
-		args.rval().setString(JS_NewStringCopyN(cx, text.data(), text.size()));
-		return true;
-	}, cx, argc, vp);
+	return Mh::Scripting::Qjs::qjsDisposeMethod<TextInputHolder>(cx, gTextInputClassId, thisVal);
 }
 
-/// @brief `input.text = value`.
-bool js_text_input_set_text(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_get_text(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		if (args.get(0).isString()) {
-			inputFromThis(args)->setText(JsToNativeString(cx, args.get(0).toString()));
+	try {
+		const std::string& text = inputFromThis(cx, thisVal)->text();
+		return JS_NewStringLen(cx, text.data(), text.size());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_text_input_set_text(JSContext* cx, JSValueConst thisVal, JSValueConst val)
+{
+	try {
+		auto* input = inputFromThis(cx, thisVal);
+		if (JS_IsString(val)) {
+			input->setText(Sandbox::JsGui::valueToUtf8(cx, val));
 		}
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.inputMode` (`text`, `integer`, `decimal` or `hex`).
-bool js_text_input_get_input_mode(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_get_input_mode(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		const char* name = inputModeName(inputFromThis(args)->inputMode());
-		args.rval().setString(JS_NewStringCopyZ(cx, name));
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewString(cx, inputModeName(inputFromThis(cx, thisVal)->inputMode()));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.inputMode = value`.
-bool js_text_input_set_input_mode(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_set_input_mode(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		if (args.get(0).isString()) {
-			inputFromThis(args)->setInputMode(inputModeFromString(
-				JsToNativeString(cx, args.get(0).toString())));
+	try {
+		auto* input = inputFromThis(cx, thisVal);
+		if (JS_IsString(val)) {
+			input->setInputMode(inputModeFromString(Sandbox::JsGui::valueToUtf8(cx, val)));
 		}
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.placeholder`.
-bool js_text_input_get_placeholder(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_get_placeholder(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		const std::string& text = inputFromThis(args)->placeholder();
-		args.rval().setString(JS_NewStringCopyN(cx, text.data(), text.size()));
-		return true;
-	}, cx, argc, vp);
+	try {
+		const std::string& text = inputFromThis(cx, thisVal)->placeholder();
+		return JS_NewStringLen(cx, text.data(), text.size());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.placeholder = value`.
-bool js_text_input_set_placeholder(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_set_placeholder(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		if (args.get(0).isString()) {
-			inputFromThis(args)->setPlaceholder(JsToNativeString(cx, args.get(0).toString()));
+	try {
+		auto* input = inputFromThis(cx, thisVal);
+		if (JS_IsString(val)) {
+			input->setPlaceholder(Sandbox::JsGui::valueToUtf8(cx, val));
 		}
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.focused`: true while the field owns the keyboard.
-bool js_text_input_get_focused(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_get_focused(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), inputFromThis(args)->hasFocus());
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, inputFromThis(cx, thisVal)->hasFocus());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.hidden`.
-bool js_text_input_get_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_get_hidden(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), inputFromThis(args)->hidden());
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, inputFromThis(cx, thisVal)->hidden());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.hidden = value`.
-bool js_text_input_set_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_set_hidden(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		inputFromThis(args)->setHidden(args.get(0).toBoolean());
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+	try {
+		const int b = JS_ToBool(cx, val);
+		if (b < 0) return JS_EXCEPTION;
+		inputFromThis(cx, thisVal)->setHidden(b != 0);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `input.remove()`: takes the field off the screen.
-bool js_text_input_remove(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_text_input_remove(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.TextInput.remove: graphics is not available");
 		}
-		host->gui->removeWidget(inputFromThis(args).get());
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		host->gui->removeWidget(inputFromThis(cx, thisVal));
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
 } // namespace
 
-void RegisterGuiTextInputClass(JSContext* cx, const JS::HandleObject& global,
-							   Sandbox::ScriptHost& host)
+void RegisterGuiTextInputClass(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host)
 {
 	gHost = &host;
-
-	std::memset(&TextInputClass.protoClass, 0, sizeof(JSClass));
-	std::memset(&TextInputClass.ops, 0, sizeof(JSClassOps));
-	TextInputClass.name = "TextInput";
-	TextInputClass.nargs = 1;
-	TextInputClass.constructor = js_text_input_constructor;
-	TextInputClass.ops.construct = js_text_input_constructor;
-	TextInputClass.ops.finalize = js_text_input_finalizer;
-	TextInputClass.protoClass.cOps = &TextInputClass.ops;
-	TextInputClass.protoClass.name = "TextInput";
-	TextInputClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
-	TextInputClass.prototype = std::make_unique<JS::RootedObject>(cx,
-		JS_NewObject(cx, &TextInputClass.protoClass));
-	TextInputClass.ps.push_back(JS_PSGS("text", js_text_input_get_text, js_text_input_set_text,
-		JSPROP_ENUMERATE));
-	TextInputClass.ps.push_back(JS_PSGS("placeholder", js_text_input_get_placeholder,
-		js_text_input_set_placeholder, JSPROP_ENUMERATE));
-	TextInputClass.ps.push_back(JS_PSGS("inputMode", js_text_input_get_input_mode,
-		js_text_input_set_input_mode, JSPROP_ENUMERATE));
-	TextInputClass.ps.push_back(JS_PSG("focused", js_text_input_get_focused, JSPROP_ENUMERATE));
-	TextInputClass.ps.push_back(JS_PSGS("hidden", js_text_input_get_hidden,
-		js_text_input_set_hidden, JSPROP_ENUMERATE));
-	TextInputClass.ps.push_back(JS_PS_END);
-	TextInputClass.static_ps.push_back(JS_PS_END);
-	TextInputClass.fs.push_back(JS_FN("remove", js_text_input_remove, 0, 0));
-	TextInputClass.fs.push_back(JS_FS_END);
-	TextInputClass.static_fs.push_back(JS_FS_END);
-	TextInputClass.registerToJS(cx, global, *TextInputClass.prototype);
+	static const JSCFunctionListEntry kProto[] = {
+		JS_CGETSET_DEF("valid", js_text_input_get_valid, nullptr),
+		JS_CFUNC_DEF("dispose", 0, js_text_input_dispose),
+		JS_CGETSET_DEF("text", js_text_input_get_text, js_text_input_set_text),
+		JS_CGETSET_DEF("placeholder", js_text_input_get_placeholder, js_text_input_set_placeholder),
+		JS_CGETSET_DEF("inputMode", js_text_input_get_input_mode, js_text_input_set_input_mode),
+		JS_CGETSET_DEF("focused", js_text_input_get_focused, nullptr),
+		JS_CGETSET_DEF("hidden", js_text_input_get_hidden, js_text_input_set_hidden),
+		JS_CFUNC_DEF("remove", 0, js_text_input_remove),
+	};
+	Sandbox::JsGui::registerDirectClass<TextInputHolder>(
+		cx, moduleObj, gTextInputClassId, "TextInput", js_text_input_constructor, 1,
+		kProto, static_cast<int>(sizeof(kProto) / sizeof(kProto[0])), true);
 }
 
 } // namespace JS

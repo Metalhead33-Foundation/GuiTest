@@ -42,16 +42,33 @@ struct ScenePageRequest {
 class MH_LOTTE_API ScenePageProvider {
 public:
 	virtual ~ScenePageProvider() = default;
+	/** @brief Returns true when loads advance incrementally via @ref pollLoad. */
+	[[nodiscard]] virtual bool isAsync() const noexcept { return false; }
 	/** @brief Loads @p request.pageKey, returning a node subtree or null when unavailable. */
 	virtual std::shared_ptr<SceneNode> load(const ScenePageRequest& request) = 0;
-	/** @brief Releases a page previously returned by @ref load. */
+	/**
+	 * @brief Polls or starts an asynchronous page load.
+	 * @param request Page request.
+	 * @param stillLoading Set true when the page is still pending and should be polled again.
+	 * @return The built subtree once ready, or `nullptr` while pending or on failure.
+	 */
+	virtual std::shared_ptr<SceneNode> pollLoad(const ScenePageRequest& request,
+			bool& stillLoading)
+	{
+		stillLoading = false;
+		return load(request);
+	}
+	/** @brief Cancels an in-flight asynchronous load previously started by @ref pollLoad. */
+	virtual void cancelLoad(const ScenePageRequest& request) { (void)request; }
+	/** @brief Releases a page previously returned by @ref load or @ref pollLoad. */
 	virtual void unload(const ScenePageRequest& request) { (void)request; }
 };
 
-/** @brief Whether a page slot currently holds its subtree. */
+/** @brief Whether a page slot currently holds its subtree or is loading asynchronously. */
 enum class ScenePageResidency : std::uint8_t {
 	Unloaded = 0, ///< No subtree attached (`SceneProxy::loaded()` false).
-	Resident = 1  ///< The provider's subtree is attached as the proxy's child.
+	Resident = 1, ///< The provider's subtree is attached as the proxy's child.
+	Loading = 2   ///< An asynchronous load is in flight through @ref ScenePageProvider::pollLoad.
 };
 
 /**
@@ -79,11 +96,14 @@ public:
 		return provider_;
 	}
 	[[nodiscard]] bool loaded() const noexcept { return loadedNode_ != nullptr; }
-	/** @brief The slot's residency state: `Resident` exactly when a subtree is attached. */
+	/** @brief True while an asynchronous load is in flight. */
+	[[nodiscard]] bool loading() const noexcept { return loading_; }
+	/** @brief The slot's residency state: `Resident`, `Loading`, or `Unloaded`. */
 	[[nodiscard]] ScenePageResidency residency() const noexcept
 	{
-		return loadedNode_ != nullptr ? ScenePageResidency::Resident
-					      : ScenePageResidency::Unloaded;
+		if (loadedNode_ != nullptr)
+			return ScenePageResidency::Resident;
+		return loading_ ? ScenePageResidency::Loading : ScenePageResidency::Unloaded;
 	}
 	/** @brief The frame the slot was last requested or touched (0 before the first). */
 	[[nodiscard]] std::uint64_t lastTouchedFrame() const noexcept { return lastTouchedFrame_; }
@@ -96,7 +116,7 @@ public:
 	 *        it is updating for.
 	 */
 	bool requestLoad(double distance = 0.0, std::uint64_t frame = 0);
-	/** @brief Detaches and unloads the current page. */
+	/** @brief Detaches and unloads the current page, or cancels an in-flight async load. */
 	void unload();
 	void update(const SceneUpdateContext& context) override;
 
@@ -105,6 +125,7 @@ private:
 	std::shared_ptr<ScenePageProvider> provider_;
 	std::shared_ptr<SceneNode> loadedNode_;
 	std::uint64_t lastTouchedFrame_ = 0;
+	bool loading_ = false;
 };
 
 /** @brief One distance-keyed page slot for @ref ScenePagedNode. */
@@ -151,9 +172,11 @@ struct ScenePagePolicy {
 
 /** @brief What one @ref ScenePager::update changed. */
 struct ScenePagerStats {
-	std::size_t loaded = 0;   ///< Pages requested from their provider this update.
-	std::size_t unloaded = 0; ///< Pages released this update.
+	std::size_t loaded = 0;   ///< Pages attached from their provider this update.
+	std::size_t unloaded = 0; ///< Resident pages released this update.
 	std::size_t resident = 0; ///< Resident pages after the update.
+	std::size_t loading = 0;  ///< Pages still loading asynchronously after the update.
+	std::size_t canceled = 0; ///< In-flight async loads canceled this update.
 };
 
 /**
@@ -190,6 +213,8 @@ public:
 			const ScenePagePolicy& policy = {});
 	/** @brief Number of registered slots that are currently resident. */
 	[[nodiscard]] std::size_t residentCount() const noexcept;
+	/** @brief Number of registered slots with an in-flight async load. */
+	[[nodiscard]] std::size_t loadingCount() const noexcept;
 
 private:
 	std::vector<std::shared_ptr<SceneProxy>> proxies_;

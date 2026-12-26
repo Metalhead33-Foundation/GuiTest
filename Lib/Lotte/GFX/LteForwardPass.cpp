@@ -469,6 +469,20 @@ ForwardPass ForwardPass::createMorphedSkinned(ResourceFactory& factory,
 	return build(factory, pipeline, true, form, binding, false, true, cache);
 }
 
+ForwardPass ForwardPass::createInstancedSkinned(ResourceFactory& factory,
+		const Pipeline& pipeline, SkinPaletteForm form, SkinPaletteBinding binding,
+		GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, true, form, binding, true, false, cache);
+}
+
+ForwardPass ForwardPass::createInstancedMorphedSkinned(ResourceFactory& factory,
+		const Pipeline& pipeline, SkinPaletteForm form, SkinPaletteBinding binding,
+		GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, true, form, binding, true, true, cache);
+}
+
 ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 								SkinPaletteForm paletteForm, SkinPaletteBinding paletteBinding,
 								bool instanced, bool morphing, GraphicsPipelineCache* cache)
@@ -817,6 +831,30 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	const std::array<Kld::HandleId, 3> shadows { 0, 0, 0 };
 	recordDraw(target, frame, surface, mesh, range, nullptr, &palette, shadows,
 		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
+}
+
+void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
+						 const Material::SurfaceConstants& surface, const MeshView& mesh,
+						 const MeshDrawRange& range, UploadedSkinPalette& palette,
+						 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+						 const MaterialTextureHandles& textures,
+						 const MaterialSamplerDescriptions& samplers,
+						 const RenderPassOptions& options)
+{
+	recordDraw(target, frame, surface, mesh, range, &palette, nullptr, shadowDepthMaps, textures,
+		samplers, options);
+}
+
+void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
+						 const Material::SurfaceConstants& surface, const MeshView& mesh,
+						 const MeshDrawRange& range, UploadedSkinPaletteTexture& palette,
+						 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+						 const MaterialTextureHandles& textures,
+						 const MaterialSamplerDescriptions& samplers,
+						 const RenderPassOptions& options)
+{
+	recordDraw(target, frame, surface, mesh, range, nullptr, &palette, shadowDepthMaps, textures,
+		samplers, options);
 }
 
 Kld::HandleId ForwardPass::shadowTexture(Kld::HandleId shadowDepthMap)

@@ -196,13 +196,16 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	descriptor->depthStencilAttachment.clearDepth = description_.clearDepth;
 	descriptor->depthStencilAttachment.clearStencil = description_.clearStencil;
 
-	// Subpasses: the descriptor only borrows the list, so the entries and the colour-index arrays
-	// they point at are retained with it until submission, like the colour attachments above.
+	// Subpasses: the descriptor only borrows the list, so the entries and the colour/input-index
+	// arrays they point at are retained with it until submission, like the colour attachments above.
 	std::shared_ptr<std::vector<std::vector<std::uint32_t>>> subpassColorIndices;
+	std::shared_ptr<std::vector<std::vector<std::uint32_t>>> subpassInputIndices;
 	std::shared_ptr<std::vector<Kld::RenderPassSubpass>> subpassEntries;
 	if (!subpasses.empty()) {
 		subpassColorIndices = std::make_shared<std::vector<std::vector<std::uint32_t>>>();
 		subpassColorIndices->reserve(subpasses.size());
+		subpassInputIndices = std::make_shared<std::vector<std::vector<std::uint32_t>>>();
+		subpassInputIndices->reserve(subpasses.size());
 		subpassEntries = std::make_shared<std::vector<Kld::RenderPassSubpass>>();
 		subpassEntries->reserve(subpasses.size());
 		for (const RenderSubpassDescription& source : subpasses) {
@@ -212,7 +215,13 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 						"RenderTarget: a subpass names a colour attachment the target lacks");
 				}
 			}
-			// The inner vectors do not move after this loop: the outer one was reserved, so the
+			for (const std::uint32_t index : source.inputAttachments) {
+				if (index >= colors_.size()) {
+					throw std::logic_error(
+						"RenderTarget: a subpass names an input attachment the target lacks");
+				}
+			}
+			// The inner vectors do not move after this loop: the outer ones were reserved, so the
 			// `data()` pointers handed to the entries below stay valid.
 			if (source.colorAttachmentCount == 0) {
 				subpassColorIndices->emplace_back();
@@ -220,10 +229,15 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 				subpassColorIndices->emplace_back(source.colorAttachmentIndices,
 					source.colorAttachmentIndices + source.colorAttachmentCount);
 			}
+			subpassInputIndices->push_back(source.inputAttachments);
 			Kld::RenderPassSubpass entry {};
 			entry.colorAttachmentIndices = subpassColorIndices->back().data();
 			entry.colorAttachmentCount = source.colorAttachmentCount;
 			entry.usesDepthStencil = source.usesDepthStencil;
+			entry.inputAttachmentIndices = subpassInputIndices->back().empty()
+				? nullptr : subpassInputIndices->back().data();
+			entry.inputAttachmentCount =
+				static_cast<std::uint32_t>(subpassInputIndices->back().size());
 			subpassEntries->push_back(entry);
 		}
 		descriptor->subpasses = subpassEntries->data();
@@ -236,6 +250,7 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 		if (subpassEntries) {
 			factory_->retain(subpassEntries);
 			factory_->retain(subpassColorIndices);
+			factory_->retain(subpassInputIndices);
 		}
 	}
 	// A render pass owns its clip rectangle. The GUI renderer and text pass leave the GL scissor

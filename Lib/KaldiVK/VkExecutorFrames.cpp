@@ -650,11 +650,13 @@ Kld::HalStatus CommandExecutor::beginRenderPass(const Kld::OpBeginRenderPass& op
 	// A `DontCare` store is the render pass's own policy, chosen when the pass was selected
 	// above: the attachment is not written back, which is what a tile-based GPU needs to skip
 	// the store entirely.
+	passPlan_.begin(*descriptor);
 	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::endRenderPass(const Kld::OpEndRenderPass&)
 {
+	passPlan_.reset();
 	endActiveRenderPass();
 	return Kld::HalOk;
 }
@@ -664,6 +666,10 @@ Kld::HalStatus CommandExecutor::nextSubpass(const Kld::OpNextSubpass&)
 	if (activePass_ == VK_NULL_HANDLE) {
 		return fail(Kld::HalStatusCode::InvalidCommand,
 			    "NextSubpass needs an active render pass");
+	}
+	if (passPlan_.hasSubpasses() && !passPlan_.next()) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "NextSubpass beyond the render pass's subpass list");
 	}
 	// Dynamic state (viewport, scissor, blend, ...) persists across a subpass transition, which is
 	// the same rule the immediate-style backends' attachment switch follows.

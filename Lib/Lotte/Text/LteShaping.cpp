@@ -29,13 +29,21 @@ std::vector<hb_variation_t> harfBuzzVariations(const PreprocessedFontFace& face,
 	return values;
 }
 
-std::vector<ShapedGlyph> shapeText(const PreprocessedFontFace& face, std::u32string_view text,
-								   float referencePixelSize, TextDirection direction,
-								   std::string_view language,
-								   std::span<const VariationSetting> variations)
+std::vector<ShapedGlyph> shapeTextInContext(const PreprocessedFontFace& face,
+										   std::u32string_view fullText,
+										   std::size_t itemOffset,
+										   std::size_t itemLength,
+										   float referencePixelSize,
+										   TextDirection direction,
+										   std::string_view language,
+										   std::span<const VariationSetting> variations)
 {
 	std::vector<ShapedGlyph> result;
-	if (text.empty() || !face.hasOpenTypeTables() || !(referencePixelSize > 0.0f)) {
+	if (itemOffset >= fullText.size() || !face.hasOpenTypeTables() || !(referencePixelSize > 0.0f)) {
+		return result;
+	}
+	itemLength = std::min(itemLength, fullText.size() - itemOffset);
+	if (itemLength == 0) {
 		return result;
 	}
 
@@ -69,9 +77,10 @@ std::vector<ShapedGlyph> shapeText(const PreprocessedFontFace& face, std::u32str
 	}
 
 	static_assert(sizeof(char32_t) == sizeof(hb_codepoint_t));
-	const hb_codepoint_t* codePoints = reinterpret_cast<const hb_codepoint_t*>(text.data());
-	const int length = static_cast<int>(text.size());
-	hb_buffer_add_utf32(buffer, codePoints, length, 0, length);
+	const hb_codepoint_t* codePoints = reinterpret_cast<const hb_codepoint_t*>(fullText.data());
+	hb_buffer_add_utf32(buffer, codePoints, static_cast<int>(fullText.size()),
+						static_cast<unsigned int>(itemOffset),
+						static_cast<int>(itemLength));
 	if (direction == TextDirection::LeftToRight) {
 		hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
 	} else if (direction == TextDirection::RightToLeft) {
@@ -93,9 +102,12 @@ std::vector<ShapedGlyph> shapeText(const PreprocessedFontFace& face, std::u32str
 		for (unsigned int index = 0; index < count; ++index) {
 			ShapedGlyph glyph;
 			glyph.glyphIndex = static_cast<std::uint32_t>(infos[index].codepoint);
-			glyph.cluster = static_cast<std::uint32_t>(infos[index].cluster);
-			glyph.codePoint = glyph.cluster < text.size()
-				? text[glyph.cluster]
+			const std::uint32_t rawCluster = static_cast<std::uint32_t>(infos[index].cluster);
+			glyph.cluster = rawCluster >= itemOffset
+				? static_cast<std::uint32_t>(rawCluster - itemOffset)
+				: 0u;
+			glyph.codePoint = rawCluster < fullText.size()
+				? fullText[rawCluster]
 				: char32_t(0);
 			glyph.xOffset = static_cast<float>(positions[index].x_offset) / 64.0f;
 			glyph.yOffset = static_cast<float>(positions[index].y_offset) / 64.0f;
@@ -109,6 +121,15 @@ std::vector<ShapedGlyph> shapeText(const PreprocessedFontFace& face, std::u32str
 	hb_font_destroy(font);
 	hb_face_destroy(hbFace);
 	return result;
+}
+
+std::vector<ShapedGlyph> shapeText(const PreprocessedFontFace& face, std::u32string_view text,
+								   float referencePixelSize, TextDirection direction,
+								   std::string_view language,
+								   std::span<const VariationSetting> variations)
+{
+	return shapeTextInContext(face, text, 0, text.size(), referencePixelSize, direction,
+							  language, variations);
 }
 
 } // namespace Text

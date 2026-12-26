@@ -99,13 +99,33 @@ public:
 	void setFullscreen(bool fullscreen) override;
 	/** @brief Whether fullscreen was the last mode requested. */
 	bool isFullscreen() const override;
+	/** @brief Selects windowed, borderless, or exclusive fullscreen (`_NET_WM_BYPASS_COMPOSITOR`). */
+	void setFullscreenMode(FullscreenMode mode) override;
+	/** @brief Returns the fullscreen mode last requested. */
+	FullscreenMode fullscreenMode() const override;
 	/** @brief Swaps in a 1x1 blank cursor, or restores the default one. */
 	void setCursorVisible(bool visible) override;
+	/** @brief Selects a standard Xcursor / cursorfont hardware cursor shape. */
+	void setCursorShape(PointerCursorShape shape) override;
+	/** @brief Returns the cursor shape last selected. */
+	PointerCursorShape cursorShape() const override;
+	/** @brief Installs a custom premultiplied RGBA8 hardware cursor via Xcursor. */
+	bool setCustomCursor(const CursorBitmap& bitmap) override;
+	/** @brief Clears any custom cursor and restores the active @ref PointerCursorShape. */
+	void clearCustomCursor() override;
+	/** @brief True while a custom hardware cursor is active. */
+	bool hasCustomCursor() const override;
 	void setRelativePointerMode(bool enabled) override;
+	/** @brief True while relative pointer mode was last requested. */
+	bool isRelativePointerMode() const override;
 	/** @brief Toggles composition and moves the input-context focus with it. */
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief True when XIM answered `XOpenIM` or a compose table is available. */
 	bool supportsTextComposition() const override;
+	/** @brief Updates the XIM candidate-window spot location. */
+	void setTextInputCursor(const TextInputCursor& cursor) override;
+	/** @brief Returns the active XKB keyboard layout as a BCP-47 tag. */
+	std::string_view inputLanguage() const override;
 	/** @brief Records the owner and sets WM_TRANSIENT_FOR on the native window. */
 	void setOwner(Window* owner) override;
 	/** @brief The owner last set, or null. */

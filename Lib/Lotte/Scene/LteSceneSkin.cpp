@@ -19,7 +19,13 @@ void SceneSkinNode::setJoints(std::vector<std::shared_ptr<SceneNode>> joints)
 	joints_ = std::move(joints);
 	lastJointWorld_.clear();
 	palette_ = Gfx::SkinPalette(static_cast<std::uint32_t>(joints_.size()));
+	previousPalette_ = Gfx::SkinPalette(static_cast<std::uint32_t>(joints_.size()));
 	++revision_;
+}
+
+void SceneSkinNode::rememberPreviousPalette()
+{
+	previousPalette_ = palette_;
 }
 
 void SceneSkinNode::setInverseBindMatrices(std::vector<glm::mat4> inverseBinds)
@@ -60,6 +66,10 @@ void SceneSkinNode::update(const SceneUpdateContext& context)
 	}
 	if (!changed)
 		return;
+
+	// Preserve the prior palette before writing the new pose so dynamic velocity passes can
+	// compute per-joint screen-space motion vectors.
+	previousPalette_ = palette_;
 
 	for (std::size_t index = 0u; index < count; ++index)
 	{

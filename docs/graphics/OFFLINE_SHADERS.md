@@ -108,8 +108,8 @@ of the GLSL and HLSL text the two backends will compile. The tool links SPIRV-Cr
 report only. `--write-stats <file>` saves a run and `--baseline <file>` prints each module's
 delta; the numbers are a review signal and never a build condition, because `spirv-opt`,
 SPIRV-Cross and the driver each produce their own final mix
-(`Tools/ShaderGen/README.md` §3.1). The current tree reports **139 modules, 1 596 132 bytes,
-87 171 instructions**.
+(`Tools/ShaderGen/README.md` §3.1). At the time of that measurement the tree reported
+**139 modules, 1 596 132 bytes, 87 171 instructions** (the current manifest embeds **154 modules**).
 
 ## 5. What was removed, what stayed
 
@@ -187,7 +187,7 @@ module to GLSL, and pin that the six names the renderers ask for exist).
 - [`SHADER_CACHE.md`](SHADER_CACHE.md) — the cache this experiment removed, kept as a
   record of what it measured and why the backend half survives.
 - [`../../Tools/ShaderGen/ShaderGen.cpp`](../../Tools/ShaderGen/ShaderGen.cpp) — the tool.
-- [`../../Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the
+- [`../../Lib/Lotte/Shaders/shaders.manifest`](../../Lib/Lotte/Shaders/shaders.manifest) — the
   list of modules a build contains.
-- [`../../Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) —
+- [`../../Lib/Lotte/GFX/LteEmbeddedShader.hpp`](../../Lib/Lotte/GFX/LteEmbeddedShader.hpp) —
   the lookup API.

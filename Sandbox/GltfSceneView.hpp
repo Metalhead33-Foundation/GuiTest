@@ -58,6 +58,7 @@
 #include <Lotte/GFX/LteProbeUpdate.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/GFX/LteDepthHierarchy.hpp>
+#include <Lotte/GFX/LteHiZTrace.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Procedural/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
@@ -546,6 +547,14 @@ private:
 	Lotte::Gfx::MaterialPipelineCache materialPipelineCache_;
 	/// @brief Coalesces the low-visible-primitive diagnostic to one line per episode.
 	bool lowVisibilityLogged_ = false;
+	/// @brief Live GPU mip-level Hi-Z occlusion consumer (2-frame ring).
+	std::unique_ptr<Lotte::Gfx::HiZOcclusionConsumer> hiZConsumer_;
+	std::vector<Elv::Util::Aabb> hiZCandidateBounds_;
+	std::vector<std::uint32_t> drawItemCandidateOffsets_;
+	glm::fvec3 previousOcclusionEye_ { 0.0f };
+	glm::fvec3 previousOcclusionForward_ { 0.0f, 0.0f, -1.0f };
+	bool previousOcclusionPoseValid_ = false;
+	std::uint32_t occludedItems_ = 0u;
 	std::size_t buildCursor_ = 0;
 	bool geometryUploaded_ = false;
 

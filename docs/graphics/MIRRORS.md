@@ -115,9 +115,9 @@ still open and both fit in fields that already exist:
   depth-reconstructing post passes do (`texelSize.z` there, `skyParameters.y` on the skybox).
   `materialSurface.portal.w` is reserved and can carry the flag without touching the block's
   880-byte layout.
-- **Sampler.** The branch samples with `materialSampler` (linear mipmap and repeat). A
-  reflection target wants clamp-to-edge and no mip chain — a dedicated clamp sampler in the
-  binding table, or a one-level target, is the cheap answer.
+- **Sampler.** The branch samples with `environmentSampler` (slot 6) rather than
+  `materialSampler`. A dedicated clamp-to-edge, non-mipmapped reflection sampler (or a
+  one-level target) remains the clean finish for screen-space sampling.
 
 ### 3.5 Resolution, recursion and budget
 

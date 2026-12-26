@@ -47,6 +47,7 @@
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -175,6 +176,10 @@ struct OutlineDraw {
 	MeshDrawRange range;
 	/// @brief Per-instance records for an instanced item, or `nullptr` for a world-space draw.
 	const InstanceBuffer* instances = nullptr;
+	/// @brief Uploaded storage-buffer skin palette for a skinned item, or `nullptr`.
+	UploadedSkinPalette* skinPalette = nullptr;
+	/// @brief Uploaded texture skin palette for a texture-bound skinned item, or `nullptr`.
+	UploadedSkinPaletteTexture* skinPaletteTexture = nullptr;
 };
 
 /** @brief Owns the selection mask target, the mask stage and the outline composite. */
@@ -223,10 +228,26 @@ public:
 	void setMaskPipelines(const Pipeline& worldPipeline,
 			const Pipeline& instancedPipeline = Pipeline());
 
+	/**
+	 * @brief Installs the skinned mask pipeline (`lambert_skinned[_dq][_tex].vert` + `outline.frag`).
+	 * @param skinnedPipeline Skinned vertex + `outline.frag` pipeline over the canonical 8-channel layout.
+	 * @param binding Storage buffer (slot 0 of set 3) or `RGBA32F` palette texture (`SkinPaletteTextureSlot`).
+	 * @throws std::invalid_argument When @p skinnedPipeline has no shader binary.
+	 * @throws std::logic_error When the pass is invalid or has no factory.
+	 */
+	void setSkinnedMaskPipeline(const Pipeline& skinnedPipeline,
+			SkinPaletteBinding binding = SkinPaletteBinding::StorageBuffer);
+
 	/** @brief True when the world-space mask pipeline is installed. */
 	[[nodiscard]] bool hasMaskPipelines() const noexcept
 	{
 		return worldMaskHandle_.id() != 0;
+	}
+
+	/** @brief True when a skinned mask pipeline is installed. */
+	[[nodiscard]] bool hasSkinnedMaskPipeline() const noexcept
+	{
+		return skinnedMaskHandle_.id() != 0;
 	}
 
 	/**
@@ -284,11 +305,17 @@ private:
 	/// @brief Mask pipelines; the `Pipeline`s own the SPIR-V/attributes the handles point at.
 	Pipeline worldMaskPipeline_;
 	Pipeline instancedMaskPipeline_;
+	Pipeline skinnedMaskPipeline_;
 	Lotte::Pipeline worldMaskHandle_;
 	Lotte::Pipeline instancedMaskHandle_;
+	Lotte::Pipeline skinnedMaskHandle_;
+	SkinPaletteBinding skinnedMaskBinding_ = SkinPaletteBinding::StorageBuffer;
 	/// @brief Per-frame `FrameUniforms` upload and its payload (retained until submission).
 	Buffer frameBuffer_;
 	std::shared_ptr<FrameUniforms> frameData_;
+	/// @brief Identity `ObjectUniforms` (`b4`) bound for skinned mask draws.
+	Buffer objectBuffer_;
+	std::shared_ptr<ObjectUniforms> objectData_;
 };
 
 } // namespace Gfx

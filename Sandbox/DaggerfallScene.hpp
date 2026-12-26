@@ -30,6 +30,7 @@
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteColorGrading.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteHiZTrace.hpp>
 #include <Lotte/GFX/LteIblPrefilter.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
@@ -40,6 +41,8 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteSkybox.hpp>
 #include <Lotte/Material/LteLighting.hpp>
+#include <Lotte/Scene/LteSceneNode.hpp>
+#include <Lotte/Scene/LteSceneTraversal.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -111,11 +114,14 @@ public:
 	{
 		return Lotte::Gfx::ExposureState {};
 	}
+	/** @brief The scene graph populated with the sun light and streamed terrain cell nodes. */
+	[[nodiscard]] const Lotte::Scene::SceneGraph& sceneGraph() const noexcept { return sceneGraph_; }
 
 private:
 	struct StreamedCell {
 		Euph::Asset::AssetId assetId = 0;
 		std::uint32_t vertexCount = 0;
+		std::shared_ptr<Lotte::Scene::SceneStaticMesh> node;
 	};
 
 	void loadSkybox(Elv::Io::System& io);
@@ -146,6 +152,18 @@ private:
 	std::unordered_map<Lotte::Daggerfall::DaggerfallCellCoord, StreamedCell,
 					   Lotte::Daggerfall::DaggerfallCellCoordHash> streamedCells_;
 	std::vector<Lotte::Daggerfall::DaggerfallCellCoord> visibleCells_;
+	Lotte::Scene::SceneGraph sceneGraph_;
+	std::shared_ptr<Lotte::Scene::SceneLight> sunLight_;
+	std::shared_ptr<Lotte::Scene::SceneMeshResource> cellMeshResource_;
+	std::array<std::shared_ptr<Lotte::Scene::SceneMaterial>, 4> terrainMaterials_;
+	std::unordered_map<Lotte::Scene::SceneNodeId, Lotte::Daggerfall::DaggerfallCellCoord> nodeToCell_;
+	std::unique_ptr<Lotte::Gfx::HiZOcclusionConsumer> hiZConsumer_;
+	std::vector<Elv::Util::Aabb> hiZCandidateBounds_;
+	std::unordered_map<Lotte::Scene::SceneNodeId, std::uint32_t> nodeToCandidate_;
+	bool hiZBoundsDirty_ = true;
+	glm::fvec3 previousOcclusionEye_ { 0.0f };
+	glm::fvec3 previousOcclusionForward_ { 0.0f, 0.0f, -1.0f };
+	bool previousOcclusionPoseValid_ = false;
 
 	Lotte::Gfx::RenderTarget target_;
 	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;

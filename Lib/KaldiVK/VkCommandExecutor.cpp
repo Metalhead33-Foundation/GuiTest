@@ -84,6 +84,22 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 	    != VK_SUCCESS) {
 		throw std::runtime_error("VkCommandExecutor: vkCreateFence failed");
 	}
+	uploadQueue_.setUsedDedicatedTransferQueue(context_.hasDedicatedTransferQueue());
+	if (context_.hasDedicatedTransferQueue()) {
+		VkCommandPoolCreateInfo tPoolInfo {};
+		tPoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+		tPoolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+		tPoolInfo.queueFamilyIndex = context_.transferQueueFamily();
+		if (vkCreateCommandPool(context_.device(), &tPoolInfo, nullptr, &transferPool_) == VK_SUCCESS) {
+			VkCommandBufferAllocateInfo tAlloc {};
+			tAlloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+			tAlloc.commandPool = transferPool_;
+			tAlloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+			tAlloc.commandBufferCount = 1;
+			(void)vkAllocateCommandBuffers(context_.device(), &tAlloc, &transferCommandBuffer_);
+			(void)vkCreateFence(context_.device(), &fenceInfo, nullptr, &transferFence_);
+		}
+	}
 
 	VkSamplerCreateInfo samplerInfo {};
 	samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -565,6 +581,15 @@ void CommandExecutor::releaseAll() noexcept
 		return;
 	}
 	(void)vkDeviceWaitIdle(context_.device());
+	if (transferFence_ != VK_NULL_HANDLE) {
+		vkDestroyFence(context_.device(), transferFence_, nullptr);
+		transferFence_ = VK_NULL_HANDLE;
+	}
+	if (transferPool_ != VK_NULL_HANDLE) {
+		vkDestroyCommandPool(context_.device(), transferPool_, nullptr);
+		transferPool_ = VK_NULL_HANDLE;
+		transferCommandBuffer_ = VK_NULL_HANDLE;
+	}
 	if (pipelineCache_ != VK_NULL_HANDLE) {
 		if (vkGetPipelineCacheData != nullptr && PipelineCacheStore::attached()) {
 			std::size_t dataSize = 0;
