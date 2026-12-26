@@ -1,10 +1,11 @@
 #include <Euphemy/Media/Audio/EuphWaveMetadata.hpp>
 
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Elvavena/Util/Core/ElvScopeGuard.hpp>
+#include <Euphemy/Io/EuphConstBufferDevice.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 
 namespace Euph {
 namespace Media {
@@ -17,18 +18,15 @@ constexpr std::size_t kSmplHeaderBytes = 36;
 constexpr std::size_t kSmplLoopEntryBytes = 24;
 constexpr std::size_t kCueEntryBytes = 24;
 
-std::uint32_t readLe32(const std::byte* bytes) noexcept
-{
-	return std::uint32_t(std::to_integer<unsigned char>(bytes[0]))
-		| (std::uint32_t(std::to_integer<unsigned char>(bytes[1])) << 8)
-		| (std::uint32_t(std::to_integer<unsigned char>(bytes[2])) << 16)
-		| (std::uint32_t(std::to_integer<unsigned char>(bytes[3])) << 24);
-}
-
-bool tagEquals(const std::byte* bytes, const char tag[4]) noexcept
-{
-	return std::memcmp(bytes, tag, 4) == 0;
-}
+constexpr std::array<char, 4> kTagRiff = {'R', 'I', 'F', 'F'};
+constexpr std::array<char, 4> kTagWave = {'W', 'A', 'V', 'E'};
+constexpr std::array<char, 4> kTagSmpl = {'s', 'm', 'p', 'l'};
+constexpr std::array<char, 4> kTagCue = {'c', 'u', 'e', ' '};
+constexpr std::array<char, 4> kTagList = {'L', 'I', 'S', 'T'};
+constexpr std::array<char, 4> kTagAdtl = {'a', 'd', 't', 'l'};
+constexpr std::array<char, 4> kTagLabl = {'l', 'a', 'b', 'l'};
+constexpr std::array<char, 4> kTagNote = {'n', 'o', 't', 'e'};
+constexpr std::array<char, 4> kTagLtxt = {'l', 't', 'x', 't'};
 
 std::string trimTrailingNuls(std::span<const std::byte> bytes)
 {
@@ -57,22 +55,31 @@ void parseSmplChunk(std::span<const std::byte> payload, WaveMetadata& metadata)
 	if (payload.size() < kSmplHeaderBytes) {
 		return;
 	}
+	Euph::Io::ConstBufferDevice dev(payload);
+	Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::ConstBufferDevice> stream(dev);
+
+	std::uint32_t manufacturer = 0;
+	std::uint32_t product = 0;
+	std::uint32_t pitchFraction = 0;
+	std::uint32_t smpteFormat = 0;
+	std::uint32_t smpteOffset = 0;
+	std::uint32_t loopCount = 0;
+	std::uint32_t samplerData = 0;
+
 	metadata.hasSmpl = true;
-	metadata.samplePeriodNs = readLe32(payload.data() + 8);
-	metadata.midiUnityNote = readLe32(payload.data() + 12);
-	const std::uint32_t loopCount = readLe32(payload.data() + 28);
+	stream >> manufacturer >> product >> metadata.samplePeriodNs >> metadata.midiUnityNote
+		>> pitchFraction >> smpteFormat >> smpteOffset >> loopCount >> samplerData;
 
 	std::size_t offset = kSmplHeaderBytes;
 	for (std::uint32_t i = 0; i < loopCount && offset + kSmplLoopEntryBytes <= payload.size(); ++i) {
-		const std::byte* entry = payload.data() + offset;
+		std::uint32_t cueId = 0;
+		std::uint32_t rawType = 0;
+		std::uint32_t start = 0;
+		std::uint32_t end = 0;
+		std::uint32_t fraction = 0;
+		std::uint32_t playCount = 0;
+		stream >> cueId >> rawType >> start >> end >> fraction >> playCount;
 		offset += kSmplLoopEntryBytes;
-
-		const std::uint32_t cueId = readLe32(entry);
-		const std::uint32_t rawType = readLe32(entry + 4);
-		const std::uint32_t start = readLe32(entry + 8);
-		const std::uint32_t end = readLe32(entry + 12);
-		const std::uint32_t fraction = readLe32(entry + 16);
-		const std::uint32_t playCount = readLe32(entry + 20);
 
 		if (end < start || end == 0xFFFFFFFFu) {
 			continue;
@@ -98,17 +105,23 @@ void parseCueChunk(std::span<const std::byte> payload, WaveMetadata& metadata)
 	if (payload.size() < 4) {
 		return;
 	}
+	Euph::Io::ConstBufferDevice dev(payload);
+	Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::ConstBufferDevice> stream(dev);
+
 	metadata.hasCue = true;
-	const std::uint32_t cueCount = readLe32(payload.data());
+	std::uint32_t cueCount = 0;
+	stream >> cueCount;
 
 	std::size_t offset = 4;
 	for (std::uint32_t i = 0; i < cueCount && offset + kCueEntryBytes <= payload.size(); ++i) {
-		const std::byte* entry = payload.data() + offset;
+		std::uint32_t id = 0;
+		std::uint32_t position = 0;
+		std::array<char, 4> fccChunk{};
+		std::uint32_t chunkStart = 0;
+		std::uint32_t blockStart = 0;
+		std::uint32_t sampleOffset = 0;
+		stream >> id >> position >> fccChunk >> chunkStart >> blockStart >> sampleOffset;
 		offset += kCueEntryBytes;
-
-		const std::uint32_t id = readLe32(entry);
-		const std::uint32_t position = readLe32(entry + 4);
-		const std::uint32_t sampleOffset = readLe32(entry + 20);
 
 		WaveCuePoint& cue = findOrCreateCue(metadata, id);
 		cue.position = position;
@@ -118,29 +131,50 @@ void parseCueChunk(std::span<const std::byte> payload, WaveMetadata& metadata)
 
 void parseAdtlListChunk(std::span<const std::byte> payload, WaveMetadata& metadata)
 {
-	if (payload.size() < 4 || !tagEquals(payload.data(), "adtl")) {
+	if (payload.size() < 4) {
+		return;
+	}
+	Euph::Io::ConstBufferDevice dev(payload);
+	Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::ConstBufferDevice> stream(dev);
+
+	std::array<char, 4> listType{};
+	stream >> listType;
+	if (listType != kTagAdtl) {
 		return;
 	}
 
 	std::size_t offset = 4;
 	while (offset + 8 <= payload.size()) {
-		const std::byte* subId = payload.data() + offset;
-		const std::uint32_t subSize = readLe32(payload.data() + offset + 4);
+		if (dev.seek(static_cast<long>(offset), Elv::Io::SeekOrigin::SET) != 0) {
+			break;
+		}
+		std::array<char, 4> subId{};
+		std::uint32_t subSize = 0;
+		stream >> subId >> subSize;
+
 		const std::size_t subPayloadOffset = offset + 8;
 		if (subSize > payload.size() - subPayloadOffset) {
 			break;
 		}
 
 		const std::span<const std::byte> subPayload = payload.subspan(subPayloadOffset, subSize);
-		if (tagEquals(subId, "labl") && subPayload.size() >= 4) {
-			const std::uint32_t cueId = readLe32(subPayload.data());
+		if (subId == kTagLabl && subPayload.size() >= 4) {
+			Euph::Io::ConstBufferDevice subDev(subPayload);
+			Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::ConstBufferDevice> subStream(subDev);
+			const std::uint32_t cueId = subStream.read<std::uint32_t>();
 			findOrCreateCue(metadata, cueId).label = trimTrailingNuls(subPayload.subspan(4));
-		} else if (tagEquals(subId, "note") && subPayload.size() >= 4) {
-			const std::uint32_t cueId = readLe32(subPayload.data());
+		} else if (subId == kTagNote && subPayload.size() >= 4) {
+			Euph::Io::ConstBufferDevice subDev(subPayload);
+			Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::ConstBufferDevice> subStream(subDev);
+			const std::uint32_t cueId = subStream.read<std::uint32_t>();
 			findOrCreateCue(metadata, cueId).note = trimTrailingNuls(subPayload.subspan(4));
-		} else if (tagEquals(subId, "ltxt") && subPayload.size() >= 8) {
-			const std::uint32_t cueId = readLe32(subPayload.data());
-			findOrCreateCue(metadata, cueId).sampleLength = readLe32(subPayload.data() + 4);
+		} else if (subId == kTagLtxt && subPayload.size() >= 8) {
+			Euph::Io::ConstBufferDevice subDev(subPayload);
+			Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::ConstBufferDevice> subStream(subDev);
+			std::uint32_t cueId = 0;
+			std::uint32_t sampleLength = 0;
+			subStream >> cueId >> sampleLength;
+			findOrCreateCue(metadata, cueId).sampleLength = sampleLength;
 		}
 
 		const std::size_t padded = std::size_t(subSize) + (subSize & 1u);
@@ -155,37 +189,8 @@ void parseAdtlListChunk(std::span<const std::byte> payload, WaveMetadata& metada
 
 WaveMetadata parseWaveMetadata(std::span<const std::byte> riff)
 {
-	WaveMetadata metadata;
-	if (riff.size() < 12 || !tagEquals(riff.data(), "RIFF") || !tagEquals(riff.data() + 8, "WAVE")) {
-		return metadata;
-	}
-
-	std::size_t offset = 12;
-	while (offset + 8 <= riff.size()) {
-		const std::byte* chunkId = riff.data() + offset;
-		const std::uint32_t chunkSize = readLe32(riff.data() + offset + 4);
-		const std::size_t payloadOffset = offset + 8;
-		if (chunkSize > riff.size() - payloadOffset) {
-			break;
-		}
-
-		const std::span<const std::byte> payload = riff.subspan(payloadOffset, chunkSize);
-		if (tagEquals(chunkId, "smpl")) {
-			parseSmplChunk(payload, metadata);
-		} else if (tagEquals(chunkId, "cue ")) {
-			parseCueChunk(payload, metadata);
-		} else if (tagEquals(chunkId, "LIST")) {
-			parseAdtlListChunk(payload, metadata);
-		}
-
-		const std::size_t padded = std::size_t(chunkSize) + (chunkSize & 1u);
-		if (padded > riff.size() - payloadOffset) {
-			break;
-		}
-		offset = payloadOffset + padded;
-	}
-
-	return metadata;
+	Euph::Io::ConstBufferDevice device(riff);
+	return parseWaveMetadata(device);
 }
 
 WaveMetadata parseWaveMetadata(Elv::Io::Device& device)
@@ -213,41 +218,38 @@ WaveMetadata parseWaveMetadata(Elv::Io::Device& device)
 		return metadata;
 	}
 
-	std::array<std::byte, 12> riffHeader{};
-	if (device.read(riffHeader.data(), 1u, riffHeader.size()) != riffHeader.size()) {
-		return metadata;
-	}
-	if (!tagEquals(riffHeader.data(), "RIFF") || !tagEquals(riffHeader.data() + 8, "WAVE")) {
+	Elv::Io::DataStream<Elv::Util::Endian::Little> stream(device);
+	std::array<char, 4> riffTag{};
+	std::uint32_t riffSize = 0;
+	std::array<char, 4> waveTag{};
+	stream >> riffTag >> riffSize >> waveTag;
+	if (device.tell() != 12 || riffTag != kTagRiff || waveTag != kTagWave) {
 		return metadata;
 	}
 
 	std::size_t offset = 12;
 	while (offset + 8 <= totalSize) {
-		std::array<std::byte, 8> chunkHeader{};
-		if (device.read(chunkHeader.data(), 1u, chunkHeader.size()) != chunkHeader.size()) {
-			break;
-		}
-
-		const std::uint32_t chunkSize = readLe32(chunkHeader.data() + 4);
+		std::array<char, 4> chunkId{};
+		std::uint32_t chunkSize = 0;
+		stream >> chunkId >> chunkSize;
 		const std::size_t payloadOffset = offset + 8;
-		if (chunkSize > totalSize - payloadOffset) {
+		if (device.tell() != static_cast<long>(payloadOffset)
+			|| chunkSize > totalSize - payloadOffset) {
 			break;
 		}
 
-		const bool wantChunk = tagEquals(chunkHeader.data(), "smpl")
-			|| tagEquals(chunkHeader.data(), "cue ")
-			|| tagEquals(chunkHeader.data(), "LIST");
+		const bool wantChunk = (chunkId == kTagSmpl || chunkId == kTagCue || chunkId == kTagList);
 
 		if (wantChunk && chunkSize <= kMaxMetadataChunkBytes) {
 			std::vector<std::byte> payload(chunkSize);
 			if (chunkSize > 0 && device.read(payload.data(), 1u, chunkSize) != chunkSize) {
 				break;
 			}
-			if (tagEquals(chunkHeader.data(), "smpl")) {
+			if (chunkId == kTagSmpl) {
 				parseSmplChunk(payload, metadata);
-			} else if (tagEquals(chunkHeader.data(), "cue ")) {
+			} else if (chunkId == kTagCue) {
 				parseCueChunk(payload, metadata);
-			} else if (tagEquals(chunkHeader.data(), "LIST")) {
+			} else if (chunkId == kTagList) {
 				parseAdtlListChunk(payload, metadata);
 			}
 			if ((chunkSize & 1u) != 0 && payloadOffset + chunkSize < totalSize) {

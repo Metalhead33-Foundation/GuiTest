@@ -1,14 +1,16 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Euphemy/Media/Audio/EuphSoundFile.hpp>
 #include <Euphemy/Media/Audio/EuphWaveMetadata.hpp>
 #include <Haruka/IO/HrkWaveMetadata.hpp>
 
+#include <array>
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <memory_resource>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -16,144 +18,124 @@ using namespace Euph::Media::Audio;
 
 namespace {
 
-void appendU16(std::vector<std::byte>& out, std::uint16_t v)
-{
-	out.push_back(std::byte{static_cast<unsigned char>(v & 0xFFu)});
-	out.push_back(std::byte{static_cast<unsigned char>((v >> 8) & 0xFFu)});
-}
+using LeMemoryStream = Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::MemoryDevice>;
 
-void appendU32(std::vector<std::byte>& out, std::uint32_t v)
+std::vector<std::byte> buildChunk(std::array<char, 4> tag, const std::vector<std::byte>& payload)
 {
-	out.push_back(std::byte{static_cast<unsigned char>(v & 0xFFu)});
-	out.push_back(std::byte{static_cast<unsigned char>((v >> 8) & 0xFFu)});
-	out.push_back(std::byte{static_cast<unsigned char>((v >> 16) & 0xFFu)});
-	out.push_back(std::byte{static_cast<unsigned char>((v >> 24) & 0xFFu)});
-}
-
-void appendTag(std::vector<std::byte>& out, const char tag[4])
-{
-	for (int i = 0; i < 4; ++i) {
-		out.push_back(std::byte{static_cast<unsigned char>(tag[i])});
-	}
-}
-
-void appendChunk(std::vector<std::byte>& out, const char tag[4], const std::vector<std::byte>& payload)
-{
-	appendTag(out, tag);
-	appendU32(out, static_cast<std::uint32_t>(payload.size()));
-	out.insert(out.end(), payload.begin(), payload.end());
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	stream << tag << static_cast<std::uint32_t>(payload.size())
+		   << std::span<const std::byte>(payload.data(), payload.size());
 	if ((payload.size() & 1u) != 0) {
-		out.push_back(std::byte{0});
+		stream << std::uint8_t{0};
 	}
+	return dev.getBuffer();
+}
+
+void writeChunk(LeMemoryStream& stream, std::array<char, 4> tag, const std::vector<std::byte>& payload)
+{
+	const std::vector<std::byte> chunk = buildChunk(tag, payload);
+	stream << std::span<const std::byte>(chunk.data(), chunk.size());
 }
 
 std::vector<std::byte> buildSyntheticWav()
 {
 	// fmt chunk (PCM 16-bit mono 44100 Hz)
-	std::vector<std::byte> fmt;
-	appendU16(fmt, 1);     // PCM
-	appendU16(fmt, 1);     // channels
-	appendU32(fmt, 44100); // sample rate
-	appendU32(fmt, 88200); // byte rate
-	appendU16(fmt, 2);     // block align
-	appendU16(fmt, 16);    // bits per sample
+	Euph::Io::MemoryDevice fmtDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream fmt(fmtDev);
+	fmt << std::uint16_t{1}     // PCM
+		<< std::uint16_t{1}     // channels
+		<< std::uint32_t{44100} // sample rate
+		<< std::uint32_t{88200} // byte rate
+		<< std::uint16_t{2}     // block align
+		<< std::uint16_t{16};   // bits per sample
 
 	// data chunk (64 frames = 128 bytes)
-	std::vector<std::byte> data(128, std::byte{0});
+	Euph::Io::MemoryDevice dataDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream data(dataDev);
 	for (int i = 0; i < 64; ++i) {
-		const auto sample = static_cast<std::uint16_t>(i * 100);
-		data[static_cast<std::size_t>(i * 2)] = std::byte{static_cast<unsigned char>(sample & 0xFFu)};
-		data[static_cast<std::size_t>(i * 2 + 1)] = std::byte{static_cast<unsigned char>((sample >> 8) & 0xFFu)};
+		data << static_cast<std::uint16_t>(i * 100);
 	}
 
 	// smpl chunk with 2 loops: forward infinite + alternating finite
-	std::vector<std::byte> smpl;
-	appendU32(smpl, 0);     // manufacturer
-	appendU32(smpl, 0);     // product
-	appendU32(smpl, 22675); // sample period ns
-	appendU32(smpl, 60);    // midi unity note (C4)
-	appendU32(smpl, 0);     // pitch fraction
-	appendU32(smpl, 0);     // smpte format
-	appendU32(smpl, 0);     // smpte offset
-	appendU32(smpl, 2);     // num sample loops
-	appendU32(smpl, 0);     // sampler data
-	// Loop 0: cue 1, forward, [10, 40] inclusive -> endFrame 41, infinite
-	appendU32(smpl, 1);
-	appendU32(smpl, 0);
-	appendU32(smpl, 10);
-	appendU32(smpl, 40);
-	appendU32(smpl, 0);
-	appendU32(smpl, 0);
-	// Loop 1: cue 2, alternating, [20, 50] inclusive -> endFrame 51, playCount 3
-	appendU32(smpl, 2);
-	appendU32(smpl, 1);
-	appendU32(smpl, 20);
-	appendU32(smpl, 50);
-	appendU32(smpl, 128);
-	appendU32(smpl, 3);
+	Euph::Io::MemoryDevice smplDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream smpl(smplDev);
+	smpl << std::uint32_t{0}     // manufacturer
+		 << std::uint32_t{0}     // product
+		 << std::uint32_t{22675} // sample period ns
+		 << std::uint32_t{60}    // midi unity note (C4)
+		 << std::uint32_t{0}     // pitch fraction
+		 << std::uint32_t{0}     // smpte format
+		 << std::uint32_t{0}     // smpte offset
+		 << std::uint32_t{2}     // num sample loops
+		 << std::uint32_t{0}     // sampler data
+		 // Loop 0: cue 1, forward, [10, 40] inclusive -> endFrame 41, infinite
+		 << std::uint32_t{1} << std::uint32_t{0} << std::uint32_t{10}
+		 << std::uint32_t{40} << std::uint32_t{0} << std::uint32_t{0}
+		 // Loop 1: cue 2, alternating, [20, 50] inclusive -> endFrame 51, playCount 3
+		 << std::uint32_t{2} << std::uint32_t{1} << std::uint32_t{20}
+		 << std::uint32_t{50} << std::uint32_t{128} << std::uint32_t{3};
 
 	// cue chunk with 2 points
-	std::vector<std::byte> cue;
-	appendU32(cue, 2);
-	// Point 1
-	appendU32(cue, 1);
-	appendU32(cue, 10);
-	appendTag(cue, "data");
-	appendU32(cue, 0);
-	appendU32(cue, 0);
-	appendU32(cue, 10);
-	// Point 2
-	appendU32(cue, 2);
-	appendU32(cue, 20);
-	appendTag(cue, "data");
-	appendU32(cue, 0);
-	appendU32(cue, 0);
-	appendU32(cue, 20);
+	Euph::Io::MemoryDevice cueDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream cue(cueDev);
+	cue << std::uint32_t{2}
+		// Point 1
+		<< std::uint32_t{1} << std::uint32_t{10} << std::array<char, 4>{'d', 'a', 't', 'a'}
+		<< std::uint32_t{0} << std::uint32_t{0} << std::uint32_t{10}
+		// Point 2
+		<< std::uint32_t{2} << std::uint32_t{20} << std::array<char, 4>{'d', 'a', 't', 'a'}
+		<< std::uint32_t{0} << std::uint32_t{0} << std::uint32_t{20};
 
 	// LIST/adtl chunk with odd-length labl, note, and ltxt subchunks
-	std::vector<std::byte> adtl;
-	appendTag(adtl, "adtl");
+	Euph::Io::MemoryDevice adtlDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream adtl(adtlDev);
+	adtl << std::array<char, 4>{'a', 'd', 't', 'l'};
 	{
-		std::vector<std::byte> labl;
-		appendU32(labl, 1);
+		Euph::Io::MemoryDevice lablDev(Elv::Io::Mode::READ_WRITE);
+		LeMemoryStream labl(lablDev);
 		const std::string_view text = "LoopA"; // 5 bytes + NUL = 6 bytes
-		for (char c : text) labl.push_back(std::byte{static_cast<unsigned char>(c)});
-		labl.push_back(std::byte{0});
-		appendChunk(adtl, "labl", labl);
+		labl << std::uint32_t{1}
+			 << std::as_bytes(std::span<const char>(text.data(), text.size()))
+			 << std::uint8_t{0};
+		writeChunk(adtl, {'l', 'a', 'b', 'l'}, lablDev.getBuffer());
 	}
 	{
-		std::vector<std::byte> note;
-		appendU32(note, 2);
+		Euph::Io::MemoryDevice noteDev(Elv::Io::Mode::READ_WRITE);
+		LeMemoryStream note(noteDev);
 		const std::string_view text = "Odd!"; // 4 bytes + NUL = 5 bytes -> tests RIFF padding
-		for (char c : text) note.push_back(std::byte{static_cast<unsigned char>(c)});
-		note.push_back(std::byte{0});
-		appendChunk(adtl, "note", note);
+		note << std::uint32_t{2}
+			 << std::as_bytes(std::span<const char>(text.data(), text.size()))
+			 << std::uint8_t{0};
+		writeChunk(adtl, {'n', 'o', 't', 'e'}, noteDev.getBuffer());
 	}
 	{
-		std::vector<std::byte> ltxt;
-		appendU32(ltxt, 1);
-		appendU32(ltxt, 31); // sample length
-		appendTag(ltxt, "rgn ");
-		appendU16(ltxt, 0);
-		appendU16(ltxt, 0);
-		appendU16(ltxt, 0);
-		appendU16(ltxt, 0);
-		appendChunk(adtl, "ltxt", ltxt);
+		Euph::Io::MemoryDevice ltxtDev(Elv::Io::Mode::READ_WRITE);
+		LeMemoryStream ltxt(ltxtDev);
+		ltxt << std::uint32_t{1}
+			 << std::uint32_t{31} // sample length
+			 << std::array<char, 4>{'r', 'g', 'n', ' '}
+			 << std::uint16_t{0} << std::uint16_t{0}
+			 << std::uint16_t{0} << std::uint16_t{0};
+		writeChunk(adtl, {'l', 't', 'x', 't'}, ltxtDev.getBuffer());
 	}
 
-	std::vector<std::byte> body;
-	appendTag(body, "WAVE");
-	appendChunk(body, "fmt ", fmt);
-	appendChunk(body, "data", data);
-	appendChunk(body, "LIST", adtl); // intentionally before cue to test merge ordering
-	appendChunk(body, "cue ", cue);
-	appendChunk(body, "smpl", smpl);
+	Euph::Io::MemoryDevice bodyDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream body(bodyDev);
+	body << std::array<char, 4>{'W', 'A', 'V', 'E'};
+	writeChunk(body, {'f', 'm', 't', ' '}, fmtDev.getBuffer());
+	writeChunk(body, {'d', 'a', 't', 'a'}, dataDev.getBuffer());
+	writeChunk(body, {'L', 'I', 'S', 'T'}, adtlDev.getBuffer()); // intentionally before cue
+	writeChunk(body, {'c', 'u', 'e', ' '}, cueDev.getBuffer());
+	writeChunk(body, {'s', 'm', 'p', 'l'}, smplDev.getBuffer());
 
-	std::vector<std::byte> riff;
-	appendTag(riff, "RIFF");
-	appendU32(riff, static_cast<std::uint32_t>(body.size()));
-	riff.insert(riff.end(), body.begin(), body.end());
-	return riff;
+	const std::vector<std::byte>& bodyBytes = bodyDev.getBuffer();
+	Euph::Io::MemoryDevice riffDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream riff(riffDev);
+	riff << std::array<char, 4>{'R', 'I', 'F', 'F'}
+		 << static_cast<std::uint32_t>(bodyBytes.size())
+		 << std::span<const std::byte>(bodyBytes.data(), bodyBytes.size());
+	return riffDev.getBuffer();
 }
 
 void verifyParsed(const WaveMetadata& meta)

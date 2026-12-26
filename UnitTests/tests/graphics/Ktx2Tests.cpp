@@ -3,17 +3,22 @@
  * @brief The KTX 2.0 container reader: header/DFD/KVD validation, level layout, supercompression.
  */
 #include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Euphemy/Io/EuphZstd.hpp>
 #include <Euphemy/Media/Image/EuphKTX2.hpp>
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace {
 
 using Euph::Media::Image::Format;
+using LeMemoryStream = Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::MemoryDevice>;
 
 void fillDevice(Euph::Io::MemoryDevice& device, const std::vector<std::uint8_t>& bytes)
 {
@@ -22,52 +27,50 @@ void fillDevice(Euph::Io::MemoryDevice& device, const std::vector<std::uint8_t>&
 	REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
 }
 
-void putLE32(std::vector<std::uint8_t>& out, std::uint32_t value)
+std::vector<std::uint8_t> toUint8Vec(const std::vector<std::byte>& bytes)
 {
-	for (int i = 0; i < 4; ++i)
-		out.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFF));
-}
-
-void putLE64(std::vector<std::uint8_t>& out, std::uint64_t value)
-{
-	for (int i = 0; i < 8; ++i)
-		out.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFF));
+	std::vector<std::uint8_t> out(bytes.size());
+	if (!bytes.empty())
+		std::memcpy(out.data(), bytes.data(), bytes.size());
+	return out;
 }
 
 std::vector<std::uint8_t> makeDfd(std::uint8_t colorModel = 1)
 {
-	std::vector<std::uint8_t> dfd;
-	putLE32(dfd, 44);          // total DFD size
-	putLE32(dfd, 0);           // basic block: vendor 0, type 0
-	putLE32(dfd, (40u << 16) | 2u);
-	dfd.push_back(colorModel); // colorModel
-	dfd.push_back(1);          // colorPrimaries
-	dfd.push_back(0);          // transferFunction
-	dfd.push_back(0);          // flags
-	dfd.resize(dfd.size() + 4, 0);  // texelBlockDimension
-	dfd.resize(dfd.size() + 8, 0);  // bytesPlane
-	dfd.resize(dfd.size() + 16, 0); // one sample
-	REQUIRE(dfd.size() == 44);
-	return dfd;
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	stream << std::uint32_t{ 44 } // total DFD size
+		   << std::uint32_t{ 0 }  // basic block: vendor 0, type 0
+		   << std::uint32_t{ (40u << 16) | 2u }
+		   << colorModel
+		   << std::uint8_t{ 1 } // colorPrimaries
+		   << std::uint8_t{ 0 } // transferFunction
+		   << std::uint8_t{ 0 } // flags
+		   << std::array<std::uint8_t, 4>{}  // texelBlockDimension
+		   << std::array<std::uint8_t, 8>{}  // bytesPlane
+		   << std::array<std::uint8_t, 16>{}; // one sample
+	REQUIRE(dev.size() == 44);
+	return toUint8Vec(dev.getBuffer());
 }
 
 std::vector<std::uint8_t> makeKvd(const std::string& orientation, const std::string& swizzle)
 {
-	std::vector<std::uint8_t> kvd;
-	auto add = [&kvd](const std::string& key, const std::string& value) {
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	auto add = [&dev, &stream](const std::string& key, const std::string& value) {
 		const std::size_t length = key.size() + 1 + value.size();
-		putLE32(kvd, static_cast<std::uint32_t>(length));
-		kvd.insert(kvd.end(), key.begin(), key.end());
-		kvd.push_back(0);
-		kvd.insert(kvd.end(), value.begin(), value.end());
-		while ((kvd.size() - 4) % 4 != 0)
-			kvd.push_back(0);
+		stream << static_cast<std::uint32_t>(length)
+			   << std::as_bytes(std::span<const char>(key.data(), key.size()))
+			   << std::uint8_t{ 0 }
+			   << std::as_bytes(std::span<const char>(value.data(), value.size()));
+		while ((dev.size() - 4) % 4 != 0)
+			stream << std::uint8_t{ 0 };
 	};
 	if (!orientation.empty())
 		add("KTXorientation", orientation);
 	if (!swizzle.empty())
 		add("KTXswizzle", swizzle);
-	return kvd;
+	return toUint8Vec(dev.getBuffer());
 }
 
 std::vector<std::uint8_t> zstdCompress(const std::vector<std::uint8_t>& raw)
@@ -111,46 +114,46 @@ std::vector<std::uint8_t> buildKtx2(const KtxSpec& spec)
 		? spec.levelCount : static_cast<std::uint32_t>(spec.levels.size());
 	const std::vector<std::uint8_t> dfd = makeDfd(spec.colorModel);
 	const std::vector<std::uint8_t> kvd = makeKvd(spec.orientation, spec.swizzle);
-	std::vector<std::uint8_t> bytes {
-		0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
-	};
-	std::vector<std::uint8_t> header;
-	putLE32(header, spec.vkFormat);
-	putLE32(header, spec.typeSize);
-	putLE32(header, spec.width);
-	putLE32(header, spec.height);
-	putLE32(header, spec.depth);
-	putLE32(header, spec.layerCount);
-	putLE32(header, spec.faceCount);
-	putLE32(header, levelCount);
-	putLE32(header, spec.scheme);
-	const std::uint32_t dfdOffset =
-		80u + levelCount * 24u;
+	const std::uint32_t dfdOffset = 80u + levelCount * 24u;
 	const std::uint32_t kvdOffset = dfdOffset + static_cast<std::uint32_t>(dfd.size());
 	const std::uint32_t dataOffset = kvdOffset + static_cast<std::uint32_t>(kvd.size());
-	putLE32(header, dfdOffset);
-	putLE32(header, static_cast<std::uint32_t>(dfd.size()));
-	putLE32(header, kvd.size() ? kvdOffset : 0u);
-	putLE32(header, static_cast<std::uint32_t>(kvd.size()));
-	putLE64(header, 0);
-	putLE64(header, 0);
-	bytes.insert(bytes.end(), header.begin(), header.end());
+
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	stream << std::array<std::uint8_t, 12>{
+				0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A }
+		   << spec.vkFormat
+		   << spec.typeSize
+		   << spec.width
+		   << spec.height
+		   << spec.depth
+		   << spec.layerCount
+		   << spec.faceCount
+		   << levelCount
+		   << spec.scheme
+		   << dfdOffset
+		   << static_cast<std::uint32_t>(dfd.size())
+		   << (kvd.size() ? kvdOffset : 0u)
+		   << static_cast<std::uint32_t>(kvd.size())
+		   << std::uint64_t{ 0 }
+		   << std::uint64_t{ 0 };
 
 	std::size_t cursor = dataOffset;
 	for (std::uint32_t mip = 0; mip < levelCount; ++mip) {
 		const LevelSpec& level = mip < spec.levels.size() ? spec.levels[mip] : LevelSpec {};
-		putLE64(bytes, cursor);
-		putLE64(bytes, level.bytes.size());
-		putLE64(bytes, level.uncompressed);
+		stream << static_cast<std::uint64_t>(cursor)
+			   << static_cast<std::uint64_t>(level.bytes.size())
+			   << static_cast<std::uint64_t>(level.uncompressed);
 		cursor += level.bytes.size();
 	}
-	bytes.insert(bytes.end(), dfd.begin(), dfd.end());
-	bytes.insert(bytes.end(), kvd.begin(), kvd.end());
+	stream << std::as_bytes(std::span<const std::uint8_t>(dfd.data(), dfd.size()));
+	stream << std::as_bytes(std::span<const std::uint8_t>(kvd.data(), kvd.size()));
 	for (std::uint32_t mip = 0; mip < levelCount; ++mip) {
 		const LevelSpec& level = mip < spec.levels.size() ? spec.levels[mip] : LevelSpec {};
-		bytes.insert(bytes.end(), level.bytes.begin(), level.bytes.end());
+		if (!level.bytes.empty())
+			stream << std::as_bytes(std::span<const std::uint8_t>(level.bytes.data(), level.bytes.size()));
 	}
-	return bytes;
+	return toUint8Vec(dev.getBuffer());
 }
 
 std::vector<std::uint8_t> patternRgba8(unsigned width, unsigned height, unsigned seed = 0)

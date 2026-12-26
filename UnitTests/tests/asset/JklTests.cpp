@@ -5,13 +5,17 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
+#include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Jkl/LteJklArchive.hpp>
 #include <Jkl/LteJklCull.hpp>
 #include <Jkl/LteJklMap.hpp>
 #include <Jkl/LteJklMaterial.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <array>
 #include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,46 +28,32 @@ using Lotte::Jkl::JklDrawList;
 using Lotte::Jkl::JklMap;
 using Lotte::Jkl::JklMaterialImage;
 
-void appendU32(std::vector<std::byte>& buf, std::uint32_t v)
-{
-	const std::size_t at = buf.size();
-	buf.resize(at + 4u);
-	std::memcpy(buf.data() + at, &v, 4u);
-}
-
-void appendU16(std::vector<std::byte>& buf, std::uint16_t v)
-{
-	const std::size_t at = buf.size();
-	buf.resize(at + 2u);
-	std::memcpy(buf.data() + at, &v, 2u);
-}
+using LeMemoryStream = Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::MemoryDevice>;
 
 std::vector<std::byte> makeGob(const std::vector<std::pair<std::string, std::string>>& files)
 {
-	std::vector<std::byte> out;
-	out.insert(out.end(), { std::byte('G'), std::byte('O'), std::byte('B'), std::byte(' ') });
-	appendU32(out, 0x14u); // version 20
-	appendU32(out, 12u);   // directory offset
-	appendU32(out, static_cast<std::uint32_t>(files.size()));
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	stream << std::array<char, 4>{ 'G', 'O', 'B', ' ' }
+		   << std::uint32_t{ 0x14u } // version 20
+		   << std::uint32_t{ 12u }   // directory offset
+		   << static_cast<std::uint32_t>(files.size());
 
 	std::uint32_t dataOffset = static_cast<std::uint32_t>(16u + files.size() * 136u);
 	for (const auto& [name, payload] : files) {
-		appendU32(out, dataOffset);
-		appendU32(out, static_cast<std::uint32_t>(payload.size()));
-		const std::size_t nameAt = out.size();
-		out.resize(nameAt + 128u, std::byte { 0 });
+		stream << dataOffset << static_cast<std::uint32_t>(payload.size());
+		std::array<char, 128> nameField {};
 		const std::size_t copyLen = std::min<std::size_t>(name.size(), 127u);
-		std::memcpy(out.data() + nameAt, name.data(), copyLen);
+		std::memcpy(nameField.data(), name.data(), copyLen);
+		stream << nameField;
 		dataOffset += static_cast<std::uint32_t>(payload.size());
 	}
 	for (const auto& [name, payload] : files) {
 		(void)name;
-		const std::size_t at = out.size();
-		out.resize(at + payload.size());
 		if (!payload.empty())
-			std::memcpy(out.data() + at, payload.data(), payload.size());
+			stream << std::as_bytes(std::span<const char>(payload.data(), payload.size()));
 	}
-	return out;
+	return dev.getBuffer();
 }
 
 /// @brief Two connected 3D sectors separated by a doorway portal at x = 2.
@@ -175,10 +165,12 @@ TEST_CASE("GobArchive parses GOB 2.0 directories and reads entries on demand", "
 TEST_CASE("JklColormap and JklMaterialImage decode 8-bit indexed and 16-bit RGB565 MATs", "[jkl]")
 {
 	// Synthetic CMP: 64-byte header + 768-byte RGB palette (index 1 = pure red, index 2 = green).
-	std::vector<std::byte> cmpBytes;
-	cmpBytes.insert(cmpBytes.end(), { std::byte('C'), std::byte('M'), std::byte('P'), std::byte(' ') });
-	appendU32(cmpBytes, 30u); // version
-	appendU32(cmpBytes, 0u);  // transparency
+	Euph::Io::MemoryDevice cmpDev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream cmpStream(cmpDev);
+	cmpStream << std::array<char, 4>{ 'C', 'M', 'P', ' ' }
+			  << std::uint32_t{ 30u } // version
+			  << std::uint32_t{ 0u }; // transparency
+	std::vector<std::byte>& cmpBytes = cmpDev.getBuffer();
 	cmpBytes.resize(64u + 256u * 3u, std::byte { 0 });
 	cmpBytes[64u + 1u * 3u + 0u] = std::byte { 255u };
 	cmpBytes[64u + 2u * 3u + 1u] = std::byte { 200u };
@@ -187,24 +179,26 @@ TEST_CASE("JklColormap and JklMaterialImage decode 8-bit indexed and 16-bit RGB5
 	REQUIRE(cmp.isValid());
 
 	// Synthetic 2x2 8-bit indexed MAT.
-	std::vector<std::byte> mat8;
-	mat8.insert(mat8.end(), { std::byte('M'), std::byte('A'), std::byte('T'), std::byte(' ') });
-	appendU32(mat8, 50u); // version
-	appendU32(mat8, 2u);  // texture type
-	appendU32(mat8, 1u);  // numRecords
-	appendU32(mat8, 1u);  // numTextures
-	appendU32(mat8, 0u);  // colorMode (indexed)
-	appendU32(mat8, 8u);  // bpp
-	mat8.resize(76u + 40u, std::byte { 0 }); // rest of header + 1 record
-	appendU32(mat8, 2u); // width
-	appendU32(mat8, 2u); // height
-	appendU32(mat8, 0u); // transparent
-	appendU32(mat8, 0u);
-	appendU32(mat8, 0u);
-	appendU32(mat8, 1u); // numMipmaps
-	mat8.insert(mat8.end(), { std::byte { 1u }, std::byte { 2u }, std::byte { 1u }, std::byte { 2u } });
+	Euph::Io::MemoryDevice mat8Dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream mat8Stream(mat8Dev);
+	mat8Stream << std::array<char, 4>{ 'M', 'A', 'T', ' ' }
+			   << std::uint32_t{ 50u } // version
+			   << std::uint32_t{ 2u }  // texture type
+			   << std::uint32_t{ 1u }  // numRecords
+			   << std::uint32_t{ 1u }  // numTextures
+			   << std::uint32_t{ 0u }  // colorMode (indexed)
+			   << std::uint32_t{ 8u }; // bpp
+	mat8Dev.getBuffer().resize(76u + 40u, std::byte { 0 }); // rest of header + 1 record
+	REQUIRE(mat8Dev.seek(0, Elv::Io::SeekOrigin::END) == 0);
+	mat8Stream << std::uint32_t{ 2u } // width
+			   << std::uint32_t{ 2u } // height
+			   << std::uint32_t{ 0u } // transparent
+			   << std::uint32_t{ 0u }
+			   << std::uint32_t{ 0u }
+			   << std::uint32_t{ 1u } // numMipmaps
+			   << std::array<std::uint8_t, 4>{ 1u, 2u, 1u, 2u };
 
-	const JklMaterialImage img8 = JklMaterialImage::decode(mat8, &cmp);
+	const JklMaterialImage img8 = JklMaterialImage::decode(mat8Dev.getBuffer(), &cmp);
 	REQUIRE(img8.isValid());
 	CHECK(img8.width == 2u);
 	CHECK(img8.height == 2u);
@@ -212,22 +206,25 @@ TEST_CASE("JklColormap and JklMaterialImage decode 8-bit indexed and 16-bit RGB5
 	CHECK(img8.image.getPixels()[1].g == 200u);
 
 	// Synthetic 1x1 16-bit RGB565 MAT (pure blue: 0x001F).
-	std::vector<std::byte> mat16;
-	mat16.insert(mat16.end(), { std::byte('M'), std::byte('A'), std::byte('T'), std::byte(' ') });
-	appendU32(mat16, 50u);
-	appendU32(mat16, 2u);
-	appendU32(mat16, 1u);
-	appendU32(mat16, 1u);
-	appendU32(mat16, 1u);  // colorMode (RGB)
-	appendU32(mat16, 16u); // bpp
-	appendU32(mat16, 5u); appendU32(mat16, 6u); appendU32(mat16, 5u);
-	appendU32(mat16, 11u); appendU32(mat16, 5u); appendU32(mat16, 0u);
-	mat16.resize(76u + 40u, std::byte { 0 });
-	appendU32(mat16, 1u); appendU32(mat16, 1u);
-	appendU32(mat16, 0u); appendU32(mat16, 0u); appendU32(mat16, 0u); appendU32(mat16, 1u);
-	appendU16(mat16, 0x001Fu);
+	Euph::Io::MemoryDevice mat16Dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream mat16Stream(mat16Dev);
+	mat16Stream << std::array<char, 4>{ 'M', 'A', 'T', ' ' }
+				<< std::uint32_t{ 50u }
+				<< std::uint32_t{ 2u }
+				<< std::uint32_t{ 1u }
+				<< std::uint32_t{ 1u }
+				<< std::uint32_t{ 1u }  // colorMode (RGB)
+				<< std::uint32_t{ 16u } // bpp
+				<< std::uint32_t{ 5u } << std::uint32_t{ 6u } << std::uint32_t{ 5u }
+				<< std::uint32_t{ 11u } << std::uint32_t{ 5u } << std::uint32_t{ 0u };
+	mat16Dev.getBuffer().resize(76u + 40u, std::byte { 0 });
+	REQUIRE(mat16Dev.seek(0, Elv::Io::SeekOrigin::END) == 0);
+	mat16Stream << std::uint32_t{ 1u } << std::uint32_t{ 1u }
+				<< std::uint32_t{ 0u } << std::uint32_t{ 0u }
+				<< std::uint32_t{ 0u } << std::uint32_t{ 1u }
+				<< std::uint16_t{ 0x001Fu };
 
-	const JklMaterialImage img16 = JklMaterialImage::decode(mat16);
+	const JklMaterialImage img16 = JklMaterialImage::decode(mat16Dev.getBuffer());
 	REQUIRE(img16.isValid());
 	CHECK(img16.image.getPixels()[0].r == 0u);
 	CHECK(img16.image.getPixels()[0].g == 0u);

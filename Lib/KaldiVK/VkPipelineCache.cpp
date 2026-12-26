@@ -1,4 +1,6 @@
 #include "VkPipelineCache.hpp"
+#include <Elvavena/Io/ElvDataStream.hpp>
+#include <Elvavena/Util/Serialization/ElvEndianness.hpp>
 #include <array>
 #include <cstring>
 #include <memory_resource>
@@ -52,29 +54,8 @@ void appendHex16(std::string& out, std::uint64_t value)
 
 void feedWord(Elv::Util::Fnv1a128& hasher, std::uint32_t word) noexcept
 {
-	const std::uint8_t bytes[4] {
-		static_cast<std::uint8_t>(word & 0xFFu),
-		static_cast<std::uint8_t>((word >> 8) & 0xFFu),
-		static_cast<std::uint8_t>((word >> 16) & 0xFFu),
-		static_cast<std::uint8_t>((word >> 24) & 0xFFu)
-	};
-	hasher.update(std::as_bytes(std::span<const std::uint8_t>(bytes, 4)));
-}
-
-std::uint32_t readWord(const std::byte* data) noexcept
-{
-	return static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[0]))
-		| (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[1])) << 8)
-		| (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[2])) << 16)
-		| (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[3])) << 24);
-}
-
-void writeWord(std::uint8_t* data, std::uint32_t value) noexcept
-{
-	data[0] = static_cast<std::uint8_t>(value & 0xFFu);
-	data[1] = static_cast<std::uint8_t>((value >> 8) & 0xFFu);
-	data[2] = static_cast<std::uint8_t>((value >> 16) & 0xFFu);
-	data[3] = static_cast<std::uint8_t>((value >> 24) & 0xFFu);
+	Elv::Util::convert_endian<Elv::Util::Endian::Native, Elv::Util::Endian::Little>(word);
+	hasher.update(std::as_bytes(std::span<const std::uint32_t>(&word, 1)));
 }
 
 bool ensureDirectory(Elv::Io::System& iosys, std::string_view path)
@@ -248,20 +229,16 @@ bool PipelineCacheStore::load(const VkPhysicalDeviceProperties& properties,
 			++gMisses;
 			return false;
 		}
-		std::vector<std::byte> raw(fileSize);
-		if (dev->read(raw.data(), 1u, fileSize) != fileSize) {
-			++gMisses;
-			return false;
-		}
-		if (std::memcmp(raw.data(), kEntryMagic, sizeof(kEntryMagic)) != 0) {
-			++gMisses;
-			return false;
-		}
-		const std::uint32_t version = readWord(raw.data() + 4);
-		const std::uint32_t vendorId = readWord(raw.data() + 8);
-		const std::uint32_t deviceId = readWord(raw.data() + 12);
-		const std::uint32_t blobSize = readWord(raw.data() + 16);
-		if (version != kEntryVersion
+		Elv::Io::DataStream<Elv::Util::Endian::Little> stream(*dev);
+		std::array<char, 4> magic {};
+		std::uint32_t version = 0;
+		std::uint32_t vendorId = 0;
+		std::uint32_t deviceId = 0;
+		std::uint32_t blobSize = 0;
+		stream >> magic >> version >> vendorId >> deviceId >> blobSize;
+		if (dev->tell() != static_cast<long>(kHeaderSize)
+			|| std::memcmp(magic.data(), kEntryMagic, sizeof(kEntryMagic)) != 0
+			|| version != kEntryVersion
 			|| vendorId != properties.vendorID
 			|| deviceId != properties.deviceID
 			|| blobSize != fileSize - kHeaderSize) {
@@ -269,8 +246,10 @@ bool PipelineCacheStore::load(const VkPhysicalDeviceProperties& properties,
 			return false;
 		}
 		bytes.resize(blobSize);
-		if (blobSize > 0) {
-			std::memcpy(bytes.data(), raw.data() + kHeaderSize, blobSize);
+		if (blobSize > 0 && dev->read(bytes.data(), 1u, blobSize) != blobSize) {
+			bytes.clear();
+			++gMisses;
+			return false;
 		}
 		++gHits;
 		reportLocked(state, "vulkan pipeline cache served from disk");
@@ -319,14 +298,12 @@ bool PipelineCacheStore::store(const VkPhysicalDeviceProperties& properties,
 		if (!dev || !dev->isValid()) {
 			return false;
 		}
-		std::array<std::uint8_t, kHeaderSize> header {};
-		std::memcpy(header.data(), kEntryMagic, sizeof(kEntryMagic));
-		writeWord(header.data() + 4, kEntryVersion);
-		writeWord(header.data() + 8, properties.vendorID);
-		writeWord(header.data() + 12, properties.deviceID);
-		writeWord(header.data() + 16, static_cast<std::uint32_t>(bytes.size()));
-
-		if (dev->write(header.data(), 1u, header.size()) != header.size()) {
+		std::array<char, 4> magic {};
+		std::memcpy(magic.data(), kEntryMagic, sizeof(kEntryMagic));
+		Elv::Io::DataStream<Elv::Util::Endian::Little> stream(*dev);
+		stream << magic << kEntryVersion << properties.vendorID << properties.deviceID
+			   << static_cast<std::uint32_t>(bytes.size());
+		if (dev->tell() != static_cast<long>(kHeaderSize)) {
 			return false;
 		}
 		if (dev->write(bytes.data(), 1u, bytes.size()) != bytes.size()) {

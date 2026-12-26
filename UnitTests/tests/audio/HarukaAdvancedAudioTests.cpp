@@ -6,7 +6,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Haruka/Haruka.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
+#include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Elvavena/Util/Memory/ElvAllocatorBasic.hpp>
 #include <algorithm>
 #include <array>
@@ -14,99 +16,78 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
 namespace {
 
 using namespace Hrk;
+using LeMemoryStream = Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::MemoryDevice>;
 
-void appendByte(std::vector<std::byte>& bytes, std::uint8_t value)
-{
-	bytes.push_back(static_cast<std::byte>(value));
-}
-
-void appendLe16(std::vector<std::byte>& bytes, std::uint16_t value)
-{
-	appendByte(bytes, std::uint8_t(value & 0xFFu));
-	appendByte(bytes, std::uint8_t((value >> 8) & 0xFFu));
-}
-
-void appendLe32(std::vector<std::byte>& bytes, std::uint32_t value)
-{
-	for (int shift = 0; shift < 32; shift += 8) {
-		appendByte(bytes, std::uint8_t((value >> shift) & 0xFFu));
-	}
-}
-
-void appendTag(std::vector<std::byte>& bytes, const char* tag)
-{
-	for (int index = 0; index < 8; ++index) {
-		appendByte(bytes, std::uint8_t(tag[index]));
-	}
-}
-
-void appendSigned24(std::vector<std::byte>& bytes, std::int32_t value)
+void appendSigned24(LeMemoryStream& stream, std::int32_t value)
 {
 	const std::uint32_t raw = std::uint32_t(value);
-	appendByte(bytes, std::uint8_t(raw & 0xFFu));
-	appendByte(bytes, std::uint8_t((raw >> 8) & 0xFFu));
-	appendByte(bytes, std::uint8_t((raw >> 16) & 0xFFu));
+	stream << std::uint8_t(raw & 0xFFu)
+		   << std::uint8_t((raw >> 8) & 0xFFu)
+		   << std::uint8_t((raw >> 16) & 0xFFu);
 }
 
 std::vector<std::byte> makeMhr02()
 {
-	std::vector<std::byte> bytes;
-	appendTag(bytes, "MinPHR02");
-	appendLe32(bytes, 48000u);
-	appendByte(bytes, 0u); // sampleType: 16-bit
-	appendByte(bytes, 1u); // channelType: stereo
-	appendByte(bytes, 8u); // hrirSize
-	appendByte(bytes, 1u); // fdCount
-	appendLe16(bytes, 1000u); // distance mm
-	appendByte(bytes, 5u); // evCount
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	stream << std::array<char, 8>{ 'M', 'i', 'n', 'P', 'H', 'R', '0', '2' }
+		   << std::uint32_t(48000u)
+		   << std::uint8_t(0u) // sampleType: 16-bit
+		   << std::uint8_t(1u) // channelType: stereo
+		   << std::uint8_t(8u) // hrirSize
+		   << std::uint8_t(1u) // fdCount
+		   << std::uint16_t(1000u) // distance mm
+		   << std::uint8_t(5u); // evCount
 	const std::array<std::uint8_t, 5> azimuths { 1u, 2u, 2u, 2u, 1u };
-	for (std::uint8_t azimuth : azimuths) appendByte(bytes, azimuth);
+	stream << azimuths;
 	constexpr std::size_t hrirCount = 8;
 	for (std::size_t hrir = 0; hrir < hrirCount; ++hrir) {
 		for (std::size_t tap = 0; tap < 8; ++tap) {
 			for (std::size_t channel = 0; channel < 2; ++channel) {
 				std::int16_t value = 0;
 				if (hrir == 0 && tap == 0) value = channel == 0 ? 16384 : 8192;
-				appendLe16(bytes, std::uint16_t(value));
+				stream << std::uint16_t(value);
 			}
 		}
 	}
 	for (std::size_t hrir = 0; hrir < hrirCount; ++hrir) {
-		appendByte(bytes, hrir == 0 ? 2u : 0u);
-		appendByte(bytes, hrir == 0 ? 3u : 0u);
+		stream << std::uint8_t(hrir == 0 ? 2u : 0u)
+			   << std::uint8_t(hrir == 0 ? 3u : 0u);
 	}
-	return bytes;
+	return dev.getBuffer();
 }
 
 std::vector<std::byte> makeMhr03Mono()
 {
-	std::vector<std::byte> bytes;
-	appendTag(bytes, "MinPHR03");
-	appendLe32(bytes, 44100u);
-	appendByte(bytes, 0u); // mono
-	appendByte(bytes, 8u); // hrirSize
-	appendByte(bytes, 1u); // fdCount
-	appendLe16(bytes, 1400u);
-	appendByte(bytes, 5u);
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	stream << std::array<char, 8>{ 'M', 'i', 'n', 'P', 'H', 'R', '0', '3' }
+		   << std::uint32_t(44100u)
+		   << std::uint8_t(0u) // mono
+		   << std::uint8_t(8u) // hrirSize
+		   << std::uint8_t(1u) // fdCount
+		   << std::uint16_t(1400u)
+		   << std::uint8_t(5u);
 	const std::array<std::uint8_t, 5> azimuths { 1u, 4u, 4u, 4u, 1u };
-	for (std::uint8_t azimuth : azimuths) appendByte(bytes, azimuth);
+	stream << azimuths;
 	constexpr std::size_t hrirCount = 14;
 	for (std::size_t hrir = 0; hrir < hrirCount; ++hrir) {
 		for (std::size_t tap = 0; tap < 8; ++tap) {
 			const std::int32_t value = (hrir == 0 && tap == 0) ? 0x400000 : 0;
-			appendSigned24(bytes, value);
+			appendSigned24(stream, value);
 		}
 	}
 	for (std::size_t hrir = 0; hrir < hrirCount; ++hrir) {
-		appendByte(bytes, hrir == 0 ? 8u : 0u); // 6.2 fixed point -> 2 samples
+		stream << std::uint8_t(hrir == 0 ? 8u : 0u); // 6.2 fixed point -> 2 samples
 	}
-	return bytes;
+	return dev.getBuffer();
 }
 
 HrtfDataset makeRendererDataset()

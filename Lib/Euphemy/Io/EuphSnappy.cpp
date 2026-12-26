@@ -3,10 +3,14 @@
  * @file EuphSnappy.cpp
  * @brief Implements the Snappy compression and decompression proxy devices.
  */
+#include <Elvavena/Io/ElvDataStream.hpp>
+#include <Euphemy/Io/EuphBufferDevice.hpp>
+#include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <snappy-c.h>
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -26,30 +30,6 @@ constexpr size_t streamHeaderSize = 5;
 constexpr size_t chunkHeaderSize = 8;
 /** @brief Input read granularity used by the decompressor. */
 constexpr size_t decompressorInputSize = 65536;
-
-/**
- * @brief Writes a 32-bit little-endian value into a byte buffer.
- * @param destination Buffer receiving four bytes.
- * @param value Value to write.
- */
-void writeLe32(std::byte* destination, std::uint32_t value)
-{
-	for (unsigned index = 0; index < 4; ++index)
-		destination[index] = static_cast<std::byte>((value >> (8 * index)) & 0xFF);
-}
-
-/**
- * @brief Reads a 32-bit little-endian value from a byte buffer.
- * @param source Buffer holding at least four bytes.
- * @return The decoded value.
- */
-std::uint32_t readLe32(const std::byte* source)
-{
-	std::uint32_t value = 0;
-	for (unsigned index = 0; index < 4; ++index)
-		value |= static_cast<std::uint32_t>(static_cast<unsigned char>(source[index])) << (8 * index);
-	return value;
-}
 
 /**
  * @brief Converts a Snappy status code into an exception message.
@@ -79,8 +59,10 @@ size_t SnappyCompressor::processInBufferToOutBuffer()
 		reinterpret_cast<char*>(outBuffer.data()) + chunkHeaderSize, &compressedSize);
 	if (status != SNAPPY_OK)
 		throw std::runtime_error(snappyError(status, "Snappy compression failed"));
-	writeLe32(outBuffer.data(), static_cast<std::uint32_t>(compressedSize));
-	writeLe32(outBuffer.data() + 4, static_cast<std::uint32_t>(inputSize));
+	StaticBufferWrapper headerDevice(outBuffer.data(), chunkHeaderSize);
+	Elv::Io::DataStream<Elv::Util::Endian::Little, StaticBufferWrapper> headerStream(headerDevice);
+	headerStream << static_cast<std::uint32_t>(compressedSize)
+				 << static_cast<std::uint32_t>(inputSize);
 	return chunkHeaderSize + compressedSize;
 }
 
@@ -192,8 +174,11 @@ size_t SnappyDecompressor::processInBufferToOutBuffer(size_t bytesRead)
 			throw std::runtime_error("Snappy stream ended inside a chunk header");
 	}
 
-	const std::uint32_t compressedSize = readLe32(pendingInput.data());
-	const std::uint32_t uncompressedSize = readLe32(pendingInput.data() + 4);
+	ConstBufferDevice headerDevice(std::span<const std::byte>(pendingInput.data(), chunkHeaderSize));
+	Elv::Io::DataStream<Elv::Util::Endian::Little, ConstBufferDevice> headerStream(headerDevice);
+	std::uint32_t compressedSize = 0;
+	std::uint32_t uncompressedSize = 0;
+	headerStream >> compressedSize >> uncompressedSize;
 	if (compressedSize == 0 || uncompressedSize == 0)
 		throw std::runtime_error("Snappy stream contains an empty chunk");
 	if (uncompressedSize > outBuffer.size())

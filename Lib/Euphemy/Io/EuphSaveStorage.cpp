@@ -1,10 +1,13 @@
 #include <Euphemy/Io/EuphSaveStorage.hpp>
 
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Elvavena/Util/Serialization/ElvChecksum.hpp>
+#include <Euphemy/Io/EuphBufferDevice.hpp>
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -29,7 +32,7 @@ namespace Io {
 
 namespace {
 
-constexpr std::uint8_t kEnvelopeMagic[4] = {'E', 'S', 'A', 'V'};
+constexpr std::array<char, 4> kEnvelopeMagic = {'E', 'S', 'A', 'V'};
 constexpr std::uint32_t kEnvelopeVersion = 1u;
 constexpr std::string_view kSlotExtension = ".esav";
 constexpr std::size_t kMaxSlotNameLength = 128;
@@ -56,22 +59,6 @@ std::string getEnvNonEmpty(const char* name)
 		return {};
 	}
 	return std::string(value);
-}
-
-void writeLe32(std::byte* dst, std::uint32_t value) noexcept
-{
-	dst[0] = std::byte{static_cast<unsigned char>(value & 0xFFu)};
-	dst[1] = std::byte{static_cast<unsigned char>((value >> 8) & 0xFFu)};
-	dst[2] = std::byte{static_cast<unsigned char>((value >> 16) & 0xFFu)};
-	dst[3] = std::byte{static_cast<unsigned char>((value >> 24) & 0xFFu)};
-}
-
-std::uint32_t readLe32(const std::byte* src) noexcept
-{
-	return std::uint32_t(std::to_integer<unsigned char>(src[0]))
-		| (std::uint32_t(std::to_integer<unsigned char>(src[1])) << 8)
-		| (std::uint32_t(std::to_integer<unsigned char>(src[2])) << 16)
-		| (std::uint32_t(std::to_integer<unsigned char>(src[3])) << 24);
 }
 
 std::uint64_t payloadSizeFromFileSize(std::uint64_t fileSize) noexcept
@@ -471,17 +458,17 @@ SaveStorageStatus SaveStorage::writeRaw(
 		return SaveStorageStatus::DirectoryError;
 	}
 
-	std::byte header[kEnvelopeHeaderBytes] = {};
-	std::memcpy(header, kEnvelopeMagic, sizeof(kEnvelopeMagic));
-	writeLe32(header + 4, kEnvelopeVersion);
-	writeLe32(header + 8, Elv::Util::crc32c(data));
+	std::array<std::byte, kEnvelopeHeaderBytes> header{};
+	StaticBufferWrapper headerDevice(header.data(), header.size());
+	Elv::Io::DataStream<Elv::Util::Endian::Little, StaticBufferWrapper> headerStream(headerDevice);
+	headerStream << kEnvelopeMagic << kEnvelopeVersion << Elv::Util::crc32c(data);
 
 	const std::string tempPath = makeTempPath(config_.rootDirectory, slotName);
 	return writeTempAndRename(
 		config_.rootDirectory,
 		tempPath,
 		targetPath,
-		std::span<const std::byte>(header, sizeof(header)),
+		std::span<const std::byte>(header.data(), header.size()),
 		data,
 		config_.fsyncOnCommit);
 }
@@ -508,14 +495,15 @@ SaveStorageStatus SaveStorage::readRaw(
 	if (raw.size() < kEnvelopeHeaderBytes) {
 		return SaveStorageStatus::Corrupted;
 	}
-	if (std::memcmp(raw.data(), kEnvelopeMagic, sizeof(kEnvelopeMagic)) != 0) {
+	ConstBufferDevice rawDevice(std::span<const std::byte>(raw.data(), kEnvelopeHeaderBytes));
+	Elv::Io::DataStream<Elv::Util::Endian::Little, ConstBufferDevice> rawStream(rawDevice);
+	std::array<char, 4> magic{};
+	std::uint32_t version = 0;
+	std::uint32_t expectedCrc = 0;
+	rawStream >> magic >> version >> expectedCrc;
+	if (magic != kEnvelopeMagic || version != kEnvelopeVersion) {
 		return SaveStorageStatus::Corrupted;
 	}
-	if (readLe32(raw.data() + 4) != kEnvelopeVersion) {
-		return SaveStorageStatus::Corrupted;
-	}
-
-	const std::uint32_t expectedCrc = readLe32(raw.data() + 8);
 	const std::span<const std::byte> payload(
 		raw.data() + kEnvelopeHeaderBytes,
 		raw.size() - kEnvelopeHeaderBytes);

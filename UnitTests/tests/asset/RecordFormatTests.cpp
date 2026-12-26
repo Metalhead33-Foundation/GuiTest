@@ -384,44 +384,25 @@ TEST_CASE("A morph record whose payload no file could hold is refused before rea
 	// A record as small as a header and 16 target headers, but claiming 2^20 vertices with all
 	// three channels per target: 16 * 2^20 * 3 * 4 * 3 bytes, over the 512 MiB payload ceiling.
 	// The reader must refuse the count before it allocates a single delta.
-	std::vector<std::byte> bytes;
-	const auto put8 = [&bytes](std::uint8_t value) { bytes.push_back(std::byte { value }); };
-	const auto put32 = [&bytes, &put8](std::uint32_t value) {
-		put8(static_cast<std::uint8_t>((value >> 24) & 0xFFu));
-		put8(static_cast<std::uint8_t>((value >> 16) & 0xFFu));
-		put8(static_cast<std::uint8_t>((value >> 8) & 0xFFu));
-		put8(static_cast<std::uint8_t>(value & 0xFFu));
-	};
-	const auto putString = [&put8, &put32](const char* text) {
-		const std::size_t length = std::strlen(text);
-		put32(static_cast<std::uint32_t>(length + 1));
-		for (std::size_t index = 0; index < length; ++index)
-			put8(static_cast<std::uint8_t>(text[index]));
-		put8(0);
-	};
-	put8('L');
-	put8('M');
-	put8('R');
-	put8('F');
-	put8(0);
-	put8(1); // major 1
-	put8(0);
-	put8(0); // minor 0
-	put8(0);
-	put8(0); // flags
-	putString("record");
-	putString("mesh");
-	put32(1u << 20); // baseVertexCount
-	put32(0);        // baseHash
-	put32(16);       // targetCount
+	Euph::Io::MemoryDevice reader(Elv::Io::Mode::READ_WRITE);
+	Elv::Io::DataStream<Elv::Util::Endian::Big, Euph::Io::MemoryDevice> stream(reader);
+	stream << std::array<char, 4>{ 'L', 'M', 'R', 'F' }
+		   << std::uint16_t{ 1 } // major 1
+		   << std::uint16_t{ 0 } // minor 0
+		   << std::uint16_t{ 0 } // flags
+		   << std::string_view("record")
+		   << std::string_view("mesh")
+		   << std::uint32_t{ 1u << 20 } // baseVertexCount
+		   << std::uint32_t{ 0 }        // baseHash
+		   << std::uint32_t{ 16 };      // targetCount
 	for (int target = 0; target < 16; ++target) {
-		putString("t");
-		put32(0); // default weight 0.0f
-		put32(0); // minWeight 0.0f
-		put32(0x3F800000u); // maxWeight 1.0f
-		put8(7);   // position | normal | tangent
+		stream << std::string_view("t")
+			   << 0.0f // default weight
+			   << 0.0f // minWeight
+			   << 1.0f // maxWeight
+			   << std::uint8_t{ 7 }; // position | normal | tangent
 	}
-	Euph::Io::MemoryDevice reader = readerOf(std::move(bytes));
+	REQUIRE(reader.seek(0, Elv::Io::SeekOrigin::SET) == 0);
 	const MorphReadResult result = readMorphRecord(reader);
 	CHECK(result.status == RecordStatus::BadLayout);
 	CHECK_FALSE(result.ok());
