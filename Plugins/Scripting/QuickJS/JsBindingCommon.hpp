@@ -370,10 +370,11 @@ public:
 	/** @brief Disconnects and clears every tracked connection. */
 	void disconnectAll() noexcept
 	{
-		for (auto& conn : connections_) {
+		std::vector<AnyScopedConnection> pending = std::move(connections_);
+		connections_.clear();
+		for (auto& conn : pending) {
 			conn.disconnect();
 		}
-		connections_.clear();
 	}
 
 	/**

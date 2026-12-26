@@ -123,16 +123,20 @@ void BindingHolderBase::releaseAllHolders(JSContext* cx) noexcept
 	if (cx == nullptr) {
 		return;
 	}
-	auto& map = holderRegistry();
-	auto it = map.find(cx);
-	if (it == map.end()) {
-		return;
-	}
-	// Copy list before disposing: disposal callbacks are allowed to trigger JS teardown.
-	std::vector<BindingHolderBase*> snapshot = it->second;
 	JSRuntime* rt = JS_GetRuntime(cx);
-	for (BindingHolderBase* holder : snapshot) {
+	auto& map = holderRegistry();
+	for (;;) {
+		auto it = map.find(cx);
+		if (it == map.end() || it->second.empty()) {
+			break;
+		}
+		BindingHolderBase* holder = it->second.back();
+		it->second.pop_back();
+		if (it->second.empty()) {
+			map.erase(it);
+		}
 		if (holder != nullptr) {
+			holder->ownerContext_ = nullptr;
 			holder->dispose(rt);
 		}
 	}

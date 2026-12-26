@@ -516,4 +516,66 @@ TEST_CASE("Direct QuickJS NativeHolder handles options bags, defaults, locks, er
 	// Only externalWidget remains alive after Core teardown.
 	REQUIRE(WidgetMock::liveCount == 1);
 }
+
+TEST_CASE("releaseAllHolders survives re-entrant QuickJS finalization inside disconnectAll", "[scripting][quickjs][phase2]")
+{
+	using namespace Mh::Scripting::Qjs;
+
+	struct Probe {
+		int* livePtr = nullptr;
+		Elv::Util::Signal<Probe*, int> sig;
+		explicit Probe(int* counter) : livePtr(counter) { ++(*livePtr); }
+		~Probe() { --(*livePtr); }
+	};
+	using ProbeHolder = NativeHolder<Probe, NativeOwnership::Shared>;
+
+	int live = 0;
+	JSRuntime* rt = JS_NewRuntime();
+	REQUIRE(rt != nullptr);
+	JSContext* cx = JS_NewContext(rt);
+	REQUIRE(cx != nullptr);
+
+	{
+		JSClassID classId = 0;
+		qjsNewClassId(cx, &classId);
+		JSClassDef clsDef{};
+		clsDef.class_name = "ReentrantProbe";
+		clsDef.finalizer = &qjsClassFinalizer<ProbeHolder>;
+		REQUIRE(JS_NewClass(rt, classId, &clsDef) == 0);
+
+		// Holder #1: owns 4 cyclic signal connections to its own JS object.
+		// Dropping the caller's JS ref leaves only the 4 QjsCallbackRoots keeping obj1 alive,
+		// so disconnecting them inside releaseAllHolders() synchronously runs qjsClassFinalizer
+		// and deletes holder #1 mid-loop.
+		auto p1 = std::make_shared<Probe>(&live);
+		JSValue obj1 = JS_NewObjectClass(cx, static_cast<int>(classId));
+		auto* h1 = new ProbeHolder(cx, p1);
+		JS_SetOpaque(obj1, h1);
+		for (int i = 0; i < 4; ++i) {
+			connectProjectedQjsSignal(cx, obj1, "onSig", p1->sig,
+				[](Probe*, int v) { return v; }, *h1);
+		}
+
+		// Holder #2: owned only as a property on obj1, so finalizing obj1 synchronously
+		// finalizes and deletes holder #2 while releaseAllHolders() is still draining.
+		auto p2 = std::make_shared<Probe>(&live);
+		JSValue obj2 = JS_NewObjectClass(cx, static_cast<int>(classId));
+		auto* h2 = new ProbeHolder(cx, p2);
+		JS_SetOpaque(obj2, h2);
+		JS_SetPropertyStr(cx, obj1, "child", obj2); // transfers obj2 ref to obj1
+
+		REQUIRE(live == 2);
+		JS_FreeValue(cx, obj1);
+		p1.reset();
+		p2.reset();
+
+		// Must not use-after-free when h1's finalizer deletes h1 and cascades to h2.
+		BindingHolderBase::releaseAllHolders(cx);
+		REQUIRE(live == 0);
+	}
+
+	JS_FreeContext(cx);
+	JS_FreeRuntime(rt);
+	REQUIRE(live == 0);
+}
 #endif // MH_SCRIPTING_HAS_QUICKJS

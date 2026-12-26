@@ -58,12 +58,13 @@ public:
 	void release(JSRuntime* rt = nullptr) noexcept
 	{
 		JSRuntime* targetRt = rt != nullptr ? rt : rt_;
-		if (targetRt != nullptr && !JS_IsUndefined(target_)) {
-			JS_FreeValueRT(targetRt, target_);
-			target_ = JS_UNDEFINED;
-		}
+		JSValue val = target_;
+		target_ = JS_UNDEFINED;
 		cx_ = nullptr;
 		rt_ = nullptr;
+		if (targetRt != nullptr && !JS_IsUndefined(val)) {
+			JS_FreeValueRT(targetRt, val);
+		}
 	}
 
 	/** @brief The context the implementation object belongs to (null after release). */

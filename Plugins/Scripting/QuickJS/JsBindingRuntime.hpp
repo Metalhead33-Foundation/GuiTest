@@ -369,14 +369,17 @@ public:
 	void dispose(JSRuntime* rt) noexcept override
 	{
 		(void)rt;
-		connections_.disconnectAll();
+		ConnectionBag localConnections = std::move(connections_);
+		std::unique_ptr<T> localUnique;
+		std::shared_ptr<T> localShared;
 		if constexpr (Ownership == NativeOwnership::Unique) {
-			unique_.reset();
+			localUnique = std::move(unique_);
 		} else if constexpr (Ownership == NativeOwnership::Shared) {
-			shared_.reset();
+			localShared = std::move(shared_);
 		} else {
 			borrowed_ = nullptr;
 		}
+		localConnections.disconnectAll();
 	}
 
 private:
@@ -396,10 +399,10 @@ inline void qjsClassFinalizer(JSRuntime* rt, JSValue val)
 {
 	auto* holder = static_cast<Holder*>(JS_GetOpaque(val, JS_GetClassID(val)));
 	if (holder != nullptr) {
-		holder->dispose(rt);
-		BindingHolderBase::unregisterHolder(holder);
-		delete holder;
 		JS_SetOpaque(val, nullptr);
+		BindingHolderBase::unregisterHolder(holder);
+		holder->dispose(rt);
+		delete holder;
 	}
 }
 
@@ -1416,12 +1419,13 @@ public:
 	void release(JSRuntime* rt = nullptr) noexcept
 	{
 		JSRuntime* targetRt = rt ? rt : rt_;
-		if (targetRt != nullptr && !JS_IsUndefined(val_)) {
-			JS_FreeValueRT(targetRt, val_);
-			val_ = JS_UNDEFINED;
-		}
+		JSValue val = val_;
+		val_ = JS_UNDEFINED;
 		cx_ = nullptr;
 		rt_ = nullptr;
+		if (targetRt != nullptr && !JS_IsUndefined(val)) {
+			JS_FreeValueRT(targetRt, val);
+		}
 	}
 
 	/**
