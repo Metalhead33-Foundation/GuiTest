@@ -203,43 +203,46 @@ Separates full-viewport live HUDs from fixed-composition menus and brings gamepa
 canvas, a pinned draggable `WindowFrame`, D-pad focus navigation, and hot-swapping input
 prompt glyphs without hardcoding framebuffer dimensions.
 
-### Tier 4 — Missing in-game control families
+### Tier 4 — Missing in-game control families *(implemented)*
 
 Reusable, game-agnostic widgets built directly on Tiers 0–3.
 
-- **`ItemSlot`, `SlotGrid`, and `Paperdoll`:** icon slot primitive with slot-type filter
-  tag, stack count badge, radial cooldown sweep, durability/charge bar, rarity frame tint,
-  and a cursor-following drag-ghost overlay built over `DragDropManager` / `DataObject` and
-  `PopupHost`. Supports both click-to-pick-up and drag-and-drop plus right-click quick-use
-  or inspect signals. Covers Baldur's Gate inventory/paperdoll, TES II–IV gear/inventory, and
-  Delta Force loadout slots.
-- **Rich MML / comparison `ToolTip`:** extend `ToolTip` beyond plain title + body text to
-  render MML-formatted multi-section cards (header icon + rarity colour, stat key-value
-  rows, inline icons, and optional side-by-side comparison against an equipped slot).
-- **`RadialMenu` (pie selector wheel):** N-slice wedge layout, mouse-angle and
-  gamepad-stick deadzone selection, hover expansion, and center icon/caption preview
-  (Oblivion quick-wheel, Jedi Outcast/Academy weapon and force selectors).
-- **`CompassStrip` and `TacticalMapCanvas`:** scrolling bearing ribbon with cardinal ticks
-  and world-projected POI markers (Oblivion, Skyrim, Delta Force); zoomable/pannable 2D map
-  canvas with coordinate grid, layered markers, FoV cones, and clickable waypoint placement
-  (Delta Force 1–2, Morrowind/Oblivion maps).
-- **`ResourceBar` (game gauge):** health/stamina/magicka/shield/force bar with optional
-  trailing damage/heal delta drain, segmented notch ticks, label/value overlay, and support
-  for angled/skewed or circular/arc fills.
-- **`ModelPreview` (3D turntable / character viewer):** ergonomic wrapper over existing
-  `Gfx::RenderSurface` and `Gui::TextureView` (`RENDER_SURFACES.md`) adding orbit/zoom drag
-  gestures, framing/lighting preset hooks, and transparent background composition (BG/TES
-  character creation, Skyrim 3D item inspector, Jedi Outcast/Academy lightsaber/character
-  preview).
-- **`DialogueView` and `LogView`:** MML-rich scrolling transcript with pinned-to-bottom
-  auto-scroll, channel/timestamp filtering, speaker portrait header, typewriter reveal, and
-  clickable numbered reply list (BG1–2 combat log and dialogue, TES III–V dialogue/journal).
-- **`OptionCycler` and `KeyBindButton`:** gamepad-friendly `< Choice >` horizontal carousel
-  (replacing desktop `ComboBox` in game menus) and a press-any-key/button capture control
-  with conflict callback.
-- **Node/constellation canvas (optional helper):** pan/zoom graph of clickable nodes and
-  glowing connecting edges (Skyrim skill constellations, dialogue/tech/skill trees)
-  composed from Tier 1 line/glow primitives rather than bespoke engine rules.
+- **`ItemSlot`, `SlotGrid`, and `Paperdoll`:** *(done)* `LteItemSlot.{hpp,cpp}` provides
+  icon slots with accepted-type filter tags, stack count badges, radial cooldown sweeps
+  (`SdfArc`), durability bars, rarity border tints, drag-and-drop over `DragDropManager` /
+  `DataObject` (plain UTF-8 payload format `ItemSlotDataFormat`), 2D `FocusRouter`
+  navigation via `SlotGrid`, and normalized-coordinate equipment slots in `Paperdoll`.
+- **Rich MML / comparison `ToolTip`:** *(done)* `LteToolTip.{hpp,cpp}` adds
+  `ToolTipStatRow`, `ToolTipCard`, `showCard()`, `clearCard()`, and
+  `setActionResolver()` rendering header icons, rarity-coloured titles, stat key-value
+  rows, MML-formatted body text, and viewport-clamped side-by-side comparison cards while
+  preserving plain `Widget::toolTip()` behavior.
+- **`RadialMenu` (pie selector wheel):** *(done)* `LteRadialMenu.{hpp,cpp}` renders N
+  analytical `SdfArc` wedges with hover expansion, icons, center caption preview,
+  mouse-angle and gamepad-stick deadzone selection, and keyboard stepping/confirm/cancel.
+- **`CompassStrip` and `TacticalMapCanvas`:** *(done)* `LteCompassStrip.{hpp,cpp}`
+  provides a clipped scrolling bearing ribbon with cardinal ticks and world-projected POI
+  markers reusing `computeRelativeBearingRadians()`. `LteTacticalMap.{hpp,cpp}` adds a
+  zoomable/pannable 2D map canvas with coordinate grid, layer filtering, FoV cones
+  (`SdfArc`), marker selection, and waypoint placement.
+- **`ResourceBar` (game gauge):** *(done)* `LteResourceBar.{hpp,cpp}` supports
+  `Horizontal`, `Vertical`, `Angled` (via `GuiRenderer::pushTransform()`), and
+  `RadialArc` (`SdfArc`) shapes, segmented notches, overlay text formatting, and trailing
+  damage/heal lag bars reusing `TrailingDeltaValue`.
+- **`ModelPreview` (3D turntable / character viewer):** *(done)* `LteModelPreview.{hpp,cpp}`
+  wraps `Gfx::RenderSurface` and `Gui::TextureView` following `RENDER_SURFACES.md`
+  (prepass `prepareSurface()`, live/cached modes, auto-resize, transparent composition by
+  default, orbit/pan/zoom gestures, auto-rotate, and lighting preset signals).
+- **`DialogueView` and `LogView`:** *(done)* `LteDialogueView.{hpp,cpp}` adds MML-rich
+  channel-filtered `LogView` with pinned-to-bottom auto-scroll plus RPG `DialogueView`
+  with portrait header, UTF-8 typewriter reveal/skip, and clickable/numbered/`1`..`9`/arrow
+  replies.
+- **`OptionCycler` and `KeyBindButton`:** *(done)* `LteGameOptions.{hpp,cpp}` adds the
+  gamepad-friendly `< Choice >` `OptionCycler` and press-any-key / gamepad-button
+  `KeyBindButton` with `formatInputBinding()` and `ConflictResolver` rejection signal.
+- **Node/constellation canvas (optional helper):** *(done)* `LteNodeGraphCanvas.{hpp,cpp}`
+  provides a pan/zoom constellation graph with additive glow halos/edges, hit-testing, and
+  connected-neighbor directional navigation (`FocusDirection`).
 
 *Exit criteria:* every control above has a header under `Lib/Lotte/Gui/Controls/`, model or
 callback seams that keep game rules outside `Lib/Lotte`, and keyboard + mouse + gamepad

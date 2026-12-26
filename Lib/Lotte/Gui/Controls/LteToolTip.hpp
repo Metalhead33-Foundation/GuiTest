@@ -56,11 +56,50 @@
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
+#include <Lotte/Text/LteMml.hpp>
 #include <glm/glm.hpp>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
+
+/** @brief One key-value stat row inside a rich @ref Lotte::Gui::ToolTipCard. */
+struct ToolTipStatRow {
+	/** @brief Left-aligned stat label (e.g. `"Damage"`). */
+	std::string label;
+	/** @brief Right-aligned stat value (e.g. `"14-22"`). */
+	std::string value;
+	/** @brief Colour applied to @ref value. */
+	glm::fvec4 valueColour { 0.92f, 0.92f, 0.88f, 1.0f };
+};
+
+/** @brief Rich multi-section tooltip card supporting MML body text, stats, icon, and comparison. */
+struct ToolTipCard {
+	/** @brief Card title line. */
+	std::string title;
+	/** @brief Rarity or semantic title colour. */
+	glm::fvec4 titleColour { 1.0f, 0.96f, 0.80f, 1.0f };
+	/** @brief Optional subtitle/category line below the title. */
+	std::string subtitle;
+	/** @brief Subtitle text colour. */
+	glm::fvec4 subtitleColour { 0.72f, 0.74f, 0.80f, 1.0f };
+	/** @brief Optional header icon binding. */
+	GuiTextureBinding headerIcon {};
+	/** @brief Normalized UV rectangle within @ref headerIcon. */
+	TextureCoordDuo headerIconUv {};
+	/** @brief Square header icon size in pixels. */
+	float headerIconSize = 28.0f;
+	/** @brief Optional rich body markup parsed with @ref Lotte::Text::MmlParser. */
+	std::string bodyMml;
+	/** @brief Optional key-value stat rows. */
+	std::vector<ToolTipStatRow> stats;
+	/** @brief Optional footer line (e.g. value/weight or action hint). */
+	std::string footer;
+	/** @brief Footer text colour. */
+	glm::fvec4 footerColour { 0.65f, 0.68f, 0.72f, 1.0f };
+};
 
 /** @brief The look and the clock a tooltip falls back to. */
 struct ToolTipStyle {
@@ -174,6 +213,30 @@ public:
 	void tick(float deltaSeconds);
 	/** @brief Hides immediately and forgets the pending delay. */
 	void hide();
+	/**
+	 * @brief Immediately displays a rich MML tooltip card (and optional side-by-side comparison).
+	 * @param primary Main item/entity card anchored against `[anchorTopLeft, anchorBottomRight]`.
+	 * @param anchorTopLeft Top-left pixel corner of the anchor widget/slot.
+	 * @param anchorBottomRight Bottom-right pixel corner of the anchor widget/slot.
+	 * @param comparison Optional secondary card (e.g. equipped item) placed beside @p primary.
+	 */
+	void showCard(const ToolTipCard& primary,
+		      const glm::fvec2& anchorTopLeft,
+		      const glm::fvec2& anchorBottomRight,
+		      const std::optional<ToolTipCard>& comparison = std::nullopt);
+	/** @brief Clears any active rich card and hides the tooltip. */
+	void clearCard();
+	/** @brief True while a rich @ref ToolTipCard is displayed. */
+	bool hasRichCard() const noexcept { return richCardActive_; }
+	/** @brief Installs an optional inline action-prompt resolver for rich card `bodyMml`. */
+	void setActionResolver(Text::MmlParser::ActionResolver resolver)
+	{
+		actionResolver_ = std::move(resolver);
+	}
+	/** @brief Pixel bounds of the primary rich card when active. */
+	Gfx::PixelRect primaryCardRect() const noexcept { return primaryCardRect_; }
+	/** @brief Pixel bounds of the comparison rich card when active. */
+	Gfx::PixelRect comparisonCardRect() const noexcept { return comparisonCardRect_; }
 	///@}
 
 	/// @name Geometry and bounds
@@ -297,6 +360,18 @@ private:
 	TextMeasurer measurer;
 	/** @brief Theme in force, or null. */
 	const Theme* themedTheme = nullptr;
+	/** @brief Optional action resolver used when parsing rich card MML. */
+	Text::MmlParser::ActionResolver actionResolver_;
+	/** @brief True when displaying a rich card via @ref showCard(). */
+	bool richCardActive_ = false;
+	/** @brief Primary rich card payload. */
+	ToolTipCard primaryCard_;
+	/** @brief Optional side-by-side comparison card payload. */
+	std::optional<ToolTipCard> comparisonCard_;
+	/** @brief Computed pixel bounds for the primary rich card. */
+	Gfx::PixelRect primaryCardRect_ {};
+	/** @brief Computed pixel bounds for the comparison rich card. */
+	Gfx::PixelRect comparisonCardRect_ {};
 };
 
 } // namespace Gui

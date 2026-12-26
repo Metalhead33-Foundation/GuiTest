@@ -186,6 +186,15 @@ SOURCES += \
     Gui/Controls/LteLabelAnimation.cpp \
     Gui/Controls/LteWidgetAnimation.cpp \
     Gui/Controls/LteWindowFrame.cpp \
+    Gui/Controls/LteItemSlot.cpp \
+    Gui/Controls/LteRadialMenu.cpp \
+    Gui/Controls/LteCompassStrip.cpp \
+    Gui/Controls/LteTacticalMap.cpp \
+    Gui/Controls/LteResourceBar.cpp \
+    Gui/Controls/LteModelPreview.cpp \
+    Gui/Controls/LteDialogueView.cpp \
+    Gui/Controls/LteGameOptions.cpp \
+    Gui/Controls/LteNodeGraphCanvas.cpp \
     Gui/Controls/LteButton.cpp \
     Gui/Controls/LteCheckBox.cpp \
     Gui/Controls/LteScrollBar.cpp \
@@ -420,6 +429,15 @@ HEADERS += \
     Gui/Controls/LteLabelAnimation.hpp \
     Gui/Controls/LteWidgetAnimation.hpp \
     Gui/Controls/LteWindowFrame.hpp \
+    Gui/Controls/LteItemSlot.hpp \
+    Gui/Controls/LteRadialMenu.hpp \
+    Gui/Controls/LteCompassStrip.hpp \
+    Gui/Controls/LteTacticalMap.hpp \
+    Gui/Controls/LteResourceBar.hpp \
+    Gui/Controls/LteModelPreview.hpp \
+    Gui/Controls/LteDialogueView.hpp \
+    Gui/Controls/LteGameOptions.hpp \
+    Gui/Controls/LteNodeGraphCanvas.hpp \
     Gui/Controls/LteButton.hpp \
     Gui/Controls/LteCheckBox.hpp \
     Gui/Core/LteRangeValue.hpp \
