@@ -5,11 +5,22 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Net/ElvLoopbackTransport.hpp>
 #include <Elvavena/Net/ElvNetSession.hpp>
+#include <Euphemy/Net/EuphHttpClient.hpp>
+#include <Euphemy/Net/EuphHttpCodecs.hpp>
+#include <Euphemy/Net/EuphHttpConnection.hpp>
+#include <Euphemy/Net/EuphHttpServer.hpp>
 #include <Euphemy/Net/EuphNetSecurity.hpp>
 #include <Euphemy/Net/EuphStunNatTraversal.hpp>
 #include <Euphemy/Net/EuphUdpTransport.hpp>
+#include <Euphemy/Io/EuphTlsDevice.hpp>
 #include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
+#include <openssl/asn1.h>
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -476,4 +487,302 @@ TEST_CASE("StunNatTraversal discovers reflexive endpoint and probes peer candida
 	const auto probeMsg = decodeStunMessage(std::span<const std::byte>(peerBuf.data(), peerRx->size));
 	REQUIRE(probeMsg.has_value());
 	REQUIRE(probeMsg->type == static_cast<std::uint16_t>(StunMessageType::BindingRequest));
+}
+
+// ---------------------------------------------------------------------------
+// Feature 6.3 — OpenSSL TlsDevice & Chunked/Keep-Alive HTTP codecs tests
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct EphemeralCert {
+	std::string certPem;
+	std::string keyPem;
+};
+
+std::string bioToString(BIO* bio) {
+	BUF_MEM* mem = nullptr;
+	BIO_get_mem_ptr(bio, &mem);
+	if (mem == nullptr || mem->data == nullptr) return {};
+	return std::string(mem->data, mem->length);
+}
+
+EphemeralCert makeSelfSignedCert(const char* commonName, const char* san) {
+	EphemeralCert out;
+	EVP_PKEY* pkey = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256");
+	REQUIRE(pkey != nullptr);
+
+	X509* cert = X509_new();
+	REQUIRE(cert != nullptr);
+	X509_set_version(cert, 2);
+	ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
+	X509_gmtime_adj(X509_get_notBefore(cert), -60);
+	X509_gmtime_adj(X509_get_notAfter(cert), 3600);
+	X509_set_pubkey(cert, pkey);
+
+	X509_NAME* name = X509_get_subject_name(cert);
+	X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+		reinterpret_cast<const unsigned char*>(commonName), -1, -1, 0);
+	X509_set_issuer_name(cert, name);
+
+	X509V3_CTX ctx {};
+	X509V3_set_ctx_nodb(&ctx);
+	X509V3_set_ctx(&ctx, cert, cert, nullptr, nullptr, 0);
+	X509_EXTENSION* ext = X509V3_EXT_conf_nid(nullptr, &ctx, NID_subject_alt_name, san);
+	REQUIRE(ext != nullptr);
+	X509_add_ext(cert, ext, -1);
+	X509_EXTENSION_free(ext);
+
+	REQUIRE(X509_sign(cert, pkey, EVP_sha256()) > 0);
+
+	BIO* certBio = BIO_new(BIO_s_mem());
+	BIO* keyBio = BIO_new(BIO_s_mem());
+	REQUIRE(PEM_write_bio_X509(certBio, cert) == 1);
+	REQUIRE(PEM_write_bio_PrivateKey(keyBio, pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1);
+	out.certPem = bioToString(certBio);
+	out.keyPem = bioToString(keyBio);
+
+	BIO_free(certBio);
+	BIO_free(keyBio);
+	X509_free(cert);
+	EVP_PKEY_free(pkey);
+	return out;
+}
+
+class EchoHttpHandler final : public HttpRequestHandler {
+public:
+	bool handle(const HttpRequest& request, HttpResponse& response) override {
+		response.statusCode = 200;
+		response.reason = "OK";
+		setHeader(response.headers, "Content-Type", "text/plain");
+		if (request.method == HttpMethod::Get) {
+			response.body = "GET:" + request.target;
+		} else {
+			response.body = "ECHO:" + request.body;
+		}
+		return true;
+	}
+};
+
+} // namespace
+
+TEST_CASE("makeChunkedHttpBodyCodec encodes, decodes, handles trailers, and falls back to Content-Length", "[net][http][tls][euphemy]") {
+	ChunkedCodecOptions opts;
+	opts.chunkSize = 5;
+	const HttpBodyCodec codec = makeChunkedHttpBodyCodec(opts);
+
+	// Empty GET stays unchunked.
+	HttpHeaders getHeaders;
+	std::string emptyBody;
+	codec.encode(getHeaders, emptyBody);
+	REQUIRE(findHeader(getHeaders, "Transfer-Encoding") == nullptr);
+
+	// Multi-chunk round-trip.
+	HttpHeaders headers;
+	setHeader(headers, "Content-Length", "999");
+	std::string body = "hello chunked world!";
+	codec.encode(headers, body);
+	REQUIRE(findHeader(headers, "Content-Length") == nullptr);
+	REQUIRE(headerValue(headers, "Transfer-Encoding") == "chunked");
+	REQUIRE(body.find("5\r\nhello\r\n") == 0);
+	REQUIRE(body.find("0\r\n\r\n") != std::string::npos);
+
+	HttpLimits limits;
+	limits.maxBodyBytes = 1024;
+	std::string decoded;
+	std::size_t consumed = 0;
+	HttpError error = HttpError::None;
+	REQUIRE(codec.decode(body, headers, limits, decoded, consumed, error) == HttpParseStatus::Ok);
+	REQUIRE(decoded == "hello chunked world!");
+	REQUIRE(consumed == body.size());
+
+	// Partial reads return Incomplete.
+	for (std::size_t i = 0; i < body.size(); ++i) {
+		REQUIRE(codec.decode(std::string_view(body.data(), i), headers, limits, decoded, consumed, error)
+			== HttpParseStatus::Incomplete);
+	}
+
+	// Chunk extensions + trailer headers.
+	const std::string withTrailer = "5;ext=1\r\nhello\r\n6;foo=bar\r\n world\r\n0\r\nX-Trailer: yes\r\n\r\n";
+	REQUIRE(codec.decode(withTrailer, headers, limits, decoded, consumed, error) == HttpParseStatus::Ok);
+	REQUIRE(decoded == "hello world");
+	REQUIRE(consumed == withTrailer.size());
+
+	// Body limit enforcement.
+	HttpLimits tiny;
+	tiny.maxBodyBytes = 4;
+	REQUIRE(codec.decode(withTrailer, headers, tiny, decoded, consumed, error) == HttpParseStatus::Error);
+	REQUIRE(error == HttpError::BodyTooLarge);
+
+	// Malformed hex size rejected.
+	REQUIRE(codec.decode("zz\r\n", headers, limits, decoded, consumed, error) == HttpParseStatus::Error);
+	REQUIRE(error == HttpError::InvalidHeader);
+
+	// Fallback to Content-Length when Transfer-Encoding is absent.
+	HttpHeaders fixedHeaders;
+	setHeader(fixedHeaders, "Content-Length", "5");
+	REQUIRE(codec.decode("12345extra", fixedHeaders, limits, decoded, consumed, error) == HttpParseStatus::Ok);
+	REQUIRE(decoded == "12345");
+	REQUIRE(consumed == 5);
+}
+
+TEST_CASE("shouldKeepAlive honors HTTP/1.1, HTTP/1.0, and Connection headers", "[net][http][tls][euphemy]") {
+	HttpRequest req;
+	HttpResponse resp;
+
+	req.version = "HTTP/1.1";
+	REQUIRE(shouldKeepAlive(req, resp));
+	setHeader(req.headers, "Connection", "close");
+	REQUIRE_FALSE(shouldKeepAlive(req, resp));
+
+	req.headers.clear();
+	setHeader(resp.headers, "Connection", "close");
+	REQUIRE_FALSE(shouldKeepAlive(req, resp));
+
+	req.version = "HTTP/1.0";
+	resp.headers.clear();
+	REQUIRE_FALSE(shouldKeepAlive(req, resp));
+	setHeader(req.headers, "Connection", "keep-alive");
+	REQUIRE(shouldKeepAlive(req, resp));
+	setHeader(resp.headers, "Connection", "close");
+	REQUIRE_FALSE(shouldKeepAlive(req, resp));
+}
+
+TEST_CASE("HTTPS loopback HttpServer and HttpClient communicate over OpenSSL TlsDevice", "[net][http][tls][euphemy]") {
+	const EphemeralCert serverCert = makeSelfSignedCert("localhost", "DNS:localhost,IP:127.0.0.1");
+	const EphemeralCert rogueCert = makeSelfSignedCert("rogue", "DNS:rogue");
+
+	ChunkedCodecOptions chunkOpts;
+	chunkOpts.chunkSize = 7;
+	const HttpBodyCodec chunked = makeChunkedHttpBodyCodec(chunkOpts);
+
+	EchoHttpHandler handler;
+	HttpServerOptions serverOpts;
+	serverOpts.bodyCodec = chunked;
+	serverOpts.requestTimeout = std::chrono::milliseconds(2000);
+	HttpServer server("127.0.0.1", "0", handler, serverOpts);
+
+	Euph::Io::TlsConfig serverTls;
+	serverTls.verifyPeer = false;
+	serverTls.certificatePem = serverCert.certPem;
+	serverTls.privateKeyPem = serverCert.keyPem;
+	serverTls.useDefaultVerifyPaths = false;
+
+	HttpServerHooks hooks;
+	hooks.upgradeConnection = makeHttpsServerUpgrade(serverTls);
+	hooks.keepAlive = makeKeepAliveHook();
+	server.setHooks(std::move(hooks));
+	REQUIRE(server.start());
+	const auto port = server.localPort();
+	REQUIRE(port.has_value());
+	const std::string portStr = std::to_string(*port);
+
+	// 1. Verified GET + POST (chunked request & chunked response).
+	{
+		std::thread t([&]() {
+			REQUIRE(server.serveOne()); // GET
+			REQUIRE(server.serveOne()); // POST
+		});
+
+		HttpsClientTransportOptions txOpts;
+		txOpts.tls.verifyPeer = true;
+		txOpts.tls.serverName = "localhost";
+		txOpts.tls.caPem = serverCert.certPem;
+		txOpts.tls.useDefaultVerifyPaths = false;
+		txOpts.bodyCodec = chunked;
+		txOpts.timeout = std::chrono::milliseconds(2000);
+
+		HttpClientOptions clientOpts;
+		clientOpts.bodyCodec = chunked;
+		clientOpts.transport = makeHttpsClientTransport("127.0.0.1", portStr, txOpts);
+		HttpClient client("127.0.0.1", portStr, clientOpts);
+
+		HttpRequest getReq;
+		getReq.method = HttpMethod::Get;
+		getReq.target = "/hello";
+		setHeader(getReq.headers, "Connection", "close");
+		const HttpResult getRes = client.request(getReq);
+		REQUIRE(getRes.ok);
+		REQUIRE(getRes.response.statusCode == 200);
+		REQUIRE(getRes.response.body == "GET:/hello");
+
+		HttpRequest postReq;
+		postReq.method = HttpMethod::Post;
+		postReq.target = "/echo";
+		postReq.body = "chunked-over-tls-payload-0123456789";
+		setHeader(postReq.headers, "Connection", "close");
+		const HttpResult postRes = client.request(postReq);
+		REQUIRE(postRes.ok);
+		REQUIRE(postRes.response.statusCode == 200);
+		REQUIRE(postRes.response.body == "ECHO:chunked-over-tls-payload-0123456789");
+		t.join();
+	}
+
+	// 2. Untrusted CA must fail verification cleanly.
+	{
+		std::thread t([&]() { (void)server.serveOne(); });
+		HttpsClientTransportOptions badOpts;
+		badOpts.tls.verifyPeer = true;
+		badOpts.tls.serverName = "localhost";
+		badOpts.tls.caPem = rogueCert.certPem;
+		badOpts.tls.useDefaultVerifyPaths = false;
+		badOpts.timeout = std::chrono::milliseconds(2000);
+
+		HttpClientOptions clientOpts;
+		clientOpts.transport = makeHttpsClientTransport("127.0.0.1", portStr, badOpts);
+		HttpClient client("127.0.0.1", portStr, clientOpts);
+
+		HttpRequest req;
+		req.method = HttpMethod::Get;
+		req.target = "/should-fail";
+		const HttpResult res = client.request(req);
+		REQUIRE_FALSE(res.ok);
+		t.join();
+	}
+
+	// 3. Keep-alive: 2 sequential requests over a single TlsDevice connection.
+	{
+		std::thread t([&]() { REQUIRE(server.serveOne()); });
+		Euph::Io::Socket sock(Euph::Io::AddressFamily::IPV4, Euph::Io::SocketType::TCP,
+			"127.0.0.1", portStr.c_str());
+		sock.setBlocking(true);
+		HttpConnection::setTimeouts(sock, std::chrono::milliseconds(2000));
+		REQUIRE(sock.connectTo());
+
+		Euph::Io::TlsConfig clientTls;
+		clientTls.role = Euph::Io::TlsRole::Client;
+		clientTls.verifyPeer = true;
+		clientTls.serverName = "localhost";
+		clientTls.caPem = serverCert.certPem;
+		clientTls.useDefaultVerifyPaths = false;
+		Euph::Io::TlsDevice tls(sock, clientTls, true);
+		REQUIRE(tls.isValid());
+		REQUIRE(tls.peerVerified());
+
+		HttpLimits limits;
+		std::string message;
+		HttpRequest req1;
+		req1.method = HttpMethod::Get;
+		req1.target = "/first";
+		req1.host = "localhost";
+		REQUIRE(HttpConnection::write(tls, serializeRequest(req1, &chunked), message) == HttpError::None);
+		HttpResponse resp1;
+		REQUIRE(HttpConnection::readResponse(tls, limits, true, resp1, message, &chunked) == HttpError::None);
+		REQUIRE(resp1.body == "GET:/first");
+		REQUIRE(headerValue(resp1.headers, "Connection") == "keep-alive");
+
+		HttpRequest req2;
+		req2.method = HttpMethod::Get;
+		req2.target = "/second";
+		req2.host = "localhost";
+		setHeader(req2.headers, "Connection", "close");
+		REQUIRE(HttpConnection::write(tls, serializeRequest(req2, &chunked), message) == HttpError::None);
+		HttpResponse resp2;
+		REQUIRE(HttpConnection::readResponse(tls, limits, true, resp2, message, &chunked) == HttpError::None);
+		REQUIRE(resp2.body == "GET:/second");
+		REQUIRE(headerValue(resp2.headers, "Connection") == "close");
+		t.join();
+	}
+
+	server.stop();
 }

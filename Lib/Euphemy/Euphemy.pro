@@ -41,6 +41,7 @@ SOURCES += \
  Io/EuphSnappy.cpp \
  Io/EuphStdfileWrapper.cpp \
  Io/EuphTempFile.cpp \
+ Io/EuphTlsDevice.cpp \
  Io/EuphZlib.cpp \
  Io/EuphPackageArchive.cpp \
  Io/EuphPackageArchivePhysFs.cpp \
@@ -74,6 +75,7 @@ SOURCES += \
  Memory/EuphMemory.cpp \
  Memory/EuphVirtualMemory.cpp \
  Net/EuphHttpClient.cpp \
+ Net/EuphHttpCodecs.cpp \
  Net/EuphHttpConnection.cpp \
  Net/EuphHttpServer.cpp \
  Net/EuphNetSecurity.cpp \
@@ -111,6 +113,7 @@ HEADERS += \
  Io/EuphSnappy.hpp \
  Io/EuphStdfileWrapper.hpp \
  Io/EuphTempFile.hpp \
+ Io/EuphTlsDevice.hpp \
  Io/EuphZlib.hpp \
  Io/EuphPackageArchive.hpp \
  Io/EuphPackageArchivePhysFs.hpp \
@@ -147,6 +150,7 @@ HEADERS += \
  Memory/EuphMemory.hpp \
  Memory/EuphVirtualMemory.hpp \
  Net/EuphHttpClient.hpp \
+ Net/EuphHttpCodecs.hpp \
  Net/EuphHttpConnection.hpp \
  Net/EuphHttpServer.hpp \
  Net/EuphNetSecurity.hpp \

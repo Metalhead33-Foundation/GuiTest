@@ -37,6 +37,7 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphSaveStorage.hpp` / `.cpp` | `resolveUserDataDirectory` (XDG, macOS Library, Windows AppData, Android internal storage) and `SaveStorage`: atomic temp-file + `fsync` + rename save slots with `ESAV` CRC-32C envelope, quotas, slot enumeration, and `Elv::Io::VersionedArchive` helpers |
 | `EuphStdfileWrapper.hpp` | Adapts `FILE*` / standard streams to `Elv::Io::Device` |
 | `EuphTempFile.hpp` | Temporary-file creation (`mkstemp`, `O_TMPFILE`, ...) and RAII cleanup |
+| `EuphTlsDevice.hpp` / `.cpp` | OpenSSL 3.x `TlsDevice` (`Elv::Io::Device`) wrapping any borrowed device via custom `BIO_METHOD`, supporting TLS 1.2/1.3, file or in-memory PEM certs/CA, SNI + hostname/IP verification, and ALPN |
 | `EuphSocket.hpp` | Sockets as `Elv::Io::Device`: address families, TCP/UDP, connect/bind/listen/accept, opaque `Elv::Net::Endpoint` conversion, non-blocking datagram send/receive. Owns WinSock lifetime and frees `addrinfo` |
 | `EuphZstd.hpp` / `.cpp` | `ZstdCompressor` (write proxy) and `ZstdDecompressor` (read proxy) |
 | `EuphZlib.hpp` / `.cpp` | `ZlibCompressor` (write proxy) and `ZlibDecompressor` (read proxy) over a standard zlib stream (header + DEFLATE + Adler-32); used by KTX2 scheme 3 |
@@ -54,6 +55,9 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphHttpClient.hpp` / `.cpp` | Minimal blocking HTTP client over TCP or connected UDP; one socket per request, `Content-Length` framing, sync result and executor-friendly `requestAsync`, `Signal<HttpFailure>`, and `HttpClientOptions` `transport`/`bodyCodec` seams |
 | `EuphHttpServer.hpp` / `.cpp` | Minimal TCP/UDP server scaffold; bind/listen, read one request, delegate to a pure-virtual `HttpRequestHandler`, serialize the response and close; `HttpServerHooks` (`onConnection`, `upgradeConnection`, `decodeRequest`, `authorise`, `decorateResponse`, `keepAlive`) plus `HttpServerOptions::bodyCodec` |
 | `EuphHttpConnection.hpp` / `.cpp` | Shared blocking read/write helpers over any `Elv::Io::Device` (socket or upgraded stream), timeout configuration and HTTP parser progress |
+| `EuphHttpCodecs.hpp` / `.cpp` | `makeChunkedHttpBodyCodec` (RFC 9112 chunked encode/decode with trailers and `Content-Length` fallback), `shouldKeepAlive` / `makeKeepAliveHook`, `makeHttpsClientTransport`, and `makeHttpsServerUpgrade` |
+| `EuphNetSecurity.hpp` / `.cpp` | OpenSSL 3.x `AeadCipher` (`ChaCha20-Poly1305` / `AES-256-GCM`), sliding 64-bit `ReplayWindow`, X25519 + HKDF-SHA256 key derivation, `AeadSessionSecurity` (`Elv::Net::SessionSecurity`), and `makeAeadUdpSecurityPolicy` (`UdpSecurityPolicy`) |
+| `EuphStunNatTraversal.hpp` / `.cpp` | RFC 5389 STUN wire codec over `Elv::Io::DataStream<Elv::Util::Endian::Big>` (IPv4/IPv6 `XOR-MAPPED-ADDRESS` & `MAPPED-ADDRESS`), `StunNatTraversal` (`Elv::Net::NatTraversal`) reflexive discovery, and UDP hole-punching `probeCandidate` |
 
 The transport is intentionally thin. Protocol state (reliability, fragmentation,
 heartbeats) lives in `Lib/Elvavena/Net/ElvNetSession.*`; session encryption/authentication
@@ -272,9 +276,9 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
 
 ## TODOs and known gaps
 
-- [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
-      them into a concrete consumer (asset streaming payloads or per-frame scratch) before
-      treating them as production code.
+- [ ] **[Deferred]** The `MemoryManager` arenas are optional and currently unused by the rest of
+      the tree. Arena wiring into concrete consumers is deferred until memory or fragmentation
+      profiling demonstrates a concrete need.
 - [ ] **[Deferred]** The platform wrappers are only *executed* on Linux: epoll, `select`, the polling
       loop, io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
       chains, bundles, zero-copy sends, SQPOLL, futex/`waitid`/`msg_ring`) and the thread-pool
@@ -295,12 +299,16 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
       `Elv::Io::Device`) reads `smpl`, `cue `, and `LIST`/`adtl` (`labl`/`note`/`ltxt`) chunks,
       `SoundFile::readWaveMetadata()` exposes them, and `Hrk::parseWaveLoopInfo` delegates to the
       same implementation (`[euphemy][audio][riff]`, `[audio][wave]`).
-- [ ] Concrete netcode security, STUN and HTTPS/TLS over OpenSSL (`Net/`, `Io/`): implement
-      authenticated/encrypted UDP session protection (key agreement, AEAD datagram sealing,
-      anti-replay window) for `Elv::Net::SessionSecurity` and `UdpSecurityPolicy`; add an RFC 5389
-      STUN reflexive-endpoint discovery and UDP hole-punching helper for `Elv::Net::NatTraversal`;
-      and provide an OpenSSL-backed `TlsDevice` stream wrapper plus chunked/keep-alive
-      `HttpBodyCodec` so `EuphHttpClient` can talk to HTTPS endpoints (\ref doc_sdk_roadmap §4).
+- [x] Concrete netcode security, STUN and HTTPS/TLS over OpenSSL (`Net/`, `Io/`):
+      `EuphNetSecurity.hpp` implements `AeadSessionSecurity` (`Elv::Net::SessionSecurity`) and
+      `makeAeadUdpSecurityPolicy` (`UdpSecurityPolicy`) with X25519 key agreement, HKDF-SHA256,
+      ChaCha20-Poly1305/AES-256-GCM AEAD sealing and a sliding 64-bit `ReplayWindow`
+      (`[net][security][euphemy]`). `EuphStunNatTraversal.hpp` implements the RFC 5389 STUN wire
+      codec over `Elv::Io::DataStream<Elv::Util::Endian::Big>`, reflexive-endpoint discovery and
+      UDP hole-punching `probeCandidate` (`[net][stun][euphemy]`). `EuphTlsDevice.hpp` and
+      `EuphHttpCodecs.hpp` provide an OpenSSL-backed `TlsDevice`, RFC 9112 chunked/keep-alive
+      `HttpBodyCodec` and HTTPS client/server factories (`[net][http][tls][euphemy]`,
+      \ref doc_sdk_roadmap §4).
 - [x] Filesystem watcher for asset hot-reload (`Platform/`): `FileWatcher` (`inotify` on Linux,
       `kqueue` on BSD/macOS, `ReadDirectoryChangesW` on Windows) and `AssetHotReloader`
       (`EuphFileWatcher.hpp`, `[euphemy][platform][watcher]`) integrate with `EventPoller` and

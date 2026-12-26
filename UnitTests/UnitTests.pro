@@ -54,6 +54,7 @@ LIBS += -lassimp
 # `PackageArchiveTests.cpp` mounts a container through PhysicsFS directly (the `.epak` archiver
 # of `Lib/Euphemy/Io/EuphPackageArchivePhysFs.hpp`), and Euphemy keeps its own copy private.
 LIBS += -lphysfs
+LIBS += -lcrypto
 LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
 # The window layer: the suite pins the abstract contract, the null window, the
 # factory's native-else-null fallback, and - when a server is reachable - a real window's

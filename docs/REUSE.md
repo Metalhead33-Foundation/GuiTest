@@ -431,6 +431,7 @@ failure this section exists to catch.
 | [`EuphSocket.hpp`](../Lib/Euphemy/Io/EuphSocket.hpp) | `Socket`, `SocketHandle`, `SocketLength`, `SocketState`, `SocketSystemInitializer`, `AddressFamily`, `SocketType` | where is the portable socket wrapper? |
 | [`EuphStdfileWrapper.hpp`](../Lib/Euphemy/Io/EuphStdfileWrapper.hpp) | `StdfileWrapper` | how do I treat stdin/stdout/stderr as devices? |
 | [`EuphTempFile.hpp`](../Lib/Euphemy/Io/EuphTempFile.hpp) | `TempFile`, `MemoryMappedTempFile` | how do I get a temporary file (or a mapped one) that cleans itself up? |
+| [`EuphTlsDevice.hpp`](../Lib/Euphemy/Io/EuphTlsDevice.hpp) | `TlsDevice`, `TlsConfig`, `TlsRole`, `TlsMinVersion` | how do I wrap any `Elv::Io::Device` in an OpenSSL 3.x TLS stream? |
 | [`EuphZstd.hpp`](../Lib/Euphemy/Io/EuphZstd.hpp) | `ZstdCompressor`, `ZstdDecompressor` | how do I wrap a stream in Zstd compression? |
 | [`EuphZlib.hpp`](../Lib/Euphemy/Io/EuphZlib.hpp) | `ZlibCompressor`, `ZlibDecompressor` | how do I wrap a stream in standard zlib compression/decompression? |
 | [`PhysFS.hpp`](../Lib/Euphemy/Io/PhysFS.hpp) | `Device`, `System` | how do I read from a PhysFS archive as a device? |
@@ -486,6 +487,7 @@ failure this section exists to catch.
 | Header | Types | Question it answers |
 |---|---|---|
 | [`EuphHttpClient.hpp`](../Lib/Euphemy/Net/EuphHttpClient.hpp) | `HttpClient`, `HttpClientOptions`, `HttpResult` | how do I make one HTTP request over TCP or UDP? |
+| [`EuphHttpCodecs.hpp`](../Lib/Euphemy/Net/EuphHttpCodecs.hpp) | `ChunkedCodecOptions`, `HttpsClientTransportOptions`, `makeChunkedHttpBodyCodec`, `shouldKeepAlive`, `makeKeepAliveHook`, `makeHttpsClientTransport`, `makeHttpsServerUpgrade` | how do I add RFC 9112 chunked transfer encoding, keep-alive policy and HTTPS/TLS factories to `HttpClient`/`HttpServer`? |
 | [`EuphHttpConnection.hpp`](../Lib/Euphemy/Net/EuphHttpConnection.hpp) | `HttpConnection` | how do I read/write an HTTP message over a socket? |
 | [`EuphHttpServer.hpp`](../Lib/Euphemy/Net/EuphHttpServer.hpp) | `HttpServer`, `HttpServerOptions`, `HttpRequestHandler`, `HttpServerHooks` | where is the small HTTP server scaffold? |
 | [`EuphNetSecurity.hpp`](../Lib/Euphemy/Net/EuphNetSecurity.hpp) | `AeadCipher`, `ReplayWindow`, `X25519KeyPair`, `AeadKeyMaterial`, `AeadDirectionalKeys`, `AeadSessionSecurity`, `makeAeadUdpSecurityPolicy` | how do I protect `Session` or `UdpTransport` datagrams with OpenSSL AEAD, X25519 and replay checks? |
