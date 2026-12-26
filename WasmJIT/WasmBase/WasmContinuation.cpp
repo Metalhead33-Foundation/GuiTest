@@ -1491,6 +1491,11 @@ bool HostContinuation::resume(std::int32_t arg, ContinuationResumeResult* result
 	return true;
 }
 
+bool HostContinuation::inContinuation() noexcept
+{
+	return t_currentWorker != nullptr;
+}
+
 std::int32_t HostContinuation::suspendCurrent(std::int32_t tag, std::int32_t value,
 		std::int32_t* resumedValue) noexcept
 {
