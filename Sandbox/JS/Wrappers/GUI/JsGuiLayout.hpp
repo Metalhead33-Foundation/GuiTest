@@ -13,7 +13,7 @@
  * See `Lotte::Gui::GuiViewport` for the mapping itself; this file only translates the
  * options object and the properties.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

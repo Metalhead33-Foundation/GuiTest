@@ -3,7 +3,7 @@
 #include <GuiScene.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Text/LteMarkupColour.hpp>
-#include <JS/JsCompat.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 #include <cstring>
 #include <optional>
 #include <stdexcept>

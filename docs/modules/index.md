@@ -51,7 +51,7 @@ fixed ([`../DOCUMENTATION.md`](../DOCUMENTATION.md) §3): **Implemented**, **Par
 | \subpage mod_jkl | Implemented | The Sith-engine 3D sector-portal level plugin (`Plugins/Jkl`): clean-room readers for `.gob` 2.0 archives, `.cmp` palettes, `.mat` textures and `.jkl` ASCII levels, plus `JklCuller` — recursive 3D portal-frustum clipping emitting material-sorted batches. No third-party dependency. |
 | \subpage mod_build | Implemented | The Build Engine 2.5D sector-portal level plugin (`Plugins/Build`): clean-room readers for `.MAP` v7, `.ART` v1 (column-major transpose) and `PALETTE.DAT`, concave/holed sector triangulation with slopes, and `BuildCuller` — recursive portal-frustum clipping emitting `picnum`-sorted batches. No third-party dependency. |
 | \subpage mod_daggerfall | Implemented | The Elder Scrolls II: Daggerfall streaming 2D cell-grid plugin (`Plugins/Daggerfall`): clean-room readers for `WOODS.WLD`, `PAL.PAL` and `TEXTURE.XXX`, plus `DaggerfallGrid` — disk-backed on-demand cell streaming, eviction and per-cell frustum culling. No third-party dependency. |
-| \subpage mod_scripting | Stub | Canonical scripting middleware plugin (`WasmJIT` + `QuickJS`) and automated binding-generator design/TODOs (`Plugins/Scripting`). |
+| \subpage mod_scripting | Partial | Canonical scripting middleware plugin (`WasmJIT` + `QuickJS`, `Plugins/Scripting`): extracted QuickJS core (`Plugins/Scripting/QuickJS/`), deprecated `JsCompat` bridge, optional `QuickJs.pri` detection (`quickjs-ng` / `QUICKJS_PREFIX`), plus WasmJIT seam architecture and `mh.scripting/1` binding-generator design/TODOs. |
 
 **The harnesses**
 

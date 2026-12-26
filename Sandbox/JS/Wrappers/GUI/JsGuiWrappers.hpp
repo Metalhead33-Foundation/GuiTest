@@ -9,7 +9,7 @@
  * input routing stay in `Sandbox::GuiScene`. The wrapper's job is exactly the
  * translation between the two.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

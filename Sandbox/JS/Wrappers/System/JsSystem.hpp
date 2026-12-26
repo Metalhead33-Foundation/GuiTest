@@ -8,7 +8,7 @@
  * the text block, the button skin and the window size all come from here instead
  * of being compiled into `GameSystem`.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 #include <memory>
 
 namespace Sandbox {

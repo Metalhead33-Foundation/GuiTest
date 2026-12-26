@@ -9,7 +9,7 @@
  * geometry a script has to know, and the constructor derives it from the row count when it is not
  * given, so `new GUI.ComboBox({ items })` is already usable.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

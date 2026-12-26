@@ -1,12 +1,13 @@
-#ifndef JSCORE_MH33_HPP
-#define JSCORE_MH33_HPP
+#ifndef MH_SCRIPTING_QUICKJS_JSCORE_HPP
+#define MH_SCRIPTING_QUICKJS_JSCORE_HPP
 #include <functional>
 #include <memory>
 #include <map>
 #include <string>
 #include <vector>
 #include <Elvavena/Io/ElvIoSystem.hpp>
-#include <JS/JsCompat.hpp>
+#include <Scripting/ScriptingLib.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 
 namespace JS {
 
@@ -33,7 +34,7 @@ typedef std::function<bool(JSContext*)> JsTask;
 typedef std::function<bool(JSContext*, unsigned, JS::Value*)> JsFun;
 typedef std::function<std::string(const std::string&)> FileReadFunction;
 
-class Core
+class MH_SCRIPTING_API Core
 {
 public:
 	typedef std::function<void(JSContext&, JS::RootedObject&)> ModuleCreator;
@@ -78,6 +79,8 @@ private:
 public:
 	// Static initializer
 	static bool inintializeJs();
+	/// @brief Correctly spelled alias for @ref inintializeJs().
+	static bool initializeJs() { return inintializeJs(); }
 	static void shutdownJs();
 	// Constructor and destructor
 	explicit Core(Elv::Io::System& iosys, bool initSelfHosting = true);
@@ -130,4 +133,4 @@ public:
 
 } // namespace JS
 
-#endif // JSCORE_MH33_HPP
+#endif // MH_SCRIPTING_QUICKJS_JSCORE_HPP

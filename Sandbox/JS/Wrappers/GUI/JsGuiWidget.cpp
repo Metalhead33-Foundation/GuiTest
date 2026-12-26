@@ -2,10 +2,10 @@
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Log.hpp>
-#include <JS/JsDelegate.hpp>
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsDelegate.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <JS/JsCompat.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>

@@ -2,12 +2,13 @@
 #define SCRIPTINGLIB_HPP
 /**
  * @file ScriptingLib.hpp
- * @brief Public export header for the canonical Scripting middleware plugin stub.
+ * @brief Public export header for the canonical Scripting middleware plugin.
  *
- * `Plugins/Scripting` is the planned home for the canonical `WasmJIT + QuickJS`
+ * `Plugins/Scripting` is the canonical home for the `WasmJIT + QuickJS`
  * scripting middleware stack and its automated binding-generator runtime helpers.
- * While the plugin is a stub, it links only `Elvavena` and exports a single
- * version query so downstream builds and docs checks stay green. See
+ * Phase 1 provides the extracted QuickJS embedding core under
+ * `Plugins/Scripting/QuickJS/` when QuickJS (`quickjs-ng` or `QUICKJS_PREFIX`)
+ * is detected at build time (`MH_SCRIPTING_HAS_QUICKJS`). See
  * `Plugins/Scripting/README.md` for the design analysis and phased TODO list.
  */
 #include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
@@ -22,10 +23,16 @@
 namespace Mh::Scripting {
 
 /**
- * @brief Returns the version string of the Scripting middleware plugin stub.
- * @return Static NUL-terminated semantic version string (`"0.0.0-stub"`).
+ * @brief Returns the version string of the Scripting middleware plugin.
+ * @return Static NUL-terminated semantic version string reflecting QuickJS availability.
  */
 MH_SCRIPTING_API const char* scriptingPluginVersion() noexcept;
+
+/**
+ * @brief Reports whether QuickJS runtime support was compiled into `libMhScripting`.
+ * @return True when `MH_SCRIPTING_HAS_QUICKJS` was enabled during the build.
+ */
+MH_SCRIPTING_API bool scriptingHasQuickJs() noexcept;
 
 } // namespace Mh::Scripting
 

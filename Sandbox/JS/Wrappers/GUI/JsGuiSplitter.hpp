@@ -19,7 +19,7 @@
  * splitter.ratio = 0.25;   // read back the divider's position as a fraction
  * ```
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

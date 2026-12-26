@@ -9,7 +9,7 @@
  * translates an options object into a widget and a widget back into properties, which
  * is the same split `GUI.Button` uses.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

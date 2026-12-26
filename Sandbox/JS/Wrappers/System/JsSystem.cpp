@@ -2,8 +2,7 @@
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 #include <cstdio>
 #include <cstring>
 #include <optional>

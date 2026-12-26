@@ -11,6 +11,39 @@
 
 namespace {
 
+template <typename IdPtr = JSClassID*>
+JSClassID newClassIdCompat(JSContext* cx, IdPtr id)
+{
+	if constexpr (requires(JSRuntime* rt, IdPtr p) { JS_NewClassID(rt, p); }) {
+		return JS_NewClassID(JS_GetRuntime(cx), id);
+	} else {
+		(void)cx;
+		return JS_NewClassID(id);
+	}
+}
+
+template <typename Val = JSValue>
+bool isBigIntCompat(JSContext* cx, Val value)
+{
+	if constexpr (requires(Val v) { JS_IsBigInt(v); }) {
+		(void)cx;
+		return JS_IsBigInt(value);
+	} else {
+		return JS_IsBigInt(cx, value);
+	}
+}
+
+template <typename Val = JSValue>
+int isArrayCompat(JSContext* cx, Val value)
+{
+	if constexpr (requires(Val v) { JS_IsArray(v); }) {
+		(void)cx;
+		return JS_IsArray(value);
+	} else {
+		return JS_IsArray(cx, value);
+	}
+}
+
 struct ContextState
 {
 	JSContext* cx = nullptr;
@@ -68,7 +101,7 @@ JSString* makeStringHandle(JSContext* cx, JSValue value, bool takeOwnership)
 		return nullptr;
 	}
 	ContextState* state = stateFor(cx);
-	if (value == JS_UNDEFINED || value == JS_NULL || value == JS_EXCEPTION) {
+	if (JS_IsUndefined(value) || JS_IsNull(value) || JS_IsException(value)) {
 		if (takeOwnership && JS_VALUE_HAS_REF_COUNT(value)) {
 			JS_FreeValue(cx, value);
 		}
@@ -269,7 +302,7 @@ JSClassID ensureClass(JSContext* cx, const JSClass* clasp)
 	}
 	JSClassID classId = clasp->qjsClassId;
 	if (classId == JS_INVALID_CLASS_ID) {
-		classId = JS_NewClassID(&classId);
+		classId = newClassIdCompat(cx, &classId);
 		const_cast<JSClass*>(clasp)->qjsClassId = classId;
 	}
 	if (state->classes.find(classId) == state->classes.end()) {
@@ -304,7 +337,7 @@ JSObject* newObjectWithClass(JSContext* cx, const JSClass* clasp, JSObject* prot
 		protoValue = ownedProto;
 	}
 	JSValue object = JS_NewObjectProtoClass(cx, protoValue, classId);
-	if (ownedProto != JS_UNDEFINED) {
+	if (!JS_IsUndefined(ownedProto)) {
 		JS_FreeValue(cx, ownedProto);
 	}
 	if (JS_IsException(object)) {
@@ -589,7 +622,7 @@ bool Value::isNumber() const { return JS_IsNumber(raw_); }
 bool Value::isString() const { return JS_IsString(raw_); }
 bool Value::isObject() const { return JS_IsObject(raw_); }
 bool Value::isSymbol() const { return JS_IsSymbol(raw_); }
-bool Value::isBigInt() const { return context() != nullptr && JS_IsBigInt(context(), raw_); }
+bool Value::isBigInt() const { return context() != nullptr && isBigIntCompat(context(), raw_); }
 
 double Value::toNumber() const
 {
@@ -759,7 +792,7 @@ RootedObject::RootedObject(JSContext* cx, const Value& value) : cx_(cx)
 
 RootedObject::RootedObject(JSContext* cx, const RootedObject& other) : cx_(cx)
 {
-	if (other.cx_ != nullptr && other.raw_ != JS_UNDEFINED) {
+	if (other.cx_ != nullptr && !JS_IsUndefined(other.raw_)) {
 		raw_ = JS_DupValue(cx_, other.raw_);
 	}
 }
@@ -772,14 +805,14 @@ RootedObject::RootedObject(RootedObject&& other) noexcept : cx_(other.cx_), raw_
 
 RootedObject::~RootedObject()
 {
-	if (cx_ != nullptr && raw_ != JS_UNDEFINED && JS_VALUE_HAS_REF_COUNT(raw_)) {
+	if (cx_ != nullptr && !JS_IsUndefined(raw_) && JS_VALUE_HAS_REF_COUNT(raw_)) {
 		JS_FreeValue(cx_, raw_);
 	}
 }
 
 void RootedObject::set(JSObject* object)
 {
-	if (cx_ != nullptr && raw_ != JS_UNDEFINED && JS_VALUE_HAS_REF_COUNT(raw_)) {
+	if (cx_ != nullptr && !JS_IsUndefined(raw_) && JS_VALUE_HAS_REF_COUNT(raw_)) {
 		JS_FreeValue(cx_, raw_);
 	}
 	raw_ = JS_UNDEFINED;
@@ -796,7 +829,7 @@ RootedObject& RootedObject::operator=(JSObject* object)
 
 RootedObject& RootedObject::operator=(const Value& value)
 {
-	if (cx_ != nullptr && raw_ != JS_UNDEFINED && JS_VALUE_HAS_REF_COUNT(raw_)) {
+	if (cx_ != nullptr && !JS_IsUndefined(raw_) && JS_VALUE_HAS_REF_COUNT(raw_)) {
 		JS_FreeValue(cx_, raw_);
 	}
 	raw_ = JS_UNDEFINED;
@@ -811,12 +844,12 @@ RootedObject& RootedObject::operator=(const RootedObject& other)
 	if (this == &other) {
 		return *this;
 	}
-	if (cx_ != nullptr && raw_ != JS_UNDEFINED && JS_VALUE_HAS_REF_COUNT(raw_)) {
+	if (cx_ != nullptr && !JS_IsUndefined(raw_) && JS_VALUE_HAS_REF_COUNT(raw_)) {
 		JS_FreeValue(cx_, raw_);
 	}
 	cx_ = other.cx_;
 	raw_ = JS_UNDEFINED;
-	if (cx_ != nullptr && other.raw_ != JS_UNDEFINED) {
+	if (cx_ != nullptr && !JS_IsUndefined(other.raw_)) {
 		raw_ = JS_DupValue(cx_, other.raw_);
 	}
 	return *this;
@@ -827,7 +860,7 @@ RootedObject& RootedObject::operator=(RootedObject&& other) noexcept
 	if (this == &other) {
 		return *this;
 	}
-	if (cx_ != nullptr && raw_ != JS_UNDEFINED && JS_VALUE_HAS_REF_COUNT(raw_)) {
+	if (cx_ != nullptr && !JS_IsUndefined(raw_) && JS_VALUE_HAS_REF_COUNT(raw_)) {
 		JS_FreeValue(cx_, raw_);
 	}
 	cx_ = other.cx_;
@@ -851,7 +884,7 @@ RootedString::RootedString(JSContext* cx) : value_(cx) {}
 
 RootedString::RootedString(JSContext* cx, JSString* string)
 {
-	if (string != nullptr && string->raw != JS_UNDEFINED) {
+	if (string != nullptr && !JS_IsUndefined(string->raw)) {
 		value_ = Value(cx, string->raw, false);
 	} else {
 		value_ = Value(cx);
@@ -865,7 +898,7 @@ RootedString::RootedString(RootedString&& other) noexcept : value_(std::move(oth
 
 RootedString& RootedString::operator=(JSString* string)
 {
-	if (string != nullptr && string->raw != JS_UNDEFINED) {
+	if (string != nullptr && !JS_IsUndefined(string->raw)) {
 		value_ = Value(string->cx ? string->cx : value_.context(), string->raw, false);
 	} else {
 		value_.setUndefined();
@@ -1082,7 +1115,7 @@ JSObject* NewSetObject(JSContext* cx)
 bool IsArrayObject(JSContext* cx, const Value& value, bool* result)
 {
 	if (result == nullptr) return false;
-	const int status = JS_IsArray(cx, value.raw());
+	const int status = isArrayCompat(cx, value.raw());
 	if (status < 0) return false;
 	*result = status != 0;
 	return true;
@@ -1095,7 +1128,7 @@ bool IsArrayObject(JSContext* cx, JSObject* object, bool* result)
 		*result = false;
 		return true;
 	}
-	const int status = JS_IsArray(cx, valueFromObject(object));
+	const int status = isArrayCompat(cx, valueFromObject(object));
 	if (status < 0) return false;
 	*result = status != 0;
 	return true;
@@ -1387,7 +1420,7 @@ bool MhJS_DefineFunction(JSContext* cx, JSObject* object, const char* name, JS::
 {
 	if (object == nullptr) return false;
 	JSValue function = makeFunctionValue(cx, name, call, nargs, false);
-	if (function == JS_UNDEFINED || JS_IsException(function)) {
+	if (JS_IsUndefined(function) || JS_IsException(function)) {
 		return false;
 	}
 	const bool ok = JS_DefinePropertyValueStr(cx, valueFromObject(object), name,
@@ -1410,7 +1443,7 @@ JSObject* MhJS_NewFunction(JSContext* cx, JS::JSNative call, unsigned nargs, uns
 {
 	(void)flags;
 	JSValue function = makeFunctionValue(cx, name ? name : "", call, nargs, false);
-	if (function == JS_UNDEFINED || JS_IsException(function)) {
+	if (JS_IsUndefined(function) || JS_IsException(function)) {
 		return nullptr;
 	}
 	addTemporary(cx, function);
@@ -1433,8 +1466,8 @@ bool MhJS_DefineProperties(JSContext* cx, JSObject* object, const JS::JSProperty
 				? makeFunctionValue(cx, spec->name, spec->setter, 1, false)
 				: JS_UNDEFINED;
 		if (JS_IsException(getter) || JS_IsException(setter)) {
-			if (getter != JS_UNDEFINED) JS_FreeValue(cx, getter);
-			if (setter != JS_UNDEFINED) JS_FreeValue(cx, setter);
+			if (!JS_IsUndefined(getter)) JS_FreeValue(cx, getter);
+			if (!JS_IsUndefined(setter)) JS_FreeValue(cx, setter);
 			return false;
 		}
 		JSAtom atom = JS_NewAtom(cx, spec->name);
@@ -1494,7 +1527,7 @@ JSObject* MhJS_InitClass(JSContext* cx, JSObject* moduleObject, JSClass* clasp, 
 	}
 
 	JSValue ctor = makeFunctionValue(cx, name, constructor, nargs, true);
-	if (ctor == JS_UNDEFINED || JS_IsException(ctor)) {
+	if (JS_IsUndefined(ctor) || JS_IsException(ctor)) {
 		return nullptr;
 	}
 	if (JS_SetConstructor(cx, ctor, valueFromObject(prototype)) < 0) {

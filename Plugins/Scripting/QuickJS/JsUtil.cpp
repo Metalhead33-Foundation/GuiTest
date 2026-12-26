@@ -75,7 +75,7 @@ bool executeJSNative(const JSNativeFunctionWrapper& fun, JSContext* cx, unsigned
 
 std::string JsToNativeString(JSContext* cx, JSString* jsstring)
 {
-	if (cx == nullptr || jsstring == nullptr || jsstring->raw == JS_UNDEFINED) {
+	if (cx == nullptr || jsstring == nullptr || JS_IsUndefined(jsstring->raw)) {
 		return {};
 	}
 	std::size_t length = 0;

@@ -2,15 +2,15 @@
 
 # Scripting
 
-*Empty stub for the canonical `WasmJIT + QuickJS` scripting middleware plugin and design ruminations for automated binding generation*
+*Canonical `WasmJIT + QuickJS` scripting middleware plugin and design ruminations for automated binding generation*
 
-**Status: Stub (Phase 0 design complete).** This plugin builds a minimal shared library
-(`libMhScripting`) exporting only `Mh::Scripting::scriptingPluginVersion()` (`"0.0.0-stub"`).
-It deliberately links no QuickJS, WasmJIT, Lotte, Haruka or Sepha dependencies yet so every
-build remains unaffected while Phase 1 extracts the QuickJS runtime and Phase 3 implements
-the binding generator. Phase 0 — the full WasmJIT embedder-seam matrix (§5), settled
-architectural decisions (§6), and the `mh.scripting/1` descriptor specification (§7) — is
-complete below.
+**Status: Partial (Phase 0 design & Phase 1 QuickJS extraction complete).** This plugin builds
+the shared library (`libMhScripting`). When QuickJS is detected by `QuickJs.pri` (preferring
+system `quickjs-ng` shared `libqjs.so`, falling back to `QUICKJS_PREFIX`), it compiles the
+extracted QuickJS embedding core under `Plugins/Scripting/QuickJS/` (`MH_SCRIPTING_HAS_QUICKJS`)
+and exports `Mh::Scripting::scriptingHasQuickJs()`. Without QuickJS, it still builds cleanly as
+a minimal library exporting only `scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). `Sandbox/`
+and `UnitTests` (`[scripting][quickjs]`) consume `libMhScripting`.
 
 ## Build and consumption
 
@@ -18,11 +18,24 @@ complete below.
 |---|---|
 | qmake target | `MhScripting` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_SCRIPTING_EXPORT` while building, `MH_SCRIPTING_API` for consumers |
-| Consumer hook | `include(Plugins/Scripting/Scripting.pri)` adds `Plugins/` to the include path and links `-lMhScripting` + `Elvavena.pri` |
-| Current link dependencies | `Elvavena` only (stub) |
-| Planned middleware dependencies | `QuickJS` (TypeScript/ES-module UI & orchestration), `WasmJIT` (sandboxed compiled gameplay/mod logic and all embedder seams in §5), `Elvavena` (`LogBus`, `Profiler`, `ThreadPool`, `PollingEventLoop`), `Euphemy` (`Configuration`, `FileWatcher`), plus optional binding adapters for `Haruka`, `Sepha` and `Lotte` |
-| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `README.md` |
+| Consumer hook | `include(Plugins/Scripting/Scripting.pri)` adds `Plugins/` to the include path, links `-lMhScripting`, pulls `Elvavena.pri`, and includes `QuickJs.pri` |
+| QuickJS detection | `QuickJs.pri`: prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `QUICKJS_PREFIX` (`/usr/local`) |
+| Current link dependencies | `Elvavena`, plus optional `quickjs-ng` (`-lqjs`) or `QUICKJS_PREFIX` (`-lquickjs`) |
+| Planned middleware dependencies | `WasmJIT` (sandboxed compiled gameplay/mod logic and all embedder seams in §5), `Elvavena` (`LogBus`, `Profiler`, `ThreadPool`, `PollingEventLoop`), `Euphemy` (`Configuration`, `FileWatcher`), plus optional binding adapters for `Haruka`, `Sepha` and `Lotte` |
+| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `QuickJs.pri`, `QuickJS/{JsCore,JsException,JsUtil}.{hpp,cpp}`, `QuickJS/JsDelegate.hpp`, `QuickJS/Compat/JsCompat.{hpp,cpp}`, `README.md` |
 | `Project.pro` subdir | `Scripting`, `.subdir = Plugins/Scripting`, `depends = Elvavena` |
+
+## Implemented
+
+| File | Surface | Notes |
+|---|---|---|
+| `ScriptingLib.hpp`, `ScriptingStub.cpp` | `scriptingPluginVersion()`, `scriptingHasQuickJs()` | Reports `"0.1.0-quickjs"` or `"0.1.0-no-quickjs"` |
+| `QuickJs.pri` | Optional QuickJS build config | Prefers shared `quickjs-ng` over non-PIC static `libquickjs.a`; exports `MH_SCRIPTING_HAS_QUICKJS` |
+| `QuickJS/JsCore.{hpp,cpp}` | `JS::Core`, `ModuleFormat` | ES-module & CommonJS QuickJS loader, `import.meta.url`, `insertModule()`, `releaseNativeObjects()`; decoupled from `Sandbox` `JsRandom` |
+| `QuickJS/JsUtil.{hpp,cpp}` | `ReturnValueWrapper`, `ClassCreator`, `jsFunctionWrapper`, `jsMemberFunctionWrapper`, `connectSignalToJS` | Typed marshalling and `ClassCreator` prototype registry |
+| `QuickJS/JsDelegate.hpp` | `JS::Delegate` | Rooted script-side delegate bridge for C++ abstract classes |
+| `QuickJS/JsException.{hpp,cpp}` | `JS::Exception` | C++ exception carrier for QuickJS pending errors (Bellard & `quickjs-ng` compatible) |
+| `QuickJS/Compat/JsCompat.{hpp,cpp}` | Deprecated `JS::` compatibility bridge | Retained until Phase 4 retires legacy `Sandbox/JS/Wrappers/`; supports both Bellard QuickJS and `quickjs-ng` |
 
 ## 1. Architectural mandate: why a plugin, why `WasmJIT + QuickJS`
 
@@ -546,10 +559,11 @@ JSON.
       locked down all open decisions (§6), committed to implementing all WasmJIT embedder seams
       in `Plugins/Scripting/Wasm/` (§5), and formalized the `mh.scripting/1` descriptor format
       extending `wasmjit.binding/2` (§7).
-- [ ] **Phase 1 — Extract reusable QuickJS core from `Sandbox/JS/`:** move `JsCore`,
+- [x] **Phase 1 — Extract reusable QuickJS core from `Sandbox/JS/`:** move `JsCore`,
       `JsCompat` (deprecated under `Compat/`), `JsUtil`, `JsDelegate`, `JsException` into
-      `Plugins/Scripting/QuickJS/` behind optional qmake QuickJS detection, keeping
-      `Sandbox/` building identically.
+      `Plugins/Scripting/QuickJS/` behind optional qmake QuickJS detection (`QuickJs.pri`),
+      decouple `JsRandom` back into `Sandbox/GameSystem.cpp`, add `[scripting][quickjs]`
+      Catch2 tests, and keep `Sandbox/` building and running identically.
 - [ ] **Phase 2 — Upgrade `JsUtil.hpp` trampolines:** add `std::shared_ptr<T>` receiver
       unwrapping, getter/setter property wrappers, options-bag readers, enum/bitflag and
       `glm::vec*` `ReturnValueWrapper` specializations, lock-policy hooks,
@@ -584,11 +598,12 @@ JSON.
 
 ### MhLib & Sandbox
 - [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md) — current TypeScript/QuickJS ES-module loader guide.
+- [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md) — script-implemented GUI models and composite widgets (`Delegate` pattern).
 - [`docs/PLUGINS.md`](../../docs/PLUGINS.md) — plugin layout, `.pro`/`.pri` rules and docs registration.
 - [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md) — settled game-vs-engine boundary (§2.1).
-- [`Sandbox/JS/JsCore.hpp`](../../Sandbox/JS/JsCore.hpp) — QuickJS ES-module/CommonJS runtime and teardown.
-- [`Sandbox/JS/JsUtil.hpp`](../../Sandbox/JS/JsUtil.hpp) — `ReturnValueWrapper`, `invokeMemberMethod`, `jsFunctionWrapper`, `ClassCreator` and signal connectors.
-- [`Sandbox/JS/JsDelegate.hpp`](../../Sandbox/JS/JsDelegate.hpp) — rooted script-side delegate bridge for C++ abstract classes.
+- [`Plugins/Scripting/QuickJS/JsCore.hpp`](QuickJS/JsCore.hpp) — QuickJS ES-module/CommonJS runtime and teardown.
+- [`Plugins/Scripting/QuickJS/JsUtil.hpp`](QuickJS/JsUtil.hpp) — `ReturnValueWrapper`, `invokeMemberMethod`, `jsFunctionWrapper`, `ClassCreator` and signal connectors.
+- [`Plugins/Scripting/QuickJS/JsDelegate.hpp`](QuickJS/JsDelegate.hpp) — rooted script-side delegate bridge for C++ abstract classes.
 
 ### WasmJIT design & proposal documents
 - [`WasmJIT/docs/EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md) — §11–§16 host bindings, SWIG/Glue, GC boundary, `GuestFunction`/`HostClass` and ownership register.

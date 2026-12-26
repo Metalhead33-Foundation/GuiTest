@@ -9,7 +9,7 @@
  * returned or the name of a theme element/role - there is no reason for a script to
  * spell out a font or a size when the theme already decides them.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

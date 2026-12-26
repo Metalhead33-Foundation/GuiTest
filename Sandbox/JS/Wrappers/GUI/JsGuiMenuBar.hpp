@@ -24,7 +24,7 @@
  * That is why the library stays free of application vocabulary and the script stays free of
  * indices that would shift the moment an entry is inserted.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

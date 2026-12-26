@@ -1,7 +1,6 @@
 #include "JsCore.hpp"
 #include "JsUtil.hpp"
 #include "JsException.hpp"
-#include <JS/Wrappers/Util/JsRandom.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -105,9 +104,6 @@ void Core::initialize()
 	insertModule("print", JsPrint, 1, 0);
 	insertModule("console", [](JSContext& ctx, JS::RootedObject& obj) {
 		JS_DefineFunction(&ctx, obj, "log", JsPrint, 1, 0);
-	});
-	insertModule("random", [](JSContext& ctx, JS::RootedObject& obj) {
-		CreateRandomIzerClass(&ctx, obj);
 	});
 	JS::ClearTemporaryValues(cx);
 }

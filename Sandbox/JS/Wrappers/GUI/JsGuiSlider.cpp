@@ -1,8 +1,7 @@
 #include "JsGuiSlider.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 #include <cstring>
 #include <stdexcept>
 #include <utility>

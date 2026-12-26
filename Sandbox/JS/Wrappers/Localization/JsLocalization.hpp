@@ -13,7 +13,7 @@
  * identifier (`menu.exit`) can only be reached through `get()`; the dotted form is
  * discouraged for that reason and every shipped table uses underscores.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

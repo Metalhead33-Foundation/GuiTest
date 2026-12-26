@@ -4,7 +4,7 @@
 
 Status: guide - Audience: anyone adding a screen, a control or a
 handler to the sandbox. It describes the TypeScript project under `Sandbox/scripts/`, the
-QuickJS-backed native ES module contract `Sandbox/JS/JsCore.cpp` implements, the handwritten
+QuickJS-backed native ES module contract `Plugins/Scripting/QuickJS/JsCore.cpp` implements, the handwritten
 `.d.ts` surface, a worked example, and how to run the result headlessly. The API the modules
 call is in the headers and in [`docs/gui/TUTORIAL.md`](gui/TUTORIAL.md); this note is about
 how the files fit together.
@@ -16,7 +16,7 @@ how the files fit together.
 `scripts/main.js` as an ES module: tsc compiled `Sandbox/scripts/main.ts` into it, and the
 entry point uses the same `import`/`export` path as every other module. The runtime is
 QuickJS; `JS::Core` creates one QuickJS runtime and context, and the wrappers in
-`Sandbox/JS/Wrappers/` use the compatibility bridge in `Sandbox/JS/JsCompat` rather than
+`Sandbox/JS/Wrappers/` use the deprecated compatibility bridge in `Plugins/Scripting/QuickJS/Compat/JsCompat.hpp` rather than
 linking SpiderMonkey.
 
 There are two kinds of module in the graph:
@@ -168,18 +168,19 @@ not replace one another.
    with AssemblyScript as the source language; that is deliberately out of scope for the
    current stage. The `.d.ts` files are the seam a future WIT description would replace.
 
-`Sandbox.pro` expects QuickJS at `/usr/local/include/quickjs` and `/usr/local/lib/quickjs`
-(`-lquickjs`). Vendoring [bellard/quickjs](https://github.com/bellard/quickjs) is an option;
-[mquickjs](https://github.com/bellard/mquickjs) is the small-subset alternative, and
-[quickjs-ng](https://github.com/quickjs-ng/quickjs) is the community fork. Those alternatives
-are documented options, not the linked library today.
+`Plugins/Scripting/QuickJs.pri` prefers `pkg-config quickjs-ng` (shared `libqjs.so`) when
+`QUICKJS_PREFIX` is unset and falls back to `$$QUICKJS_PREFIX/{include,lib}/quickjs`
+(`/usr/local` by default, `-lquickjs`). Vendoring [bellard/quickjs](https://github.com/bellard/quickjs)
+or building against [quickjs-ng](https://github.com/quickjs-ng/quickjs) are both supported by
+the plugin; [mquickjs](https://github.com/bellard/mquickjs) remains a documented small-subset
+alternative.
 
 The native side is already isolated for it: `Sandbox/JS/Wrappers/` talks to the narrow
 `ScriptHost` facade, not to `GameSystem`, so an engine swap touches the wrappers and the
 loader, not the menu modules. WasmJIT is imported as the top-level
 [`WasmJIT/`](../WasmJIT/README.md) module; extracting the reusable scripting runtime and
 building automated glue-code generation for both QuickJS and WasmJIT is tracked in the
-[`Plugins/Scripting/`](../Plugins/Scripting/README.md) stub plugin (\ref mod_scripting). The broader asset-tooling, canonical-format and Qt form-editor
+[`Plugins/Scripting/`](../Plugins/Scripting/README.md) plugin (\ref mod_scripting). The broader asset-tooling, canonical-format and Qt form-editor
 direction is recorded in [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4; those plans are
 directional and explicitly speculative.
 
@@ -198,8 +199,8 @@ directional and explicitly speculative.
 
 - [`../Sandbox/README.md`](../Sandbox/README.md) — the sandbox's own manual: build,
   headless options and the feature walkthrough.
-- [`../Sandbox/JS/JsCore.cpp`](../Sandbox/JS/JsCore.cpp) — the loader this note describes.
-- [`../Sandbox/JS/JsCompat.hpp`](../Sandbox/JS/JsCompat.hpp) — the QuickJS compatibility bridge used by the wrappers.
+- [`../Plugins/Scripting/QuickJS/JsCore.cpp`](../Plugins/Scripting/QuickJS/JsCore.cpp) — the loader this note describes.
+- [`../Plugins/Scripting/QuickJS/Compat/JsCompat.hpp`](../Plugins/Scripting/QuickJS/Compat/JsCompat.hpp) — the deprecated QuickJS compatibility bridge used by the legacy wrappers.
 - [`gui/TUTORIAL.md`](gui/TUTORIAL.md) — the control-side walkthrough the examples call.
 - [`gui/CONTROL_MODEL.md`](gui/CONTROL_MODEL.md) — the widget tree, the pop-up surface and
   the theming contract.

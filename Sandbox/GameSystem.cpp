@@ -52,7 +52,7 @@
 #include "ThemeDemo.hpp"
 #include "ThemeJson.hpp"
 #include "GuiAtlasJson.hpp"
-#include "JS/JsCore.hpp"
+#include <Scripting/QuickJS/JsCore.hpp>
 #include "JS/Wrappers/Audio/JsAudioPlayer.hpp"
 #include "JS/Wrappers/Audio/JsSound.hpp"
 #include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
@@ -72,6 +72,7 @@
 #include "JS/Wrappers/Io/JsIO.hpp"
 #include "JS/Wrappers/Localization/JsLocalization.hpp"
 #include "JS/Wrappers/System/JsSystem.hpp"
+#include "JS/Wrappers/Util/JsRandom.hpp"
 
 namespace {
 
@@ -835,6 +836,9 @@ void GameSystem::startScript()
 	installLabelLayout();
 
 	jsCore = std::make_unique<JS::Core>(iosys);
+	jsCore->insertModule("random", [](JSContext& ctx, JS::RootedObject& obj) {
+		CreateRandomIzerClass(&ctx, obj);
+	});
 	jsCore->insertModule("CONFIG", [this](JSContext& ctx, JS::RootedObject& obj) {
 	for( auto it = std::begin(config) ; it != std::end(config) ; ++it ) {
 		JS::RootedObject section(&ctx, JS_NewPlainObject(&ctx));

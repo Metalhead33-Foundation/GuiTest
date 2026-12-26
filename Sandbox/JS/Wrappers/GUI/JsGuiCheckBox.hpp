@@ -8,7 +8,7 @@
  * class: the widget owns the tick, the hover state and the press/release rule, and the script
  * only names the rectangle, the caption and what to do when the value changes.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

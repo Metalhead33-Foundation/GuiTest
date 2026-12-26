@@ -9,7 +9,7 @@
  * interface and one `System` factory, and the sandbox already mounts everything
  * through PhysFS, so one `IO.File` covers what those five classes did.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

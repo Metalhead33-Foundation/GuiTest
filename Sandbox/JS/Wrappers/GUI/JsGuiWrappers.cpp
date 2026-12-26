@@ -3,8 +3,7 @@
 #include <GuiScene.hpp>
 #include <JS/Wrappers/System/JsSystem.hpp>
 #include <Lotte/Text/LteMarkupColour.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>

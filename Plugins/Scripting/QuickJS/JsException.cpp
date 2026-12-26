@@ -6,26 +6,38 @@ namespace JS {
 
 namespace {
 
+template <typename Val = JSValue>
+bool isErrorCompat(JSContext* cx, Val value)
+{
+	if constexpr (requires(Val v) { JS_IsError(v); }) {
+		(void)cx;
+		return JS_IsError(value);
+	} else {
+		return JS_IsError(cx, value);
+	}
+}
+
 std::string describeValue(JSContext* cx, JSValue value)
 {
-	std::stringstream stream;
-	if (JS_IsError(cx, value)) {
+	std::string message;
+	std::string stackText;
+	if (isErrorCompat(cx, value)) {
 		JSValue stack = JS_GetPropertyStr(cx, value, "stack");
 		if (!JS_IsException(stack) && !JS_IsUndefined(stack)) {
 			const char* text = JS_ToCString(cx, stack);
 			if (text != nullptr) {
-				stream << text;
+				stackText = text;
 				JS_FreeCString(cx, text);
 			}
 		}
 		JS_FreeValue(cx, stack);
 	}
-	if (stream.str().empty()) {
+	{
 		JSValue string = JS_ToString(cx, value);
 		if (!JS_IsException(string)) {
 			const char* text = JS_ToCString(cx, string);
 			if (text != nullptr) {
-				stream << text;
+				message = text;
 				JS_FreeCString(cx, text);
 			}
 			JS_FreeValue(cx, string);
@@ -33,7 +45,15 @@ std::string describeValue(JSContext* cx, JSValue value)
 			JS_ClearPendingException(cx);
 		}
 	}
-	if (stream.str().empty()) {
+	std::stringstream stream;
+	if (!message.empty()) {
+		stream << message;
+		if (!stackText.empty() && stackText.find(message) == std::string::npos) {
+			stream << '\n' << stackText;
+		}
+	} else if (!stackText.empty()) {
+		stream << stackText;
+	} else {
 		stream << "JavaScript exception";
 	}
 	return stream.str();

@@ -10,7 +10,7 @@
  * A missing file is not an error - the object reports `valid === false` and `play()`
  * does nothing, which is what "play a click if one exists" needs.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

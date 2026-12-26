@@ -10,7 +10,7 @@
  * module exposes the one object a sandbox script actually needs - a playing
  * module with a transport - and the mixer stays engine-owned.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

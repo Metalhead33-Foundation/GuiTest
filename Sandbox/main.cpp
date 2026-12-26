@@ -14,7 +14,7 @@
 #include <sstream>
 #include <vector>
 #include <Elvavena/Io/ElvStreamBuffer.hpp>
-#include "JS/JsCore.hpp"
+#include <Scripting/QuickJS/JsCore.hpp>
 #include <filesystem>
 #include <algorithm>
 #include <cstdio>

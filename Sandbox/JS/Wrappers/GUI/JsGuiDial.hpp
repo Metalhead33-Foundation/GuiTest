@@ -9,7 +9,7 @@
  * the same `RangeValue`, so a script can switch between a track and a knob without learning a
  * second range model.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

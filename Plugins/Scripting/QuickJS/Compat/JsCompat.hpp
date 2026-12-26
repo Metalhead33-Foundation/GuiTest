@@ -1,20 +1,21 @@
-#ifndef SANDBOX_JS_JSCOMPAT_HPP
-#define SANDBOX_JS_JSCOMPAT_HPP
+#ifndef MH_SCRIPTING_QUICKJS_COMPAT_JSCOMPAT_HPP
+#define MH_SCRIPTING_QUICKJS_COMPAT_JSCOMPAT_HPP
 
 /**
  * @file JsCompat.hpp
- * @brief The small compatibility bridge over QuickJS used by the Sandbox wrappers.
+ * @brief Deprecated compatibility bridge over QuickJS retained for legacy Sandbox wrappers.
  *
- * The Sandbox scripting layer is written in the `JS::` vocabulary of the old embedding:
+ * The legacy scripting wrappers are written in the `JS::` vocabulary of the old embedding:
  * rooted values, native callbacks and class creators. This header keeps that surface
- * while backing it with QuickJS. The real engine is QuickJS (`quickjs.h`); these
- * compatibility names are local to Sandbox and are not linked into any MhLib library.
+ * while backing it with QuickJS (`quickjs-ng` or Bellard `quickjs.h`) during the
+ * incremental migration to generated direct-QuickJS wrappers (`Plugins/Scripting/README.md` §6).
  */
 
 // QuickJS has a handful of C functions whose names collide with the old embedding API.
 // Rename those declarations while including the real header, then expose our wrappers
 // under the names the Sandbox sources expect.
 #include <quickjs.h>
+#include <Scripting/ScriptingLib.hpp>
 
 #include <array>
 #include <cstddef>
@@ -30,26 +31,26 @@ struct JSString;
 
 namespace JS {
 
-class Value;
+class MH_SCRIPTING_API Value;
 class RootedValue;
-class RootedObject;
-class RootedString;
+class MH_SCRIPTING_API RootedObject;
+class MH_SCRIPTING_API RootedString;
 class MutableHandleValue;
 
 /// @brief Returns the context currently executing a wrapper, or null outside a call.
-JSContext* currentContext() noexcept;
+MH_SCRIPTING_API JSContext* currentContext() noexcept;
 
 /// @brief Sets the thread-local context used by context-free compatibility helpers.
-void setCurrentContext(JSContext* cx) noexcept;
+MH_SCRIPTING_API void setCurrentContext(JSContext* cx) noexcept;
 
 /// @brief Creates the compatibility state attached to a QuickJS context.
-void InitializeContext(JSContext* cx);
+MH_SCRIPTING_API void InitializeContext(JSContext* cx);
 
 /// @brief Releases the compatibility state attached to a QuickJS context.
-void ShutdownContext(JSContext* cx);
+MH_SCRIPTING_API void ShutdownContext(JSContext* cx);
 
 /// @brief Releases temporary values created while evaluating one native callback.
-void ClearTemporaryValues(JSContext* cx);
+MH_SCRIPTING_API void ClearTemporaryValues(JSContext* cx);
 
 /// @brief Runs every native wrapper finalizer and drops its reserved slots.
 ///
@@ -61,7 +62,7 @@ void ClearTemporaryValues(JSContext* cx);
 /// breaks those cycles while the context is still alive, before the context and
 /// its extern roots are released. It is idempotent; a later QuickJS finalizer
 /// sees no native pointer and does nothing.
-void ReleaseNativeObjects(JSContext* cx);
+MH_SCRIPTING_API void ReleaseNativeObjects(JSContext* cx);
 
 /// @brief A UTF-8 string slice matching the legacy `JS::UTF8Chars` shape.
 class UTF8Chars
@@ -98,7 +99,7 @@ enum class ValueType
 };
 
 /// @brief The ordinary JS values the wrappers pass around, plus a private-pointer tag.
-class Value
+class MH_SCRIPTING_API Value
 {
 public:
 	Value() = default;
@@ -173,7 +174,7 @@ private:
 };
 
 /// @brief Rooted value; ownership is automatic under QuickJS reference counting.
-class RootedValue : public Value
+class MH_SCRIPTING_API RootedValue : public Value
 {
 public:
 	RootedValue() = default;
@@ -185,7 +186,7 @@ public:
 };
 
 /// @brief A non-owning root of an object, backed by an owned QuickJS reference.
-class RootedObject
+class MH_SCRIPTING_API RootedObject
 {
 public:
 	RootedObject() = default;
@@ -218,7 +219,7 @@ private:
 using PersistentRootedObject = RootedObject;
 
 /// @brief A rooted string value; conversion yields a temporary `JSString*` handle.
-class RootedString
+class MH_SCRIPTING_API RootedString
 {
 public:
 	RootedString() = default;
@@ -286,7 +287,7 @@ template <typename T>
 using Handle = T;
 
 /// @brief A call frame in the old `JSNative` shape, implemented over QuickJS arguments.
-class CallArgs
+class MH_SCRIPTING_API CallArgs
 {
 public:
 	CallArgs() = default;
@@ -307,7 +308,7 @@ private:
 };
 
 /// @brief Builds a call-frame view from the synthetic frame passed to a native.
-CallArgs CallArgsFromVp(unsigned argc, Value* vp);
+MH_SCRIPTING_API CallArgs CallArgsFromVp(unsigned argc, Value* vp);
 
 /// @brief A contiguous span of values passed to `Delegate::call` / `MhJS_CallFunctionValue`.
 class HandleValueArray
@@ -331,7 +332,7 @@ private:
 };
 
 /// @brief A small vector of rooted values used by the callback bridge.
-class RootedValueVector
+class MH_SCRIPTING_API RootedValueVector
 {
 public:
 	explicit RootedValueVector(JSContext* cx) : cx_(cx) {}
@@ -451,44 +452,44 @@ struct JSString
 namespace JS {
 
 /// @brief The declared value constructors used by the wrappers.
-Value UndefinedValue();
-Value NullValue();
-Value BooleanValue(bool value);
-Value NumberValue(double value);
-Value Int32Value(int32_t value);
-Value TrueValue();
-Value FalseValue();
-Value ObjectValue(JSObject& object);
-Value ObjectValue(JSObject* object);
-Value ObjectValue(const RootedObject& object);
-Value ObjectOrNullValue(JSObject* object);
-Value StringValue(JSString* string);
-Value StringValue(const RootedString& string);
-Value PrivateValue(void* pointer);
+MH_SCRIPTING_API Value UndefinedValue();
+MH_SCRIPTING_API Value NullValue();
+MH_SCRIPTING_API Value BooleanValue(bool value);
+MH_SCRIPTING_API Value NumberValue(double value);
+MH_SCRIPTING_API Value Int32Value(int32_t value);
+MH_SCRIPTING_API Value TrueValue();
+MH_SCRIPTING_API Value FalseValue();
+MH_SCRIPTING_API Value ObjectValue(JSObject& object);
+MH_SCRIPTING_API Value ObjectValue(JSObject* object);
+MH_SCRIPTING_API Value ObjectValue(const RootedObject& object);
+MH_SCRIPTING_API Value ObjectOrNullValue(JSObject* object);
+MH_SCRIPTING_API Value StringValue(JSString* string);
+MH_SCRIPTING_API Value StringValue(const RootedString& string);
+MH_SCRIPTING_API Value PrivateValue(void* pointer);
 
 inline const Value TrueHandleValue = BooleanValue(true);
 inline const Value UndefinedHandleValue = UndefinedValue();
 
 /// @brief Convenience helpers for the value containers.
-JSObject* NewArrayObject(JSContext* cx, std::size_t size);
-JSObject* NewMapObject(JSContext* cx);
-JSObject* NewSetObject(JSContext* cx);
-bool IsArrayObject(JSContext* cx, const Value& value, bool* result);
-bool IsArrayObject(JSContext* cx, JSObject* object, bool* result);
-bool GetArrayLength(JSContext* cx, JSObject* object, uint32_t* length);
-bool IsCallable(JSObject* object);
-bool IsMapObject(JSContext* cx, JSObject* object, bool* result);
-bool IsSetObject(JSContext* cx, JSObject* object, bool* result);
-bool MapSet(JSContext* cx, JSObject* map, const Value& key, const Value& value);
-bool MapKeys(JSContext* cx, JSObject* map, Value* keys);
-bool MapGet(JSContext* cx, JSObject* map, const Value& key, Value* value);
-uint32_t MapSize(JSContext* cx, JSObject* map);
-bool SetAdd(JSContext* cx, JSObject* set, const Value& value);
-bool SetKeys(JSContext* cx, JSObject* set, Value* keys);
-JSString* ToString(JSContext* cx, const Value& value);
+MH_SCRIPTING_API JSObject* NewArrayObject(JSContext* cx, std::size_t size);
+MH_SCRIPTING_API JSObject* NewMapObject(JSContext* cx);
+MH_SCRIPTING_API JSObject* NewSetObject(JSContext* cx);
+MH_SCRIPTING_API bool IsArrayObject(JSContext* cx, const Value& value, bool* result);
+MH_SCRIPTING_API bool IsArrayObject(JSContext* cx, JSObject* object, bool* result);
+MH_SCRIPTING_API bool GetArrayLength(JSContext* cx, JSObject* object, uint32_t* length);
+MH_SCRIPTING_API bool IsCallable(JSObject* object);
+MH_SCRIPTING_API bool IsMapObject(JSContext* cx, JSObject* object, bool* result);
+MH_SCRIPTING_API bool IsSetObject(JSContext* cx, JSObject* object, bool* result);
+MH_SCRIPTING_API bool MapSet(JSContext* cx, JSObject* map, const Value& key, const Value& value);
+MH_SCRIPTING_API bool MapKeys(JSContext* cx, JSObject* map, Value* keys);
+MH_SCRIPTING_API bool MapGet(JSContext* cx, JSObject* map, const Value& key, Value* value);
+MH_SCRIPTING_API uint32_t MapSize(JSContext* cx, JSObject* map);
+MH_SCRIPTING_API bool SetAdd(JSContext* cx, JSObject* set, const Value& value);
+MH_SCRIPTING_API bool SetKeys(JSContext* cx, JSObject* set, Value* keys);
+MH_SCRIPTING_API JSString* ToString(JSContext* cx, const Value& value);
 
 /// @brief Reserved-slot access used by the native wrapper classes.
-void* GetReservedSlotPointer(JSObject* object, uint32_t slot);
+MH_SCRIPTING_API void* GetReservedSlotPointer(JSObject* object, uint32_t slot);
 template <typename T>
 T* GetMaybePtrFromReservedSlot(JSObject* object, std::size_t slot)
 {
@@ -500,49 +501,49 @@ T* GetMaybePtrFromReservedSlot(JSObject* object, std::size_t slot)
 
 // --- Old global names backed by QuickJS ------------------------------------------------
 
-JSObject* MhJS_NewPlainObject(JSContext* cx);
-JSObject* MhJS_NewObject(JSContext* cx, const JSClass* clasp);
-JSObject* MhJS_NewObjectWithGivenProto(JSContext* cx, const JSClass* clasp, JSObject* proto);
-bool MhJS_GetProperty(JSContext* cx, JSObject* object, const char* name, JS::Value* value);
-bool MhJS_GetProperty(JSContext* cx, JSObject* object, const char* name, JS::MutableHandleValue value);
-bool MhJS_SetProperty(JSContext* cx, JSObject* object, const char* name, const JS::Value& value);
-bool MhJS_HasProperty(JSContext* cx, JSObject* object, const char* name, bool* found);
-bool MhJS_GetElement(JSContext* cx, JSObject* object, uint32_t index, JS::Value* value);
-bool MhJS_GetElement(JSContext* cx, JSObject* object, uint32_t index, JS::MutableHandleValue value);
-bool MhJS_SetElement(JSContext* cx, JSObject* object, uint32_t index, const JS::Value& value);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, const JS::Value& value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, bool value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, int value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, unsigned value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, double value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, JSString* value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, const JS::RootedString& value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, JSObject* value, unsigned flags);
-bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, const JS::RootedObject& value, unsigned flags);
-bool MhJS_DefineFunction(JSContext* cx, JSObject* object, const char* name, JS::JSNative call, unsigned nargs, unsigned flags);
-bool MhJS_DefineFunctions(JSContext* cx, JSObject* object, const JS::JSFunctionSpec* specs);
-JSObject* MhJS_NewFunction(JSContext* cx, JS::JSNative call, unsigned nargs, unsigned flags, const char* name);
-JSObject* MhJS_GetFunctionObject(JSObject* function);
-bool MhJS_DefineProperties(JSContext* cx, JSObject* object, const JS::JSPropertySpec* specs);
-void MhJS_SetReservedSlot(JSObject* object, uint32_t slot, const JS::Value& value);
-bool MhJS_GetReservedSlot(JSContext* cx, JSObject* object, uint32_t slot, JS::Value* value);
-JSObject* MhJS_InitClass(JSContext* cx, JSObject* moduleObject, JSClass* clasp, JSObject* parentProto,
+MH_SCRIPTING_API JSObject* MhJS_NewPlainObject(JSContext* cx);
+MH_SCRIPTING_API JSObject* MhJS_NewObject(JSContext* cx, const JSClass* clasp);
+MH_SCRIPTING_API JSObject* MhJS_NewObjectWithGivenProto(JSContext* cx, const JSClass* clasp, JSObject* proto);
+MH_SCRIPTING_API bool MhJS_GetProperty(JSContext* cx, JSObject* object, const char* name, JS::Value* value);
+MH_SCRIPTING_API bool MhJS_GetProperty(JSContext* cx, JSObject* object, const char* name, JS::MutableHandleValue value);
+MH_SCRIPTING_API bool MhJS_SetProperty(JSContext* cx, JSObject* object, const char* name, const JS::Value& value);
+MH_SCRIPTING_API bool MhJS_HasProperty(JSContext* cx, JSObject* object, const char* name, bool* found);
+MH_SCRIPTING_API bool MhJS_GetElement(JSContext* cx, JSObject* object, uint32_t index, JS::Value* value);
+MH_SCRIPTING_API bool MhJS_GetElement(JSContext* cx, JSObject* object, uint32_t index, JS::MutableHandleValue value);
+MH_SCRIPTING_API bool MhJS_SetElement(JSContext* cx, JSObject* object, uint32_t index, const JS::Value& value);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, const JS::Value& value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, bool value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, int value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, unsigned value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, double value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, JSString* value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, const JS::RootedString& value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, JSObject* value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineProperty(JSContext* cx, JSObject* object, const char* name, const JS::RootedObject& value, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineFunction(JSContext* cx, JSObject* object, const char* name, JS::JSNative call, unsigned nargs, unsigned flags);
+MH_SCRIPTING_API bool MhJS_DefineFunctions(JSContext* cx, JSObject* object, const JS::JSFunctionSpec* specs);
+MH_SCRIPTING_API JSObject* MhJS_NewFunction(JSContext* cx, JS::JSNative call, unsigned nargs, unsigned flags, const char* name);
+MH_SCRIPTING_API JSObject* MhJS_GetFunctionObject(JSObject* function);
+MH_SCRIPTING_API bool MhJS_DefineProperties(JSContext* cx, JSObject* object, const JS::JSPropertySpec* specs);
+MH_SCRIPTING_API void MhJS_SetReservedSlot(JSObject* object, uint32_t slot, const JS::Value& value);
+MH_SCRIPTING_API bool MhJS_GetReservedSlot(JSContext* cx, JSObject* object, uint32_t slot, JS::Value* value);
+MH_SCRIPTING_API JSObject* MhJS_InitClass(JSContext* cx, JSObject* moduleObject, JSClass* clasp, JSObject* parentProto,
 					   const char* name, JS::JSNative constructor, unsigned nargs,
 					   const JS::JSPropertySpec* ps, const JS::JSFunctionSpec* fs,
 					   const JS::JSPropertySpec* staticPs, const JS::JSFunctionSpec* staticFs);
-JSString* MhJS_NewStringCopyN(JSContext* cx, const char* data, std::size_t length);
-JSString* MhJS_NewStringCopyZ(JSContext* cx, const char* data);
-JSString* MhJS_NewStringCopyUTF8N(JSContext* cx, const JS::UTF8Chars& chars);
-JSString* MhJS_NewUCStringCopyN(JSContext* cx, const char16_t* data, std::size_t length);
-JSString* MhJS_GetEmptyString(JSContext* cx);
-bool MhJS_InstanceOf(JSContext* cx, JSObject* object, const JSClass* clasp, JSObject** proto);
-bool MhJS_ObjectIsFunction(JSObject* object);
-bool MhJS_CallFunctionValue(JSContext* cx, JSObject* thisObject, const JS::Value& callable,
+MH_SCRIPTING_API JSString* MhJS_NewStringCopyN(JSContext* cx, const char* data, std::size_t length);
+MH_SCRIPTING_API JSString* MhJS_NewStringCopyZ(JSContext* cx, const char* data);
+MH_SCRIPTING_API JSString* MhJS_NewStringCopyUTF8N(JSContext* cx, const JS::UTF8Chars& chars);
+MH_SCRIPTING_API JSString* MhJS_NewUCStringCopyN(JSContext* cx, const char16_t* data, std::size_t length);
+MH_SCRIPTING_API JSString* MhJS_GetEmptyString(JSContext* cx);
+MH_SCRIPTING_API bool MhJS_InstanceOf(JSContext* cx, JSObject* object, const JSClass* clasp, JSObject** proto);
+MH_SCRIPTING_API bool MhJS_ObjectIsFunction(JSObject* object);
+MH_SCRIPTING_API bool MhJS_CallFunctionValue(JSContext* cx, JSObject* thisObject, const JS::Value& callable,
 						  const JS::HandleValueArray& args, JS::MutableHandleValue result);
-void MhJS_ReportErrorASCII(JSContext* cx, const char* format, ...);
-bool MhJS_IsExceptionPending(JSContext* cx);
-void MhJS_ClearPendingException(JSContext* cx);
-bool MhJS_GetPendingException(JSContext* cx, JS::MutableHandleValue* exception);
+MH_SCRIPTING_API void MhJS_ReportErrorASCII(JSContext* cx, const char* format, ...);
+MH_SCRIPTING_API bool MhJS_IsExceptionPending(JSContext* cx);
+MH_SCRIPTING_API void MhJS_ClearPendingException(JSContext* cx);
+MH_SCRIPTING_API bool MhJS_GetPendingException(JSContext* cx, JS::MutableHandleValue* exception);
 
 
 #ifndef MHJS_NO_COMPAT_MACROS
@@ -577,5 +578,5 @@ bool MhJS_GetPendingException(JSContext* cx, JS::MutableHandleValue* exception);
 #define JS_GetPendingException MhJS_GetPendingException
 #endif
 
-#endif // SANDBOX_JS_JSCOMPAT_HPP
+#endif // MH_SCRIPTING_QUICKJS_COMPAT_JSCOMPAT_HPP
 

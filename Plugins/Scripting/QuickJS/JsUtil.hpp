@@ -1,6 +1,7 @@
-#ifndef JSUTIL_MH33_HPP
-#define JSUTIL_MH33_HPP
-#include "JsCompat.hpp"
+#ifndef MH_SCRIPTING_QUICKJS_JSUTIL_HPP
+#define MH_SCRIPTING_QUICKJS_JSUTIL_HPP
+#include <Scripting/ScriptingLib.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 #include <concepts>
 #include <optional>
 #include <stdexcept>
@@ -21,9 +22,9 @@
 
 namespace JS {
 
-std::string JsToNativeString(JSContext* cx, JSString* jsstring);
+MH_SCRIPTING_API std::string JsToNativeString(JSContext* cx, JSString* jsstring);
 
-struct ClassCreator {
+struct MH_SCRIPTING_API ClassCreator {
 	/** @brief Registers the instance so shutdown can drop its prototype root. */
 	ClassCreator();
 	/** @brief Unregisters the instance. */
@@ -61,10 +62,10 @@ struct ClassCreator {
  * which `JS::Core::shutdownJs()` does). After it, the creators describe classes whose
  * context is gone; a later `registerToJS()` would re-root against a fresh context.
  */
-void clearAllClassPrototypes();
+MH_SCRIPTING_API void clearAllClassPrototypes();
 
 typedef std::function<bool(JSContext* cx, unsigned argc, JS::Value* vp)> JSNativeFunctionWrapper;
-bool executeJSNative(const JSNativeFunctionWrapper& fun, JSContext* cx, unsigned argc, JS::Value* vp);
+MH_SCRIPTING_API bool executeJSNative(const JSNativeFunctionWrapper& fun, JSContext* cx, unsigned argc, JS::Value* vp);
 
 /**
  * @brief Stores a native object in a reserved slot of its JavaScript wrapper.
@@ -568,6 +569,8 @@ void setReturnValue(JSContext* cx, JS::Value& rval, const T& value) {
 // Argument extraction
 template <typename... Args, std::size_t... Is>
 auto getNativeArgumentsImpl(JSContext* cx, const JS::CallArgs& args, std::index_sequence<Is...>) {
+	(void)cx;
+	(void)args;
 	return std::make_tuple(ReturnValueWrapper<std::decay_t<Args>>::fromValue(cx, args.get(Is))...);
 }
 
@@ -744,4 +747,4 @@ void connectProjectedSignalToJS(JSContext* cx, JS::HandleObject jsObject, std::s
 
 }
 
-#endif // JSUTIL_MH33_HPP
+#endif // MH_SCRIPTING_QUICKJS_JSUTIL_HPP

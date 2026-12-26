@@ -1,5 +1,5 @@
-#ifndef SANDBOX_JSDLEGATE_HPP
-#define SANDBOX_JSDLEGATE_HPP
+#ifndef MH_SCRIPTING_QUICKJS_JSDELEGATE_HPP
+#define MH_SCRIPTING_QUICKJS_JSDELEGATE_HPP
 /**
  * @file JsDelegate.hpp
  * @brief The bridge that lets a script implement a C++ abstract class.
@@ -14,8 +14,8 @@
  * answers with its default. A JavaScript exception is rethrown as a native
  * @ref JS::Exception, so a wrapper can report it through the normal path.
  */
-#include "JsException.hpp"
-#include "JsUtil.hpp"
+#include <Scripting/QuickJS/JsException.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 #include <string>
 #include <utility>
 
@@ -125,4 +125,4 @@ private:
 
 } // namespace JS
 
-#endif // SANDBOX_JSDLEGATE_HPP
+#endif // MH_SCRIPTING_QUICKJS_JSDELEGATE_HPP

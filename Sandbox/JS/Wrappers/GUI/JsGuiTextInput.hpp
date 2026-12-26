@@ -17,7 +17,7 @@
  * per-frame poll (the sandbox has no frame callback) or an `onChange` bridge, which needs a
  * string-argument converter in `JsUtil`. Both are follow-ups; the field is usable without them.
  */
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 
 namespace Sandbox {
 class ScriptHost;

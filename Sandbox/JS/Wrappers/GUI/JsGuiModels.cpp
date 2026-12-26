@@ -2,12 +2,11 @@
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Log.hpp>
-#include <JS/JsDelegate.hpp>
-#include <JS/JsUtil.hpp>
+#include <Scripting/QuickJS/JsDelegate.hpp>
+#include <Scripting/QuickJS/JsUtil.hpp>
 #include <Lotte/Gui/Models/LteItemModel.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
-#include <JS/JsCompat.hpp>
-#include <JS/JsCompat.hpp>
+#include <Scripting/QuickJS/Compat/JsCompat.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <memory>

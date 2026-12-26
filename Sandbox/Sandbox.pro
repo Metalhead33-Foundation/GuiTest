@@ -27,16 +27,12 @@ include($$PWD/../Plugins/Bsp/Bsp.pri)
 include($$PWD/../Plugins/Jkl/Jkl.pri)
 include($$PWD/../Plugins/Build/Build.pri)
 include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
+include($$PWD/../Plugins/Scripting/Scripting.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
-# QuickJS is the Sandbox script engine. The installed library lives under
-# /usr/local/{include,lib}/quickjs; vendoring bellard/quickjs is an alternative
-# (see Sandbox/README.md and docs/SCRIPTING.md). Override QUICKJS_PREFIX when
-# using a vendored or non-standard install.
-isEmpty(QUICKJS_PREFIX): QUICKJS_PREFIX = /usr/local
-QMAKE_CXXFLAGS += -isystem $$QUICKJS_PREFIX/include/quickjs
-LIBS += -L$$QUICKJS_PREFIX/lib/quickjs -lquickjs -lm -ldl -lpthread
+# QuickJS is supplied by `Plugins/Scripting/Scripting.pri` (`QuickJs.pri`), which prefers
+# shared `quickjs-ng` via pkg-config and falls back to `QUICKJS_PREFIX` (`/usr/local`).
 
 # Lotte's dependencies come in through the library; nothing here compiles shaders at
 # run time any more. The offline-shader rule below calls `dxc` from PATH (override with
@@ -76,10 +72,6 @@ SOURCES += main.cpp sandbox.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
-    JS/JsCompat.cpp \
-    JS/JsCore.cpp \
-    JS/JsException.cpp \
-    JS/JsUtil.cpp \
     JS/Wrappers/Audio/JsAudioPlayer.cpp \
     JS/Wrappers/Audio/JsSound.cpp \
     JS/Wrappers/GUI/JsGuiCheckBox.cpp \
@@ -123,10 +115,6 @@ HEADERS += sandbox.hpp \
     ThemeDemo.hpp \
     ThemeJson.hpp \
     ScriptHost.hpp \
-    JS/JsCore.hpp \
-    JS/JsDelegate.hpp \
-    JS/JsException.hpp \
-    JS/JsUtil.hpp \
     JS/Wrappers/Audio/JsAudioPlayer.hpp \
     JS/Wrappers/Audio/JsSound.hpp \
     JS/Wrappers/GUI/JsGuiCheckBox.hpp \
@@ -258,4 +246,5 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
     $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
     $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
-    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so
+    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so \
+    $$OUT_PWD/../Plugins/Scripting/libMhScripting.so

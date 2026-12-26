@@ -22,7 +22,7 @@ does not need a painting callback.
 
 ## 2. How the bridge works
 
-`Sandbox/JS/JsDelegate.hpp` is the whole mechanism:
+`Plugins/Scripting/QuickJS/JsDelegate.hpp` is the whole mechanism:
 
 - the constructor takes the `JSContext` and the implementation object and keeps the object
   **rooted** (`JS::PersistentRootedObject`), so the garbage collector cannot reclaim it while
@@ -167,7 +167,7 @@ itself.
 - [`../SCRIPTING.md`](../SCRIPTING.md) — the module layout and the TypeScript build.
 - [`CONTROL_MODEL.md`](CONTROL_MODEL.md) — the widget tree, z-order, focus and pop-up rules.
 - [`TUTORIAL.md`](TUTORIAL.md) — the first-screen walkthrough.
-- [`../../Sandbox/JS/JsDelegate.hpp`](../../Sandbox/JS/JsDelegate.hpp) — the rooted call.
+- [`../../Plugins/Scripting/QuickJS/JsDelegate.hpp`](../../Plugins/Scripting/QuickJS/JsDelegate.hpp) — the rooted call.
 - [`../../Sandbox/JS/Wrappers/GUI/JsGuiModels.cpp`](../../Sandbox/JS/Wrappers/GUI/JsGuiModels.cpp) —
   the three models and the list box.
 - [`../../Sandbox/JS/Wrappers/GUI/JsGuiWidget.cpp`](../../Sandbox/JS/Wrappers/GUI/JsGuiWidget.cpp) —
