@@ -15,11 +15,13 @@ count and tag list come from `./UnitTests/UnitTests --list-tests`, which is auth
 ## Build and run
 
 ```sh
-cmake --preset debug
-cmake --build build/cmake-debug --target UnitTests -j16
-ctest --test-dir build/cmake-debug --output-on-failure
-./build/cmake-debug/UnitTests/UnitTests "[docs]"
+cmake --preset release
+cmake --build build/cmake-release --target UnitTests -j16
+ctest --test-dir build/cmake-release --output-on-failure
+./build/cmake-release/UnitTests/UnitTests "[docs]"
 ```
+
+(`debug` remains available via `cmake --preset debug && cmake --build build/cmake-debug --target UnitTests -j16`.)
 
 `BUILD_RPATH` resolves every sibling shared library automatically — no `LD_LIBRARY_PATH` is
 needed. `KaldiVK` is linked for Vulkan translation tables (`VkUtil`) without creating a device.

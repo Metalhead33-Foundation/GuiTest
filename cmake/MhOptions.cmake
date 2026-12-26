@@ -1,5 +1,11 @@
 include_guard(GLOBAL)
 
+# Default single-config generators to Release when no build type is specified.
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Release" CACHE STRING
+        "Build type (Release, Debug, RelWithDebInfo, MinSizeRel)" FORCE)
+endif()
+
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -15,6 +21,17 @@ option(MHLIB_BUILD_WASMJIT_TESTS "Build WasmJIT/Test harness"                   
 option(MHLIB_USE_SYSTEM_CSS      "Prefer system libcss over vendored extern/netsurf"   OFF)
 option(MHLIB_SHADER_DEBUG        "Pass --debug-info to ShaderGen"                      OFF)
 option(MHLIB_PROVENANCE_RUST     "Enable opt-in rust-gpu shader provenance probe"      OFF)
+option(MHLIB_ENABLE_LTO          "Enable link-time optimization (IPO/LTO) in Release"  OFF)
+option(MHLIB_NATIVE_ARCH         "Pass -march=native in Release builds"                OFF)
+
+set(_mh_ipo_supported FALSE)
+if(MHLIB_ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT _mh_ipo_supported OUTPUT _mh_ipo_error)
+    if(NOT _mh_ipo_supported)
+        message(WARNING "MHLIB_ENABLE_LTO requested but IPO/LTO is unsupported: ${_mh_ipo_error}")
+    endif()
+endif()
 
 # Per-plugin toggles.
 option(MHLIB_PLUGIN_GLTF         "Build Plugins/Gltf"                                  ON)
@@ -69,7 +86,20 @@ function(mh_apply_common_flags target)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${target} PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>
+            $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O3>
         )
+        if(MHLIB_NATIVE_ARCH)
+            target_compile_options(${target} PRIVATE
+                $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-march=native>
+            )
+        endif()
+    elseif(MSVC)
+        target_compile_options(${target} PRIVATE
+            $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2;/Ob3>
+        )
+    endif()
+    if(MHLIB_ENABLE_LTO AND _mh_ipo_supported)
+        set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
     endif()
 endfunction()
 

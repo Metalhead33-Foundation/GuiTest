@@ -87,21 +87,23 @@ Core libraries (`Lib/`), `WasmJIT/`, `Plugins/`, `Tools/`, and `UnitTests/` buil
 **CMake + Ninja** via `CMakePresets.json`. External dependencies are resolved through
 upstream `*Config.cmake` packages, `pkg-config`, and the targeted modules under `cmake/`.
 `Sandbox/` stays an independent standalone **QMake** project (`Sandbox/Sandbox.pro`)
-consuming `build/cmake-debug/mhlib-consumer.pri`.
+consuming `build/cmake-release/mhlib-consumer.pri`.
 
 ```sh
-# 1. Configure and build core, WasmJIT, plugins, tools, and UnitTests
-cmake --preset debug
-cmake --build build/cmake-debug -j16
+# 1. Configure and build core, WasmJIT, plugins, tools, and UnitTests (Release -O3 default)
+cmake --preset release
+cmake --build build/cmake-release -j16
 
 # 2. Build standalone QMake Sandbox against the CMake build tree
 mkdir -p build/Sandbox && cd build/Sandbox
-/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR="$PWD/../cmake-debug"
+/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR="$PWD/../cmake-release"
 env MAKE=/usr/bin/make /usr/bin/make -j16
 
 # 3. Run directly (BUILD_RPATH / QMAKE_RPATHDIR resolves every .so — no LD_LIBRARY_PATH needed)
 ./Sandbox
 ```
+
+The `debug` preset remains available (`cmake --preset debug && cmake --build build/cmake-debug -j16`).
 
 Keep the absolute `/usr/bin/qmake6` and `env MAKE=/usr/bin/make /usr/bin/make` paths for
 `Sandbox`: some terminals rewrite `argv[0]` and break recursive `make`. See `AGENTS.md`.
@@ -125,14 +127,14 @@ Override discovery with `-DMHLIB_DXC=... -DMHLIB_NAGA=...` in CMake or `DXC=...`
 ### Testing
 
 ```sh
-ctest --test-dir build/cmake-debug --output-on-failure    # focused CTest suites
-./build/cmake-debug/UnitTests/UnitTests "[net]"           # one Catch2 tag
-./build/cmake-debug/UnitTests/UnitTests "[docs]"          # documentation gate
-./build/cmake-debug/WasmJIT/Test/WasmJit "[layering]"     # WasmJIT harness
+ctest --test-dir build/cmake-release --output-on-failure    # focused CTest suites
+./build/cmake-release/UnitTests/UnitTests "[net]"           # one Catch2 tag
+./build/cmake-release/UnitTests/UnitTests "[docs]"          # documentation gate
+./build/cmake-release/WasmJIT/Test/WasmJit "[layering]"     # WasmJIT harness
 ```
 
 Tags are listed in [`UnitTests/README.md`](UnitTests/README.md); WasmJIT's Catch2/spec
-harness lives at `build/cmake-debug/WasmJIT/Test/WasmJit` (see
+harness lives at `build/cmake-release/WasmJIT/Test/WasmJit` (see
 [`WasmJIT/docs/TESTING.md`](WasmJIT/docs/TESTING.md)). The `[docs]` tag enforces page ids,
 folder indexes, `\subpage` rows, module README registration in
 [`docs/modules/index.md`](docs/modules/index.md), and trailing `## References` sections

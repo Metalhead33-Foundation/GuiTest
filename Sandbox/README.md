@@ -14,22 +14,22 @@ module gates a change.
 ## Build and run
 
 `Sandbox` stays a standalone QMake project (`Sandbox/Sandbox.pro`) consuming the CMake build
-output through `build/cmake-debug/mhlib-consumer.pri`:
+output through `build/cmake-release/mhlib-consumer.pri`:
 
 ```sh
-# 1. Build MhLib with CMake first
-cmake --preset debug
-cmake --build build/cmake-debug -j16
+# 1. Build MhLib with CMake first (Release -O3 default)
+cmake --preset release
+cmake --build build/cmake-release -j16
 
 # 2. Configure and build standalone QMake Sandbox
 mkdir -p build/Sandbox && cd build/Sandbox
-/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR=/home/legacy/programok/System/GuiTest/build/cmake-debug
+/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR=/home/legacy/programok/System/GuiTest/build/cmake-release
 env MAKE=/usr/bin/make /usr/bin/make -j16
 ./Sandbox
 ```
 
 `QMAKE_RPATHDIR` (provided by `mhlib-consumer.pri`) resolves every core library, plugin,
-`WasmBase`, and Kaldi backend directly from `build/cmake-debug/` — no `LD_LIBRARY_PATH` is needed.
+`WasmBase`, and Kaldi backend directly from `build/cmake-release/` — no `LD_LIBRARY_PATH` is needed.
 
 Shaders are **not** compiled at run time. `ShaderGen` compiles `Lib/Lotte/Shaders/` offline with
 `dxc`/`naga` and embeds the SPIR-V modules into `libLotte`; `Sandbox.pro` also compiles

@@ -1,14 +1,17 @@
 TEMPLATE = app
 
 # Manual playground application: see README.md. Builds on the shared libraries only.
-CONFIG += console c++2a
+CONFIG += console c++2a release
 CONFIG -= qt
+
+QMAKE_CFLAGS_RELEASE   += -O3
+QMAKE_CXXFLAGS_RELEASE += -O3
 
 TARGET = Sandbox
 
 # Standalone QMake consumer of the CMake-built MhLib libraries, plugins, WasmJIT core,
-# and host tools (`cmake --preset debug && cmake --build build/cmake-debug`).
-isEmpty(MHLIB_BUILD_DIR): MHLIB_BUILD_DIR = $$clean_path($$PWD/../build/cmake-debug)
+# and host tools (`cmake --preset release && cmake --build build/cmake-release`).
+isEmpty(MHLIB_BUILD_DIR): MHLIB_BUILD_DIR = $$clean_path($$PWD/../build/cmake-release)
 !exists($$MHLIB_BUILD_DIR/mhlib-consumer.pri): error("Cannot find $$MHLIB_BUILD_DIR/mhlib-consumer.pri — configure and build MhLib with CMake first.")
 include($$MHLIB_BUILD_DIR/mhlib-consumer.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.

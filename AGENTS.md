@@ -3,10 +3,12 @@
 The core libraries (`Lib/`), `WasmJIT/`, `Plugins/`, `Tools/`, and `UnitTests/` are built with **CMake + Ninja** via `CMakePresets.json`:
 
 ```bash
-cmake --preset debug
-cmake --build build/cmake-debug -j16
-ctest --test-dir build/cmake-debug --output-on-failure
+cmake --preset release
+cmake --build build/cmake-release -j16
+ctest --test-dir build/cmake-release --output-on-failure
 ```
+
+(`debug` remains available via `cmake --preset debug && cmake --build build/cmake-debug -j16`.)
 
 Every CMake binary (`UnitTests`, `WasmJit`, tools) carries `BUILD_RPATH` and runs directly with no `LD_LIBRARY_PATH` required. (When `/usr/local/bin/dxc` points into `/opt/dxc/bin/dxc`, configure with `-DMHLIB_DXC=/usr/local/bin/dxc` and build the `LotteShaders` target on a host/environment that can execute `dxc`.)
 
@@ -14,7 +16,7 @@ Every CMake binary (`UnitTests`, `WasmJit`, tools) carries `BUILD_RPATH` and run
 
 ```bash
 mkdir -p build/Sandbox && cd build/Sandbox
-/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR=/home/legacy/programok/System/GuiTest/build/cmake-debug
+/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR=/home/legacy/programok/System/GuiTest/build/cmake-release
 env MAKE=/usr/bin/make /usr/bin/make -j16
 ```
 
@@ -61,8 +63,8 @@ env MAKE=/usr/bin/make /usr/bin/make -j16
 
    ```bash
    env /usr/bin/g++ -std=gnu++2a -ILib /tmp/probe.cpp \
-     -Lbuild/cmake-debug/Lib/Haruka -Lbuild/cmake-debug/Lib/Euphemy -Lbuild/cmake-debug/Lib/Elvavena \
-     -Wl,-rpath,build/cmake-debug/Lib/Haruka -Wl,-rpath,build/cmake-debug/Lib/Euphemy -Wl,-rpath,build/cmake-debug/Lib/Elvavena \
+     -Lbuild/cmake-release/Lib/Haruka -Lbuild/cmake-release/Lib/Euphemy -Lbuild/cmake-release/Lib/Elvavena \
+     -Wl,-rpath,build/cmake-release/Lib/Haruka -Wl,-rpath,build/cmake-release/Lib/Euphemy -Wl,-rpath,build/cmake-release/Lib/Elvavena \
      -lHaruka -lEuphemy -lElvavena -lopenmpt -o /tmp/probe
    /tmp/probe
    ```
@@ -71,10 +73,10 @@ env MAKE=/usr/bin/make /usr/bin/make -j16
    `<Lotte/LotteLib.hpp>` resolves against `Lib/` rather than the repository root.
 
    For a probe that uses the window layer, add `-ISandbox -ILib/Sepha` and link
-   `-Lbuild/cmake-debug/Lib/Sepha -lSepha`. To run a Catch2 tag directly (no `LD_LIBRARY_PATH` needed):
+   `-Lbuild/cmake-release/Lib/Sepha -lSepha`. To run a Catch2 tag directly (no `LD_LIBRARY_PATH` needed):
 
    ```bash
-   ./build/cmake-debug/UnitTests/UnitTests "[bsp]"
+   ./build/cmake-release/UnitTests/UnitTests "[bsp]"
    ```
 
 **Never hand-roll binary/endian I/O (`readLe*`, `writeLe*`, `readBe*`, `writeBe*`, `putLE*`,
