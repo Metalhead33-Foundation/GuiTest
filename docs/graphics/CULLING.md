@@ -5,24 +5,25 @@
 Status: note - Frustum culling and bounds live in `Lib/Elvavena/Util/Math/ElvBounds.hpp`,
 `ElvFrustum.hpp` and `ElvSpatialHash.hpp` (`UnitTests '[elvavena][bounds]'`,
 `'[elvavena][frustum]'`, `'[elvavena][spatial]'`). Higher layers build on them:
-`Lib/Lotte/Scene/` provides `SceneGraph`, `SceneCullVisitor` / `cullScene` and
-`SceneRenderAdapter` (`[scene]`, used by `Sandbox/GltfSceneView`); `Plugins/Bsp` (`BspCuller`,
-BSP + PVS), `Plugins/Build` (`BuildCuller`, 2.5D sector-portal), `Plugins/Jkl` (`JklCuller`,
-3D sector-portal) and `Plugins/Daggerfall` (`DaggerfallGrid`, streaming 2D cell-grid) provide
-format-specific spatial cullers; `Lib/Lotte/GFX/LteGpuCulling.hpp` (`GpuCullPass`) handles
-GPU compute frustum/distance culling; and `Lib/Lotte/GFX/LtePortalConsumer.hpp` culls
-mirror/teleport portal child views. On the occlusion side, the CPU pyramid, gate seam, software
-occluder rasteriser and Kaldi query recording/resolution live in
-`Lib/Lotte/GFX/LteOcclusion.hpp` (`[lotte][occlusion]`, `[occlusion][query]`,
-`[occlusion][query][occluder]`); the GPU occluder depth pass lives in
-`Lib/Lotte/GFX/LteOccluderPass.hpp` (`[occlusion][occluder][pass]`); the GPU two-channel Hi-Z
-chain lives in `Lib/Lotte/GFX/LteDepthHierarchy.hpp` (running live in `HdrChain` /
-`GltfSceneView` for SSR and transmission); and the GPU Hi-Z box test plus readback consumer
-live in `Lib/Lotte/GFX/LteHiZTrace.hpp` (`[occlusion][hiztrace]`). **Remaining integration
-gap:** all occlusion building blocks exist and are unit-tested, but no live Sandbox scene view
-or `SceneCullVisitor` wires occluder-based occlusion culling (`rasterizeOccluderDepth`,
-`OccluderDepthPass`, `HiZOcclusionConsumer` or `QueryOcclusionGate`) into its per-frame draw
-loop yet.
+`Lib/Lotte/Scene/` provides `SceneGraph`, `SceneCullVisitor` / `cullScene`, `SceneRenderAdapter`,
+anti-portals (`AntiPortal`, `AntiPortalSet`, `AntiPortalGate`) and a generic 3D sector-portal
+visibility graph (`SectorPortalGraph` in `LteSceneVisibility.hpp`; `[scene][visibility]`), fed by
+all five Sandbox scene views (`GltfSceneView`, `BspScene`, `BuildScene`, `JklScene`,
+`DaggerfallScene`); `Plugins/Bsp` (`BspCuller`), `Plugins/Build` (`BuildCuller`), `Plugins/Jkl`
+(`JklCuller`) and `Plugins/Daggerfall` (`DaggerfallGrid`) keep their format-specific spatial
+cullers; `Lib/Lotte/GFX/LteGpuCulling.hpp` (`GpuCullPass`) handles GPU compute frustum/distance
+culling; and `Lib/Lotte/GFX/LtePortalConsumer.hpp` culls mirror/teleport portal child views. On
+the occlusion side, `Lib/Lotte/GFX/LteOcclusion.hpp` provides the CPU two-channel pyramid,
+`OcclusionGate`, `HierarchicalOcclusionGate`, `CompositeOcclusionGate`, the low-poly software
+occluder rasteriser (`rasterizeOccluderDepth` / `buildOccluderDepthImage`), and
+`QueryOcclusionGate` with multi-frame ring recording and resolution (`[lotte][occlusion]`,
+`[occlusion][query]`, `[occlusion][query][ring]`); `Lib/Lotte/GFX/LteOccluderPass.hpp` provides
+the GPU occluder depth pass (`OccluderDepthPass`); `Lib/Lotte/GFX/LteDepthHierarchy.hpp` provides
+the GPU two-channel Hi-Z chain (`HdrChainDescription::depthHierarchyEnabled`, live in all five
+Sandbox scenes); and `Lib/Lotte/GFX/LteHiZTrace.hpp` provides mip-level Hi-Z tracing in both
+packed-buffer (`hiz_trace.comp.hlsl`) and direct-`Texture2D` (`hiz_trace_mip.comp.hlsl`) forms
+with a multi-frame readback/history ring (`HiZOcclusionConsumer`, wired live into all five Sandbox
+scene views; `[occlusion][hiztrace]`, `[occlusion][hiztrace][mip]`).
 
 ## 1. Start from the question
 
@@ -137,10 +138,14 @@ Elvavena (`ElvBounds`, `ElvFrustum`, `ElvSpatialHash`) stays agnostic about worl
 representation so that higher layers share one math vocabulary instead of duplicating plane
 extraction or box tests:
 
-- **Runtime scene graph (`Lotte::Scene`).** `Lib/Lotte/Scene/LteSceneNode.hpp`,
-  `LteSceneTraversal.hpp` and `LteSceneRender.hpp` provide `SceneGraph`, `SceneCullVisitor` /
-  `cullScene` (frustum culling, distance limit, LOD selection, traversal masks, and queue /
-  distance sorting) and `SceneRenderAdapter`. `Sandbox/GltfSceneView` populates `SceneGraph`.
+- **Runtime scene graph and generic visibility (`Lotte::Scene`).** `Lib/Lotte/Scene/LteSceneNode.hpp`,
+  `LteSceneTraversal.hpp`, `LteSceneVisibility.hpp` and `LteSceneRender.hpp` provide `SceneGraph`,
+  `SceneCullVisitor` / `cullScene` (frustum culling, distance limit, LOD selection, traversal
+  masks, `occlusionGate`, `antiPortals`, `sectorVisibility`, `nodeOcclusion`, and queue / distance
+  sorting), `SceneStaticMesh::setLocalBoundsOverride` for O(1) tight bounds on shared meshes,
+  anti-portals (`AntiPortal`, `AntiPortalSet`, `AntiPortalGate`), the generic 3D
+  `SectorPortalGraph`, and `SceneRenderAdapter`. All five Sandbox scene views (`GltfSceneView`,
+  `BspScene`, `BuildScene`, `JklScene` and `DaggerfallScene`) populate `SceneGraph`.
 - **Format-specific level cullers (`Plugins/`).** Four level plugins implement their own
   spatial cullers on top of `Elv::Util::Frustum`, `Aabb` and `Plane`:
   - `Plugins/Bsp` (`BspCuller`): IBSP tree traversal with a PVS visibility matrix and
@@ -151,9 +156,9 @@ extraction or box tests:
     material-sorted batches;
   - `Plugins/Daggerfall` (`DaggerfallGrid`): streaming 2D cell-grid manager with per-cell
     frustum culling.
-  Currently, `Sandbox/BspScene`, `BuildScene`, `JklScene` and `DaggerfallScene` implement
-  `Sandbox::SceneSurface` directly and drive their plugin cullers straight into
-  `ForwardPass`, `ShadowPass` and `HdrChain` rather than populating `SceneGraph`.
+  Each Sandbox host view (`BspScene`, `BuildScene`, `JklScene`, `DaggerfallScene`) feeds the
+  plugin's batches or streamed cells into `SceneGraph` and runs `SceneCullVisitor` with live
+  GPU Hi-Z occlusion verdicts.
 - **GPU compute culling (`Lotte::Gfx::GpuCullPass`).** `Lib/Lotte/GFX/LteGpuCulling.hpp` and
   `Lib/Lotte/Shaders/gpu_cull.comp.hlsl` (with the CPU twin `cullInstances`) perform clip-space
   box culling with an optional NDC margin (`CullOptions::ndcMargin`) and distance limit,
@@ -205,18 +210,20 @@ implemented and unit-tested:
 | Software occluder rasteriser | `OccluderTriangle`, `rasterizeOccluderDepth`, `buildOccluderDepthImage` (`LteOcclusion.hpp`) | Implemented and tested (`[lotte][occlusion]`, `[occlusion][query][occluder]`). Clips triangles against the near plane, fills pixel centres into `[0, 1]` depth (row 0 at NDC `y = +1`), and builds `HierarchicalDepthBuffer` with no GPU readback. |
 | GPU occluder depth pass | `OccluderDepthPass` (`LteOccluderPass.hpp`, `occluder.vert.hlsl` / `occluder.frag.hlsl`) | Implemented and tested (`[occlusion][occluder][pass]`). Draws up to `kMaxVertices` (3072 = 1024 triangles per call) into a caller-owned `RenderTarget` and records `OpReadImage2D` via `recordReadback`, feeding `readbackOccluderDepthImage`. |
 | CPU two-channel Hi-Z pyramid | `HierarchicalDepthBuffer`, `HierarchicalOcclusionGate` (`LteOcclusion.hpp`) | Implemented and tested (`[lotte][occlusion]`). Builds both `conservativeDepth` (farthest) and `nearestDepth` (nearest) in one `build()` pass. |
-| GPU two-channel Hi-Z chain | `DepthHierarchyPass` (`LteDepthHierarchy.hpp`, `depth_hierarchy.comp.hlsl`) | Implemented, tested (`[reflection][ssr][hiz]`, `[transmission][screenspace][hiz]`), and **live** inside `HdrChain` / `Sandbox/GltfSceneView` (two `R32F` mip-chained images: `nearestImageHandle()` for SSR, `farthestImageHandle()` for transmission). |
-| GPU Hi-Z box test and consumer | `traceHiZ`, `HiZTracePass`, `HiZOcclusionConsumer` (`LteHiZTrace.hpp`, `hiz_trace.comp.hlsl`) | Implemented and tested (`[occlusion][hiztrace]`). Uploads level-0 depth and candidate AABBs, writes conservative verdicts, reads them back via `ReadBuffer`, and drops occluded boxes with one-frame latency. Currently scans level-0 depth texels in a `StructuredBuffer` rather than sampling a coarse mip of `DepthHierarchyPass::farthestImageHandle()`. |
-| Hardware occlusion queries | `QueryOcclusionGate` (`LteOcclusion.hpp`) | Implemented and tested (`[occlusion][query]`). Implements Kaldi's query sequence (`createPool`, `resetRange`, `begin`, `end`, `readResults`) and resolves the `ReadQueryResults` callback into its result table (`applyQueryResults`, `testQuery(query)` returning `Visible`, `Occluded` or `Unknown`). `test(const Aabb&)` still returns `Unknown` because an `Aabb` carries no query slot id; callers query by slot via `testQuery(query)`. |
+| GPU two-channel Hi-Z chain | `DepthHierarchyPass` (`LteDepthHierarchy.hpp`, `depth_hierarchy.comp.hlsl`) | Implemented, tested (`[reflection][ssr][hiz]`, `[transmission][screenspace][hiz]`), and **live** inside `HdrChain` across all five Sandbox scenes (`HdrChainDescription::depthHierarchyEnabled`; `nearestImageHandle()` for SSR, `farthestImageHandle()` for transmission and Hi-Z occlusion culling). |
+| GPU Hi-Z box test and consumer | `traceHiZ`, `HiZTracePass`, `HiZOcclusionConsumer` (`LteHiZTrace.hpp`, `hiz_trace.comp.hlsl`, `hiz_trace_mip.comp.hlsl`) | Implemented, tested (`[occlusion][hiztrace]`, `[occlusion][hiztrace][mip]`), and **live** in all five Sandbox scenes. Samples the coarsest fitting mip level from either a packed storage-buffer chain (`hiz_trace.comp`) or directly from `DepthHierarchyPass::farthestImageHandle()` (`hiz_trace_mip.comp`, zero CPU depth upload), with a multi-frame verdict/history ring. |
+| Hardware occlusion queries | `QueryOcclusionGate` (`LteOcclusion.hpp`) | Implemented and tested (`[occlusion][query]`, `[occlusion][query][ring]`). Supports both manual single-frame recording and a multi-frame in-flight ring (`createPool(..., framesInFlight)`, `beginFrame`, `beginForFrame`, `endForFrame`, `endFrame`), resolving `ReadQueryResults` into `testQuery(query)`. `test(const Aabb&)` still returns `Unknown` because an `Aabb` carries no query slot id. |
+| Composite gate and anti-portals | `CompositeOcclusionGate` (`LteOcclusion.hpp`), `AntiPortalSet` / `AntiPortalGate` (`LteSceneVisibility.hpp`) | Implemented and tested (`[lotte][occlusion][composite]`, `[scene][visibility][antiportal]`). Combines multiple `OcclusionGate` sources behind one seam; hides boxes fully enclosed by an anti-portal shadow frustum. |
 
 `Unknown` is the important third answer. It means "no result yet": an empty pyramid, an
 unresolved query, a gate with no matrix bound, or a candidate past the last readback prefix.
 The only safe response is to draw, so `Unknown` and `Visible` have the same effect and only
 `Occluded` removes work.
 
-None of the live Sandbox scene views or `SceneCullVisitor` wire occluder-based occlusion
-culling into their per-frame draw loop yet; only `DepthHierarchyPass` runs live today (feeding
-SSR and transmission in `GltfSceneView`).
+All five Sandbox scene views (`GltfSceneView`, `BspScene`, `BuildScene`, `JklScene` and
+`DaggerfallScene`) record `hdr_->recordDepthHierarchy(...)` and
+`hiZConsumer_->recordHierarchy(...)` (2-frame ring) after opaque draws and drop proven-occluded
+candidates conservatively on subsequent frames when camera motion stays within the pose threshold.
 
 ### The conservative reduction is the whole trick
 
@@ -264,32 +271,14 @@ frustum first (six comparisons), then the occlusion test:
 A caller that has its own volume type uses `cullByFrustum` directly and adds the gate or
 verdict check itself.
 
-## 6. Deliberately not done — and remaining gaps
+## 6. Deliberately not done
 
-- **No live scene-renderer occlusion pass wiring yet (gap).** The software occluder rasteriser
-  (`rasterizeOccluderDepth`), GPU occluder pass (`OccluderDepthPass`), GPU Hi-Z trace
-  (`HiZOcclusionConsumer`) and query gate (`QueryOcclusionGate`) all exist and pass unit tests,
-  but none of the Sandbox scene views (`GltfSceneView`, `BspScene`, `BuildScene`, `JklScene`,
-  `DaggerfallScene`) or `SceneCullVisitor` wire occluder-based occlusion culling into their
-  per-frame render loop yet. Only `DepthHierarchyPass` runs live (in `GltfSceneView`, feeding
-  SSR and transmission).
-- **No mip-level sampling in `HiZTracePass`, and no multi-frame ring (gap).** `HiZTracePass` /
-  `hiz_trace.comp.hlsl` currently scans level-0 depth texels in a storage buffer rather than
-  sampling the coarsest mip of `DepthHierarchyPass::farthestImageHandle()`. Neither
-  `HiZOcclusionConsumer` nor `QueryOcclusionGate` manages a multi-frame ring of in-flight pools
-  or pyramids yet.
-- **Level plugins do not feed `SceneGraph` (current split).** `GltfSceneView` populates
-  `Lotte::Scene::SceneGraph`, while `BspScene`, `BuildScene`, `JklScene` and `DaggerfallScene`
-  implement `Sandbox::SceneSurface` directly and drive their plugin cullers straight into
-  `ForwardPass`, `ShadowPass` and `HdrChain`.
-- **No physics implementation.** Lotte exposes the embedder seam `ScenePhysics`
-  (`Lib/Lotte/Scene/LteScenePhysics.hpp`) and `ElvBounds` stays the shared math vocabulary, but
-  Lotte links no physics engine.
-- **No anti-portals, no generic sector-portal graph in `Lotte::Scene`, and no software
-  rasteriser of full scene geometry.** Sector-portal culling lives in `Plugins/Build` and
-  `Plugins/Jkl`; mirror/teleport child-view culling lives in `LtePortalConsumer`; and
-  `rasterizeOccluderDepth` rasterises only low-poly `OccluderTriangle` sets, not full scene
-  meshes.
+- **No physics implementation.** Physics is a game concern; Lotte exposes the embedder seam
+  `ScenePhysics` (`Lib/Lotte/Scene/LteScenePhysics.hpp`) and `ElvBounds` stays the shared math
+  vocabulary, but Lotte will not link a physics engine.
+- **No software rasteriser of full scene geometry.** Out of scope: software rasterisation is
+  strictly limited to low-poly occluder sets (`OccluderTriangle` / `rasterizeOccluderDepth`)
+  feeding the conservative depth pyramid.
 - **No "one draw call for the whole level".** Merging a level into a single mesh is not a goal
   (owner ruling, 2026-12-24): it would cost frustum and occlusion culling, front-to-back early-Z
   order, per-material state and chunk streaming, and the per-draw CPU cost it used to buy is gone
@@ -318,12 +307,15 @@ verdict check itself.
 - `Lib/Lotte/GFX/LteGpuCulling.hpp`, `Lib/Lotte/GFX/LtePortalConsumer.hpp` — GPU compute
   culling and mirror/teleport portal child-view culling.
 - `Lib/Lotte/Scene/LteSceneNode.hpp`, `Lib/Lotte/Scene/LteSceneTraversal.hpp`,
-  `Lib/Lotte/Scene/LteScenePhysics.hpp` — runtime `SceneGraph`, `SceneCullVisitor` and the
-  `ScenePhysics` embedder seam.
+  `Lib/Lotte/Scene/LteSceneVisibility.hpp`, `Lib/Lotte/Scene/LteScenePhysics.hpp` — runtime
+  `SceneGraph`, `SceneCullVisitor`, anti-portals, `SectorPortalGraph`, and the `ScenePhysics`
+  embedder seam.
 - `Plugins/Bsp/LteBspCull.hpp`, `Plugins/Build/LteBuildCull.hpp`,
   `Plugins/Jkl/LteJklCull.hpp`, `Plugins/Daggerfall/LteDaggerfallGrid.hpp` — format-specific
   level spatial cullers.
 - `Lib/Kaldi/KldCommandBuffer.hpp` — the `QueryPool` proxy and the occlusion-query opcodes.
 - `UnitTests/tests/graphics/CullingTests.cpp`, `UnitTests/tests/graphics/OcclusionTests.cpp`,
-  `UnitTests/tests/graphics/SceneGraphTests.cpp`, `UnitTests/tests/RendererAdvancedTests.cpp`,
-  `UnitTests/tests/EngineServicesTests.cpp` — the executable specification of these paths.
+  `UnitTests/tests/graphics/SceneGraphTests.cpp`,
+  `UnitTests/tests/graphics/SceneVisibilityTests.cpp`,
+  `UnitTests/tests/RendererAdvancedTests.cpp`, `UnitTests/tests/EngineServicesTests.cpp` — the
+  executable specification of these paths.

@@ -67,6 +67,7 @@ SOURCES += \
     Scene/LteSceneVolume.cpp \
     Scene/LteSceneSkin.cpp \
     Scene/LteScenePose.cpp \
+    Scene/LteSceneVisibility.cpp \
     GFX/LteMorphUpload.cpp \
     GFX/LteDecalMeshPass.cpp \
     GFX/LteDebugDraw.cpp \
@@ -280,6 +281,7 @@ HEADERS += \
     Scene/LteSceneVolume.hpp \
     Scene/LteSceneSkin.hpp \
     Scene/LteScenePose.hpp \
+    Scene/LteSceneVisibility.hpp \
     GFX/LteMorphUpload.hpp \
     GFX/LteDecalMeshPass.hpp \
     GFX/LteDebugDraw.hpp \

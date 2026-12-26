@@ -570,6 +570,7 @@ SOURCES += \
     tests/graphics/Batch8DTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \
+    tests/graphics/SceneVisibilityTests.cpp \
     tests/graphics/SceneSeamsTests.cpp \
     tests/graphics/RendererGeometryTests.cpp \
     tests/EngineServicesTests.cpp \

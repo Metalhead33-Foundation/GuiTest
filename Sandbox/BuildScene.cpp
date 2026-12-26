@@ -263,6 +263,7 @@ void BuildScene::createHdrChain(std::uint16_t width, std::uint16_t height)
 	hdrDescription.outputFormat = outputFormat_;
 	hdrDescription.antialias = Lotte::Gfx::AntialiasMode::Fxaa;
 	hdrDescription.aoEnabled = true;
+	hdrDescription.depthHierarchyEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.0f;
 	hdrDescription.ao.worldRadius = 1.5f;
@@ -370,7 +371,7 @@ void BuildScene::recordEnvironmentIbl()
 
 void BuildScene::buildVertexBuffer()
 {
-	vertexData_.emplace(buildLayout());
+	vertexData_ = std::make_shared<Lotte::Gfx::MeshData>(buildLayout());
 	for (const Lotte::Build::BuildVertex& vertex : culler_.vertices()) {
 		const std::uint32_t index = vertexData_->pushVertex();
 		const float p[3] { vertex.position.x, vertex.position.y, vertex.position.z };
@@ -423,6 +424,67 @@ void BuildScene::buildVertexBuffer()
 		shadowMeshView_.indexCount = shadowIndexCount_;
 		shadowMeshView_.indexType = Kld::IndexType::Uint32;
 	}
+
+	// Populate SceneGraph with one leaf node per distinct picnum carrying tight static bounds.
+	sceneGraph_.clearChildren();
+	batchNodes_.clear();
+	picnumToSlot_.clear();
+	nodeToPicnum_.clear();
+	nodeToSlot_.clear();
+	hiZCandidateBounds_.clear();
+	sunLight_ = std::make_shared<Lotte::Scene::SceneLight>(Lotte::Scene::SceneLight::Kind::Directional,
+		"BuildSun");
+	sceneGraph_.addChild(sunLight_);
+
+	levelMeshResource_ = std::make_shared<Lotte::Scene::SceneMeshResource>();
+	levelMeshResource_->name = "BuildLevelMesh";
+	if (!allDrawList.indices.empty()) {
+		vertexData_->openSubmesh();
+		vertexData_->appendIndices(allDrawList.indices);
+		vertexData_->closeSubmesh();
+	}
+	levelMeshResource_->mesh = vertexData_;
+
+	std::vector<std::uint32_t> picnums;
+	for (const Lotte::Build::BuildBatch& batch : allDrawList.batches) {
+		auto [it, inserted] = picnumToSlot_.emplace(batch.picnum, static_cast<std::uint32_t>(picnums.size()));
+		if (inserted) {
+			picnums.push_back(batch.picnum);
+			hiZCandidateBounds_.emplace_back();
+		}
+		const std::uint32_t slot = it->second;
+		const std::uint32_t end = std::min<std::uint32_t>(
+			batch.firstIndex + batch.indexCount, static_cast<std::uint32_t>(allDrawList.indices.size()));
+		for (std::uint32_t i = batch.firstIndex; i < end; ++i) {
+			const std::uint32_t v = allDrawList.indices[i];
+			std::array<float, 3> pos {};
+			if (v < vertexData_->vertexCount()
+					&& vertexData_->vertexChannel(v, Lotte::Gfx::VertexChannel::Position, pos) >= 3u) {
+				hiZCandidateBounds_[slot].expandToInclude(glm::vec3(pos[0], pos[1], pos[2]));
+			}
+		}
+	}
+
+	batchNodes_.reserve(picnums.size());
+	for (std::size_t slot = 0u; slot < picnums.size(); ++slot) {
+		auto material = std::make_shared<Lotte::Scene::SceneMaterial>();
+		material->name = "BuildPic" + std::to_string(picnums[slot]);
+		material->description = std::make_shared<Lotte::Material::MaterialDescription>();
+		auto node = std::make_shared<Lotte::Scene::SceneStaticMesh>(levelMeshResource_, material,
+			material->name);
+		node->setLocalBoundsOverride(hiZCandidateBounds_[slot]);
+		node->setRanges({});
+		node->setVisible(false);
+		nodeToPicnum_[node->id()] = picnums[slot];
+		nodeToSlot_[node->id()] = static_cast<std::uint32_t>(slot);
+		sceneGraph_.addChild(node);
+		batchNodes_.push_back(std::move(node));
+	}
+	Lotte::Scene::updateScene(sceneGraph_, Lotte::Scene::SceneUpdateContext {});
+	hiZConsumer_ = std::make_unique<Lotte::Gfx::HiZOcclusionConsumer>(
+		Lotte::Gfx::HiZOcclusionConsumer::create(*factory_,
+			static_cast<std::uint32_t>(std::max<std::size_t>(picnums.size(), 64u)), 64u, 2u));
+	previousOcclusionPoseValid_ = false;
 }
 
 bool BuildScene::isValid() const noexcept
@@ -445,6 +507,9 @@ void BuildScene::resize(glm::uvec2 targetSize)
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
+	if (hiZConsumer_)
+		hiZConsumer_->clearVerdicts();
+	previousOcclusionPoseValid_ = false;
 	++revision_;
 }
 
@@ -653,18 +718,60 @@ void BuildScene::render()
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;
+		std::vector<std::vector<Lotte::Gfx::MeshDrawRange>> rangesPerSlot(batchNodes_.size());
 		for (const Lotte::Build::BuildBatch& batch : drawList_.batches) {
-			Lotte::Gfx::MeshDrawRange range;
-			range.indexOffset = batch.firstIndex;
-			range.indexCount = batch.indexCount;
+			const auto slotIt = picnumToSlot_.find(batch.picnum);
+			if (slotIt != picnumToSlot_.end() && slotIt->second < rangesPerSlot.size()) {
+				Lotte::Gfx::MeshDrawRange range;
+				range.indexOffset = batch.firstIndex;
+				range.indexCount = batch.indexCount;
+				rangesPerSlot[slotIt->second].push_back(range);
+			}
+		}
+		for (std::size_t slot = 0u; slot < batchNodes_.size(); ++slot) {
+			batchNodes_[slot]->setRanges(std::move(rangesPerSlot[slot]));
+			batchNodes_[slot]->setVisible(!batchNodes_[slot]->ranges().empty());
+		}
+		Lotte::Scene::updateScene(sceneGraph_, Lotte::Scene::SceneUpdateContext {});
+		const bool applyHiZ = hiZConsumer_ && hiZConsumer_->hasVerdicts()
+			&& previousOcclusionPoseValid_
+			&& glm::length(eye - previousOcclusionEye_) <= 1.0f
+			&& glm::dot(camera_.forward(), previousOcclusionForward_) >= 0.995f;
+		Lotte::Scene::SceneCullSettings cullSettings;
+		cullSettings.frustumCulling = true;
+		if (applyHiZ) {
+			cullSettings.nodeOcclusion = [this](const Lotte::Scene::SceneNode& node) {
+				const auto it = nodeToSlot_.find(node.id());
+				if (it == nodeToSlot_.end())
+					return Lotte::Gfx::OcclusionVerdict::Unknown;
+				return hiZConsumer_->verdict(it->second);
+			};
+		}
+		const Lotte::Scene::SceneDrawList sceneDraws =
+			Lotte::Scene::cullScene(sceneGraph_, camera, cullSettings);
+		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
 			Lotte::Gfx::MaterialTextureHandles textures;
-			if (const auto it = tileTextures_.find(batch.picnum); it != tileTextures_.end())
-				textures.baseColour = it->second.handle;
-			pass_.record(hdr_->sceneTarget(), frame_, surface_, meshView_, range,
+			if (const auto picIt = nodeToPicnum_.find(draw.node); picIt != nodeToPicnum_.end()) {
+				if (const auto texIt = tileTextures_.find(picIt->second); texIt != tileTextures_.end())
+					textures.baseColour = texIt->second.handle;
+			}
+			pass_.record(hdr_->sceneTarget(), frame_, surface_, meshView_, draw.range,
 				shadowAtlasHandles, textures, options);
 			++recorded;
 		}
 	}
+	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
+			&& hdr_->depthHierarchyFarthestImage() != 0u) {
+		hdr_->recordDepthHierarchy(hdr_->sceneTarget().depthImage().id());
+		hiZConsumer_->recordHierarchy(commands, canonicalViewProjection,
+			hdr_->depthHierarchyFarthestImage(), hdr_->sceneTarget().width(),
+			hdr_->sceneTarget().height(), hdr_->depthHierarchyLevels(),
+			hiZCandidateBounds_, Lotte::Gfx::DepthPolarity::ZeroIsNear,
+			Elv::Util::ClipDepthRange::ZeroToOne, !factory_->conventions().yDown());
+	}
+	previousOcclusionEye_ = eye;
+	previousOcclusionForward_ = camera_.forward();
+	previousOcclusionPoseValid_ = true;
 
 	Kld::OpSetRasterizerState postRaster {};
 	postRaster.cullMode = Kld::CullMode::NoCulling;

@@ -228,6 +228,38 @@ std::unique_ptr<DaggerfallScene> DaggerfallScene::create(Lotte::Gfx::KaldiContex
 	view->camera_.yaw = glm::radians(35.0f);
 	view->camera_.pitch = glm::radians(-12.0f);
 
+	// Initialize SceneGraph with sun light, terrain materials and a lightweight shared mesh stub.
+	view->sceneGraph_.clearChildren();
+	view->sunLight_ = std::make_shared<Lotte::Scene::SceneLight>(
+		Lotte::Scene::SceneLight::Kind::Directional, "DaggerfallSun");
+	view->sceneGraph_.addChild(view->sunLight_);
+	{
+		auto stubMesh = std::make_shared<Lotte::Gfx::MeshData>(view->layout_);
+		const std::uint32_t v0 = stubMesh->pushVertex();
+		const std::uint32_t v1 = stubMesh->pushVertex();
+		const std::uint32_t v2 = stubMesh->pushVertex();
+		const float p0[3] { 0.0f, 0.0f, 0.0f };
+		stubMesh->setVertexChannel(v0, Lotte::Gfx::VertexChannel::Position, std::span<const float>(p0, 3));
+		stubMesh->setVertexChannel(v1, Lotte::Gfx::VertexChannel::Position, std::span<const float>(p0, 3));
+		stubMesh->setVertexChannel(v2, Lotte::Gfx::VertexChannel::Position, std::span<const float>(p0, 3));
+		stubMesh->openSubmesh();
+		stubMesh->pushIndex(v0);
+		stubMesh->pushIndex(v1);
+		stubMesh->pushIndex(v2);
+		stubMesh->closeSubmesh();
+		view->cellMeshResource_ = std::make_shared<Lotte::Scene::SceneMeshResource>();
+		view->cellMeshResource_->name = "DaggerfallCellStub";
+		view->cellMeshResource_->mesh = std::move(stubMesh);
+	}
+	static const char* const kTerrainNames[4] { "Water", "Dirt", "Grass", "Stone" };
+	for (std::size_t i = 0u; i < 4u; ++i) {
+		view->terrainMaterials_[i] = std::make_shared<Lotte::Scene::SceneMaterial>();
+		view->terrainMaterials_[i]->name = kTerrainNames[i];
+		view->terrainMaterials_[i]->description = std::make_shared<Lotte::Material::MaterialDescription>();
+	}
+	view->hiZConsumer_ = std::make_unique<Lotte::Gfx::HiZOcclusionConsumer>(
+		Lotte::Gfx::HiZOcclusionConsumer::create(*view->factory_, 512u, 64u, 2u));
+
 	// Stream initial cell neighborhood around Privateer's Hold via EuphAssetRuntime + GpuAssetStreamer.
 	view->syncStreaming(view->camera_.position);
 
@@ -260,6 +292,7 @@ void DaggerfallScene::createHdrChain(std::uint16_t width, std::uint16_t height)
 	hdrDescription.outputFormat = outputFormat_;
 	hdrDescription.antialias = Lotte::Gfx::AntialiasMode::Fxaa;
 	hdrDescription.aoEnabled = true;
+	hdrDescription.depthHierarchyEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 1.8f;
 	hdrDescription.ao.worldRadius = 4.0f;
@@ -396,7 +429,25 @@ void DaggerfallScene::queueCellUpload(const Lotte::Daggerfall::DaggerfallCell& c
 	gpuStreamer_.requestBuffer(id,
 		Lotte::Asset::BufferUploadOptions { Kld::BUFFER_USAGE_VERTEX },
 		Euph::Asset::StreamPriority { 5 });
-	streamedCells_.emplace(cell.coord, StreamedCell { id, meshData.vertexCount() });
+	std::size_t tileIndex = 2u;
+	const float avgY = 0.5f * (cell.bounds.minimum.y + cell.bounds.maximum.y);
+	if (cell.bounds.maximum.y <= 1.0f)
+		tileIndex = 0u;
+	else if (avgY <= 4.0f)
+		tileIndex = 1u;
+	else if (avgY >= 22.0f)
+		tileIndex = 3u;
+	auto node = std::make_shared<Lotte::Scene::SceneStaticMesh>(cellMeshResource_,
+		terrainMaterials_[tileIndex], "DfCell");
+	node->setLocalBoundsOverride(cell.bounds);
+	Lotte::Gfx::MeshDrawRange cellRange;
+	cellRange.indexOffset = 0u;
+	cellRange.indexCount = sharedIndexCount_;
+	node->setRanges({ cellRange });
+	sceneGraph_.addChild(node);
+	nodeToCell_[node->id()] = cell.coord;
+	hiZBoundsDirty_ = true;
+	streamedCells_.emplace(cell.coord, StreamedCell { id, meshData.vertexCount(), std::move(node) });
 }
 
 void DaggerfallScene::flushGpuStreamer()
@@ -447,6 +498,11 @@ void DaggerfallScene::syncStreaming(const glm::vec3& eye)
 	for (const Lotte::Daggerfall::DaggerfallCellCoord& coord : delta.evicted) {
 		if (const auto it = streamedCells_.find(coord); it != streamedCells_.end()) {
 			const Euph::Asset::AssetId id = it->second.assetId;
+			if (it->second.node) {
+				nodeToCell_.erase(it->second.node->id());
+				sceneGraph_.removeChild(it->second.node.get());
+			}
+			hiZBoundsDirty_ = true;
 			gpuStreamer_.requestEvict(id);
 			cpuRegistry_.destroy(id);
 			streamedCells_.erase(it);
@@ -479,6 +535,9 @@ void DaggerfallScene::resize(glm::uvec2 targetSize)
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
+	if (hiZConsumer_)
+		hiZConsumer_->clearVerdicts();
+	previousOcclusionPoseValid_ = false;
 	++revision_;
 }
 
@@ -711,13 +770,45 @@ void DaggerfallScene::render()
 					tileHandles[i] = *tex;
 			}
 		}
-		Lotte::Gfx::MeshDrawRange cellRange;
-		cellRange.indexOffset = 0u;
-		cellRange.indexCount = sharedIndexCount_;
+		if (hiZBoundsDirty_) {
+			hiZCandidateBounds_.clear();
+			nodeToCandidate_.clear();
+			for (const auto& [coord, entry] : streamedCells_) {
+				if (!entry.node)
+					continue;
+				nodeToCandidate_[entry.node->id()] = static_cast<std::uint32_t>(hiZCandidateBounds_.size());
+				hiZCandidateBounds_.push_back(entry.node->localBounds());
+			}
+			if (hiZConsumer_)
+				hiZConsumer_->clearVerdicts();
+			previousOcclusionPoseValid_ = false;
+			hiZBoundsDirty_ = false;
+		}
+		Lotte::Scene::updateScene(sceneGraph_, Lotte::Scene::SceneUpdateContext {});
+		const bool applyHiZ = hiZConsumer_ && hiZConsumer_->hasVerdicts()
+			&& previousOcclusionPoseValid_
+			&& glm::length(eye - previousOcclusionEye_) <= 4.0f
+			&& glm::dot(camera_.forward(), previousOcclusionForward_) >= 0.995f;
+		Lotte::Scene::SceneCullSettings cullSettings;
+		cullSettings.frustumCulling = true;
+		if (applyHiZ) {
+			cullSettings.nodeOcclusion = [this](const Lotte::Scene::SceneNode& node) {
+				const auto it = nodeToCandidate_.find(node.id());
+				if (it == nodeToCandidate_.end())
+					return Lotte::Gfx::OcclusionVerdict::Unknown;
+				return hiZConsumer_->verdict(it->second);
+			};
+		}
+		const Lotte::Scene::SceneDrawList sceneDraws =
+			Lotte::Scene::cullScene(sceneGraph_, camera, cullSettings);
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;
-		for (const Lotte::Daggerfall::DaggerfallCellCoord& coord : visibleCells_) {
+		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
+			const auto cellIt = nodeToCell_.find(draw.node);
+			if (cellIt == nodeToCell_.end())
+				continue;
+			const Lotte::Daggerfall::DaggerfallCellCoord coord = cellIt->second;
 			const auto it = streamedCells_.find(coord);
 			if (it == streamedCells_.end())
 				continue;
@@ -736,11 +827,23 @@ void DaggerfallScene::render()
 			}
 			Lotte::Gfx::MaterialTextureHandles textures;
 			textures.baseColour = tileHandles[tileIndex] != 0 ? tileHandles[tileIndex] : tileHandles[2];
-			pass_.record(hdr_->sceneTarget(), frame_, surface_, *mv, cellRange,
+			pass_.record(hdr_->sceneTarget(), frame_, surface_, *mv, draw.range,
 				shadowAtlasHandles, textures, options);
 			++recorded;
 		}
 	}
+	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
+			&& hdr_->depthHierarchyFarthestImage() != 0u) {
+		hdr_->recordDepthHierarchy(hdr_->sceneTarget().depthImage().id());
+		hiZConsumer_->recordHierarchy(commands, canonicalViewProjection,
+			hdr_->depthHierarchyFarthestImage(), hdr_->sceneTarget().width(),
+			hdr_->sceneTarget().height(), hdr_->depthHierarchyLevels(),
+			hiZCandidateBounds_, Lotte::Gfx::DepthPolarity::ZeroIsNear,
+			Elv::Util::ClipDepthRange::ZeroToOne, !factory_->conventions().yDown());
+	}
+	previousOcclusionEye_ = eye;
+	previousOcclusionForward_ = camera_.forward();
+	previousOcclusionPoseValid_ = true;
 
 	Kld::OpSetRasterizerState postRaster {};
 	postRaster.cullMode = Kld::CullMode::NoCulling;

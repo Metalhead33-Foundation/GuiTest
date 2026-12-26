@@ -146,6 +146,8 @@ constexpr RequiredModule requiredModules[] = {
 	{ "transmission.resolve", Kld::ShaderStage::Compute },
 	{ "ssr.comp", Kld::ShaderStage::Compute },
 	{ "depth_hierarchy.comp", Kld::ShaderStage::Compute },
+	{ "hiz_trace.comp", Kld::ShaderStage::Compute },
+	{ "hiz_trace_mip.comp", Kld::ShaderStage::Compute },
 	{ "decal.comp", Kld::ShaderStage::Compute },
 	{ "skybox.comp", Kld::ShaderStage::Compute },
 };

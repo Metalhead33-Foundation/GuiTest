@@ -10,6 +10,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
+#include <Lotte/GFX/LteHiZTrace.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <span>
@@ -335,4 +336,134 @@ TEST_CASE("QueryOcclusionGate records the Kaldi query sequence and resolves its 
 	CHECK(gate.resolvedCount() == 4u);
 	gate.clearResults();
 	CHECK(gate.testQuery(1u) == OcclusionVerdict::Unknown);
+}
+
+TEST_CASE("CompositeOcclusionGate combines ready child gates conservatively",
+	  "[lotte][occlusion][composite]")
+{
+	const glm::mat4 camera = glm::orthoRH_ZO(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 10.0f);
+	Elv::Util::Aabb box;
+	box.minimum = glm::vec3(-0.2f, -0.2f, -9.0f);
+	box.maximum = glm::vec3(0.2f, 0.2f, -8.0f);
+
+	Lotte::Gfx::CompositeOcclusionGate composite;
+	composite.addGate(nullptr);
+	CHECK(composite.gateCount() == 0u);
+	CHECK_FALSE(composite.isReady());
+	CHECK(composite.test(box) == OcclusionVerdict::Unknown);
+
+	Lotte::Gfx::HierarchicalDepthBuffer unbuilt(4, 4, DepthPolarity::ZeroIsNear);
+	Lotte::Gfx::HierarchicalOcclusionGate unbuiltGate(&unbuilt, &camera);
+	composite.addGate(&unbuiltGate);
+	CHECK_FALSE(composite.isReady());
+	CHECK(composite.test(box) == OcclusionVerdict::Unknown);
+
+	Lotte::Gfx::HierarchicalDepthBuffer farWall(4, 4, DepthPolarity::ZeroIsNear);
+	REQUIRE(farWall.build(std::vector<float>(16, 1.0f)));
+	Lotte::Gfx::HierarchicalOcclusionGate visibleGate(&farWall, &camera);
+	composite.addGate(&visibleGate);
+	CHECK(composite.isReady());
+	CHECK(composite.test(box) == OcclusionVerdict::Visible);
+
+	Lotte::Gfx::HierarchicalDepthBuffer nearWall(4, 4, DepthPolarity::ZeroIsNear);
+	REQUIRE(nearWall.build(std::vector<float>(16, 0.2f)));
+	Lotte::Gfx::HierarchicalOcclusionGate occludedGate(&nearWall, &camera);
+	composite.addGate(&occludedGate);
+	CHECK(composite.test(box) == OcclusionVerdict::Occluded);
+	composite.clear();
+	CHECK(composite.gateCount() == 0u);
+	CHECK_FALSE(composite.isReady());
+}
+
+TEST_CASE("QueryOcclusionGate multi-frame ring rotates slots and resolves oldest frame",
+	  "[occlusion][query][ring]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::QueryOcclusionGate gate;
+	REQUIRE(gate.createPool(commands, 4u, 3u));
+	CHECK(gate.frameRingSize() == 3u);
+	CHECK(gate.slotsPerFrame() == 4u);
+	CHECK(gate.frameQueryOffset(0u) == 0u);
+	CHECK(gate.frameQueryOffset(1u) == 4u);
+	CHECK(gate.frameQueryOffset(2u) == 8u);
+	CHECK(gate.frameQueryOffset(3u) == 0u);
+
+	for (std::uint32_t frame = 0u; frame < 4u; ++frame) {
+		gate.beginFrame(commands);
+		gate.beginForFrame(commands, 1u);
+		gate.endForFrame(commands, 1u);
+		gate.endFrame(commands);
+	}
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	std::vector<std::uint32_t> resetOffsets;
+	std::vector<std::uint32_t> beginIndices;
+	const Kld::GfxOp* read = nullptr;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::ResetQueryPool)
+			resetOffsets.push_back(op.opt.opResetQueryPool.firstQuery);
+		if (op.opcode == Kld::Opcode::BeginQuery)
+			beginIndices.push_back(op.opt.opBeginQuery.query);
+		if (op.opcode == Kld::Opcode::ReadQueryResults)
+			read = &op;
+	}
+	REQUIRE(resetOffsets.size() == 4u);
+	CHECK(resetOffsets[0] == 0u);
+	CHECK(resetOffsets[1] == 4u);
+	CHECK(resetOffsets[2] == 8u);
+	CHECK(resetOffsets[3] == 0u);
+	REQUIRE(beginIndices.size() == 4u);
+	CHECK(beginIndices[0] == 1u);
+	CHECK(beginIndices[1] == 5u);
+	CHECK(beginIndices[2] == 9u);
+	CHECK(beginIndices[3] == 1u);
+	REQUIRE(read != nullptr);
+	CHECK(read->opt.opReadQueryResults.firstQuery == 0u);
+	CHECK(read->opt.opReadQueryResults.queryCount == 4u);
+	const std::uint64_t values[4] { 1u, 0u, 1u, 0u };
+	read->opt.opReadQueryResults.callback(values, 4u, read->opt.opReadQueryResults.userData);
+	CHECK(gate.testQuery(0u) == OcclusionVerdict::Visible);
+	CHECK(gate.testQuery(1u) == OcclusionVerdict::Occluded);
+	CHECK(gate.testQuery(2u) == OcclusionVerdict::Visible);
+	CHECK(gate.testQuery(3u) == OcclusionVerdict::Occluded);
+}
+
+TEST_CASE("traceHiZ agrees with HierarchicalDepthBuffer::test across mip levels",
+	  "[lotte][occlusion][hiz]")
+{
+	using namespace Lotte::Gfx;
+	const glm::mat4 camera = glm::orthoRH_ZO(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 10.0f);
+	const auto boxAt = [](float x0, float y0, float x1, float y1, float z0, float z1) {
+		Elv::Util::Aabb box;
+		box.minimum = glm::vec3(x0, y0, z0);
+		box.maximum = glm::vec3(x1, y1, z1);
+		return box;
+	};
+	std::vector<float> depths(16u * 16u, 0.4f);
+	depths[3u * 16u + 3u] = 0.9f; // hole in one corner
+	HierarchicalDepthBuffer nearPyr(16u, 16u, DepthPolarity::ZeroIsNear);
+	REQUIRE(nearPyr.build(depths));
+	const std::array<Elv::Util::Aabb, 3> boxes {
+		boxAt(0.0f, 0.0f, 0.8f, 0.8f, -9.0f, -8.5f),   // behind solid quadrant
+		boxAt(-0.9f, 0.2f, -0.2f, 0.9f, -9.0f, -8.5f), // covers the hole
+		boxAt(0.0f, 0.0f, 0.8f, 0.8f, -2.5f, -2.0f),   // in front
+	};
+	const std::vector<std::uint8_t> verdicts = traceHiZ(nearPyr, camera, boxes);
+	REQUIRE(verdicts.size() == boxes.size());
+	for (std::size_t i = 0u; i < boxes.size(); ++i) {
+		const bool refOccluded = nearPyr.test(boxes[i], camera) == OcclusionVerdict::Occluded;
+		CHECK((verdicts[i] != 0u) == refOccluded);
+	}
+
+	std::vector<float> revDepths(16u * 16u, 0.6f);
+	revDepths[3u * 16u + 3u] = 0.1f;
+	HierarchicalDepthBuffer revPyr(16u, 16u, DepthPolarity::ZeroIsFar);
+	REQUIRE(revPyr.build(revDepths));
+	const std::vector<std::uint8_t> revVerdicts = traceHiZ(revPyr, camera, boxes);
+	REQUIRE(revVerdicts.size() == boxes.size());
+	for (std::size_t i = 0u; i < boxes.size(); ++i) {
+		const bool refOccluded = revPyr.test(boxes[i], camera) == OcclusionVerdict::Occluded;
+		CHECK((revVerdicts[i] != 0u) == refOccluded);
+	}
 }

@@ -16,11 +16,14 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Scene/LteSceneNode.hpp>
+#include <Lotte/Scene/LteSceneVisibility.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
+#include <Lotte/GFX/LteOcclusion.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <Elvavena/Util/Math/ElvRay.hpp>
 #include <glm/glm.hpp>
+#include <functional>
 #include <vector>
 
 namespace Lotte {
@@ -110,6 +113,14 @@ struct SceneCullSettings {
 	float viewportHeight = 1080.0f;
 	float maxDistance = 0.0f;
 	bool shadowCastersOnly = false;
+	/// @brief Optional occlusion gate (Hi-Z, anti-portal or composite).
+	const Gfx::OcclusionGate* occlusionGate = nullptr;
+	/// @brief Optional prepared anti-portal set tested on nodes and leaves.
+	const AntiPortalSet* antiPortals = nullptr;
+	/// @brief Optional sector-portal visibility result from `SectorPortalGraph::cull`.
+	const SectorVisibilityResult* sectorVisibility = nullptr;
+	/// @brief Optional per-leaf occlusion callback (e.g. `HiZOcclusionConsumer` verdict lookup).
+	std::function<Gfx::OcclusionVerdict(const SceneNode&)> nodeOcclusion;
 };
 
 /** @brief One draw produced by culling; the render adapter turns it into pass commands. */

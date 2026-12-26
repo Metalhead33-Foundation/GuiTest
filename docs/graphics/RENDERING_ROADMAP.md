@@ -1314,10 +1314,11 @@ replaces.
 | Piece | Where it stands |
 |---|---|
 | The pyramid, its polarity rule and the reduction | **Done** - `GFX/LteOcclusion.hpp`, `UnitTests '[lotte][occlusion]'` |
-| The gate seam and frustum-then-gate composition | **Done** - `OcclusionGate`, `cullBoxes` |
-| Rendering the low-poly depth image (GPU pass or software rasteriser) | **CPU software rasteriser landed** - `rasterizeOccluderDepth` clips near-plane triangles, fills pixel centres and initialises the far plane, feeding `HierarchicalDepthBuffer::build` (`[lotte][occlusion]`). A GPU depth-pass/readback path is still open |
-| The query-pool half (`QueryOcclusionGate`) | A documented stub that answers `Unknown`, which means "draw" |
-| The consumer: verdict readback to the cull list | **Done** - `HiZOcclusionConsumer` (`GFX/LteHiZTrace.hpp`) owns `HiZTracePass`, catches its `ReadBuffer` callback into a per-candidate verdict table (the `traceHiZ` CPU reference feeds the same table) and filters candidates through the per-candidate `cullBoxes` overload (`GFX/LteOcclusion.hpp`); verdicts lag one frame and unresolved candidates stay visible (`[occlusion][hiztrace]`) |
+| The gate seam, composite gate and frustum-then-gate composition | **Done** - `OcclusionGate`, `CompositeOcclusionGate`, `AntiPortalGate`, `cullBoxes` |
+| Rendering the low-poly depth image (GPU pass or software rasteriser) | **Done** - software rasteriser (`rasterizeOccluderDepth` / `buildOccluderDepthImage` in `GFX/LteOcclusion.hpp`) and GPU occluder pass (`OccluderDepthPass` in `GFX/LteOccluderPass.hpp`, `[occlusion][occluder][pass]`) |
+| The query-pool half (`QueryOcclusionGate`) | **Done** - single-frame recording and multi-frame in-flight ring (`createPool(..., framesInFlight)`, `beginFrame`/`beginForFrame`/`endForFrame`/`endFrame`; `[occlusion][query]`, `[occlusion][query][ring]`) |
+| The consumer: mip-level GPU Hi-Z trace and verdict ring | **Done** - `HiZTracePass` + `HiZOcclusionConsumer` (`GFX/LteHiZTrace.hpp`) sample the coarsest fitting mip in both packed-buffer (`hiz_trace.comp.hlsl`) and direct-`Texture2D` (`hiz_trace_mip.comp.hlsl`) forms with a multi-frame ring, wired live into all five Sandbox scene views (`[occlusion][hiztrace]`, `[occlusion][hiztrace][mip]`) |
+| Anti-portals and generic 3D sector-portal graph | **Done** - `Scene/LteSceneVisibility.hpp` (`AntiPortal`, `AntiPortalSet`, `AntiPortalGate`, `SectorPortalGraph`), integrated into `SceneCullSettings` (`[scene][visibility]`) |
 
 The software path needs no readback and is testable headless; a GPU occluder pass can replace it
 through the same image contract (row 0 at NDC `y = +1`) once a renderer owns the depth pass. The

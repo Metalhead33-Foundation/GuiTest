@@ -280,6 +280,15 @@ public:
 	}
 	[[nodiscard]] const std::vector<Gfx::MeshDrawRange>& ranges() const noexcept { return ranges_; }
 	void setRanges(std::vector<Gfx::MeshDrawRange> ranges) { ranges_ = std::move(ranges); }
+	/**
+	 * @brief Sets an explicit local-space bounding box to avoid rescanning a shared mesh.
+	 * @param bounds Tight local-space box for this node.
+	 */
+	void setLocalBoundsOverride(const Elv::Util::Aabb& bounds) noexcept;
+	/// @brief Clears any explicit local bounds override and falls back to the mesh bounds.
+	void clearLocalBoundsOverride() noexcept;
+	/// @brief True when an explicit local bounds override is active.
+	[[nodiscard]] bool hasLocalBoundsOverride() const noexcept { return hasLocalBoundsOverride_; }
 	void accept(SceneVisitor& visitor) override;
 	[[nodiscard]] Elv::Util::Aabb localBounds() const noexcept override;
 	void refreshWorldBounds() const noexcept override;
@@ -288,6 +297,8 @@ private:
 	std::shared_ptr<const SceneMeshResource> resource_;
 	std::shared_ptr<const SceneMaterial> material_;
 	std::vector<Gfx::MeshDrawRange> ranges_;
+	Elv::Util::Aabb localBoundsOverride_ {};
+	bool hasLocalBoundsOverride_ = false;
 };
 
 /** @brief Static mesh leaf carrying the existing per-mesh morph-target weights. */

@@ -400,6 +400,88 @@ std::size_t cullBoxes(const Elv::Util::Frustum& frustum,
 	return count;
 }
 
+void CompositeOcclusionGate::addGate(const OcclusionGate* gate)
+{
+	if (gate != nullptr)
+		gates_.push_back(gate);
+}
+
+void CompositeOcclusionGate::clear() noexcept
+{
+	gates_.clear();
+}
+
+bool CompositeOcclusionGate::isReady() const noexcept
+{
+	for (const OcclusionGate* gate : gates_) {
+		if (gate != nullptr && gate->isReady())
+			return true;
+	}
+	return false;
+}
+
+OcclusionVerdict CompositeOcclusionGate::test(const Elv::Util::Aabb& bounds) const
+{
+	bool anyReady = false;
+	for (const OcclusionGate* gate : gates_) {
+		if (gate == nullptr || !gate->isReady())
+			continue;
+		anyReady = true;
+		if (gate->test(bounds) == OcclusionVerdict::Occluded)
+			return OcclusionVerdict::Occluded;
+	}
+	return anyReady ? OcclusionVerdict::Visible : OcclusionVerdict::Unknown;
+}
+
+QueryOcclusionGate::QueryOcclusionGate(QueryOcclusionGate&& other) noexcept
+	: pool_(std::move(other.pool_))
+	, results(std::move(other.results))
+	, resolved(other.resolved)
+	, slotsPerFrame_(other.slotsPerFrame_)
+	, frameRingSize_(other.frameRingSize_)
+	, frameCursor_(other.frameCursor_)
+	, framesRecorded_(other.framesRecorded_)
+	, ringTags_(std::move(other.ringTags_))
+	, lastFirstQuery(other.lastFirstQuery)
+{
+	other.resolved = 0;
+	other.slotsPerFrame_ = 0;
+	other.frameRingSize_ = 1u;
+	other.frameCursor_ = 0u;
+	other.framesRecorded_ = 0u;
+	rebindRingTags();
+}
+
+QueryOcclusionGate& QueryOcclusionGate::operator=(QueryOcclusionGate&& other) noexcept
+{
+	if (this == &other)
+		return *this;
+	pool_ = std::move(other.pool_);
+	results = std::move(other.results);
+	resolved = other.resolved;
+	slotsPerFrame_ = other.slotsPerFrame_;
+	frameRingSize_ = other.frameRingSize_;
+	frameCursor_ = other.frameCursor_;
+	framesRecorded_ = other.framesRecorded_;
+	ringTags_ = std::move(other.ringTags_);
+	lastFirstQuery = other.lastFirstQuery;
+	other.resolved = 0;
+	other.slotsPerFrame_ = 0;
+	other.frameRingSize_ = 1u;
+	other.frameCursor_ = 0u;
+	other.framesRecorded_ = 0u;
+	rebindRingTags();
+	return *this;
+}
+
+void QueryOcclusionGate::rebindRingTags() noexcept
+{
+	for (const std::unique_ptr<ReadbackTag>& tag : ringTags_) {
+		if (tag)
+			tag->gate = this;
+	}
+}
+
 void QueryOcclusionGate::reset(std::size_t queryCount)
 {
 	results.assign(queryCount, static_cast<std::int8_t>(-1));
@@ -421,19 +503,79 @@ void QueryOcclusionGate::clearResults() noexcept
 	resolved = 0;
 }
 
-bool QueryOcclusionGate::createPool(CommandBuffer& commands, std::size_t queryCount)
+bool QueryOcclusionGate::createPool(CommandBuffer& commands, std::size_t queryCount,
+				    std::uint32_t framesInFlight)
 {
 	if (queryCount == 0)
 		return false;
+	frameRingSize_ = std::max(1u, framesInFlight);
+	slotsPerFrame_ = queryCount;
+	frameCursor_ = 0u;
+	framesRecorded_ = 0u;
+	const std::size_t totalQueries = queryCount * static_cast<std::size_t>(frameRingSize_);
 	pool_ = KldOopDetail::createQueryPool(commands, Kld::QueryType::Occlusion,
-					      static_cast<std::uint32_t>(queryCount));
-	reset(queryCount);
+					      static_cast<std::uint32_t>(totalQueries));
+	ringTags_.clear();
+	ringTags_.reserve(frameRingSize_);
+	for (std::uint32_t slot = 0u; slot < frameRingSize_; ++slot) {
+		auto tag = std::make_unique<ReadbackTag>();
+		tag->gate = this;
+		tag->firstQuery = static_cast<std::uint32_t>(slot * slotsPerFrame_);
+		tag->ringMode = true;
+		ringTags_.push_back(std::move(tag));
+	}
+	reset(totalQueries);
 	return pool_.id() != 0;
+}
+
+std::uint32_t QueryOcclusionGate::frameQueryOffset(std::uint32_t frameSlot) const noexcept
+{
+	if (frameRingSize_ == 0u || slotsPerFrame_ == 0u)
+		return 0u;
+	return (frameSlot % frameRingSize_) * static_cast<std::uint32_t>(slotsPerFrame_);
+}
+
+void QueryOcclusionGate::beginFrame(CommandBuffer& commands)
+{
+	if (pool_.id() == 0 || slotsPerFrame_ == 0u)
+		return;
+	const std::uint32_t offset = frameQueryOffset(frameCursor_);
+	const std::uint32_t count = static_cast<std::uint32_t>(slotsPerFrame_);
+	if (framesRecorded_ >= frameRingSize_ && frameCursor_ < ringTags_.size()
+	    && ringTags_[frameCursor_]) {
+		pool_.readResults(offset, count, &QueryOcclusionGate::ringReadback,
+				  ringTags_[frameCursor_].get());
+	}
+	resetRange(commands, offset, count);
+}
+
+void QueryOcclusionGate::beginForFrame(CommandBuffer& commands, std::uint32_t localQuery) const
+{
+	if (pool_.id() == 0 || localQuery >= slotsPerFrame_)
+		return;
+	begin(commands, frameQueryOffset(frameCursor_) + localQuery);
+}
+
+void QueryOcclusionGate::endForFrame(CommandBuffer& commands, std::uint32_t localQuery) const
+{
+	if (pool_.id() == 0 || localQuery >= slotsPerFrame_)
+		return;
+	end(commands, frameQueryOffset(frameCursor_) + localQuery);
+}
+
+void QueryOcclusionGate::endFrame(CommandBuffer& commands)
+{
+	(void)commands;
+	if (pool_.id() == 0 || slotsPerFrame_ == 0u)
+		return;
+	++framesRecorded_;
+	frameCursor_ = (frameCursor_ + 1u) % std::max(1u, frameRingSize_);
 }
 
 void QueryOcclusionGate::resetRange(CommandBuffer& commands, std::uint32_t firstQuery,
 				    std::uint32_t queryCount) const
 {
+	(void)commands;
 	if (pool_.id() == 0)
 		return;
 	const std::uint32_t total = static_cast<std::uint32_t>(results.size());
@@ -460,6 +602,7 @@ void QueryOcclusionGate::end(CommandBuffer& commands, std::uint32_t query) const
 void QueryOcclusionGate::readResults(CommandBuffer& commands, std::uint32_t firstQuery,
 				     std::uint32_t queryCount) const
 {
+	(void)commands;
 	if (pool_.id() == 0)
 		return;
 	const std::uint32_t total = static_cast<std::uint32_t>(results.size());
@@ -478,6 +621,20 @@ void QueryOcclusionGate::queryReadback(const std::uint64_t* values, std::uint32_
 	if (userData == nullptr || values == nullptr)
 		return;
 	static_cast<QueryOcclusionGate*>(userData)->applyQueryResults(values, count);
+}
+
+void QueryOcclusionGate::ringReadback(const std::uint64_t* values, std::uint32_t count,
+				      void* userData)
+{
+	if (userData == nullptr || values == nullptr)
+		return;
+	const auto* tag = static_cast<const ReadbackTag*>(userData);
+	if (tag->gate == nullptr)
+		return;
+	const std::uint32_t limit = std::min<std::uint32_t>(
+		count, static_cast<std::uint32_t>(tag->gate->results.size()));
+	for (std::uint32_t i = 0; i < limit; ++i)
+		tag->gate->setQueryResult(i, values[i] != 0);
 }
 
 void QueryOcclusionGate::applyQueryResults(const std::uint64_t* values, std::uint32_t count)
