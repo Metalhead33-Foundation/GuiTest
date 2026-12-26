@@ -99,6 +99,7 @@ HEADERS += \
     Util/Math/ElvFixedPointStr.hpp \
     Util/Math/ElvFixedPointMath.hpp \
     Util/Math/ElvBounds.hpp \
+    Util/Math/ElvBvh.hpp \
     Util/Math/ElvRay.hpp \
     Util/Containers/ElvFixedStack.hpp \
     Util/Math/ElvFrustum.hpp \

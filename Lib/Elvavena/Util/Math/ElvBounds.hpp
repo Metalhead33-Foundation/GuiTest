@@ -356,6 +356,475 @@ inline float squaredDistance(const Aabb& box, const glm::vec3& point) noexcept
 	return glm::dot(offset, offset);
 }
 
+/**
+ * @brief An oriented bounding box (centre, orthonormal local axes, half-extents).
+ *
+ * The columns of @ref axes are the local X, Y and Z unit directions in world space.
+ * Negative half-extents mark an empty box, matching the identity convention of @ref Aabb
+ * and @ref Sphere.
+ */
+struct Obb {
+	/// @brief Centre of the box in world space.
+	glm::vec3 centre { 0.0f };
+	/// @brief Orthonormal column matrix whose columns are the local X, Y and Z axes.
+	glm::mat3 axes { 1.0f };
+	/// @brief Half-length along each local axis; any negative component marks the box empty.
+	glm::vec3 halfExtent { -1.0f };
+
+	/**
+	 * @brief Reports whether the box holds no volume.
+	 * @return True when any half-extent component is negative.
+	 */
+	[[nodiscard]] bool isEmpty() const noexcept
+	{
+		return halfExtent.x < 0.0f || halfExtent.y < 0.0f || halfExtent.z < 0.0f;
+	}
+
+	/**
+	 * @brief The eight world-space corners, indexed by the bit pattern `x`, `y`, `z`.
+	 * @return The eight corners of the box.
+	 */
+	[[nodiscard]] std::array<glm::vec3, 8> corners() const noexcept
+	{
+		std::array<glm::vec3, 8> result {};
+		if (isEmpty()) return result;
+		for (int index = 0; index < 8; ++index) {
+			const float sx = (index & 1) ? halfExtent.x : -halfExtent.x;
+			const float sy = (index & 2) ? halfExtent.y : -halfExtent.y;
+			const float sz = (index & 4) ? halfExtent.z : -halfExtent.z;
+			result[std::size_t(index)] = centre + axes[0] * sx + axes[1] * sy + axes[2] * sz;
+		}
+		return result;
+	}
+
+	/**
+	 * @brief Tightest world-space axis-aligned box enclosing this oriented box.
+	 * @return The enclosing @ref Aabb, or an empty box when this box is empty.
+	 */
+	[[nodiscard]] Aabb bounds() const noexcept
+	{
+		if (isEmpty()) return Aabb {};
+		const glm::vec3 worldExtent =
+			glm::abs(axes[0]) * halfExtent.x +
+			glm::abs(axes[1]) * halfExtent.y +
+			glm::abs(axes[2]) * halfExtent.z;
+		Aabb result;
+		result.minimum = centre - worldExtent;
+		result.maximum = centre + worldExtent;
+		return result;
+	}
+
+	/**
+	 * @brief Point containment, boundary included.
+	 * @param point Point in world space.
+	 * @return True when @p point lies inside or on the surface of the box.
+	 */
+	[[nodiscard]] bool contains(const glm::vec3& point) const noexcept
+	{
+		if (isEmpty()) return false;
+		const glm::vec3 d = point - centre;
+		for (int axis = 0; axis < 3; ++axis) {
+			const float projection = glm::dot(d, axes[axis]);
+			if (std::abs(projection) > halfExtent[axis]) return false;
+		}
+		return true;
+	}
+};
+
+/**
+ * @brief Builds an axis-aligned @ref Obb matching @p box.
+ * @param box Source axis-aligned box.
+ * @return Equivalent @ref Obb; empty when @p box is empty.
+ */
+[[nodiscard]] inline Obb obbFromAabb(const Aabb& box) noexcept
+{
+	if (box.isEmpty()) return Obb {};
+	return Obb { box.centre(), glm::mat3(1.0f), box.halfExtent() };
+}
+
+/**
+ * @brief The point on or inside an oriented box closest to @p point.
+ * @param box Oriented box to clamp against.
+ * @param point Query point in world space.
+ * @return The closest point; returns @p point unchanged when @p box is empty.
+ */
+[[nodiscard]] inline glm::vec3 closestPoint(const Obb& box, const glm::vec3& point) noexcept
+{
+	if (box.isEmpty()) return point;
+	const glm::vec3 d = point - box.centre;
+	glm::vec3 result = box.centre;
+	for (int axis = 0; axis < 3; ++axis) {
+		const float projection = glm::clamp(glm::dot(d, box.axes[axis]), -box.halfExtent[axis],
+											box.halfExtent[axis]);
+		result += box.axes[axis] * projection;
+	}
+	return result;
+}
+
+/**
+ * @brief Squared distance from a point to an oriented box.
+ * @param box Oriented box to measure against; an empty box reports infinity.
+ * @param point Query point in world space.
+ * @return Squared distance; zero inside or on the box.
+ */
+[[nodiscard]] inline float squaredDistance(const Obb& box, const glm::vec3& point) noexcept
+{
+	if (box.isEmpty()) return std::numeric_limits<float>::infinity();
+	const glm::vec3 offset = point - closestPoint(box, point);
+	return glm::dot(offset, offset);
+}
+
+/**
+ * @brief Overlap test of two oriented boxes using the 15-axis Separating Axis Theorem.
+ * @param first First oriented box.
+ * @param second Second oriented box.
+ * @return True when the boxes share at least one point (touching faces included).
+ */
+[[nodiscard]] inline bool intersects(const Obb& first, const Obb& second) noexcept
+{
+	if (first.isEmpty() || second.isEmpty()) return false;
+
+	constexpr float kAxisEpsilon = 1.0e-6f;
+	float r[3][3] {};
+	float absR[3][3] {};
+	for (int i = 0; i < 3; ++i) {
+		for (int j = 0; j < 3; ++j) {
+			r[i][j] = glm::dot(first.axes[i], second.axes[j]);
+			absR[i][j] = std::abs(r[i][j]) + kAxisEpsilon;
+		}
+	}
+
+	const glm::vec3 tWorld = second.centre - first.centre;
+	const float t[3] {
+		glm::dot(tWorld, first.axes[0]),
+		glm::dot(tWorld, first.axes[1]),
+		glm::dot(tWorld, first.axes[2])
+	};
+	const float a[3] { first.halfExtent.x, first.halfExtent.y, first.halfExtent.z };
+	const float b[3] { second.halfExtent.x, second.halfExtent.y, second.halfExtent.z };
+
+	// Axes of first box.
+	for (int i = 0; i < 3; ++i) {
+		const float ra = a[i];
+		const float rb = b[0] * absR[i][0] + b[1] * absR[i][1] + b[2] * absR[i][2];
+		if (std::abs(t[i]) > ra + rb) return false;
+	}
+	// Axes of second box.
+	for (int j = 0; j < 3; ++j) {
+		const float ra = a[0] * absR[0][j] + a[1] * absR[1][j] + a[2] * absR[2][j];
+		const float rb = b[j];
+		const float proj = std::abs(t[0] * r[0][j] + t[1] * r[1][j] + t[2] * r[2][j]);
+		if (proj > ra + rb) return false;
+	}
+	// Cross-product axes A[i] x B[j].
+	const auto testCross = [&](int i, int j, float dist, float ra, float rb) {
+		(void)i;
+		(void)j;
+		return dist <= ra + rb;
+	};
+	if (!testCross(0, 0, std::abs(t[2] * r[1][0] - t[1] * r[2][0]),
+				   a[1] * absR[2][0] + a[2] * absR[1][0],
+				   b[1] * absR[0][2] + b[2] * absR[0][1])) return false;
+	if (!testCross(0, 1, std::abs(t[2] * r[1][1] - t[1] * r[2][1]),
+				   a[1] * absR[2][1] + a[2] * absR[1][1],
+				   b[0] * absR[0][2] + b[2] * absR[0][0])) return false;
+	if (!testCross(0, 2, std::abs(t[2] * r[1][2] - t[1] * r[2][2]),
+				   a[1] * absR[2][2] + a[2] * absR[1][2],
+				   b[0] * absR[0][1] + b[1] * absR[0][0])) return false;
+
+	if (!testCross(1, 0, std::abs(t[0] * r[2][0] - t[2] * r[0][0]),
+				   a[0] * absR[2][0] + a[2] * absR[0][0],
+				   b[1] * absR[1][2] + b[2] * absR[1][1])) return false;
+	if (!testCross(1, 1, std::abs(t[0] * r[2][1] - t[2] * r[0][1]),
+				   a[0] * absR[2][1] + a[2] * absR[0][1],
+				   b[0] * absR[1][2] + b[2] * absR[1][0])) return false;
+	if (!testCross(1, 2, std::abs(t[0] * r[2][2] - t[2] * r[0][2]),
+				   a[0] * absR[2][2] + a[2] * absR[0][2],
+				   b[0] * absR[1][1] + b[1] * absR[1][0])) return false;
+
+	if (!testCross(2, 0, std::abs(t[1] * r[0][0] - t[0] * r[1][0]),
+				   a[0] * absR[1][0] + a[1] * absR[0][0],
+				   b[1] * absR[2][2] + b[2] * absR[2][1])) return false;
+	if (!testCross(2, 1, std::abs(t[1] * r[0][1] - t[0] * r[1][1]),
+				   a[0] * absR[1][1] + a[1] * absR[0][1],
+				   b[0] * absR[2][2] + b[2] * absR[2][0])) return false;
+	if (!testCross(2, 2, std::abs(t[1] * r[0][2] - t[0] * r[1][2]),
+				   a[0] * absR[1][2] + a[1] * absR[0][2],
+				   b[0] * absR[2][1] + b[1] * absR[2][0])) return false;
+
+	return true;
+}
+
+/**
+ * @brief Overlap test of an oriented box and an axis-aligned box.
+ * @param obb Oriented box.
+ * @param box Axis-aligned box.
+ * @return True when they share at least one point.
+ */
+[[nodiscard]] inline bool intersects(const Obb& obb, const Aabb& box) noexcept
+{
+	return intersects(obb, obbFromAabb(box));
+}
+
+/**
+ * @brief Overlap test of an oriented box and a sphere.
+ * @param obb Oriented box.
+ * @param sphere Sphere.
+ * @return True when they share at least one point.
+ */
+[[nodiscard]] inline bool intersects(const Obb& obb, const Sphere& sphere) noexcept
+{
+	if (obb.isEmpty() || sphere.isEmpty()) return false;
+	return squaredDistance(obb, sphere.centre) <= sphere.radius * sphere.radius;
+}
+
+/**
+ * @brief Closest point on the closed line segment `[a, b]` to @p point.
+ * @param a First endpoint.
+ * @param b Second endpoint.
+ * @param point Query point.
+ * @return Clamped projection onto `[a, b]`; returns @p a when the segment is degenerate.
+ */
+[[nodiscard]] inline glm::vec3 closestPointOnSegment(const glm::vec3& a, const glm::vec3& b,
+													 const glm::vec3& point) noexcept
+{
+	const glm::vec3 ab = b - a;
+	const float denom = glm::dot(ab, ab);
+	if (!(denom > 1.0e-20f)) return a;
+	const float t = glm::clamp(glm::dot(point - a, ab) / denom, 0.0f, 1.0f);
+	return a + ab * t;
+}
+
+/**
+ * @brief Minimum squared distance between closed segments `[a0, a1]` and `[b0, b1]`.
+ * @param a0 Start of first segment.
+ * @param a1 End of first segment.
+ * @param b0 Start of second segment.
+ * @param b1 End of second segment.
+ * @return Squared Euclidean distance between the closest pair of points.
+ */
+[[nodiscard]] inline float segmentSegmentSquaredDistance(const glm::vec3& a0, const glm::vec3& a1,
+														 const glm::vec3& b0,
+														 const glm::vec3& b1) noexcept
+{
+	constexpr float kEps = 1.0e-12f;
+	const glm::vec3 d1 = a1 - a0;
+	const glm::vec3 d2 = b1 - b0;
+	const glm::vec3 r = a0 - b0;
+	const float a = glm::dot(d1, d1);
+	const float e = glm::dot(d2, d2);
+	const float f = glm::dot(d2, r);
+	float s = 0.0f;
+	float t = 0.0f;
+
+	if (a <= kEps && e <= kEps) {
+		return glm::dot(r, r);
+	}
+	if (a <= kEps) {
+		t = glm::clamp(f / e, 0.0f, 1.0f);
+	} else {
+		const float c = glm::dot(d1, r);
+		if (e <= kEps) {
+			s = glm::clamp(-c / a, 0.0f, 1.0f);
+		} else {
+			const float b = glm::dot(d1, d2);
+			const float denom = a * e - b * b;
+			if (denom > kEps) {
+				s = glm::clamp((b * f - c * e) / denom, 0.0f, 1.0f);
+			} else {
+				s = 0.0f;
+			}
+			t = (b * s + f) / e;
+			if (t < 0.0f) {
+				t = 0.0f;
+				s = glm::clamp(-c / a, 0.0f, 1.0f);
+			} else if (t > 1.0f) {
+				t = 1.0f;
+				s = glm::clamp((b - c) / a, 0.0f, 1.0f);
+			}
+		}
+	}
+	const glm::vec3 c1 = a0 + d1 * s;
+	const glm::vec3 c2 = b0 + d2 * t;
+	const glm::vec3 diff = c1 - c2;
+	return glm::dot(diff, diff);
+}
+
+/**
+ * @brief A capsule (swept sphere along a closed line segment).
+ *
+ * A negative radius marks the capsule empty, matching @ref Sphere; a zero radius reduces
+ * to the line segment `[start, end]`, and `start == end` reduces to a sphere.
+ */
+struct Capsule {
+	/// @brief First endpoint of the central segment in world space.
+	glm::vec3 start { 0.0f };
+	/// @brief Second endpoint of the central segment in world space.
+	glm::vec3 end { 0.0f };
+	/// @brief Radius around the central segment; negative values mark the capsule empty.
+	float radius = -1.0f;
+
+	/**
+	 * @brief Reports whether the capsule holds no volume.
+	 * @return True when @ref radius is negative.
+	 */
+	[[nodiscard]] bool isEmpty() const noexcept { return radius < 0.0f; }
+
+	/**
+	 * @brief Tightest axis-aligned box enclosing the capsule.
+	 * @return The enclosing @ref Aabb, or an empty box when empty.
+	 */
+	[[nodiscard]] Aabb bounds() const noexcept
+	{
+		if (isEmpty()) return Aabb {};
+		Aabb result;
+		result.minimum = glm::min(start, end) - glm::vec3(radius);
+		result.maximum = glm::max(start, end) + glm::vec3(radius);
+		return result;
+	}
+
+	/**
+	 * @brief Point containment, boundary included.
+	 * @param point Query point in world space.
+	 * @return True when @p point lies inside or on the capsule.
+	 */
+	[[nodiscard]] bool contains(const glm::vec3& point) const noexcept
+	{
+		if (isEmpty()) return false;
+		const glm::vec3 closest = closestPointOnSegment(start, end, point);
+		const glm::vec3 offset = point - closest;
+		return glm::dot(offset, offset) <= radius * radius;
+	}
+};
+
+/**
+ * @brief Closest point on or inside a capsule to @p point.
+ * @param capsule Capsule to query.
+ * @param point Query point in world space.
+ * @return The closest point; returns @p point unchanged when @p capsule is empty.
+ */
+[[nodiscard]] inline glm::vec3 closestPoint(const Capsule& capsule, const glm::vec3& point) noexcept
+{
+	if (capsule.isEmpty()) return point;
+	const glm::vec3 spine = closestPointOnSegment(capsule.start, capsule.end, point);
+	const glm::vec3 offset = point - spine;
+	const float distSq = glm::dot(offset, offset);
+	if (distSq <= capsule.radius * capsule.radius) return point;
+	const float dist = std::sqrt(distSq);
+	return spine + offset * (capsule.radius / dist);
+}
+
+/**
+ * @brief Squared distance from @p point to the capsule surface.
+ * @param capsule Capsule to measure against; an empty capsule reports infinity.
+ * @param point Query point in world space.
+ * @return Squared distance; zero inside or on the capsule.
+ */
+[[nodiscard]] inline float squaredDistance(const Capsule& capsule, const glm::vec3& point) noexcept
+{
+	if (capsule.isEmpty()) return std::numeric_limits<float>::infinity();
+	const glm::vec3 spine = closestPointOnSegment(capsule.start, capsule.end, point);
+	const float dist = glm::length(point - spine) - capsule.radius;
+	return dist > 0.0f ? dist * dist : 0.0f;
+}
+
+/**
+ * @brief Overlap test of two capsules.
+ * @param first First capsule.
+ * @param second Second capsule.
+ * @return True when they share at least one point.
+ */
+[[nodiscard]] inline bool intersects(const Capsule& first, const Capsule& second) noexcept
+{
+	if (first.isEmpty() || second.isEmpty()) return false;
+	const float sum = first.radius + second.radius;
+	return segmentSegmentSquaredDistance(first.start, first.end, second.start, second.end) <=
+		   sum * sum;
+}
+
+/**
+ * @brief Overlap test of a capsule and a sphere.
+ * @param capsule Capsule to test.
+ * @param sphere Sphere to test.
+ * @return True when they share at least one point.
+ */
+[[nodiscard]] inline bool intersects(const Capsule& capsule, const Sphere& sphere) noexcept
+{
+	if (capsule.isEmpty() || sphere.isEmpty()) return false;
+	const glm::vec3 spine = closestPointOnSegment(capsule.start, capsule.end, sphere.centre);
+	const glm::vec3 offset = sphere.centre - spine;
+	const float sum = capsule.radius + sphere.radius;
+	return glm::dot(offset, offset) <= sum * sum;
+}
+
+/**
+ * @brief Exact overlap test of a capsule and an axis-aligned box.
+ * @param capsule Capsule to test.
+ * @param box Axis-aligned box to test.
+ * @return True when they share at least one point.
+ *
+ * `squaredDistance(box, lerp(start, end, t))` is a piecewise-quadratic convex function on
+ * `[0, 1]` whose pieces are separated by the six box-face plane crossings. Evaluating the
+ * breakpoints and each piece's unconstrained minimizer yields the exact minimum distance in
+ * closed form without iterative sampling.
+ */
+[[nodiscard]] inline bool intersects(const Capsule& capsule, const Aabb& box) noexcept
+{
+	if (capsule.isEmpty() || box.isEmpty()) return false;
+	const float radiusSq = capsule.radius * capsule.radius;
+	const glm::vec3 d = capsule.end - capsule.start;
+
+	// Fast check for endpoints and midpoint inside the expanded box.
+	if (squaredDistance(box, capsule.start) <= radiusSq ||
+		squaredDistance(box, capsule.end) <= radiusSq) {
+		return true;
+	}
+
+	// Collect t breakpoints in [0, 1] where the segment crosses the six slab planes.
+	std::array<float, 8> breaks {};
+	std::size_t count = 0;
+	breaks[count++] = 0.0f;
+	breaks[count++] = 1.0f;
+	for (int axis = 0; axis < 3; ++axis) {
+		if (std::abs(d[axis]) <= 1.0e-12f) continue;
+		const float inv = 1.0f / d[axis];
+		const float t0 = (box.minimum[axis] - capsule.start[axis]) * inv;
+		const float t1 = (box.maximum[axis] - capsule.start[axis]) * inv;
+		if (t0 > 0.0f && t0 < 1.0f) breaks[count++] = t0;
+		if (t1 > 0.0f && t1 < 1.0f) breaks[count++] = t1;
+	}
+	std::sort(breaks.begin(), breaks.begin() + std::ptrdiff_t(count));
+
+	// Check each breakpoint and the exact quadratic minimum inside each sub-interval.
+	for (std::size_t i = 0; i < count; ++i) {
+		if (squaredDistance(box, capsule.start + d * breaks[i]) <= radiusSq) return true;
+		if (i + 1 >= count) continue;
+		const float lo = breaks[i];
+		const float hi = breaks[i + 1];
+		if (hi - lo <= 1.0e-12f) continue;
+		const glm::vec3 mid = capsule.start + d * ((lo + hi) * 0.5f);
+		float num = 0.0f;
+		float den = 0.0f;
+		for (int axis = 0; axis < 3; ++axis) {
+			float bound = 0.0f;
+			if (mid[axis] < box.minimum[axis]) {
+				bound = box.minimum[axis];
+			} else if (mid[axis] > box.maximum[axis]) {
+				bound = box.maximum[axis];
+			} else {
+				continue;
+			}
+			num += (bound - capsule.start[axis]) * d[axis];
+			den += d[axis] * d[axis];
+		}
+		if (den > 1.0e-12f) {
+			const float tStar = glm::clamp(num / den, lo, hi);
+			if (squaredDistance(box, capsule.start + d * tStar) <= radiusSq) return true;
+		}
+	}
+	return false;
+}
+
 } // namespace Util
 } // namespace Elv
 

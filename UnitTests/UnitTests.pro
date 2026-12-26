@@ -220,7 +220,7 @@ QMAKE_EXTRA_COMPILERS += wgsl_comp
 # ─────────────────────────────────────────────────────────────────────────────
 PROVENANCE_DIR = $$SHADER_BUILD_DIR/provenance
 PROVENANCE_SOURCE_DIR = $$PWD/shaders/provenance
-DEFINES += KALDI_TEST_PROVENANCE_DIR=\"$$PROVENANCE_DIR/\"
+DEFINES += KALDI_TEST_PROVENANCE_DIR=\\\"$$PROVENANCE_DIR/\\\"
 
 DXCPATH = dxc
 !isEmpty(DXC): DXCPATH = $$DXC
@@ -525,6 +525,7 @@ SOURCES += \
     tests/elvavena/ElvavenaUtilTests.cpp \
     tests/elvavena/ElvFftTests.cpp \
     tests/elvavena/FixedPointStringTests.cpp \
+    tests/elvavena/SpatialMathTests.cpp \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \

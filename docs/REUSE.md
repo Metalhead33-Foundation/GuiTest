@@ -329,7 +329,8 @@ failure this section exists to catch.
 | [`ElvBinaryTree.hpp`](../Lib/Elvavena/Util/Containers/ElvBinaryTree.hpp) | `BinaryTreeNode`, `BinaryTree` | where is the intrusive binary tree? |
 | [`ElvBitmapAllocator.hpp`](../Lib/Elvavena/Util/Memory/ElvBitmapAllocator.hpp) | `BitmapAllocator`, `StaticBitmapAllocator` | how do I allocate and free numbered slots over a bitmap? |
 | [`ElvBlueNoise.hpp`](../Lib/Elvavena/Util/Math/ElvBlueNoise.hpp) | `BlueNoiseDither` | how do I dither with a spatial blue-noise threshold? |
-| [`ElvBounds.hpp`](../Lib/Elvavena/Util/Math/ElvBounds.hpp) | `Aabb`, `Sphere`, `Plane`, `Visibility` | does this volume touch that one, and is it inside or partial? |
+| [`ElvBounds.hpp`](../Lib/Elvavena/Util/Math/ElvBounds.hpp) | `Aabb`, `Obb`, `Capsule`, `Sphere`, `Plane`, `Visibility` | does this volume touch that one, and is it inside or partial? |
+| [`ElvBvh.hpp`](../Lib/Elvavena/Util/Math/ElvBvh.hpp) | `Bvh` | how do I broad-phase mixed-scale AABBs with refit, frustum and ray queries? |
 | [`ElvChecksum.hpp`](../Lib/Elvavena/Util/Serialization/ElvChecksum.hpp) | `Crc32C`, `Hash128`, `Fnv1a128` | which checksum is stable on the wire? |
 | [`ElvChunkyArray.hpp`](../Lib/Elvavena/Util/Containers/ElvChunkyArray.hpp) | `UniqueChunkyArray`, `SharedChunkyArray` | how do I get deque-like storage whose elements never relocate? |
 | [`ElvCommandQueue.hpp`](../Lib/Elvavena/Util/Concurrency/ElvCommandQueue.hpp) | `CommandQueue` | how do I queue work to run later, in submission order? |

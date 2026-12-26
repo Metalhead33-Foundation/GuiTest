@@ -238,6 +238,201 @@ struct Ray {
 	return result;
 }
 
+/** @brief What one ray/triangle query found, including barycentric coordinates. */
+struct TriangleRayHit {
+	/// @brief True when the ray met the triangle within the allowed distance.
+	bool hit = false;
+	/// @brief Distance along the ray, in units of `|direction|`; zero when there is no hit.
+	float distance = 0.0f;
+	/// @brief Barycentric coordinate weighting vertex `v1`.
+	float u = 0.0f;
+	/// @brief Barycentric coordinate weighting vertex `v2` (`w = 1 - u - v` weights `v0`).
+	float v = 0.0f;
+	/// @brief World-space intersection point; the ray origin when there is none.
+	glm::vec3 point { 0.0f };
+	/// @brief Counter-clockwise unit geometric face normal; zero when there is no hit.
+	glm::vec3 normal { 0.0f };
+	/// @brief True when the ray struck the positive (counter-clockwise) side of the triangle.
+	bool frontFace = true;
+};
+
+/**
+ * @brief Casts a ray at a triangle using the Möller–Trumbore algorithm.
+ * @param ray Ray to cast.
+ * @param v0 First triangle vertex.
+ * @param v1 Second triangle vertex.
+ * @param v2 Third triangle vertex.
+ * @param doubleSided When false, back-facing triangles (negative determinant) are culled.
+ * @param maxDistance Longest distance that still counts; the default is unbounded.
+ * @return Hit record with barycentric coordinates `(u, v)` and the CCW geometric normal.
+ */
+[[nodiscard]] inline TriangleRayHit intersectTriangle(
+	const Ray& ray, const glm::vec3& v0, const glm::vec3& v1, const glm::vec3& v2,
+	bool doubleSided = true,
+	float maxDistance = std::numeric_limits<float>::infinity()) noexcept
+{
+	TriangleRayHit result;
+	result.point = ray.origin;
+	if (ray.isDegenerate()) {
+		return result;
+	}
+	constexpr float kEps = 1.0e-12f;
+	const glm::vec3 e1 = v1 - v0;
+	const glm::vec3 e2 = v2 - v0;
+	const glm::vec3 pvec = glm::cross(ray.direction, e2);
+	const float det = glm::dot(e1, pvec);
+	if (std::abs(det) < kEps) {
+		return result;
+	}
+	if (!doubleSided && det < 0.0f) {
+		return result;
+	}
+	const float invDet = 1.0f / det;
+	const glm::vec3 tvec = ray.origin - v0;
+	const float u = glm::dot(tvec, pvec) * invDet;
+	if (u < 0.0f || u > 1.0f) {
+		return result;
+	}
+	const glm::vec3 qvec = glm::cross(tvec, e1);
+	const float v = glm::dot(ray.direction, qvec) * invDet;
+	if (v < 0.0f || u + v > 1.0f) {
+		return result;
+	}
+	const float t = glm::dot(e2, qvec) * invDet;
+	if (t < 0.0f || t > maxDistance) {
+		return result;
+	}
+	result.hit = true;
+	result.distance = t;
+	result.u = u;
+	result.v = v;
+	result.point = ray.pointAt(t);
+	result.frontFace = det > 0.0f;
+	const glm::vec3 faceNormal = glm::cross(e1, e2);
+	const float normalLength = glm::length(faceNormal);
+	result.normal = normalLength > 1.0e-20f ? faceNormal / normalLength : glm::vec3(0.0f, 1.0f, 0.0f);
+	return result;
+}
+
+/**
+ * @brief Casts a ray at an oriented bounding box by transforming into the box's local frame.
+ * @param ray Ray to cast.
+ * @param box Oriented bounding box; an empty box never intersects.
+ * @param maxDistance Longest distance that still counts; the default is unbounded.
+ * @return The hit in world space, with the outward normal of the struck face.
+ */
+[[nodiscard]] inline RayHit intersect(
+	const Ray& ray, const Obb& box,
+	float maxDistance = std::numeric_limits<float>::infinity()) noexcept
+{
+	RayHit result;
+	result.point = ray.origin;
+	if (box.isEmpty() || ray.isDegenerate()) {
+		return result;
+	}
+	const glm::mat3 invAxes = glm::transpose(box.axes);
+	const Ray localRay { invAxes * (ray.origin - box.centre), invAxes * ray.direction };
+	const Aabb localBox { -box.halfExtent, box.halfExtent };
+	const RayHit localHit = intersect(localRay, localBox, maxDistance);
+	if (!localHit.hit) {
+		return result;
+	}
+	result.hit = true;
+	result.distance = localHit.distance;
+	result.point = box.centre + box.axes * localHit.point;
+	const glm::vec3 worldNormal = box.axes * localHit.normal;
+	const float normalLength = glm::length(worldNormal);
+	result.normal = normalLength > 1.0e-20f ? worldNormal / normalLength : glm::vec3(0.0f, 1.0f, 0.0f);
+	return result;
+}
+
+/**
+ * @brief Casts a ray at a capsule and reports the nearest forward entry point.
+ * @param ray Ray to cast.
+ * @param capsule Capsule to test; an empty capsule never intersects.
+ * @param maxDistance Longest distance that still counts; the default is unbounded.
+ * @return The hit with outward unit normal; origin inside reports distance zero.
+ */
+[[nodiscard]] inline RayHit intersect(
+	const Ray& ray, const Capsule& capsule,
+	float maxDistance = std::numeric_limits<float>::infinity()) noexcept
+{
+	RayHit result;
+	result.point = ray.origin;
+	if (capsule.isEmpty() || ray.isDegenerate()) {
+		return result;
+	}
+	const glm::vec3 seg = capsule.end - capsule.start;
+	const float segLenSq = glm::dot(seg, seg);
+	if (segLenSq <= 1.0e-20f) {
+		return intersect(ray, Sphere { capsule.start, capsule.radius }, maxDistance);
+	}
+	if (capsule.contains(ray.origin)) {
+		result.hit = true;
+		result.distance = 0.0f;
+		result.point = ray.origin;
+		const glm::vec3 spine = closestPointOnSegment(capsule.start, capsule.end, ray.origin);
+		const glm::vec3 out = ray.origin - spine;
+		const float outLen = glm::length(out);
+		result.normal = outLen > 1.0e-20f ? out / outLen : glm::vec3(0.0f, 1.0f, 0.0f);
+		return result;
+	}
+
+	const float segLen = std::sqrt(segLenSq);
+	const glm::vec3 axis = seg / segLen;
+	bool found = false;
+	float bestT = maxDistance;
+	glm::vec3 bestNormal { 0.0f, 1.0f, 0.0f };
+
+	// Finite cylinder body test: project ray origin offset and direction perpendicular to axis.
+	const glm::vec3 m = ray.origin - capsule.start;
+	const float dDotA = glm::dot(ray.direction, axis);
+	const float mDotA = glm::dot(m, axis);
+	const glm::vec3 dPerp = ray.direction - axis * dDotA;
+	const glm::vec3 mPerp = m - axis * mDotA;
+	const float a = glm::dot(dPerp, dPerp);
+	const float b = 2.0f * glm::dot(mPerp, dPerp);
+	const float c = glm::dot(mPerp, mPerp) - capsule.radius * capsule.radius;
+	if (a > 1.0e-20f) {
+		const float disc = b * b - 4.0f * a * c;
+		if (disc >= 0.0f) {
+			const float root = std::sqrt(disc);
+			const float t = (-b - root) / (2.0f * a);
+			if (t >= 0.0f && t <= bestT) {
+				const float proj = mDotA + t * dDotA;
+				if (proj >= 0.0f && proj <= segLen) {
+					const glm::vec3 hitPoint = ray.pointAt(t);
+					const glm::vec3 spinePoint = capsule.start + axis * proj;
+					const glm::vec3 out = hitPoint - spinePoint;
+					const float outLen = glm::length(out);
+					bestT = t;
+					bestNormal = outLen > 1.0e-20f ? out / outLen : glm::vec3(0.0f, 1.0f, 0.0f);
+					found = true;
+				}
+			}
+		}
+	}
+
+	// Hemispherical end caps.
+	for (const glm::vec3& capCentre : { capsule.start, capsule.end }) {
+		const RayHit capHit = intersect(ray, Sphere { capCentre, capsule.radius }, bestT);
+		if (capHit.hit && (!found || capHit.distance < bestT)) {
+			bestT = capHit.distance;
+			bestNormal = capHit.normal;
+			found = true;
+		}
+	}
+
+	if (!found) {
+		return result;
+	}
+	result.hit = true;
+	result.distance = bestT;
+	result.point = ray.pointAt(bestT);
+	result.normal = bestNormal;
+	return result;
+}
+
 } // namespace Util
 } // namespace Elv
 
