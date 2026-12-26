@@ -596,6 +596,7 @@ SOURCES += \
     tests/audio/HarukaAdvancedAudioTests.cpp \
     tests/audio/HarukaStreamerRingTests.cpp \
     tests/net/HttpTests.cpp \
+    tests/net/EuphBatch6Tests.cpp \
     tests/euphemy/ImageLossyCodecTests.cpp \
     tests/euphemy/ImageCodecTests.cpp \
     tests/kaldi/KaldiCommandBufferTests.cpp \

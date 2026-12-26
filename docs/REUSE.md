@@ -488,6 +488,7 @@ failure this section exists to catch.
 | [`EuphHttpClient.hpp`](../Lib/Euphemy/Net/EuphHttpClient.hpp) | `HttpClient`, `HttpClientOptions`, `HttpResult` | how do I make one HTTP request over TCP or UDP? |
 | [`EuphHttpConnection.hpp`](../Lib/Euphemy/Net/EuphHttpConnection.hpp) | `HttpConnection` | how do I read/write an HTTP message over a socket? |
 | [`EuphHttpServer.hpp`](../Lib/Euphemy/Net/EuphHttpServer.hpp) | `HttpServer`, `HttpServerOptions`, `HttpRequestHandler`, `HttpServerHooks` | where is the small HTTP server scaffold? |
+| [`EuphNetSecurity.hpp`](../Lib/Euphemy/Net/EuphNetSecurity.hpp) | `AeadCipher`, `ReplayWindow`, `X25519KeyPair`, `AeadKeyMaterial`, `AeadDirectionalKeys`, `AeadSessionSecurity`, `makeAeadUdpSecurityPolicy` | how do I protect `Session` or `UdpTransport` datagrams with OpenSSL AEAD, X25519 and replay checks? |
 | [`EuphUdpTransport.hpp`](../Lib/Euphemy/Net/EuphUdpTransport.hpp) | `UdpTransport`, `UdpSecurityPolicy` | what implements `Elv::Net::DatagramTransport` over UDP? |
 | [`EuphEpollPoller.hpp`](../Lib/Euphemy/Platform/EuphEpollPoller.hpp) | `EpollPoller` | what is the Linux `EventPoller`? |
 | [`EuphEventLoopWakeup.hpp`](../Lib/Euphemy/Platform/EuphEventLoopWakeup.hpp) | `WakeupEvent` | what is the platform wakeup primitive? |
