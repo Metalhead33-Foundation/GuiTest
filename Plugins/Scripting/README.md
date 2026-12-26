@@ -4,17 +4,21 @@
 
 *Canonical `WasmJIT + QuickJS` scripting middleware plugin and design ruminations for automated binding generation*
 
-**Status: Partial (Phases 0–4 complete).** This plugin builds the shared library
+**Status: Partial (Phases 0–5 complete).** This plugin builds the shared library
 (`libMhScripting`). When QuickJS is detected by `QuickJs.pri` (preferring system `quickjs-ng`
 shared `libqjs.so`, falling back to `QUICKJS_PREFIX`), it compiles the direct-QuickJS embedding
 core (`JsCore`, `JsException`, `JsDelegate`) and binding runtime (`JsBindingCommon.hpp`,
 `JsBindingRuntime.{hpp,cpp}`) under `Plugins/Scripting/QuickJS/` (`MH_SCRIPTING_HAS_QUICKJS`).
-The transitional `JsCompat`/`JsUtil` bridges have been retired in Phase 4 Slice 3.
-Without QuickJS, it still builds cleanly as a minimal library exporting only
-`scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). The offline `mh.scripting/1` generator
-lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` and `UnitTests`
+The transitional `JsCompat`/`JsUtil` bridges were retired in Phase 4 Slice 3.
+Phase 5 adds endian-aware scalar/batch/schema binary I/O (`Plugins/Scripting/Binary/`) and all
+eight WasmJIT embedder seams (`Plugins/Scripting/Wasm/`, linked against `WasmJIT/WasmBase` via
+`WasmJit.pri`, `MH_SCRIPTING_HAS_WASMJIT`) alongside PhysFS-only Wasm file imports (`mh_io`).
+Without QuickJS, it still builds cleanly with the non-QuickJS WasmJIT seams and binary core
+exporting `scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). The offline `mh.scripting/1`
+generator lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` and `UnitTests`
 (`[scripting][quickjs]`, `[scripting][quickjs][phase2]`, `[scripting][generator][phase3]`,
-`[scripting][generator][phase4]`, `[scripting][io][phase4]`) consume both.
+`[scripting][generator][phase4]`, `[scripting][io][phase4]`, `[scripting][binary][phase5]`,
+`[scripting][wasm][phase5]`) consume both.
 
 ## Build and consumption
 
@@ -22,12 +26,12 @@ lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` and `UnitTes
 |---|---|
 | qmake target | `MhScripting` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_SCRIPTING_EXPORT` while building, `MH_SCRIPTING_API` for consumers |
-| Consumer hook | `include(Plugins/Scripting/Scripting.pri)` adds `Plugins/` to the include path, links `-lMhScripting`, pulls `Elvavena.pri`, and includes `QuickJs.pri` |
+| Consumer hook | `include(Plugins/Scripting/Scripting.pri)` adds `Plugins/` to the include path, links `-lMhScripting`, pulls `Elvavena.pri`, and includes `QuickJs.pri` and `WasmJit.pri` |
 | QuickJS detection | `QuickJs.pri`: prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `QUICKJS_PREFIX` (`/usr/local`) |
-| Current link dependencies | `Elvavena`, plus optional `quickjs-ng` (`-lqjs`) or `QUICKJS_PREFIX` (`-lquickjs`) |
-| Planned middleware dependencies | `WasmJIT` (sandboxed compiled gameplay/mod logic and all embedder seams in §5), `Elvavena` (`LogBus`, `Profiler`, `ThreadPool`, `PollingEventLoop`), `Euphemy` (`Configuration`, `FileWatcher`), plus optional binding adapters for `Haruka`, `Sepha` and `Lotte` |
-| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `QuickJs.pri`, `QuickJS/{JsBindingCommon.hpp,JsBindingRuntime.{hpp,cpp},JsCore.{hpp,cpp},JsException.{hpp,cpp},JsDelegate.hpp}`, `README.md` |
-| `Project.pro` subdir | `Scripting`, `.subdir = Plugins/Scripting`, `depends = Elvavena` |
+| Current link dependencies | `Elvavena`, `Euphemy`, `WasmJIT/WasmBase` (`-lWasmBase`), plus optional `quickjs-ng` (`-lqjs`) or `QUICKJS_PREFIX` (`-lquickjs`) |
+| Planned middleware dependencies | Optional binding adapters for `Haruka`, `Sepha` and `Lotte` |
+| Current files | `ScriptingLib.hpp`, `ScriptingStub.cpp`, `Scripting.pro`, `Scripting.pri`, `QuickJs.pri`, `WasmJit.pri`, `Binary/{SandboxIoGuard.hpp,BinaryIo.{hpp,cpp},BinaryQuickJs.{hpp,cpp}}`, `QuickJS/{JsBindingCommon.hpp,JsBindingRuntime.{hpp,cpp},JsCore.{hpp,cpp},JsException.{hpp,cpp},JsDelegate.hpp}`, `Wasm/{WasmQuickJsBridge.{hpp,cpp},WasmContinuationBridge.{hpp,cpp},WasmJsBuiltins.{hpp,cpp},WasmAgentScheduler.{hpp,cpp},WasmComponentExecutorImpl.{hpp,cpp},WasmHostObjectRegistry.{hpp,cpp},WasmDiagnosticsBridge.{hpp,cpp},WasmRuntimeHostConfig.{hpp,cpp},WasmPhysFsIo.{hpp,cpp}}`, `README.md` |
+| `Project.pro` subdir | `Scripting`, `.subdir = Plugins/Scripting`, `depends = Elvavena Euphemy WasmJIT` |
 
 ## Implemented
 
@@ -40,6 +44,19 @@ lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` and `UnitTes
 | `QuickJS/JsBindingRuntime.{hpp,cpp}` | `QjsValueCodec`, `QjsOptionsReader`, `NativeHolder` (`Unique`/`Shared`/`Borrowed`), `QjsCallbackRoot`, `qjsCall*` trampolines, `translateCurrentException` | Direct-QuickJS C API target for generated and hand-written wrappers; hooked into `Core::releaseNativeObjects()` |
 | `QuickJS/JsDelegate.hpp` | `JS::Delegate` | Direct-QuickJS rooted script-side delegate bridge for C++ abstract classes |
 | `QuickJS/JsException.{hpp,cpp}` | `JS::Exception` | Direct-QuickJS C++ exception carrier for pending runtime errors (Bellard & `quickjs-ng` compatible) |
+| `WasmJit.pri` | WasmJIT build config | Links `WasmJIT/WasmBase` (`-lWasmBase`, rpath on Unix) and `Euphemy.pri`; exports `MH_SCRIPTING_HAS_WASMJIT` |
+| `Binary/SandboxIoGuard.hpp` | `validateSandboxPath()`, `requirePhysFs()` | Shared PhysFS-only path-traversal rejection and sandbox guard for JS and Wasm |
+| `Binary/BinaryIo.{hpp,cpp}` | `BinaryStream`, `SchemaType`, `serializeValue()`, `deserializeValue()` | Endian-aware (`Little`/`Big`) scalar, string, batch, and schema-driven binary I/O over `Elv::Io::DataStream` |
+| `Binary/BinaryQuickJs.{hpp,cpp}` | `registerBinaryQuickJsModule()` | Exposes `Binary.Endian`, `Binary.Buffer`, and `Binary.Schema` to QuickJS |
+| `Wasm/WasmQuickJsBridge.{hpp,cpp}` | `QuickJsHostBridge` | Seam 1: `WASM::HostBridge` handle arena, `JS_DupValue`/`JS_FreeValue`, `SameValue`, instance lifecycle |
+| `Wasm/WasmContinuationBridge.{hpp,cpp}` | `ContinuationPromiseBridge` | Seam 2: `HostContinuationScheduler::Hooks` ↔ QuickJS `Promise`s, wide `ContinuationValue` marshalling, `pump()` |
+| `Wasm/WasmJsBuiltins.{hpp,cpp}` | `JsWasmBuiltins` | Seam 3: `JS-BigInt`, `wasm:js-string`, `wasm:text-encoder`/`decoder`, `wasm:js-prototypes.configureAll`, JS Types reflection |
+| `Wasm/WasmAgentScheduler.{hpp,cpp}` | `ThreadPoolAgentScheduler` | Seam 4: `WASM::HostAgentScheduler` over `Elv::Util::ThreadPool`, per-worker `AgentScope`, quiescent `safepoint()`, poisoning |
+| `Wasm/WasmComponentExecutorImpl.{hpp,cpp}` | `MhComponentExecutor` | Seam 5: Multi-agent `WASM::ComponentExecutor` over `Elv::Util::ThreadPool`, `waitForWork`/`wake`, continuation-aware `suspendCurrent` |
+| `Wasm/WasmHostObjectRegistry.{hpp,cpp}` | `HostObjectRegistry` | Seam 6: `HostType`/`HostObject`/`HostHandleTable`, generation-tagged `NativeHandleTable`, `resourceDrops`, queued `Elv::Util::Signal` dispatch |
+| `Wasm/WasmDiagnosticsBridge.{hpp,cpp}` | `LogBusDiagnosticBridge` | Seam 7: `noexcept` `DiagnosticSink` → `LogBus`, `SubsystemCommands`, `CrashReporter`, guest log imports |
+| `Wasm/WasmRuntimeHostConfig.{hpp,cpp}` | `RuntimeHostConfig` | Seam 8: `[WasmJit]` `Configuration`, `MemoryAllocationPolicy::Reserved`, `TraceCallback` → `Profiler`, `FileWatcher` hot-reload |
+| `Wasm/WasmPhysFsIo.{hpp,cpp}` | `WasmIoContext`, `registerPhysFsIoImports()` | PhysFS-only `mh_io` guest file and LE/BE scalar/batch binary imports with bounds checks |
 
 ## 1. Architectural mandate: why a plugin, why `WasmJIT + QuickJS`
 
@@ -610,15 +627,15 @@ JSON.
         `Plugins/Scripting/QuickJS/Compat/JsCompat.{hpp,cpp}` and
         `Plugins/Scripting/QuickJS/JsUtil.{hpp,cpp}`, updated tests and docs, and verified
         headless `focus.json`, `settings.json`, `models.json`, and `nested.json` parity.
-- [ ] **Phase 5 — Implement all WasmJIT embedder seams (`Plugins/Scripting/Wasm/`):**
-  - [ ] `QuickJsHostBridge` (`WASM::HostBridge`: `isHostReference`, `retain`/`release`, `equals`, lifecycle callbacks);
-  - [ ] `ContinuationPromiseBridge` (`WASM::HostContinuationScheduler::Hooks` + `HostContinuation` ↔ QuickJS `Promise`s);
-  - [ ] `JsWasmBuiltins` (`JS-BigInt`, `wasm:js-string`, `wasm:text-encoder`/`decoder`, `wasm:js-prototypes.configureAll`, JS Types);
-  - [ ] `ThreadPoolAgentScheduler` (`WASM::HostAgentScheduler`, `Agent`/`AgentScope`, `ConcurrencyModel::Agents` over `Elv::Util::ThreadPool`);
-  - [ ] `MhComponentExecutor` (`WASM::ComponentExecutor` multi-agent async + native-stack `suspendCurrent`);
-  - [ ] `HostObjectRegistry` (`HostType`/`HostObject`/`HostHandleTable`, `NativeTable`, `ComponentInstanceValue::resourceDrops`, `Elv::Util::Signal` dispatch);
-  - [ ] `LogBusDiagnosticBridge` (`WASM::DiagnosticSink` → `LogBus`/`Console`/`CrashReporter` + `registerDiagnosticImports`);
-  - [ ] `RuntimeHostConfig` (`TraceCallback` → `Profiler`, `[WasmJit]` `Configuration`, `MemoryAllocationPolicy::Reserved`, `FileWatcher` hot-reload).
+- [x] **Phase 5 — Implement all WasmJIT embedder seams (`Plugins/Scripting/Wasm/`):**
+  - [x] `QuickJsHostBridge` (`WASM::HostBridge`: `isHostReference`, `retain`/`release`, `equals`, lifecycle callbacks);
+  - [x] `ContinuationPromiseBridge` (`WASM::HostContinuationScheduler::Hooks` + `HostContinuation` ↔ QuickJS `Promise`s);
+  - [x] `JsWasmBuiltins` (`JS-BigInt`, `wasm:js-string`, `wasm:text-encoder`/`decoder`, `wasm:js-prototypes.configureAll`, JS Types);
+  - [x] `ThreadPoolAgentScheduler` (`WASM::HostAgentScheduler`, `Agent`/`AgentScope`, `ConcurrencyModel::Agents` over `Elv::Util::ThreadPool`);
+  - [x] `MhComponentExecutor` (`WASM::ComponentExecutor` multi-agent async + native-stack `suspendCurrent`);
+  - [x] `HostObjectRegistry` (`HostType`/`HostObject`/`HostHandleTable`, `NativeTable`, `ComponentInstanceValue::resourceDrops`, `Elv::Util::Signal` dispatch);
+  - [x] `LogBusDiagnosticBridge` (`WASM::DiagnosticSink` → `LogBus`/`Console`/`CrashReporter` + `registerDiagnosticImports`);
+  - [x] `RuntimeHostConfig` (`TraceCallback` → `Profiler`, `[WasmJit]` `Configuration`, `MemoryAllocationPolicy::Reserved`, `FileWatcher` hot-reload).
 - [ ] **Phase 6 — Conformance test generation:** emit Catch2 tests verifying signature
       parity, ownership/finalizer teardown, cycle release, stale handles, signal projection,
       continuation suspension/rejection, multi-agent isolation and error propagation across
@@ -637,6 +654,17 @@ JSON.
 - [`Plugins/Scripting/QuickJS/JsBindingRuntime.hpp`](QuickJS/JsBindingRuntime.hpp) — direct-QuickJS C API binding runtime (`QjsValueCodec`, `NativeHolder`, `QjsCallbackRoot`, trampolines).
 - [`Plugins/Scripting/QuickJS/JsDelegate.hpp`](QuickJS/JsDelegate.hpp) — direct-QuickJS rooted script-side delegate bridge for C++ abstract classes.
 - [`Plugins/Scripting/QuickJS/JsException.hpp`](QuickJS/JsException.hpp) — direct-QuickJS C++ exception carrier.
+- [`Plugins/Scripting/Binary/BinaryIo.hpp`](Binary/BinaryIo.hpp) — endian-aware scalar, batch, and schema-driven binary I/O.
+- [`Plugins/Scripting/Binary/SandboxIoGuard.hpp`](Binary/SandboxIoGuard.hpp) — shared PhysFS-only path-traversal guard.
+- [`Plugins/Scripting/Wasm/WasmQuickJsBridge.hpp`](Wasm/WasmQuickJsBridge.hpp) — Seam 1: `QuickJsHostBridge`.
+- [`Plugins/Scripting/Wasm/WasmContinuationBridge.hpp`](Wasm/WasmContinuationBridge.hpp) — Seam 2: `ContinuationPromiseBridge`.
+- [`Plugins/Scripting/Wasm/WasmJsBuiltins.hpp`](Wasm/WasmJsBuiltins.hpp) — Seam 3: `JsWasmBuiltins`.
+- [`Plugins/Scripting/Wasm/WasmAgentScheduler.hpp`](Wasm/WasmAgentScheduler.hpp) — Seam 4: `ThreadPoolAgentScheduler`.
+- [`Plugins/Scripting/Wasm/WasmComponentExecutorImpl.hpp`](Wasm/WasmComponentExecutorImpl.hpp) — Seam 5: `MhComponentExecutor`.
+- [`Plugins/Scripting/Wasm/WasmHostObjectRegistry.hpp`](Wasm/WasmHostObjectRegistry.hpp) — Seam 6: `HostObjectRegistry`.
+- [`Plugins/Scripting/Wasm/WasmDiagnosticsBridge.hpp`](Wasm/WasmDiagnosticsBridge.hpp) — Seam 7: `LogBusDiagnosticBridge`.
+- [`Plugins/Scripting/Wasm/WasmRuntimeHostConfig.hpp`](Wasm/WasmRuntimeHostConfig.hpp) — Seam 8: `RuntimeHostConfig`.
+- [`Plugins/Scripting/Wasm/WasmPhysFsIo.hpp`](Wasm/WasmPhysFsIo.hpp) — PhysFS-only `mh_io` guest file and binary imports.
 
 ### WasmJIT design & proposal documents
 - [`WasmJIT/docs/EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md) — §11–§16 host bindings, SWIG/Glue, GC boundary, `GuestFunction`/`HostClass` and ownership register.

@@ -510,6 +510,7 @@ SOURCES += \
     tests/scripting/ScriptingBindingRuntimeTests.cpp \
     tests/scripting/ScriptingGenTests.cpp \
     tests/scripting/ScriptingBinaryAndWasm5ATests.cpp \
+    tests/scripting/ScriptingWasmSeamsTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \

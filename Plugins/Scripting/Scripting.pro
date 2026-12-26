@@ -16,6 +16,8 @@ include($$PWD/WasmJit.pri)
 SOURCES += \
     ScriptingStub.cpp \
     Binary/BinaryIo.cpp \
+    Wasm/WasmAgentScheduler.cpp \
+    Wasm/WasmComponentExecutorImpl.cpp \
     Wasm/WasmDiagnosticsBridge.cpp \
     Wasm/WasmHostObjectRegistry.cpp \
     Wasm/WasmPhysFsIo.cpp \
@@ -26,6 +28,8 @@ HEADERS += \
     Binary/BinaryIo.hpp \
     Binary/SandboxIoGuard.hpp \
     QuickJS/JsBindingCommon.hpp \
+    Wasm/WasmAgentScheduler.hpp \
+    Wasm/WasmComponentExecutorImpl.hpp \
     Wasm/WasmDiagnosticsBridge.hpp \
     Wasm/WasmHostObjectRegistry.hpp \
     Wasm/WasmPhysFsIo.hpp \
@@ -37,6 +41,8 @@ HEADERS += \
         QuickJS/JsBindingRuntime.cpp \
         QuickJS/JsCore.cpp \
         QuickJS/JsException.cpp \
+        Wasm/WasmContinuationBridge.cpp \
+        Wasm/WasmJsBuiltins.cpp \
         Wasm/WasmQuickJsBridge.cpp
 
     HEADERS += \
@@ -45,6 +51,8 @@ HEADERS += \
         QuickJS/JsCore.hpp \
         QuickJS/JsDelegate.hpp \
         QuickJS/JsException.hpp \
+        Wasm/WasmContinuationBridge.hpp \
+        Wasm/WasmJsBuiltins.hpp \
         Wasm/WasmQuickJsBridge.hpp
 } else {
     message("QuickJS not detected: building MhScripting without QuickJS core (override with QUICKJS_PREFIX=...)")
