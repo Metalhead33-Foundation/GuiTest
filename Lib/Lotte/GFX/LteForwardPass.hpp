@@ -134,6 +134,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -1094,6 +1095,57 @@ public:
 		record(target, frameUniformsOf(camera, lights), surface, mesh, range, options);
 	}
 
+	/** @brief One draw item submitted inside a batched @ref ForwardPass::recordBatch pass. */
+	struct BatchDraw {
+		/** @brief Uploaded mesh view to bind and draw. */
+		MeshView mesh {};
+		/** @brief Index/instance range within @ref mesh. */
+		MeshDrawRange range {};
+		/** @brief Base 64-byte surface constants (`b1`). */
+		Material::SurfaceConstants surface {};
+		/** @brief Extension material surface factors (`b3`). */
+		MaterialSurfaceUniforms materialSurface {};
+		/** @brief True when @ref materialSurface carries authored values; false uses defaults. */
+		bool hasMaterialSurface = false;
+		/** @brief Per-slot material texture handles (`0` uses neutral fallbacks). */
+		MaterialTextureHandles textures {};
+		/** @brief Per-channel material sampler descriptions. */
+		MaterialSamplerDescriptions samplers {};
+		/** @brief Material fixed-function render state used to acquire a pipeline variant. */
+		Material::RenderState state {};
+		/** @brief Front-face winding paired with @ref state. */
+		Kld::FrontFace frontFace = Kld::FrontFace::CounterClockwise;
+		/** @brief Optional cache supplying state-baked pipelines; null uses the pass pipeline. */
+		MaterialPipelineCache* pipelineCache = nullptr;
+		/** @brief Per-instance storage buffer handle (instanced passes only). */
+		Kld::HandleId instanceBuffer = 0u;
+		/** @brief Number of instances in @ref instanceBuffer (instanced passes only). */
+		std::uint32_t instanceCount = 0u;
+		/** @brief Optional uploaded morph target set (morphed passes only). */
+		UploadedMorphTargets* morph = nullptr;
+		/** @brief Optional CPU morph weight set used to update @ref morph before the pass opens. */
+		const MorphTargetSet* morphSet = nullptr;
+		/** @brief First vertex of the morph range in @ref mesh. */
+		std::uint32_t morphVertexBase = 0u;
+	};
+
+	/**
+	 * @brief Records a batch of draws inside a single `BeginRenderPass` / `EndRenderPass` bracket.
+	 *
+	 * Frame-constant textures, samplers, uniform blocks, and storage buffers are bound once,
+	 * material uniform blocks are packed into persistent slab buffers updated via
+	 * `UpdateBufferObject`, and per-draw bindings are emitted differentially.
+	 * @param target Destination render target.
+	 * @param frame Frame constants uploaded once for the batch (`b0`).
+	 * @param draws Ordered draws to record into @p target.
+	 * @param shadowDepthMaps Up to three directional cascade shadow depth maps.
+	 * @param options Clear choices applied once when the pass opens.
+	 */
+	void recordBatch(const RenderTarget& target, const FrameUniforms& frame,
+					 std::span<const BatchDraw> draws,
+					 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+					 const RenderPassOptions& options = {});
+
 private:
 	/// @brief The heap block `CreatePipeline` keeps pointers into until submission.
 	struct Layout;
@@ -1262,6 +1314,19 @@ private:
 	/// @brief One zeroed interval bound when no cascade interval buffer is set.
 	Buffer cascadeIntervalFallback_;
 	std::shared_ptr<std::vector<glm::fvec4>> cascadeIntervalFallbackData_;
+	/// @brief Persistent reusable buffers for @ref recordBatch (`UpdateBufferObject` slabs).
+	Buffer batchFrameBuffer_;
+	bool hasBatchFrame_ = false;
+	FrameUniforms lastBatchFrame_ {};
+	Buffer batchLightsBuffer_;
+	bool hasBatchLights_ = false;
+	PunctualLightBlock lastBatchLights_ {};
+	Buffer batchSurfaceBuffer_;
+	std::uint32_t batchSurfaceCapacity_ = 0u;
+	Buffer batchMaterialSurfaceBuffer_;
+	std::uint32_t batchMaterialSurfaceCapacity_ = 0u;
+	Buffer batchMorphUniformBuffer_;
+	std::uint32_t batchMorphUniformCapacity_ = 0u;
 };
 
 } // namespace Gfx

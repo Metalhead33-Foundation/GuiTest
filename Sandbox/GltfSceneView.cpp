@@ -1930,6 +1930,7 @@ void GltfSceneView::collectLights()
 		map.configure(shadowDescription);
 		map.applyTo(frame_, 0u);
 	}
+	staticShadowsDirty_ = true;
 }
 
 void GltfSceneView::queueTextures()
@@ -2583,6 +2584,7 @@ void GltfSceneView::uploadGeometry()
 		return;
 	}
 	geometryUploaded_ = true;
+	staticShadowsDirty_ = true;
 	Sandbox::log("glTF: uploaded %u triangle(s), %.1f MiB of vertex/index data", triangles_,
 		double(geometryGpuBytes_) / (1024.0 * 1024.0));
 }
@@ -3177,6 +3179,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	target_ = Lotte::Gfx::RenderTarget::create(context_->resources(), description);
 	if (!target_.isValid())
 		fail("the resized render target could not be created");
+	staticShadowsDirty_ = true;
 	Lotte::Gfx::HdrChainDescription hdrDescription;
 	hdrDescription.width = static_cast<std::uint16_t>(targetSize.x);
 	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
@@ -3499,78 +3502,88 @@ void GltfSceneView::render()
 	shadowBlend.alphaOp = Kld::BlendOp::Add;
 	shadowBlend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = shadowBlend } });
-	std::vector<Elv::Util::Aabb> shadowCasterBounds;
-	shadowCasterBounds.reserve(sceneNodes_.size());
-	for (const NodeRecord& node : sceneNodes_) {
-		if (!node.bounds.isEmpty())
-			shadowCasterBounds.push_back(node.bounds);
-	}
-	// With no conservative caster bounds (or while animations may move them) every light tile
-	// stays eligible; an empty list must not silently hide every point/spot shadow.
-	const bool cullLightVolumes = !animationsActive && !shadowCasterBounds.empty();
+
+	const auto makeShadowDraw = [](const MaterialDraw& draw, const DrawItem& item,
+								   const MeshView& mesh, bool instanced) {
+		Lotte::Gfx::ShadowPass::BatchDraw bd;
+		bd.mesh = mesh;
+		bd.range = item.range;
+		if (instanced) {
+			bd.instances = &item.instances;
+		} else {
+			bd.morph = item.uploadedMorph.get();
+			bd.morphSet = item.morphTargets.get();
+			bd.morphVertexBase = item.vertexBase;
+		}
+		return bd;
+	};
+
 	const Lotte::Gfx::RenderTarget* cascadeAtlas = cascadeShadowAtlas_.target();
-	if (cascadeAtlas == nullptr) {
-		// The atlas is created with the view; an invalid one means the frame has no cascades.
-	} else {
-		// One clear covers every cascade tile; each tile record below loads the attachment.
+	if (cascadeAtlas != nullptr) {
+		const std::size_t cascadeCount = std::min(shadowMaps_.size(),
+			static_cast<std::size_t>(cascadeShadowAtlas_.cascadeCount()));
+		shadowBatchTileDraws_.resize(cascadeCount);
+		instShadowBatchTileDraws_.resize(cascadeCount);
+		shadowBatchTiles_.clear();
+		instShadowBatchTiles_.clear();
+		for (std::size_t cascade = 0; cascade < cascadeCount; ++cascade) {
+			shadowBatchTileDraws_[cascade].clear();
+			instShadowBatchTileDraws_[cascade].clear();
+			const Lotte::Gfx::PixelRect targetTile = cascadeShadowAtlas_.tile(
+				static_cast<std::uint32_t>(cascade));
+			const glm::mat4& shadowVp = shadowMaps_[cascade].lightViewProjection();
+			const Elv::Util::Frustum lightFrustum = Elv::Util::Frustum::fromViewProjection(
+				shadowVp, Elv::Util::ClipDepthRange::ZeroToOne);
+			const auto visit = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
+				if (nodeIndex >= sceneNodes_.size())
+					return;
+				const NodeRecord& node = sceneNodes_[nodeIndex];
+				if (!animationsActive && !node.bounds.isEmpty()
+					&& Elv::Util::classify(lightFrustum, node.bounds) == Elv::Util::Visibility::Outside)
+					return;
+				for (const NodeRecord::Item& reference : node.items) {
+					if (reference.draw >= draws_.size())
+						continue;
+					const MaterialDraw& draw = *draws_[reference.draw];
+					if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
+						continue;
+					if (reference.item >= draw.items.size())
+						continue;
+					const DrawItem& item = draw.items[reference.item];
+					if (!animationsActive
+						&& Elv::Util::classify(lightFrustum, item.bounds) == Elv::Util::Visibility::Outside)
+						continue;
+					const MeshView mesh = draw.uploaded->view(*draw.mesh);
+					if (instancedShadowPass_.isValid() && item.instances.isValid()) {
+						instShadowBatchTileDraws_[cascade].push_back(
+							makeShadowDraw(draw, item, mesh, true));
+					} else {
+						shadowBatchTileDraws_[cascade].push_back(
+							makeShadowDraw(draw, item, mesh, false));
+					}
+				}
+				for (std::uint32_t child : node.children)
+					recurse(child, recurse);
+			};
+			for (std::uint32_t root : sceneRoots_)
+				visit(root, visit);
+			shadowBatchTiles_.push_back(Lotte::Gfx::ShadowPass::BatchTile {
+				targetTile, shadowVp, shadowBatchTileDraws_[cascade] });
+			if (!instShadowBatchTileDraws_[cascade].empty()) {
+				instShadowBatchTiles_.push_back(Lotte::Gfx::ShadowPass::BatchTile {
+					targetTile, shadowVp, instShadowBatchTileDraws_[cascade] });
+			}
+		}
 		Lotte::Gfx::RenderPassOptions clearShadow;
 		clearShadow.clearColor = true;
 		clearShadow.clearDepth = true;
-		Lotte::Gfx::RenderPassScope clearPass = cascadeAtlas->beginPass(commands, clearShadow);
-		(void)clearPass;
-	}
-	for (std::size_t cascade = 0; cascade < shadowMaps_.size()
-			&& cascade < cascadeShadowAtlas_.cascadeCount(); ++cascade) {
-		if (cascadeAtlas == nullptr)
-			continue;
-		const Lotte::Gfx::RenderTarget& target = *cascadeAtlas;
-		const Lotte::Gfx::PixelRect targetTile = cascadeShadowAtlas_.tile(
-			static_cast<std::uint32_t>(cascade));
-		// Cull casters against the cascade's **light** frustum, not the camera frustum: a roof or
-		// upper arch that is outside what the camera sees can still be between the sun and a
-		// visible wall. `DirectionalShadowMap` and `computeCascades` use the canonical `[0, 1]`
-		// (`RH_ZO`) depth form.
-		const Elv::Util::Frustum lightFrustum = Elv::Util::Frustum::fromViewProjection(
-			shadowMaps_[cascade].lightViewProjection(), Elv::Util::ClipDepthRange::ZeroToOne);
-		const auto visit = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
-			if (nodeIndex >= sceneNodes_.size())
-				return;
-			const NodeRecord& node = sceneNodes_[nodeIndex];
-			if (!animationsActive && !node.bounds.isEmpty()
-				&& Elv::Util::classify(lightFrustum, node.bounds) == Elv::Util::Visibility::Outside)
-				return;
-			for (const NodeRecord::Item& reference : node.items) {
-				if (reference.draw >= draws_.size())
-					continue;
-				const MaterialDraw& draw = *draws_[reference.draw];
-				if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
-					continue;
-				if (reference.item >= draw.items.size())
-					continue;
-				const DrawItem& item = draw.items[reference.item];
-				if (!animationsActive
-					&& Elv::Util::classify(lightFrustum, item.bounds) == Elv::Util::Visibility::Outside)
-					continue;
-				const MeshView mesh = draw.uploaded->view(*draw.mesh);
-				Lotte::Gfx::RenderPassOptions shadowOptions;
-				shadowOptions.clearColor = false;
-				shadowOptions.clearDepth = false;
-				const glm::mat4& shadowViewProjection =
-					shadowMaps_[cascade].lightViewProjection();
-				if (instancedShadowPass_.isValid() && item.instances.isValid())
-					instancedShadowPass_.record(target, targetTile, shadowViewProjection, mesh,
-						item.range, item.instances, shadowOptions);
-				else {
-					bindMorph(shadowPass_, item);
-					shadowPass_.record(target, targetTile, shadowViewProjection, mesh, item.range,
-						shadowOptions);
-				}
-			}
-			for (std::uint32_t child : node.children)
-				recurse(child, recurse);
-		};
-		for (std::uint32_t root : sceneRoots_)
-			visit(root, visit);
+		shadowPass_.recordBatch(*cascadeAtlas, shadowBatchTiles_, clearShadow);
+		if (instancedShadowPass_.isValid() && !instShadowBatchTiles_.empty()) {
+			Lotte::Gfx::RenderPassOptions noClear;
+			noClear.clearColor = false;
+			noClear.clearDepth = false;
+			instancedShadowPass_.recordBatch(*cascadeAtlas, instShadowBatchTiles_, noClear);
+		}
 		if (grassEnabled_ && grassDraw_.isValid() && grassScatter_.isValid()
 				&& !grassChunks_.empty() && grassBladeMesh_ && grassBladeMesh_->isValid()
 				&& !grassBladeRanges_.empty()) {
@@ -3580,21 +3593,36 @@ void GltfSceneView::render()
 			grassOptions.time = float(animFrame_) / 60.0f;
 			grassOptions.pass.clearColor = false;
 			grassOptions.pass.clearDepth = false;
-			grassDraw_.recordShadow(target, shadowMaps_[cascade].lightViewProjection(), eye, frame_,
-				grassSurface, grassScatter_, grassChunks_,
-				grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(), grassOptions,
-				&targetTile);
+			for (std::size_t cascade = 0; cascade < cascadeCount; ++cascade) {
+				const Lotte::Gfx::PixelRect targetTile = cascadeShadowAtlas_.tile(
+					static_cast<std::uint32_t>(cascade));
+				grassDraw_.recordShadow(*cascadeAtlas, shadowMaps_[cascade].lightViewProjection(),
+					eye, frame_, grassSurface, grassScatter_, grassChunks_,
+					grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(),
+					grassOptions, &targetTile);
+			}
 		}
 	}
+
+	// Static spot and point shadows are cached until geometry, lights, or animations change.
+	if (!staticShadowsDirty_ && !animationsActive)
+		return;
+
+	std::vector<Elv::Util::Aabb> shadowCasterBounds;
+	shadowCasterBounds.reserve(sceneNodes_.size());
+	for (const NodeRecord& node : sceneNodes_) {
+		if (!node.bounds.isEmpty())
+			shadowCasterBounds.push_back(node.bounds);
+	}
+	const bool cullLightVolumes = !animationsActive && !shadowCasterBounds.empty();
+
 	if (spotShadowArray_.isValid() && spotShadowTarget_.isValid()) {
-		// One clear covers the whole 2x2 spot atlas; each slot record below loads it.
-		{
-			Lotte::Gfx::RenderPassOptions clearShadow;
-			clearShadow.clearColor = true;
-			clearShadow.clearDepth = true;
-			Lotte::Gfx::RenderPassScope clearPass = spotShadowTarget_.beginPass(commands,
-				clearShadow);
-		}
+		shadowBatchTileDraws_.clear();
+		instShadowBatchTileDraws_.clear();
+		shadowBatchTiles_.clear();
+		instShadowBatchTiles_.clear();
+		shadowBatchTileDraws_.reserve(Lotte::Gfx::MaxSpotShadowLights);
+		instShadowBatchTileDraws_.reserve(Lotte::Gfx::MaxSpotShadowLights);
 		for (std::uint32_t slot = 0; slot < Lotte::Gfx::MaxSpotShadowLights; ++slot) {
 			const Lotte::Gfx::SpotShadowMap* map = spotShadowArray_.map(slot);
 			if (map == nullptr || !map->isValid())
@@ -3602,9 +3630,14 @@ void GltfSceneView::render()
 			if (cullLightVolumes
 				&& !Lotte::Gfx::spotShadowIntersectsBounds(*map, shadowCasterBounds))
 				continue;
+			const glm::mat4& vp = map->lightViewProjection();
 			const Elv::Util::Frustum spotFrustum = Elv::Util::Frustum::fromViewProjection(
-				map->lightViewProjection(), Elv::Util::ClipDepthRange::ZeroToOne);
+				vp, Elv::Util::ClipDepthRange::ZeroToOne);
 			const Lotte::Gfx::PixelRect tile = Lotte::Gfx::spotShadowAtlasTile(slot, 1024);
+			shadowBatchTileDraws_.emplace_back();
+			instShadowBatchTileDraws_.emplace_back();
+			auto& sDraws = shadowBatchTileDraws_.back();
+			auto& iDraws = instShadowBatchTileDraws_.back();
 			for (const auto& holder : draws_) {
 				const MaterialDraw& draw = *holder;
 				if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
@@ -3615,33 +3648,35 @@ void GltfSceneView::render()
 						&& Elv::Util::classify(spotFrustum, item.bounds)
 							== Elv::Util::Visibility::Outside)
 						continue;
-					Lotte::Gfx::RenderPassOptions shadowOptions;
-					shadowOptions.clearColor = false;
-					shadowOptions.clearDepth = false;
 					if (instancedShadowPass_.isValid() && item.instances.isValid())
-						instancedShadowPass_.record(spotShadowTarget_, tile,
-							map->lightViewProjection(), mesh, item.range,
-							item.instances, shadowOptions);
-					else {
-						bindMorph(shadowPass_, item);
-						shadowPass_.record(spotShadowTarget_, tile,
-							map->lightViewProjection(), mesh, item.range,
-							shadowOptions);
-					}
+						iDraws.push_back(makeShadowDraw(draw, item, mesh, true));
+					else
+						sDraws.push_back(makeShadowDraw(draw, item, mesh, false));
 				}
 			}
+			if (!sDraws.empty())
+				shadowBatchTiles_.push_back(Lotte::Gfx::ShadowPass::BatchTile { tile, vp, sDraws });
+			if (!iDraws.empty())
+				instShadowBatchTiles_.push_back(Lotte::Gfx::ShadowPass::BatchTile { tile, vp, iDraws });
+		}
+		Lotte::Gfx::RenderPassOptions clearShadow;
+		clearShadow.clearColor = true;
+		clearShadow.clearDepth = true;
+		shadowPass_.recordBatch(spotShadowTarget_, shadowBatchTiles_, clearShadow);
+		if (instancedShadowPass_.isValid() && !instShadowBatchTiles_.empty()) {
+			Lotte::Gfx::RenderPassOptions noClear;
+			noClear.clearColor = false;
+			noClear.clearDepth = false;
+			instancedShadowPass_.recordBatch(spotShadowTarget_, instShadowBatchTiles_, noClear);
 		}
 	}
 	if (pointShadowArray_.isValid() && pointShadowAtlas_.isValid()) {
-		// Each point slot owns a 3x2 block in the 6x4 multi-light atlas; one clear covers every
-		// block and every face tile record below loads it.
-		{
-			Lotte::Gfx::RenderPassOptions clearShadow;
-			clearShadow.clearColor = true;
-			clearShadow.clearDepth = true;
-			Lotte::Gfx::RenderPassScope clearPass = pointShadowAtlas_.beginPass(commands,
-				clearShadow);
-		}
+		shadowBatchTileDraws_.clear();
+		instShadowBatchTileDraws_.clear();
+		shadowBatchTiles_.clear();
+		instShadowBatchTiles_.clear();
+		shadowBatchTileDraws_.reserve(Lotte::Gfx::MaxPointShadowLights * Lotte::Gfx::PointShadowFaceCount);
+		instShadowBatchTileDraws_.reserve(Lotte::Gfx::MaxPointShadowLights * Lotte::Gfx::PointShadowFaceCount);
 		for (std::uint32_t slot = 0; slot < Lotte::Gfx::MaxPointShadowLights; ++slot) {
 			const Lotte::Gfx::PointShadowMap* map = pointShadowArray_.map(slot);
 			if (map == nullptr || !map->isValid())
@@ -3653,10 +3688,15 @@ void GltfSceneView::render()
 			for (std::size_t face = 0; face < Lotte::Gfx::PointShadowFaceCount; ++face) {
 				if ((faceMask & (1u << face)) == 0u)
 					continue;
+				const glm::mat4& vp = map->viewProjection(face);
 				const Elv::Util::Frustum faceFrustum = Elv::Util::Frustum::fromViewProjection(
-					map->viewProjection(face), Elv::Util::ClipDepthRange::ZeroToOne);
+					vp, Elv::Util::ClipDepthRange::ZeroToOne);
 				const Lotte::Gfx::PixelRect tile = Lotte::Gfx::pointShadowArrayAtlasTile(
 					slot, face, pointShadowFaceSize);
+				shadowBatchTileDraws_.emplace_back();
+				instShadowBatchTileDraws_.emplace_back();
+				auto& sDraws = shadowBatchTileDraws_.back();
+				auto& iDraws = instShadowBatchTileDraws_.back();
 				for (const auto& holder : draws_) {
 					const MaterialDraw& draw = *holder;
 					if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
@@ -3667,24 +3707,31 @@ void GltfSceneView::render()
 							&& Elv::Util::classify(faceFrustum, item.bounds)
 								== Elv::Util::Visibility::Outside)
 							continue;
-						Lotte::Gfx::RenderPassOptions shadowOptions;
-						shadowOptions.clearColor = false;
-						shadowOptions.clearDepth = false;
 						if (instancedShadowPass_.isValid() && item.instances.isValid())
-							instancedShadowPass_.record(pointShadowAtlas_, tile,
-								map->viewProjection(face), mesh, item.range,
-								item.instances, shadowOptions);
-						else {
-							bindMorph(shadowPass_, item);
-							shadowPass_.record(pointShadowAtlas_, tile,
-								map->viewProjection(face), mesh, item.range,
-								shadowOptions);
-						}
+							iDraws.push_back(makeShadowDraw(draw, item, mesh, true));
+						else
+							sDraws.push_back(makeShadowDraw(draw, item, mesh, false));
 					}
 				}
+				if (!sDraws.empty())
+					shadowBatchTiles_.push_back(Lotte::Gfx::ShadowPass::BatchTile { tile, vp, sDraws });
+				if (!iDraws.empty())
+					instShadowBatchTiles_.push_back(Lotte::Gfx::ShadowPass::BatchTile { tile, vp, iDraws });
 			}
 		}
+		Lotte::Gfx::RenderPassOptions clearShadow;
+		clearShadow.clearColor = true;
+		clearShadow.clearDepth = true;
+		shadowPass_.recordBatch(pointShadowAtlas_, shadowBatchTiles_, clearShadow);
+		if (instancedShadowPass_.isValid() && !instShadowBatchTiles_.empty()) {
+			Lotte::Gfx::RenderPassOptions noClear;
+			noClear.clearColor = false;
+			noClear.clearDepth = false;
+			instancedShadowPass_.recordBatch(pointShadowAtlas_, instShadowBatchTiles_, noClear);
+		}
 	}
+	if (progress_.ready && !animationsActive)
+		staticShadowsDirty_ = false;
 	};
 
 	const auto recordScene = [&] {
@@ -3777,96 +3824,76 @@ void GltfSceneView::render()
 	// Upload the punctual-light block once per frame; the pass binds it for every draw.
 	configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) { pass.setLights(lights_); });
 
-	std::uint32_t drawnItems = 0;
-	const auto drawReference = [&](std::size_t drawIndex, std::size_t itemIndex) {
-		if (drawIndex >= draws_.size())
-			return;
-		const MaterialDraw& draw = *draws_[drawIndex];
-		if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid()
-			|| itemIndex >= draw.items.size())
-			return;
-		const DrawItem& item = draw.items[itemIndex];
-		if (!animationsActive && Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
-			return;
-		const MeshView mesh = draw.uploaded->view(*draw.mesh);
-		Lotte::Gfx::MaterialTextureHandles textures;
-		const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
-			if (asset == 0)
-				return 0;
-			const std::optional<Kld::HandleId> handle = gpuStreamer_.handle(asset);
-			return handle ? *handle : 0;
-		};
-		textures.baseColour = handleFor(draw.textures.baseColour);
-		textures.metallicRoughness = handleFor(draw.textures.metallicRoughness);
-		textures.normal = handleFor(draw.textures.normal);
-		textures.occlusion = handleFor(draw.textures.occlusion);
-		textures.emissive = handleFor(draw.textures.emissive);
-		textures.heightMap = handleFor(draw.textures.heightMap);
-		textures.clearcoat = handleFor(draw.textures.clearcoat);
-		textures.clearcoatRoughness = handleFor(draw.textures.clearcoatRoughness);
-		textures.clearcoatNormal = handleFor(draw.textures.clearcoatNormal);
-		textures.sheenColour = handleFor(draw.textures.sheenColour);
-		textures.sheenRoughness = handleFor(draw.textures.sheenRoughness);
-		textures.transmission = handleFor(draw.textures.transmission);
-		textures.thickness = handleFor(draw.textures.thickness);
-		textures.iridescence = handleFor(draw.textures.iridescence);
-		textures.iridescenceThickness = handleFor(draw.textures.iridescenceThickness);
-		textures.anisotropy = handleFor(draw.textures.anisotropy);
-		textures.specular = handleFor(draw.textures.specular);
-		textures.specularColour = handleFor(draw.textures.specularColour);
-		textures.multiscatterColour = handleFor(draw.textures.multiscatterColour);
-		Lotte::Material::SurfaceConstants surface = draw.surface;
+	const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
+		if (asset == 0)
+			return 0;
+		const std::optional<Kld::HandleId> handle = gpuStreamer_.handle(asset);
+		return handle ? *handle : 0;
+	};
+	std::array<Kld::HandleId, 3> cascadeShadowHandles {};
+	if (cascadeShadowAtlas_.isValid()) {
+		cascadeShadowHandles.fill(cascadeShadowAtlas_.depthImage());
+	}
+	const Kld::FrontFace sceneFrontFace = context_->resources().conventions().frontFace(
+		Kld::FrontFace::CounterClockwise);
+	const auto makeForwardBatchDraw = [&](const MaterialDraw& draw, const DrawItem& item,
+										  bool instanced, bool depthPrepassed) {
+		Lotte::Gfx::ForwardPass::BatchDraw bd;
+		bd.mesh = draw.uploaded->view(*draw.mesh);
+		bd.range = item.range;
+		bd.surface = draw.surface;
+		bd.materialSurface = draw.materialSurface;
+		bd.hasMaterialSurface = true;
+		bd.textures.baseColour = handleFor(draw.textures.baseColour);
+		bd.textures.metallicRoughness = handleFor(draw.textures.metallicRoughness);
+		bd.textures.normal = handleFor(draw.textures.normal);
+		bd.textures.occlusion = handleFor(draw.textures.occlusion);
+		bd.textures.emissive = handleFor(draw.textures.emissive);
+		bd.textures.heightMap = handleFor(draw.textures.heightMap);
+		bd.textures.clearcoat = handleFor(draw.textures.clearcoat);
+		bd.textures.clearcoatRoughness = handleFor(draw.textures.clearcoatRoughness);
+		bd.textures.clearcoatNormal = handleFor(draw.textures.clearcoatNormal);
+		bd.textures.sheenColour = handleFor(draw.textures.sheenColour);
+		bd.textures.sheenRoughness = handleFor(draw.textures.sheenRoughness);
+		bd.textures.transmission = handleFor(draw.textures.transmission);
+		bd.textures.thickness = handleFor(draw.textures.thickness);
+		bd.textures.iridescence = handleFor(draw.textures.iridescence);
+		bd.textures.iridescenceThickness = handleFor(draw.textures.iridescenceThickness);
+		bd.textures.anisotropy = handleFor(draw.textures.anisotropy);
+		bd.textures.specular = handleFor(draw.textures.specular);
+		bd.textures.specularColour = handleFor(draw.textures.specularColour);
+		bd.textures.multiscatterColour = handleFor(draw.textures.multiscatterColour);
 		if (proceduralReady_) {
 			const Lotte::Gfx::MaterialTextureHandles procedural = proceduralTextures_.handles();
-			textures.baseColour = procedural.baseColour;
-			textures.metallicRoughness = procedural.metallicRoughness;
-			textures.normal = procedural.normal;
-			textures.occlusion = procedural.occlusion;
-			textures.emissive = procedural.emissive;
-			surface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, surface.baseColour.a);
-			surface.surfaceParameters.x = 1.0f;
-			surface.surfaceParameters.y = 1.0f;
-			surface.surfaceParameters.z = 1.0f;
+			bd.textures.baseColour = procedural.baseColour;
+			bd.textures.metallicRoughness = procedural.metallicRoughness;
+			bd.textures.normal = procedural.normal;
+			bd.textures.occlusion = procedural.occlusion;
+			bd.textures.emissive = procedural.emissive;
+			bd.surface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, bd.surface.baseColour.a);
+			bd.surface.surfaceParameters.x = 1.0f;
+			bd.surface.surfaceParameters.y = 1.0f;
+			bd.surface.surfaceParameters.z = 1.0f;
 		}
-		// An item with `EXT_mesh_gpu_instancing` records is drawn through `instancedPass_`, one
-		// instance per record; every other item goes through the world-space pass. Both carry
-		// the same material surface.
-		const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
-		if (instancedItem)
-			instancedPass_.setMaterialSurface(draw.materialSurface);
-		else
-			pass_.setMaterialSurface(draw.materialSurface);
-		// The material's fixed-function state is baked into the pipeline the draw binds
-		// (`MaterialPipelineCache`, `OpCreatePipeline::state`), so one `OpBindPipeline` carries the
-		// whole state and no `OpSet*State` is recorded per draw.
-		const Kld::FrontFace frontFace = context_->resources().conventions().frontFace(
-			Kld::FrontFace::CounterClockwise);
-		if (instancedItem)
-			instancedPass_.setRenderState(materialPipelineCache_, draw.state, frontFace);
-		else
-			pass_.setRenderState(materialPipelineCache_, draw.state, frontFace);
-		Lotte::Gfx::RenderPassOptions options;
-		options.clearColor = false;
-		options.clearDepth = false;
-		std::array<Kld::HandleId, 3> shadowMaps {};
-		if (cascadeShadowAtlas_.isValid()) {
-			const Kld::HandleId atlasDepth = cascadeShadowAtlas_.depthImage();
-			shadowMaps.fill(atlasDepth);
+		bd.samplers = draw.samplers;
+		bd.state = draw.state;
+		if (depthPrepassed) {
+			bd.state.depth.writeEnabled = false;
+			bd.state.depth.compare = Kld::CompareOp::LessOrEqual;
 		}
-		const Lotte::Gfx::RenderTarget& drawTarget = draw.transmissive
-			&& hdr_->transmissionSurfaceTarget().isValid()
-			? hdr_->transmissionSurfaceTarget() : hdr_->sceneTarget();
-		if (instancedItem) {
-			instancedPass_.setInstanceBuffer(item.instances.handle(), item.instances.count());
-			instancedPass_.record(drawTarget, frame_, surface, mesh, item.range,
-				shadowMaps, textures, draw.samplers, options);
+		bd.frontFace = sceneFrontFace;
+		bd.pipelineCache = &materialPipelineCache_;
+		if (instanced) {
+			bd.instanceBuffer = item.instances.handle();
+			bd.instanceCount = item.instances.count();
 		} else {
-			bindMorph(pass_, item);
-			pass_.record(drawTarget, frame_, surface, mesh, item.range,
-				shadowMaps, textures, draw.samplers, options);
+			bd.morph = item.uploadedMorph.get();
+			bd.morphSet = item.morphTargets.get();
+			bd.morphVertexBase = item.vertexBase;
 		}
-		++drawnItems;
+		return bd;
 	};
+	(void)bindMorph;
 	struct VisibleRef {
 		std::size_t draw = 0;
 		std::size_t item = 0;
@@ -3944,6 +3971,27 @@ void GltfSceneView::render()
 		for (std::uint32_t root : sceneRoots_)
 			visitScene(root, visitScene);
 	}
+	// Sort opaque draws: solid opaques before alpha-mask cutouts, then cull mode, then material
+	// index (minimizes descriptor/pipeline churn), then front-to-back distance (early-Z).
+	const auto isAlphaTested = [](const MaterialDraw& draw) noexcept {
+		return (draw.surface.flags.y & Lotte::Material::SurfaceConstants::AlphaTestFlag) != 0u;
+	};
+	std::sort(opaqueRefs.begin(), opaqueRefs.end(),
+		[&](const VisibleRef& left, const VisibleRef& right) {
+			const MaterialDraw& ld = *draws_[left.draw];
+			const MaterialDraw& rd = *draws_[right.draw];
+			const bool la = isAlphaTested(ld);
+			const bool ra = isAlphaTested(rd);
+			if (la != ra)
+				return !la;
+			if (ld.state.cull != rd.state.cull)
+				return static_cast<int>(ld.state.cull) < static_cast<int>(rd.state.cull);
+			if (left.draw != right.draw)
+				return left.draw < right.draw;
+			const glm::vec3 lVec = glm::vec3(ld.items[left.item].bounds.centre()) - eye;
+			const glm::vec3 rVec = glm::vec3(rd.items[right.item].bounds.centre()) - eye;
+			return glm::dot(lVec, lVec) < glm::dot(rVec, rVec);
+		});
 	// Transparent materials blend over whatever is already in the target, so they have to come
 	// after the opaque and alpha-tested queues (which write their colour and depth). Back-to-front
 	// order among them keeps overlapping panes looking right.
@@ -3955,8 +4003,103 @@ void GltfSceneView::render()
 				draws_[right.draw]->items[right.item].bounds.centre()) - eye);
 			return leftDistance > rightDistance;
 		});
-	for (const VisibleRef& reference : opaqueRefs)
-		drawReference(reference.draw, reference.item);
+
+	depthPrepassDraws_.clear();
+	instDepthPrepassDraws_.clear();
+	opaqueBatchDraws_.clear();
+	instOpaqueBatchDraws_.clear();
+	transmissiveBatchDraws_.clear();
+	const bool useTransmissionTarget = hdr_->transmissionSurfaceTarget().isValid();
+	for (const VisibleRef& reference : opaqueRefs) {
+		const MaterialDraw& draw = *draws_[reference.draw];
+		const DrawItem& item = draw.items[reference.item];
+		const bool toTransmission = draw.transmissive && useTransmissionTarget;
+		const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
+		const bool prepassEligible = !toTransmission && !isAlphaTested(draw) && shadowPass_.isValid();
+		if (prepassEligible) {
+			Lotte::Gfx::ShadowPass::BatchDraw pd;
+			pd.mesh = draw.uploaded->view(*draw.mesh);
+			pd.range = item.range;
+			pd.cullMode = draw.state.cull;
+			pd.frontFace = sceneFrontFace;
+			if (instancedItem && instancedShadowPass_.isValid()) {
+				pd.instances = &item.instances;
+				instDepthPrepassDraws_.push_back(pd);
+			} else if (!instancedItem) {
+				pd.morph = item.uploadedMorph.get();
+				pd.morphSet = item.morphTargets.get();
+				pd.morphVertexBase = item.vertexBase;
+				depthPrepassDraws_.push_back(pd);
+			}
+		}
+		if (toTransmission) {
+			transmissiveBatchDraws_.push_back(makeForwardBatchDraw(draw, item, instancedItem, false));
+		} else if (instancedItem) {
+			instOpaqueBatchDraws_.push_back(
+				makeForwardBatchDraw(draw, item, true, prepassEligible && instancedShadowPass_.isValid()));
+		} else {
+			opaqueBatchDraws_.push_back(makeForwardBatchDraw(draw, item, false, prepassEligible));
+		}
+	}
+
+	Lotte::Gfx::RenderPassOptions noClearOptions;
+	noClearOptions.clearColor = false;
+	noClearOptions.clearDepth = false;
+
+	// Batched depth prepass: fills the scene depth buffer with colour writes disabled so skybox
+	// pixels stay intact and the opaque PBR uber-shader skips every occluded fragment via early-Z.
+	if (!depthPrepassDraws_.empty() || !instDepthPrepassDraws_.empty()) {
+		Kld::OpSetDepthStencilState preDepth {};
+		preDepth.depthTestEnabled = true;
+		preDepth.depthWriteEnabled = true;
+		preDepth.depthCompare = Kld::CompareOp::LessOrEqual;
+		preDepth.stencilTestEnabled = false;
+		commands.push({ Kld::Opcode::SetDepthStencilState,
+			{ .opSetDepthStencilState = preDepth } });
+		Kld::OpSetBlendState preBlend {};
+		preBlend.enabled = false;
+		preBlend.srcColor = Kld::BlendFactor::One;
+		preBlend.dstColor = Kld::BlendFactor::Zero;
+		preBlend.colorOp = Kld::BlendOp::Add;
+		preBlend.srcAlpha = Kld::BlendFactor::One;
+		preBlend.dstAlpha = Kld::BlendFactor::Zero;
+		preBlend.alphaOp = Kld::BlendOp::Add;
+		preBlend.colorWriteMask = 0u;
+		commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = preBlend } });
+
+		const Lotte::Gfx::PixelRect fullTile { 0.0f, 0.0f,
+			static_cast<float>(hdr_->sceneTarget().width()),
+			static_cast<float>(hdr_->sceneTarget().height()) };
+		if (!depthPrepassDraws_.empty()) {
+			const Lotte::Gfx::ShadowPass::BatchTile tile {
+				fullTile, frame_.viewProjection, depthPrepassDraws_ };
+			shadowPass_.recordBatch(hdr_->sceneTarget(),
+				std::span<const Lotte::Gfx::ShadowPass::BatchTile>(&tile, 1u), noClearOptions);
+		}
+		if (!instDepthPrepassDraws_.empty() && instancedShadowPass_.isValid()) {
+			const Lotte::Gfx::ShadowPass::BatchTile tile {
+				fullTile, frame_.viewProjection, instDepthPrepassDraws_ };
+			instancedShadowPass_.recordBatch(hdr_->sceneTarget(),
+				std::span<const Lotte::Gfx::ShadowPass::BatchTile>(&tile, 1u), noClearOptions);
+		}
+
+		preBlend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
+		commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = preBlend } });
+	}
+
+	// Batched opaque forward passes (one render pass per target/pipeline class).
+	if (!opaqueBatchDraws_.empty()) {
+		pass_.recordBatch(hdr_->sceneTarget(), frame_, opaqueBatchDraws_,
+			cascadeShadowHandles, noClearOptions);
+	}
+	if (!instOpaqueBatchDraws_.empty() && instancedPass_.isValid()) {
+		instancedPass_.recordBatch(hdr_->sceneTarget(), frame_, instOpaqueBatchDraws_,
+			cascadeShadowHandles, noClearOptions);
+	}
+	if (!transmissiveBatchDraws_.empty() && useTransmissionTarget) {
+		pass_.recordBatch(hdr_->transmissionSurfaceTarget(), frame_, transmissiveBatchDraws_,
+			cascadeShadowHandles, noClearOptions);
+	}
 	// Record the GPU Hi-Z chain and mip-level occlusion trace over the opaque depth buffer so
 	// subsequent frames can drop proven-occluded items with zero CPU depth readback.
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
@@ -4029,8 +4172,28 @@ void GltfSceneView::render()
 		// last frame's accumulation or revealage.
 		hdr_->wboit().recordEmit(frame_, emits);
 	} else {
-		for (const VisibleRef& reference : transparentRefs)
-			drawReference(reference.draw, reference.item);
+		transparentBatchDraws_.clear();
+		instTransparentBatchDraws_.clear();
+		for (const VisibleRef& reference : transparentRefs) {
+			const MaterialDraw& draw = *draws_[reference.draw];
+			const DrawItem& item = draw.items[reference.item];
+			const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
+			if (instancedItem) {
+				instTransparentBatchDraws_.push_back(
+					makeForwardBatchDraw(draw, item, true, false));
+			} else {
+				transparentBatchDraws_.push_back(
+					makeForwardBatchDraw(draw, item, false, false));
+			}
+		}
+		if (!transparentBatchDraws_.empty()) {
+			pass_.recordBatch(hdr_->sceneTarget(), frame_, transparentBatchDraws_,
+				cascadeShadowHandles, noClearOptions);
+		}
+		if (!instTransparentBatchDraws_.empty() && instancedPass_.isValid()) {
+			instancedPass_.recordBatch(hdr_->sceneTarget(), frame_, instTransparentBatchDraws_,
+				cascadeShadowHandles, noClearOptions);
+		}
 	}
 	// The grass field's main draws: the compaction was recorded per view already (the shadow
 	// cascades above and here), so this records the cull, the vote, the scan and the two
@@ -4114,6 +4277,8 @@ void GltfSceneView::render()
 			waterGridRanges_.front(), waterOptions);
 	}
 	// A low visible count is the signature of either a near-plane fill or a culling error.
+	const std::uint32_t drawnItems = static_cast<std::uint32_t>(
+		opaqueRefs.size() + transparentRefs.size());
 	// Report it once per episode with the camera position so the log can distinguish them.
 	if (drawnItems <= 2) {
 		if (!lowVisibilityLogged_) {

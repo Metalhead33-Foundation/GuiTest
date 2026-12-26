@@ -69,6 +69,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -788,6 +789,46 @@ public:
 				const glm::mat4& lightViewProjection, const MeshView& mesh,
 				const MeshDrawRange& range, const RenderPassOptions& options = {});
 
+	/** @brief One caster draw submitted inside a batched @ref ShadowPass::recordBatch pass. */
+	struct BatchDraw {
+		/** @brief Uploaded mesh view to bind and draw. */
+		MeshView mesh {};
+		/** @brief Index/instance range within @ref mesh. */
+		MeshDrawRange range {};
+		/** @brief Uploaded per-instance records (required for instanced shadow passes). */
+		const InstanceBuffer* instances = nullptr;
+		/** @brief Optional uploaded morph target set for morphed shadow passes. */
+		UploadedMorphTargets* morph = nullptr;
+		/** @brief Optional CPU morph weight set used to update @ref morph before the pass opens. */
+		const MorphTargetSet* morphSet = nullptr;
+		/** @brief First vertex of the morph range in @ref mesh. */
+		std::uint32_t morphVertexBase = 0u;
+		/** @brief Optional per-draw rasterizer cull override (used by depth prepasses). */
+		std::optional<Kld::CullMode> cullMode;
+		/** @brief Winding paired with @ref cullMode when overridden. */
+		Kld::FrontFace frontFace = Kld::FrontFace::CounterClockwise;
+	};
+
+	/** @brief One viewport/scissor tile and its light matrix within a batched shadow pass. */
+	struct BatchTile {
+		/** @brief Tile rectangle in top-left pixels. */
+		PixelRect tile {};
+		/** @brief Camera/light view-projection matrix for every draw in this tile. */
+		glm::mat4 lightViewProjection { 1.0f };
+		/** @brief Caster draws recorded into @ref tile. */
+		std::span<const BatchDraw> draws {};
+	};
+
+	/**
+	 * @brief Records multiple shadow tiles and draws inside a single `BeginRenderPass` /
+	 *        `EndRenderPass` bracket using persistent uniform slab buffers.
+	 * @param target Target whose depth attachment receives every tile.
+	 * @param tiles Tiles to record sequentially within the single render pass.
+	 * @param options Clear choices applied once when the pass opens.
+	 */
+	void recordBatch(const RenderTarget& target, std::span<const BatchTile> tiles,
+					 const RenderPassOptions& options = {});
+
 private:
 	static ShadowPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 			SkinPaletteForm paletteForm, SkinPaletteBinding paletteBinding,
@@ -836,6 +877,10 @@ private:
 	SkinPaletteBinding paletteBinding_ = SkinPaletteBinding::StorageBuffer;
 	bool instanced_ = false;
 	Buffer paletteFallback_;
+	Buffer batchUniformBuffer_;
+	std::uint32_t batchUniformCapacity_ = 0u;
+	Buffer batchMorphUniformBuffer_;
+	std::uint32_t batchMorphUniformCapacity_ = 0u;
 };
 
 } // namespace Gfx

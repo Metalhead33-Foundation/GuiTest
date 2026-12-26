@@ -555,6 +555,20 @@ private:
 	glm::fvec3 previousOcclusionForward_ { 0.0f, 0.0f, -1.0f };
 	bool previousOcclusionPoseValid_ = false;
 	std::uint32_t occludedItems_ = 0u;
+	/// @brief True when static spot/point shadow atlases need to be re-rendered.
+	bool staticShadowsDirty_ = true;
+	/// @brief Reusable per-frame batch vectors to avoid heap churn inside `render()`.
+	std::vector<Lotte::Gfx::ShadowPass::BatchTile> shadowBatchTiles_;
+	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> shadowBatchTileDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchTile> instShadowBatchTiles_;
+	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> instShadowBatchTileDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> depthPrepassDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> instDepthPrepassDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> opaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> transmissiveBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> transparentBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instTransparentBatchDraws_;
 	std::size_t buildCursor_ = 0;
 	bool geometryUploaded_ = false;
 

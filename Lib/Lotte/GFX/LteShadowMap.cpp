@@ -936,5 +936,223 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 	}
 }
 
+void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTile> tiles,
+							 const RenderPassOptions& options)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("ShadowPass: the pass is invalid");
+	}
+	if (target.depthImage().id() == 0) {
+		throw std::invalid_argument("ShadowPass: the target has no depth attachment");
+	}
+	CommandBuffer& commands = factory_->commands();
+
+	std::size_t activeTiles = 0u;
+	std::size_t totalDraws = 0u;
+	for (const BatchTile& tile : tiles) {
+		bool hasDrawable = false;
+		for (const BatchDraw& draw : tile.draws) {
+			if (!draw.mesh.isValid() || draw.range.indexCount == 0u
+				|| (instanced_ && (draw.instances == nullptr || !draw.instances->isValid()
+								   || draw.range.instanceCount == 0u))) {
+				continue;
+			}
+			hasDrawable = true;
+			++totalDraws;
+		}
+		if (hasDrawable) {
+			++activeTiles;
+		}
+	}
+	if (activeTiles == 0u) {
+		if (options.clearColor || options.clearDepth) {
+			RenderPassScope clearOnly = target.beginPass(commands, options);
+			(void)clearOnly;
+		}
+		return;
+	}
+
+	// Ensure default object uniform buffer exists before opening the render pass.
+	if (!hasObject_) {
+		uploadObject(ObjectUniforms {});
+	}
+
+	// 256-byte stride satisfies D3D12 / Vulkan minUniformBufferOffsetAlignment across GPUs.
+	constexpr std::uint32_t kUniformStride = 256u;
+	const std::uint32_t tileBufferBytes = static_cast<std::uint32_t>(tiles.size()) * kUniformStride;
+	auto tileData = std::make_shared<std::vector<std::byte>>(tileBufferBytes, std::byte{ 0 });
+	for (std::size_t i = 0u; i < tiles.size(); ++i) {
+		ShadowUniforms u {};
+		u.lightViewProjection = tiles[i].lightViewProjection;
+		u.worldOrigin = glm::fvec4(worldOrigin_, 0.0f);
+		std::memcpy(tileData->data() + i * kUniformStride, &u, sizeof(u));
+	}
+	if (batchUniformBuffer_.id() == 0u || batchUniformCapacity_ < tileBufferBytes) {
+		std::uint32_t newCap = std::max<std::uint32_t>(batchUniformCapacity_ * 2u, kUniformStride * 8u);
+		while (newCap < tileBufferBytes) {
+			newCap *= 2u;
+		}
+		batchUniformBuffer_ = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+		batchUniformCapacity_ = newCap;
+	}
+	factory_->retain(tileData);
+	commands.push({ Kld::Opcode::UpdateBufferObject,
+		{ .opUpdateBufferObject = { batchUniformBuffer_.id(), 0u, tileBufferBytes,
+									tileData->data() } } });
+
+	// Pre-pack morph uniforms and update morph weight buffers before opening the pass.
+	std::vector<std::uint32_t> drawMorphOffsets;
+	if (morphing_) {
+		drawMorphOffsets.reserve(totalDraws);
+		std::vector<MorphUniforms> uniqueMorphs;
+		uniqueMorphs.reserve(16u);
+		auto addMorphUniform = [&](const MorphUniforms& m) -> std::uint32_t {
+			if (!uniqueMorphs.empty()
+				&& std::memcmp(&uniqueMorphs.back(), &m, sizeof(MorphUniforms)) == 0) {
+				return static_cast<std::uint32_t>(uniqueMorphs.size() - 1u) * kUniformStride;
+			}
+			const std::uint32_t offset = static_cast<std::uint32_t>(uniqueMorphs.size()) * kUniformStride;
+			uniqueMorphs.push_back(m);
+			return offset;
+		};
+		for (const BatchTile& tile : tiles) {
+			for (const BatchDraw& draw : tile.draws) {
+				if (!draw.mesh.isValid() || draw.range.indexCount == 0u
+					|| (instanced_ && (draw.instances == nullptr || !draw.instances->isValid()
+									   || draw.range.instanceCount == 0u))) {
+					continue;
+				}
+				MorphUniforms m {};
+				if (draw.morph != nullptr && draw.morph->isValid()) {
+					if (draw.morphSet != nullptr) {
+						draw.morph->recordUpdateWeights(commands, *draw.morphSet);
+					}
+					m = draw.morph->uniforms(draw.morphVertexBase);
+				}
+				drawMorphOffsets.push_back(addMorphUniform(m));
+			}
+		}
+		const std::uint32_t morphBytes = static_cast<std::uint32_t>(uniqueMorphs.size()) * kUniformStride;
+		auto morphData = std::make_shared<std::vector<std::byte>>(morphBytes, std::byte{ 0 });
+		for (std::size_t i = 0u; i < uniqueMorphs.size(); ++i) {
+			std::memcpy(morphData->data() + i * kUniformStride, &uniqueMorphs[i], sizeof(MorphUniforms));
+		}
+		if (batchMorphUniformBuffer_.id() == 0u || batchMorphUniformCapacity_ < morphBytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchMorphUniformCapacity_ * 2u, kUniformStride * 16u);
+			while (newCap < morphBytes) {
+				newCap *= 2u;
+			}
+			batchMorphUniformBuffer_ = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchMorphUniformCapacity_ = newCap;
+		}
+		factory_->retain(morphData);
+		commands.push({ Kld::Opcode::UpdateBufferObject,
+			{ .opUpdateBufferObject = { batchMorphUniformBuffer_.id(), 0u, morphBytes,
+										morphData->data() } } });
+	}
+
+	RenderPassScope pass = target.beginPass(commands, options);
+	const float targetHeight = static_cast<float>(target.height());
+
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 4u, objectBuffer_.id(), 0u,
+											   static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
+	if (skinning_ && paletteBinding_ == SkinPaletteBinding::StorageBuffer) {
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+						{ .opBindStorageBuffer = { 0u, paletteFallback_.id(), 0u,
+												   static_cast<std::uint32_t>(sizeof(glm::mat4)),
+												   Kld::StorageAccess::ReadOnly } } });
+	}
+
+	bool hasMesh = false;
+	MeshView lastMesh {};
+	std::optional<Kld::CullMode> lastCull;
+	Kld::FrontFace lastFrontFace = Kld::FrontFace::CounterClockwise;
+	Kld::HandleId lastInstances = 0u;
+	std::uint32_t lastMorphOffset = std::numeric_limits<std::uint32_t>::max();
+	Kld::HandleId lastMorphBuffer = 0u;
+	std::size_t morphCursor = 0u;
+
+	for (std::size_t tileIndex = 0u; tileIndex < tiles.size(); ++tileIndex) {
+		const BatchTile& tile = tiles[tileIndex];
+		bool tileConfigured = false;
+		for (const BatchDraw& draw : tile.draws) {
+			if (!draw.mesh.isValid() || draw.range.indexCount == 0u
+				|| (instanced_ && (draw.instances == nullptr || !draw.instances->isValid()
+								   || draw.range.instanceCount == 0u))) {
+				continue;
+			}
+			if (!tileConfigured) {
+				const PixelRect viewport = factory_->conventions().halRect(tile.tile, targetHeight);
+				KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width,
+										  viewport.height, 0.0f, 1.0f);
+				KldOopDetail::setScissor(commands,
+										 static_cast<std::int32_t>(std::lround(viewport.x)),
+										 static_cast<std::int32_t>(std::lround(viewport.y)),
+										 static_cast<std::uint32_t>(std::lround(viewport.width)),
+										 static_cast<std::uint32_t>(std::lround(viewport.height)));
+				commands.push({ Kld::Opcode::BindUniformBuffer,
+								{ .opBindUniformBuffer = { 0u, batchUniformBuffer_.id(),
+														   static_cast<std::uint32_t>(tileIndex) * kUniformStride,
+														   static_cast<std::uint32_t>(sizeof(ShadowUniforms)) } } });
+				tileConfigured = true;
+			}
+			if (draw.cullMode.has_value()
+				&& (!lastCull.has_value() || *lastCull != *draw.cullMode
+					|| lastFrontFace != draw.frontFace)) {
+				Kld::OpSetRasterizerState raster {};
+				raster.cullMode = *draw.cullMode;
+				raster.frontFace = draw.frontFace;
+				raster.polygonMode = Kld::PolygonMode::Fill;
+				commands.push({ Kld::Opcode::SetRasterizerState,
+								{ .opSetRasterizerState = raster } });
+				lastCull = *draw.cullMode;
+				lastFrontFace = draw.frontFace;
+			}
+			if (!hasMesh
+				|| lastMesh.vertexBuffer != draw.mesh.vertexBuffer
+				|| lastMesh.indexBuffer != draw.mesh.indexBuffer
+				|| lastMesh.layout != draw.mesh.layout
+				|| lastMesh.indexType != draw.mesh.indexType) {
+				Lotte::Gfx::recordBind(commands, draw.mesh);
+				lastMesh = draw.mesh;
+				hasMesh = true;
+			}
+			if (instanced_) {
+				if (lastInstances != draw.instances->handle()) {
+					draw.instances->recordBind(commands, 1u);
+					lastInstances = draw.instances->handle();
+				}
+			}
+			if (morphing_) {
+				const std::uint32_t mOffset = drawMorphOffsets[morphCursor++];
+				if (mOffset != lastMorphOffset) {
+					commands.push({ Kld::Opcode::BindUniformBuffer,
+									{ .opBindUniformBuffer = { 5u, batchMorphUniformBuffer_.id(),
+															   mOffset,
+															   static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+					lastMorphOffset = mOffset;
+				}
+				const Kld::HandleId mBuf = (draw.morph != nullptr && draw.morph->isValid())
+					? draw.morph->handle() : morphFallback_.id();
+				const std::uint32_t mBytes = (draw.morph != nullptr && draw.morph->isValid())
+					? draw.morph->byteSize() : static_cast<std::uint32_t>(sizeof(glm::fvec4));
+				if (mBuf != lastMorphBuffer) {
+					commands.push({ Kld::Opcode::BindStorageBuffer,
+									{ .opBindStorageBuffer = { 6u, mBuf, 0u, mBytes,
+															   Kld::StorageAccess::ReadOnly } } });
+					lastMorphBuffer = mBuf;
+				}
+			}
+			if (instanced_) {
+				Lotte::Gfx::recordDrawInstanced(commands, draw.mesh, draw.range, 0u);
+			} else {
+				Lotte::Gfx::recordDraw(commands, draw.mesh, draw.range);
+			}
+		}
+	}
+}
+
 } // namespace Gfx
 } // namespace Lotte

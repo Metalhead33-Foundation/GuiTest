@@ -360,6 +360,7 @@ Kld::HalStatus CommandExecutor::ensureRecording()
 		return fail(Kld::HalStatusCode::BackendError, "vkResetCommandPool failed");
 	}
 	slot.staging.cursor = 0;
+	slot.descriptorSetCache.clear();
 	for (DescriptorPoolSlot& pooled : slot.descriptorPools) {
 		if (pooled.pool == VK_NULL_HANDLE) {
 			continue;
@@ -369,6 +370,12 @@ Kld::HalStatus CommandExecutor::ensureRecording()
 		pooled.setsRemaining = pooled.maxSets;
 		pooled.remaining = pooled.capacity;
 	}
+	boundGraphicsVariant_ = VK_NULL_HANDLE;
+	boundGraphicsLayout_ = VK_NULL_HANDLE;
+	boundGraphicsSets_.fill(VK_NULL_HANDLE);
+	boundComputeLayout_ = VK_NULL_HANDLE;
+	boundComputeSets_.fill(VK_NULL_HANDLE);
+	vertexBuffersDirty_ = true;
 	commandPool_ = slot.pool;
 	commandBuffer_ = slot.commands;
 	VkCommandBufferBeginInfo beginInfo {};
@@ -727,6 +734,7 @@ void CommandExecutor::releaseFrameSlot(FrameSlot& slot) noexcept
 		}
 	}
 	slot.descriptorPools.clear();
+	slot.descriptorSetCache.clear();
 	if (slot.fence != VK_NULL_HANDLE) {
 		vkDestroyFence(device, slot.fence, nullptr);
 		slot.fence = VK_NULL_HANDLE;
