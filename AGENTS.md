@@ -64,6 +64,29 @@
    LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/Kaldi ./UnitTests/UnitTests
    ```
 
+**Never hand-roll binary/endian I/O (`readLe*`, `writeLe*`, `readBe*`, `writeBe*`, `putLE*`,
+`putU*`, `getU*`, `appendU*`, `appendLe*`, `readWord`, `writeWord`, or manual byte-shift/`memcpy`
+integer codecs) in `Lib/`, `Plugins/`, `Sandbox/`, or `UnitTests/`.** Always use
+`Elv::Io::DataStream<Elv::Util::Endian::Little>` or
+`Elv::Io::DataStream<Elv::Util::Endian::Big>` (`<Elvavena/Io/ElvDataStream.hpp>`) over:
+
+- `Elv::Io::Device&` directly, when you already have a device;
+- `Euph::Io::MemoryDevice` (`<Euphemy/Io/EuphMemoryDevice.hpp>`) for growable writable buffers and
+  synthetic test payloads;
+- `Euph::Io::StaticBufferWrapper` (`<Euphemy/Io/EuphBufferDevice.hpp>`) for fixed-size writable
+  headers/buffers with zero heap allocation;
+- `Euph::Io::ConstBufferDevice` (`<Euphemy/Io/EuphConstBufferDevice.hpp>`) for read-only
+  `std::span<const std::byte>` parsing;
+- a local `DeviceLike` adapter inside `Elvavena` itself (which sits below `Euphemy`).
+
+Use `Elv::Io::BitReader`/`BitWriter` (`<Elvavena/Io/ElvBitStream.hpp>`) for bit-packed wire
+protocols and `Elv::Util::convert_endian` (`<Elvavena/Util/Serialization/ElvEndianness.hpp>`) for
+single in-place byte swaps. Watch two `DataStream` gotchas: its default endianness is
+`Elv::Util::Endian::Big` (always spell it out), and `std::array`/`std::span` transfer raw bytes
+whereas `std::vector`/`std::string`/`std::string_view` transfer a `uint32_t` length prefix (plus
+trailing NUL for strings). `UnitTests "[docs]"` enforces this rule automatically and fails on
+violations.
+
 **Documentation is checked, not remembered.** A header, a note or a module README is part of
    the generated reference: `doxygen Doxyfile` writes `build/doxygen/html/` and must report
    nothing, and `UnitTests "[docs]"` checks the Markdown tree (note ids, folder indexes,

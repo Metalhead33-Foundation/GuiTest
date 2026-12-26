@@ -40,6 +40,7 @@ the author's head.
 
 | Shape you are about to write | Search for | Where it usually lives |
 |---|---|---|
+| binary/endian header parsing, serialization, or synthetic test payload bytes | `DataStream`, `MemoryDevice`, `ConstBufferDevice`, `StaticBufferWrapper`, `BitReader`/`BitWriter`, `convert_endian` | `ElvDataStream.hpp`, `EuphMemoryDevice.hpp`, `EuphConstBufferDevice.hpp`, `EuphBufferDevice.hpp`, `ElvBitStream.hpp`, `ElvEndianness.hpp` |
 | a container of texels, samples or bytes | `Image2D`, `DecodeTarget`, `Frame`, `Palette`, `WriteableTexture2D` | `Lib/Euphemy/Media/Image`, `Lib/Lotte/GFX` |
 | a pixel format, channel packing, byte↔float conversion | `PixelFormat`, `PixelRGBA`, `PixelGreyscale`, `fromKernel`, `toKernel`, `pixelByteSize` | `EuphPixelFormat.hpp`, `EuphImageType.hpp` |
 | a image/volume stride or dimension | `ImageDimensions`, `recalculateStride` | `EuphImage.hpp` |
@@ -213,6 +214,29 @@ dynamic policies, the mip/uv rules). It reuses the scoring and split arithmetic 
 functions `LteRectPacking.hpp` exports for that purpose, which is why "best area fit" has one
 implementation and not two.
 
+### 5.5 The hand-rolled endian readers and writers (fixed)
+
+Across `Lib/` (`ElvVersionedArchive.cpp`, `EuphSaveStorage.cpp`, `EuphSnappy.cpp`,
+`EuphWaveMetadata.cpp`, `GlProgramCache.cpp`, `VkPipelineCache.cpp`) and ten `UnitTests/` files
+(`BspTests.cpp`, `JklTests.cpp`, `RecordFormatTests.cpp`, `HarukaAdvancedAudioTests.cpp`,
+`SoundPlaybackTests.cpp`, `PackageArchiveTests.cpp`, `WaveMetadataTests.cpp`,
+`CompressedTextureTests.cpp`, `Ktx2Tests.cpp`, `FontRoundTripTests.cpp`), private helpers kept
+reappearing under names like `readLe32`, `writeLe32`, `appendU16`, `appendU32`, `putLE32`,
+`readWord` and `writeWord`.
+
+All sixteen files were refactored to use `Elv::Io::DataStream<Elv::Util::Endian::Little>` or
+`Elv::Io::DataStream<Elv::Util::Endian::Big>` over `Elv::Io::Device&`,
+`Euph::Io::MemoryDevice`, `Euph::Io::StaticBufferWrapper`, `Euph::Io::ConstBufferDevice` (or local
+`DeviceLike` adapters inside `Elvavena`, which sits below `Euphemy`), and `Elv::Util::convert_endian`
+where only an in-place word swap is needed.
+
+Why it kept happening: the old §7.1 line for `ElvDataStream.hpp` emphasized LEB128 varints,
+`AGENTS.md` did not name `DataStream` explicitly, and nothing rejected a new `readLe32` in CI.
+All three are now fixed, alongside a workspace skill
+(`.agents/skills/mhlib-reuse-and-binary-io/SKILL.md`) and an automated `[docs][reuse]` check in
+`UnitTests/tests/meta/DocumentationTests.cpp` that fails whenever a hand-rolled endian helper
+function or lambda is added under `Lib/`, `Plugins/`, `Sandbox/`, or `UnitTests/`.
+
 ## 6. What this rule is not
 
 It is not a ban on new abstractions, and it is not "always prefer the general type". A
@@ -239,7 +263,7 @@ so a reviewer can recognise it on sight.
 
 | Header | Use it when | What gets written instead |
 |---|---|---|
-| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | you need ULEB128/SLEB128 varints, or a stream over an `Io::Device` | a private `while (byte & 0x80)` loop, or `reinterpret_cast` through a byte cursor |
+| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | endian-aware binary serialization (`DataStream<Endian::Little>` / `DataStream<Endian::Big>`) for scalars, floats, raw `std::array`/`std::span`, length-prefixed strings/containers, and ULEB128/SLEB128 varints over any `Io::Device` or `DeviceLike` | `readLe32`/`writeLe32`/`appendU16`/`appendU32`/`putLE*`/`readWord`/`writeWord`, a private `while (byte & 0x80)` loop, or `reinterpret_cast` through a byte cursor |
 | [`ElvDither.hpp`](../Lib/Elvavena/Util/Math/ElvDither.hpp) | a value must be quantised with an ordered pattern, or alpha stippled | a new 4x4 Bayer matrix, or `if (alpha > 0.5)` |
 | [`ElvDynamicLib.hpp`](../Lib/Elvavena/Util/Core/ElvDynamicLib.hpp) | you load a plugin or a system library, or pin one that is already loaded so its teardown hooks cannot outlive its code (`retainLoadedModule`) | raw `dlopen`/`LoadLibrary` plus a hand-rolled handle guard |
 | [`ElvFft.hpp`](../Lib/Elvavena/Util/Math/ElvFft.hpp) | you need a radix-2 1D/2D complex FFT over `glm::fvec2` samples, or the power-of-two test | a private Cooley-Tukey loop, a direct DFT, or the audio `audiofft` library on renderer data |
@@ -278,7 +302,7 @@ failure this section exists to catch.
 | [`ElvAsyncCompletion.hpp`](../Lib/Elvavena/Io/ElvAsyncCompletion.hpp) | `AsyncCompletion` | how does one completion record look across io_uring and IOCP? |
 | [`ElvBitStream.hpp`](../Lib/Elvavena/Io/ElvBitStream.hpp) | `BitWriter`, `BitReader`, `BitStreamStatus` | how do I pack fields into bits and read them back? |
 | [`ElvDataSerializationSchema.hpp`](../Lib/Elvavena/Io/ElvDataSerializationSchema.hpp) | `DataType`, `TypeDefinition`, `ObjectDefinition`, `ObjectField`, `CompositeOps` | how does a generic codec know a struct's wire layout? |
-| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | `DataStream`, `ULEB128`, `SLEB128`, `readULEB128`/`writeULEB128`, `readSLEB128`/`writeSLEB128` | how do I write a variable-length integer over a device? |
+| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | `DataStream`, `ULEB128`, `SLEB128`, `readULEB128`/`writeULEB128`, `readSLEB128`/`writeSLEB128` | how do I read/write endian-encoded binary scalars, raw arrays/spans, containers, or varints over a device? |
 | [`ElvEventLoopWakeup.hpp`](../Lib/Elvavena/Io/ElvEventLoopWakeup.hpp) | `EventLoopWakeup` | how does another thread wake a polling loop? |
 | [`ElvEventPoller.hpp`](../Lib/Elvavena/Io/ElvEventPoller.hpp) | `EventPoller`, `EventMask`, `PollEvent`, `PollFlags`, `NativeHandle`, `EventDuration` | what is the readiness interface every backend implements? |
 | [`ElvIoAsync.hpp`](../Lib/Elvavena/Io/ElvIoAsync.hpp) | `Async`, `AsyncResult`, `AsyncOperationCanceled`, `ByteVector` | how do I read/write a `Device` asynchronously and cancel it? |
