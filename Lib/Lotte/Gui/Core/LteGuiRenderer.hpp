@@ -307,7 +307,14 @@ struct GuiEffectQuad {
 	float frequency = 120.0f;
 };
 
-/** @brief Quad rendered with a custom offline fragment shader registered via the renderer. */
+/**
+ * @brief Quad rendered with a custom offline fragment shader registered via the renderer.
+ *
+ * A primary use-case is a label or emblem displaying an SDF, MSDF, or MSDFA texture driven
+ * by a custom offline fragment shader: a single crisp distance-field texture can be turned
+ * into glowing runes, metallic bevels, animated flames, energy pulses, or holographic
+ * crests without adding effect-specific pipelines to `Lib/Lotte`.
+ */
 struct CustomEffectQuad {
 	/** @brief 1-based identifier returned by `KaldiGuiRenderer::registerCustomEffect()`. */
 	std::uint32_t effectId = 0;

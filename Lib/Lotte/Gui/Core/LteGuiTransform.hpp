@@ -10,7 +10,7 @@
  *   T(pivot + translation) * R(rotationRadians) * Skew(skewRadians) * S(scale) * T(-pivot)
  *
  * `Widget::contains()` inverts the accumulated world matrix before testing the local
- * rectangle and optional @ref HitTestMask, so rotated dials, skewed bars, and circular
+ * rectangle and optional @ref Lotte::Gui::HitTestMask, so rotated dials, skewed bars, and circular
  * portrait buttons stay clickable where they actually draw.
  */
 

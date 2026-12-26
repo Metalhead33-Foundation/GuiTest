@@ -7,8 +7,8 @@
  * `Lib/Lotte` does not link an audio library. Widgets emit semantic cues
  * (`Hover`, `Click`, `Confirm`, `Cancel`, `Toggle`, `SliderTick`, `TabSwitch`,
  * `WindowOpen`, `WindowClose`, `Error`, `ItemPickup`, `ItemDrop`) through this
- * router, which resolves the cue identifier from the active @ref Theme and
- * forwards the event to a host-installed @ref UiSoundSink (for example
+ * router, which resolves the cue identifier from the active @ref Lotte::Gui::Theme and
+ * forwards the event to a host-installed @ref Lotte::Gui::UiSoundSink (for example
  * `Haruka` in `Sandbox` or a game).
  */
 

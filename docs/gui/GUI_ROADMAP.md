@@ -136,7 +136,11 @@ Capabilities that artists and procedural texture atlases cannot fake on their ow
 - **Backdrop effects and custom UI shader hook:** *(done)* built-in `BackdropBlur`,
   `Scanlines`, `Hologram`, `NightVision`, and `Sheen` modes plus custom offline fragment
   shader registration via `KaldiGuiRenderer::registerCustomEffect()`
-  (`docs/graphics/OFFLINE_SHADERS.md`).
+  (`docs/graphics/OFFLINE_SHADERS.md`). A poster-child use-case is a label displaying an
+  SDF/MSDF/MSDFA texture driven by a custom offline fragment shader (`CustomEffectQuad`),
+  turning a single crisp distance-field glyph, emblem, or icon into glowing runes, beveled
+  metal, animated flames, or holographic crests without adding per-effect pipelines to
+  `Lib/Lotte`.
 
 *Exit criteria:* a single test screen renders shadowed/outlined/glowing SDF text, an
 additive beveled frame, a skewed tinted bar, a circular masked portrait, a radial cooldown
@@ -162,29 +166,38 @@ Turns static widgets into responsive game interfaces.
 *Exit criteria:* hover/press/open/close transitions animate smoothly with configurable
 easing, and UI widgets emit semantic sound events verified with a recording test sink.
 
-### Tier 3 — Viewport layout, screen routing, multi-window HUD and input
+### Tier 3 — Viewport layout, screen routing, multi-window HUD and input *(implemented)*
 
 Separates full-viewport live HUDs from fixed-composition menus and brings gamepad parity.
 
-- **Split HUD vs menu layout model:** support full-viewport edge anchoring (`TopLeft`
-  through `BottomRight`, margin offsets, optional overscan safe zone) alongside aspect-safe
-  centered virtual canvases. Fixes the floating `MenuBar` on widescreen displays and anchors
-  compasses, minimaps, health bars, and action bars cleanly to screen edges.
-- **Screen stack and input-capture modes:** lightweight router supporting `push`, `pop`, and
-  `replace`, optional dim/blur scrim behind modals, and explicit `InputCaptureMode`
-  (`GameOnly`, `UiOnly`, `UiOverGame` for Morrowind-style cursor toggle while pinned HUD
-  windows stay visible).
-- **Multi-window desktop and pinning:** extend `WindowFrame` and `RootNode` z-order with
-  click-to-raise focus, viewport clamping, optional edge/grid snapping, a pinned-in-HUD
-  visibility flag, and serializable window geometry persistence.
-- **2D directional gamepad focus and inline prompt glyphs:** extend `FocusRouter` with
-  spatial D-pad/stick navigation (in addition to Tab order), wrap/scope boundaries, and
-  confirm/cancel/shoulder-tab actions. Add a host-backed inline prompt-glyph resolver for
-  labels and MML (`[action:interact]` expanding to `[E]` or `(A)` and hot-swapping on
-  last-used input device).
-- **World-space HUD projection helper:** project 3D world positions through the active
-  camera into screen coordinates with behind-camera handling and viewport-edge clamping for
-  nameplates, objective markers, Delta Force IFF/waypoint tags, and directional hit arcs.
+- **Split HUD vs menu layout model:** *(done)* `LteHudLayout.{hpp,cpp}` adds
+  `ViewportAnchor` (9 point anchors + `TopStretch`, `BottomStretch`, `LeftStretch`,
+  `RightStretch`, `Fill`), `SafeAreaInsets` (normalized fraction or pixels),
+  `HudPlacement`, and `resolveHudRect()`. `Sandbox/GuiScene.{hpp,cpp}` wires
+  `setHudSafeArea()` and `setHudPlacement()` alongside `setCanvasRect()` so full-width
+  chrome (`MenuBar`) and edge HUD widgets anchor cleanly on widescreen displays.
+- **Screen stack and input-capture modes:** *(done)* `LteScreenStack.{hpp,cpp}` provides
+  `ScreenStack`, `ScreenEntry`, and `InputCaptureMode` (`GameOnly`, `UiOnly`,
+  `UiOverGame`), supporting `push`/`pop`/`popTo`/`replace`/`clear`, lifecycle callbacks,
+  optional `BackdropBlur` + dim scrim quads, `pauseGame`, automatic `FocusRouter` scoping,
+  and input fall-through semantics.
+- **Multi-window desktop and pinning:** *(done)* `LteWindowFrame.{hpp,cpp}` adds
+  `isPinned()`/`setPinned()`, `pinnedChanged`, grid and workspace/sibling-edge snapping,
+  `clampToWorkspace()`, and plain serializable `WindowFrameState` (`captureState()` /
+  `applyState()`). `LteWindowDesktop.{hpp,cpp}` coordinates single-active-window
+  click-to-raise over `RootNode`, sibling snapping, Morrowind-style `setHudOnlyMode()`,
+  and layout snapshot save/restore.
+- **2D directional gamepad focus and inline prompt glyphs:** *(done)* `FocusRouter`
+  (`LteFocusRouter.{hpp,cpp}`) combines spatial D-pad/stick navigation with
+  `setScopeRoot()` modal focus trapping and `focusFirst()`. `LteInputPrompts.{hpp,cpp}`
+  (`InputPromptRegistry`, `InputDeviceKind`) resolves action bindings with vendor fallback
+  and hot-swapping `deviceChanged` signal; `MmlParser::setActionResolver()`
+  (`LteMml.{hpp,cpp}`) expands `[action:<name>]` directly into the text stream so bracketed
+  glyphs like `[E]` are not re-parsed as MML tags.
+- **World-space HUD projection helper:** *(done)* `LteWorldHud.{hpp,cpp}` provides
+  backend-independent `projectWorldToHud()` (via `Camera::canonicalViewProjection()` with
+  sign-flip-free behind-camera clamping and edge normals) plus
+  `computeRelativeBearingRadians()` for compass ribbons.
 
 *Exit criteria:* a single live scene hosts edge-anchored HUD bars, a centered pause/settings
 canvas, a pinned draggable `WindowFrame`, D-pad focus navigation, and hot-swapping input

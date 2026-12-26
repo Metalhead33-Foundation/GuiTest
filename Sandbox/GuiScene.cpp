@@ -408,6 +408,14 @@ bool GuiScene::removeWidget(const Lotte::Gui::Widget* widget)
 	if (widget != nullptr) {
 		soundRouter.detach(widget);
 		tweenManager.cancelTarget(widget);
+		widgetPlacements.erase(
+			std::remove_if(widgetPlacements.begin(), widgetPlacements.end(),
+				[widget](const WidgetPlacement& entry) { return entry.widget == widget; }),
+			widgetPlacements.end());
+		hudWidgetPlacements.erase(
+			std::remove_if(hudWidgetPlacements.begin(), hudWidgetPlacements.end(),
+				[widget](const HudWidgetPlacement& entry) { return entry.widget == widget; }),
+			hudWidgetPlacements.end());
 	}
 	return widget != nullptr && root.removeChild(widget);
 }
@@ -431,6 +439,10 @@ void GuiScene::forgetLabelPlacement(const ScriptLabel* label)
 		std::remove_if(labelPlacements.begin(), labelPlacements.end(),
 			[label](const LabelPlacement& entry) { return entry.label == label; }),
 		labelPlacements.end());
+	hudLabelPlacements.erase(
+		std::remove_if(hudLabelPlacements.begin(), hudLabelPlacements.end(),
+			[label](const HudLabelPlacement& entry) { return entry.label == label; }),
+		hudLabelPlacements.end());
 }
 
 void GuiScene::setLoadingOverlay(Lotte::Gui::Widget* overlay, bool active)
@@ -490,6 +502,8 @@ void GuiScene::clear()
 	// registers its canvas rectangle again through `setCanvasRect()`.
 	widgetPlacements.clear();
 	labelPlacements.clear();
+	hudWidgetPlacements.clear();
+	hudLabelPlacements.clear();
 }
 
 void GuiScene::setLabelLayoutService(LabelLayoutFunction service)
@@ -531,6 +545,7 @@ void GuiScene::setDisplayScale(const Lotte::Gui::DpiScale& scale)
 
 void GuiScene::setCanvasRect(Lotte::Gui::Widget& widget, const CanvasRect& rect)
 {
+	clearHudPlacement(widget);
 	// Linear search on purpose: a menu has a handful of widgets, and a vector keeps the
 	// placement order (and therefore the walk in `applyViewport()`) deterministic.
 	const auto found = std::find_if(widgetPlacements.begin(), widgetPlacements.end(),
@@ -552,6 +567,7 @@ CanvasRect GuiScene::canvasRect(const Lotte::Gui::Widget& widget) const
 
 void GuiScene::setCanvasRect(ScriptLabel& label, const CanvasRect& rect)
 {
+	clearHudPlacement(label);
 	const auto found = std::find_if(labelPlacements.begin(), labelPlacements.end(),
 		[&label](const LabelPlacement& entry) { return entry.label == &label; });
 	if (found != labelPlacements.end()) {
@@ -567,6 +583,84 @@ CanvasRect GuiScene::canvasRect(const ScriptLabel& label) const
 	const auto found = std::find_if(labelPlacements.begin(), labelPlacements.end(),
 		[&label](const LabelPlacement& entry) { return entry.label == &label; });
 	return found != labelPlacements.end() ? found->rect : CanvasRect{};
+}
+
+void GuiScene::setHudSafeArea(const Lotte::Gui::SafeAreaInsets& insets)
+{
+	hudSafeArea_ = insets;
+	applyViewport();
+}
+
+void GuiScene::setHudPlacement(Lotte::Gui::Widget& widget,
+			       const Lotte::Gui::HudPlacement& placement)
+{
+	widgetPlacements.erase(
+		std::remove_if(widgetPlacements.begin(), widgetPlacements.end(),
+			[&widget](const WidgetPlacement& entry) { return entry.widget == &widget; }),
+		widgetPlacements.end());
+	const auto found = std::find_if(hudWidgetPlacements.begin(), hudWidgetPlacements.end(),
+		[&widget](const HudWidgetPlacement& entry) { return entry.widget == &widget; });
+	if (found != hudWidgetPlacements.end()) {
+		found->placement = placement;
+	} else {
+		hudWidgetPlacements.push_back(HudWidgetPlacement{ &widget, placement });
+	}
+	if (canvasViewport) {
+		const Lotte::Gfx::PixelRect rect =
+			Lotte::Gui::resolveHudRect(*canvasViewport, placement, hudSafeArea_);
+		widget.setPosition(glm::fvec2(rect.x, rect.y),
+				   glm::fvec2(rect.right(), rect.bottom()));
+	}
+}
+
+void GuiScene::clearHudPlacement(Lotte::Gui::Widget& widget)
+{
+	hudWidgetPlacements.erase(
+		std::remove_if(hudWidgetPlacements.begin(), hudWidgetPlacements.end(),
+			[&widget](const HudWidgetPlacement& entry) { return entry.widget == &widget; }),
+		hudWidgetPlacements.end());
+}
+
+std::optional<Lotte::Gui::HudPlacement>
+GuiScene::hudPlacement(const Lotte::Gui::Widget& widget) const
+{
+	const auto found = std::find_if(hudWidgetPlacements.begin(), hudWidgetPlacements.end(),
+		[&widget](const HudWidgetPlacement& entry) { return entry.widget == &widget; });
+	if (found == hudWidgetPlacements.end()) {
+		return std::nullopt;
+	}
+	return found->placement;
+}
+
+void GuiScene::setHudPlacement(ScriptLabel& label,
+			       const Lotte::Gui::HudPlacement& placement)
+{
+	labelPlacements.erase(
+		std::remove_if(labelPlacements.begin(), labelPlacements.end(),
+			[&label](const LabelPlacement& entry) { return entry.label == &label; }),
+		labelPlacements.end());
+	const auto found = std::find_if(hudLabelPlacements.begin(), hudLabelPlacements.end(),
+		[&label](const HudLabelPlacement& entry) { return entry.label == &label; });
+	if (found != hudLabelPlacements.end()) {
+		found->placement = placement;
+	} else {
+		hudLabelPlacements.push_back(HudLabelPlacement{ &label, placement });
+	}
+	if (canvasViewport) {
+		const Lotte::Gfx::PixelRect rect =
+			Lotte::Gui::resolveHudRect(*canvasViewport, placement, hudSafeArea_);
+		label.setBox(glm::fvec2(rect.x, rect.y),
+			     glm::fvec2(rect.right(), rect.bottom()));
+		label.setPixelScale(canvasViewport->scale() * canvasViewport->displayScale().text);
+	}
+}
+
+void GuiScene::clearHudPlacement(ScriptLabel& label)
+{
+	hudLabelPlacements.erase(
+		std::remove_if(hudLabelPlacements.begin(), hudLabelPlacements.end(),
+			[&label](const HudLabelPlacement& entry) { return entry.label == &label; }),
+		hudLabelPlacements.end());
 }
 
 void GuiScene::applyWidgetRect(Lotte::Gui::Widget& widget, const CanvasRect& rect) const
@@ -608,6 +702,26 @@ void GuiScene::applyViewport()
 	for (const LabelPlacement& entry : labelPlacements) {
 		if (entry.label != nullptr) {
 			applyLabelRect(*entry.label, entry.rect);
+		}
+	}
+	if (canvasViewport) {
+		for (const HudWidgetPlacement& entry : hudWidgetPlacements) {
+			if (entry.widget != nullptr) {
+				const Lotte::Gfx::PixelRect rect =
+					Lotte::Gui::resolveHudRect(*canvasViewport, entry.placement, hudSafeArea_);
+				entry.widget->setPosition(glm::fvec2(rect.x, rect.y),
+							  glm::fvec2(rect.right(), rect.bottom()));
+			}
+		}
+		for (const HudLabelPlacement& entry : hudLabelPlacements) {
+			if (entry.label != nullptr) {
+				const Lotte::Gfx::PixelRect rect =
+					Lotte::Gui::resolveHudRect(*canvasViewport, entry.placement, hudSafeArea_);
+				entry.label->setBox(glm::fvec2(rect.x, rect.y),
+						    glm::fvec2(rect.right(), rect.bottom()));
+				entry.label->setPixelScale(canvasViewport->scale()
+							   * canvasViewport->displayScale().text);
+			}
 		}
 	}
 	applyScaledStyles();

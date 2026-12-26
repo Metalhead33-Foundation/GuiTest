@@ -634,6 +634,8 @@ protected:
 	 */
 	virtual void timedUpdate(float deltaSeconds) = 0;
 
+	friend class ScreenStack;
+
 private:
 	/** @brief Current interaction-state bitmask. */
 	WidgetState state_ = 0;

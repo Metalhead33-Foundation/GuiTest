@@ -176,6 +176,11 @@ SOURCES += \
     Gui/Core/LteMessageFilter.cpp \
     Gui/Core/LteFormHost.cpp \
     Gui/Core/LteGuiViewport.cpp \
+    Gui/Core/LteHudLayout.cpp \
+    Gui/Core/LteScreenStack.cpp \
+    Gui/Core/LteWindowDesktop.cpp \
+    Gui/Core/LteInputPrompts.cpp \
+    Gui/Core/LteWorldHud.cpp \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
     Gui/Controls/LteLabelAnimation.cpp \
@@ -404,6 +409,11 @@ HEADERS += \
     Gui/Controls/LteSlider.hpp \
     Gui/Controls/LteAbstractSlider.hpp \
     Gui/Core/LteGuiViewport.hpp \
+    Gui/Core/LteHudLayout.hpp \
+    Gui/Core/LteScreenStack.hpp \
+    Gui/Core/LteWindowDesktop.hpp \
+    Gui/Core/LteInputPrompts.hpp \
+    Gui/Core/LteWorldHud.hpp \
     Gui/Core/LteThemeCss.hpp \
     Gui/Core/LteKeyEvent.hpp \
     Gui/Controls/LteLabel.hpp \

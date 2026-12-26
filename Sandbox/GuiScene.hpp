@@ -33,6 +33,7 @@
 #include <Lotte/Gui/Core/LteFocusRouter.hpp>
 #include <Lotte/Gui/Core/LteGuiRootNode.hpp>
 #include <Lotte/Gui/Core/LteGuiViewport.hpp>
+#include <Lotte/Gui/Core/LteHudLayout.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Controls/LteComboBox.hpp>
 #include <Lotte/Gui/Controls/LteDial.hpp>
@@ -513,6 +514,28 @@ public:
 	void setCanvasRect(ScriptLabel& label, const CanvasRect& rect);
 	/** @brief The canvas box of a label, or a zero rectangle when unknown. */
 	CanvasRect canvasRect(const ScriptLabel& label) const;
+	/** @brief Sets the overscan safe area applied to HUD edge-anchored placements. */
+	void setHudSafeArea(const Lotte::Gui::SafeAreaInsets& insets);
+	/** @brief Current overscan safe area for HUD placements. */
+	const Lotte::Gui::SafeAreaInsets& hudSafeArea() const noexcept { return hudSafeArea_; }
+	/**
+	 * @brief Anchors a widget to the full viewport edges instead of the centered canvas.
+	 * @param widget Widget to place; clears any prior @ref setCanvasRect() entry for it.
+	 * @param placement Edge anchor, size, offset, margins, and flags.
+	 */
+	void setHudPlacement(Lotte::Gui::Widget& widget, const Lotte::Gui::HudPlacement& placement);
+	/** @brief Removes any HUD placement registered for @p widget. */
+	void clearHudPlacement(Lotte::Gui::Widget& widget);
+	/** @brief Returns the HUD placement registered for @p widget, if any. */
+	std::optional<Lotte::Gui::HudPlacement> hudPlacement(const Lotte::Gui::Widget& widget) const;
+	/**
+	 * @brief Anchors a label to the full viewport edges instead of the centered canvas.
+	 * @param label Label to place; clears any prior @ref setCanvasRect() entry for it.
+	 * @param placement Edge anchor, size, offset, margins, and flags.
+	 */
+	void setHudPlacement(ScriptLabel& label, const Lotte::Gui::HudPlacement& placement);
+	/** @brief Removes any HUD placement registered for @p label. */
+	void clearHudPlacement(ScriptLabel& label);
 	/**
 	 * @brief Re-derives every pixel rectangle and font scale from the canvas rectangles.
 	 *
@@ -809,11 +832,31 @@ private:
 		/** @brief Box in canvas units. */
 		CanvasRect rect {};
 	};
+	/** @brief A widget anchored relative to the full viewport via @ref Lotte::Gui::HudPlacement. */
+	struct HudWidgetPlacement {
+		/** @brief The placed widget; owned by the scene's keep-alive list. */
+		Lotte::Gui::Widget* widget = nullptr;
+		/** @brief Viewport-relative placement rule. */
+		Lotte::Gui::HudPlacement placement {};
+	};
+	/** @brief A label anchored relative to the full viewport via @ref Lotte::Gui::HudPlacement. */
+	struct HudLabelPlacement {
+		/** @brief The placed label; @ref labels owns it. */
+		ScriptLabel* label = nullptr;
+		/** @brief Viewport-relative placement rule. */
+		Lotte::Gui::HudPlacement placement {};
+	};
 
 	/** @brief Every widget the scene placed, with its canvas rectangle. */
 	std::vector<WidgetPlacement> widgetPlacements;
 	/** @brief Every label the scene placed, with its canvas box. */
 	std::vector<LabelPlacement> labelPlacements;
+	/** @brief Every widget anchored directly to the viewport edges. */
+	std::vector<HudWidgetPlacement> hudWidgetPlacements;
+	/** @brief Every label anchored directly to the viewport edges. */
+	std::vector<HudLabelPlacement> hudLabelPlacements;
+	/** @brief Overscan safe-area insets applied to HUD edge anchors. */
+	Lotte::Gui::SafeAreaInsets hudSafeArea_ {};
 	/** @brief Last known pointer position in window pixels. */
 	glm::fvec2 mouse = glm::fvec2(0.0f);
 	/** @brief Pointer shape of the deepest widget under the mouse. */

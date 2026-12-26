@@ -34,6 +34,29 @@ void FocusRouter::setRoots(Roots roots)
 	}
 }
 
+void FocusRouter::setScopeRoot(Widget* root)
+{
+	if (scopeRoot_ == root) {
+		return;
+	}
+	scopeRoot_ = root;
+	if (current != nullptr) {
+		const Roots widgets = chain();
+		if (std::find(widgets.begin(), widgets.end(), current) == widgets.end()) {
+			clearFocus();
+		}
+	}
+}
+
+bool FocusRouter::focusFirst()
+{
+	const Roots widgets = chain();
+	if (widgets.empty()) {
+		return false;
+	}
+	return requestFocus(widgets.front()) != FocusOutcome::Denied;
+}
+
 bool FocusRouter::selectable(const Widget& widget)
 {
 	return widget.selectable() && widget.tabStop() && widget.visible()
@@ -70,6 +93,11 @@ void FocusRouter::collect(const Widget& widget, Roots& out)
 
 FocusRouter::Roots FocusRouter::chain() const
 {
+	if (scopeRoot_ != nullptr) {
+		Roots out;
+		collect(*scopeRoot_, out);
+		return out;
+	}
 	// The roots are the scene's children, so they get the same ordering rule the containers get:
 	// explicit index first, the order they were added in as the tie-break.
 	Roots sorted = roots_;

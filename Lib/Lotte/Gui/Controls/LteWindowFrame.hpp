@@ -20,9 +20,12 @@
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -73,6 +76,24 @@ struct WindowFrameStyle {
 	glm::fvec4 closeButtonHover { 0.78f, 0.28f, 0.30f, 1.0f };
 	/** @brief Glyph colour for the close button's cross mark. */
 	glm::fvec4 closeGlyph { 0.96f, 0.96f, 0.98f, 1.0f };
+};
+
+/** @brief Plain serializable geometry and state snapshot of a @ref Lotte::Gui::WindowFrame. */
+struct WindowFrameState {
+	/** @brief Logical window identifier supplied by the host or desktop. */
+	std::string id;
+	/** @brief Top-left corner in pixels. */
+	glm::fvec2 position = glm::fvec2(0.0f);
+	/** @brief Outer expanded size in pixels. */
+	glm::fvec2 size = glm::fvec2(0.0f);
+	/** @brief True when shaded to the title bar. */
+	bool collapsed = false;
+	/** @brief True when pinned to stay visible in HUD-only mode. */
+	bool pinned = false;
+	/** @brief True when visible outside HUD-only suppression. */
+	bool visible = true;
+	/** @brief Stacking order inside the host `RootNode`. */
+	int zOrder = 0;
 };
 
 /** @brief Movable, resizable inner window frame hosting one clipped content widget. */
@@ -127,6 +148,10 @@ public:
 	bool isActive() const noexcept { return active_; }
 	/** @brief Updates the active highlight flag. */
 	void setActive(bool value) noexcept { active_ = value; }
+	/** @brief Whether the frame stays visible during HUD-only gameplay mode. */
+	bool isPinned() const noexcept { return pinned_; }
+	/** @brief Pins or unpins the frame for HUD-only mode, emitting @ref pinnedChanged. */
+	void setPinned(bool value);
 	///@}
 
 	/// @name Geometry constraints
@@ -143,6 +168,24 @@ public:
 	const std::optional<Gfx::PixelRect>& workspaceBounds() const noexcept { return workspaceBounds_; }
 	/** @brief Installs or clears the workspace clamping rectangle. */
 	void setWorkspaceBounds(std::optional<Gfx::PixelRect> bounds) noexcept { workspaceBounds_ = bounds; }
+	/** @brief Edge snap distance in pixels (`0` disables edge snapping). */
+	float snapDistance() const noexcept { return snapDistance_; }
+	/** @brief Sets the edge snap distance in pixels (clamped to non-negative). */
+	void setSnapDistance(float pixels) noexcept;
+	/** @brief Grid snap increment in pixels (`0` disables grid snapping). */
+	float gridSize() const noexcept { return gridSize_; }
+	/** @brief Sets the grid snap increment in pixels (clamped to non-negative). */
+	void setGridSize(float pixels) noexcept;
+	/** @brief Callback supplying sibling window rectangles to snap edges against. */
+	using SnapTargetsProvider = std::function<std::vector<Gfx::PixelRect>(const WindowFrame&)>;
+	/** @brief Installs or clears the sibling edge snap targets provider. */
+	void setSnapTargetsProvider(SnapTargetsProvider provider);
+	/** @brief Clamps the frame's current size and position inside @ref workspaceBounds(). */
+	void clampToWorkspace();
+	/** @brief Captures a plain serializable state snapshot. */
+	WindowFrameState captureState(std::string_view id = {}) const;
+	/** @brief Restores geometry, collapsed/pinned flags, visibility, and z-order. */
+	void applyState(const WindowFrameState& state);
 	///@}
 
 	/// @name Content and z-order
@@ -208,6 +251,8 @@ public:
 	Elv::Util::Signal<WindowFrame*> activated;
 	/** @brief Emitted when @ref setCollapsed changes the collapsed state. */
 	Elv::Util::Signal<WindowFrame*, bool> collapsedChanged;
+	/** @brief Emitted when @ref setPinned changes the pinned-in-HUD state. */
+	Elv::Util::Signal<WindowFrame*, bool> pinnedChanged;
 
 protected:
 	/** @brief No animation. */
@@ -230,11 +275,15 @@ private:
 	bool closable_ = true;
 	bool collapsed_ = false;
 	bool active_ = false;
+	bool pinned_ = false;
 	float expandedHeight_ = 0.0f;
 
 	glm::fvec2 minimumSize_ { 120.0f, 64.0f };
 	glm::fvec2 maximumSize_ { 0.0f, 0.0f };
 	std::optional<Gfx::PixelRect> workspaceBounds_;
+	float snapDistance_ = 0.0f;
+	float gridSize_ = 0.0f;
+	SnapTargetsProvider snapTargetsProvider_;
 
 	bool draggingMove_ = false;
 	glm::fvec2 moveOffset_ { 0.0f };

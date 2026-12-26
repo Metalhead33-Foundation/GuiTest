@@ -159,6 +159,11 @@ public:
 
 	/**
 	 * @brief Registers an offline-compiled fragment shader for @ref CustomEffectQuad.
+	 *
+	 * Common use-cases include SDF/MSDF/MSDFA textured labels shaded as metallic bevels,
+	 * glowing runes, animated flames, or holographic emblems from a single distance-field
+	 * texture.
+	 *
 	 * @param fragmentShaderName Manifest name passed to `Gfx::embeddedShader()`.
 	 * @return 1-based effect identifier for @ref CustomEffectQuad::effectId.
 	 * @throws std::out_of_range When @p fragmentShaderName is not in the embedded manifest.
