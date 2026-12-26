@@ -4,6 +4,7 @@
 #include <EmitQuickJs.hpp>
 #include <EmitTypeScript.hpp>
 #include <EmitWasmJit.hpp>
+#include <EmitConformanceTests.hpp>
 #include <JS/Wrappers/Io/IoHost.hpp>
 #include <nlohmann/json.hpp>
 
@@ -193,6 +194,42 @@ TEST_CASE("ScriptingGen emits deterministic direct-QuickJS, TypeScript and wasmj
 	const std::string host = emitWasmJitHostGlue(desc, WasmSelfPreference::Handle);
 	REQUIRE(host.find("DemoWasmHostBindings") != std::string::npos);
 	REQUIRE(host.find("CheckBoxEntry") != std::string::npos);
+}
+
+TEST_CASE("ScriptingGen emits deterministic Catch2 conformance tests for sample and Sandbox descriptors", "[scripting][generator][phase6]")
+{
+	using namespace Mh::ScriptingGen;
+
+	const ModuleDescriptor sampleDesc = parseDescriptorJson(readSampleDescriptor());
+	const std::string c1 = emitConformanceTests(sampleDesc, WasmSelfPreference::Handle);
+	const std::string c2 = emitConformanceTests(sampleDesc, WasmSelfPreference::Handle);
+	REQUIRE(c1 == c2);
+	REQUIRE(c1.find("JsCompat") == std::string::npos);
+	REQUIRE(c1.find("nlohmann/json") == std::string::npos);
+	REQUIRE(c1.find("Demo conformance: signature and ABI parity across runtimes") != std::string::npos);
+	REQUIRE(c1.find("Demo conformance: ownership, finalizer teardown, cycle release, and stale handles") != std::string::npos);
+	REQUIRE(c1.find("Demo conformance: signal projection and dispatch parity") != std::string::npos);
+	REQUIRE(c1.find("Demo conformance: continuations, multi-agent isolation, and error propagation") != std::string::npos);
+	REQUIRE(c1.find("runQuickJsOwnershipProbe<Mh::Scripting::Qjs::NativeOwnership::Shared>(\"Demo_CheckBox\")") != std::string::npos);
+	REQUIRE(c1.find("runQuickJsSignalProbe(\"onChange\", true)") != std::string::npos);
+
+	const std::filesystem::path descDir = std::filesystem::path(UNITTESTS_SOURCE_ROOT)
+		/ "Sandbox" / "JS" / "Descriptors";
+	for (const char* name : { "Localization.json", "IO.json", "Audio.json" }) {
+		std::ifstream file(descDir / name);
+		REQUIRE(file.good());
+		std::ostringstream ss;
+		ss << file.rdbuf();
+		const ModuleDescriptor desc = parseDescriptorJson(ss.str());
+		const std::string emitted = emitConformanceTests(desc);
+		REQUIRE(emitted == emitConformanceTests(desc));
+		REQUIRE(emitted.find("JsCompat") == std::string::npos);
+		REQUIRE(emitted.find("nlohmann/json") == std::string::npos);
+		REQUIRE(emitted.find(desc.module + " conformance: signature and ABI parity across runtimes") != std::string::npos);
+		REQUIRE(emitted.find(desc.module + " conformance: ownership, finalizer teardown, cycle release, and stale handles") != std::string::npos);
+		REQUIRE(emitted.find(desc.module + " conformance: signal projection and dispatch parity") != std::string::npos);
+		REQUIRE(emitted.find(desc.module + " conformance: continuations, multi-agent isolation, and error propagation") != std::string::npos);
+	}
 }
 
 TEST_CASE("ScriptingGen validates real Sandbox mh.scripting/1 descriptors and postInit emission", "[scripting][generator][phase4]")

@@ -12,13 +12,15 @@ SOURCES += \
     DescriptorIr.cpp \
     EmitQuickJs.cpp \
     EmitTypeScript.cpp \
-    EmitWasmJit.cpp
+    EmitWasmJit.cpp \
+    EmitConformanceTests.cpp
 
 HEADERS += \
     DescriptorIr.hpp \
     EmitQuickJs.hpp \
     EmitTypeScript.hpp \
-    EmitWasmJit.hpp
+    EmitWasmJit.hpp \
+    EmitConformanceTests.hpp
 
 DISTFILES += \
     README.md \

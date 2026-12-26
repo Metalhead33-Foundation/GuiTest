@@ -129,6 +129,28 @@ SOURCES += ../Tools/ScriptingGen/DescriptorIr.cpp
 SOURCES += ../Tools/ScriptingGen/EmitQuickJs.cpp
 SOURCES += ../Tools/ScriptingGen/EmitTypeScript.cpp
 SOURCES += ../Tools/ScriptingGen/EmitWasmJit.cpp
+SOURCES += ../Tools/ScriptingGen/EmitConformanceTests.cpp
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Generated Catch2 conformance suites (`Tools/ScriptingGen --emit conformance-tests`)
+# ─────────────────────────────────────────────────────────────────────────────
+SCRIPTING_GEN_CLI = $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
+SCRIPTING_CONFORMANCE_DIR = $$OUT_PWD/generated/conformance
+SCRIPTING_CONFORMANCE_DESCRIPTORS = \
+    $$PWD/../Tools/ScriptingGen/examples/sample_widget.json \
+    $$PWD/../Sandbox/JS/Descriptors/Localization.json \
+    $$PWD/../Sandbox/JS/Descriptors/IO.json \
+    $$PWD/../Sandbox/JS/Descriptors/Audio.json
+
+scriptinggen_conformance.name = ScriptingGen conformance $$QMAKE_FILE_IN
+scriptinggen_conformance.input = SCRIPTING_CONFORMANCE_DESCRIPTORS
+scriptinggen_conformance.output = $$SCRIPTING_CONFORMANCE_DIR/${QMAKE_FILE_BASE}ConformanceTests.cpp
+scriptinggen_conformance.commands = $$QMAKE_MKDIR $$SCRIPTING_CONFORMANCE_DIR && $$SCRIPTING_GEN_CLI ${QMAKE_FILE_IN} --emit conformance-tests --output ${QMAKE_FILE_OUT}
+scriptinggen_conformance.depends = $$SCRIPTING_GEN_CLI
+scriptinggen_conformance.variable_out = SOURCES
+scriptinggen_conformance.dependency_type = TYPE_C
+scriptinggen_conformance.CONFIG += target_predeps
+QMAKE_EXTRA_COMPILERS += scriptinggen_conformance
 
 SOURCES += ../Lib/KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -726,7 +748,9 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
     $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
     $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so \
-    $$OUT_PWD/../Plugins/Scripting/libMhScripting.so
+    $$OUT_PWD/../Plugins/Scripting/libMhScripting.so \
+    $$OUT_PWD/../WasmJIT/WasmBase/libWasmBase.so \
+    $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
 
     shaders/provenance/rust/src/lib.rs
 

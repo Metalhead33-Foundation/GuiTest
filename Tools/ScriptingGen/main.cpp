@@ -2,6 +2,7 @@
 #include "EmitQuickJs.hpp"
 #include "EmitTypeScript.hpp"
 #include "EmitWasmJit.hpp"
+#include "EmitConformanceTests.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -16,7 +17,7 @@ void printUsage(std::ostream& out)
 {
 	out << "usage: ScriptingGen <descriptor.json> [options]\n"
 		   "  --validate-only            parse and validate descriptor without emitting output\n"
-		   "  --emit quickjs-hpp|quickjs-cpp|dts|wasm-schema|wasm-host|all\n"
+		   "  --emit quickjs-hpp|quickjs-cpp|dts|wasm-schema|wasm-host|conformance-tests|all\n"
 		   "                             target output to generate (default: all)\n"
 		   "  --wasm-self handle|externref\n"
 		   "                             receiver mode for objects declaring wasmSelf: 'both'\n"
@@ -117,6 +118,7 @@ int main(int argc, char** argv)
 			if (target == "dts") return Mh::ScriptingGen::emitTypeScriptDeclarations(desc);
 			if (target == "wasm-schema") return Mh::ScriptingGen::emitWasmJitSchemaJson(desc, wasmSelf);
 			if (target == "wasm-host") return Mh::ScriptingGen::emitWasmJitHostGlue(desc, wasmSelf);
+			if (target == "conformance-tests") return Mh::ScriptingGen::emitConformanceTests(desc, wasmSelf);
 			throw std::runtime_error("Unknown --emit target '" + std::string(target) + "'");
 		};
 
@@ -131,7 +133,8 @@ int main(int argc, char** argv)
 			writeTextFile(dir / (desc.module + ".d.ts"), Mh::ScriptingGen::emitTypeScriptDeclarations(desc));
 			writeTextFile(dir / (desc.module + ".wasmjit.json"), Mh::ScriptingGen::emitWasmJitSchemaJson(desc, wasmSelf));
 			writeTextFile(dir / (desc.module + "WasmHost.hpp"), Mh::ScriptingGen::emitWasmJitHostGlue(desc, wasmSelf));
-			std::cout << "ScriptingGen: emitted 5 artifacts for '" << desc.module << "' into " << dir.string() << "\n";
+			writeTextFile(dir / (desc.module + "ConformanceTests.cpp"), Mh::ScriptingGen::emitConformanceTests(desc, wasmSelf));
+			std::cout << "ScriptingGen: emitted 6 artifacts for '" << desc.module << "' into " << dir.string() << "\n";
 			return 0;
 		}
 

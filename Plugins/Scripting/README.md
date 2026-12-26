@@ -4,7 +4,7 @@
 
 *Canonical `WasmJIT + QuickJS` scripting middleware plugin and design ruminations for automated binding generation*
 
-**Status: Partial (Phases 0–5 complete).** This plugin builds the shared library
+**Status: Implemented (Phases 0–6 complete).** This plugin builds the shared library
 (`libMhScripting`). When QuickJS is detected by `QuickJs.pri` (preferring system `quickjs-ng`
 shared `libqjs.so`, falling back to `QUICKJS_PREFIX`), it compiles the direct-QuickJS embedding
 core (`JsCore`, `JsException`, `JsDelegate`) and binding runtime (`JsBindingCommon.hpp`,
@@ -18,7 +18,7 @@ exporting `scriptingPluginVersion()` (`"0.1.0-no-quickjs"`). The offline `mh.scr
 generator lives in `Tools/ScriptingGen` (`\ref mod_scriptinggen`). `Sandbox/` and `UnitTests`
 (`[scripting][quickjs]`, `[scripting][quickjs][phase2]`, `[scripting][generator][phase3]`,
 `[scripting][generator][phase4]`, `[scripting][io][phase4]`, `[scripting][binary][phase5]`,
-`[scripting][wasm][phase5]`) consume both.
+`[scripting][wasm][phase5]`, `[scripting][conformance][phase6]`) consume both.
 
 ## Build and consumption
 
@@ -636,7 +636,7 @@ JSON.
   - [x] `HostObjectRegistry` (`HostType`/`HostObject`/`HostHandleTable`, `NativeTable`, `ComponentInstanceValue::resourceDrops`, `Elv::Util::Signal` dispatch);
   - [x] `LogBusDiagnosticBridge` (`WASM::DiagnosticSink` → `LogBus`/`Console`/`CrashReporter` + `registerDiagnosticImports`);
   - [x] `RuntimeHostConfig` (`TraceCallback` → `Profiler`, `[WasmJit]` `Configuration`, `MemoryAllocationPolicy::Reserved`, `FileWatcher` hot-reload).
-- [ ] **Phase 6 — Conformance test generation:** emit Catch2 tests verifying signature
+- [x] **Phase 6 — Conformance test generation:** emit Catch2 tests verifying signature
       parity, ownership/finalizer teardown, cycle release, stale handles, signal projection,
       continuation suspension/rejection, multi-agent isolation and error propagation across
       both runtimes.
@@ -645,6 +645,7 @@ JSON.
 
 ### MhLib & Sandbox
 - [`Tools/ScriptingGen/README.md`](../../Tools/ScriptingGen/README.md) — offline `mh.scripting/1` binding generator CLI and emitters (`\ref mod_scriptinggen`).
+- [`Tools/ScriptingGen/EmitConformanceTests.hpp`](../../Tools/ScriptingGen/EmitConformanceTests.hpp) — automated Catch2 conformance test emitter (`--emit conformance-tests`).
 - [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md) — current TypeScript/QuickJS ES-module loader guide.
 - [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md) — script-implemented GUI models and composite widgets (`Delegate` pattern).
 - [`docs/PLUGINS.md`](../../docs/PLUGINS.md) — plugin layout, `.pro`/`.pri` rules and docs registration.
