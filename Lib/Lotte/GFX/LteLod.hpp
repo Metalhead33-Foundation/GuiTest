@@ -12,12 +12,23 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
+
+namespace Elv {
+namespace Io {
+class Device;
+} // namespace Io
+} // namespace Elv
 
 namespace Lotte {
 namespace Gfx {
@@ -120,6 +131,193 @@ private:
 	std::uint32_t pendingFrames_ = 0;
 };
 
+/** @brief Result of one @ref LodCrossfadeSelector::update call. */
+struct LodCrossfadeResult {
+	/// @brief Target (incoming) LOD level index.
+	std::size_t currentLevel = 0u;
+	/// @brief Outgoing LOD level index while a crossfade is active.
+	std::size_t previousLevel = 0u;
+	/// @brief Blend factor in `[0, 1]`: `0` = outgoing only, `1` = incoming only.
+	float blend = 1.0f;
+
+	/// @brief True while both outgoing and incoming levels participate in the fade.
+	[[nodiscard]] bool isCrossfading() const noexcept
+	{
+		return previousLevel != currentLevel && blend < 1.0f;
+	}
+	/// @brief Coverage weight for the incoming LOD level.
+	[[nodiscard]] float incomingAlpha() const noexcept
+	{
+		return isCrossfading() ? blend : 1.0f;
+	}
+	/// @brief Coverage weight for the outgoing LOD level.
+	[[nodiscard]] float outgoingAlpha() const noexcept
+	{
+		return isCrossfading() ? (1.0f - blend) : 0.0f;
+	}
+};
+
+/**
+ * @brief Stateful LOD selector with hysteresis, frame debounce and timed crossfade blending.
+ *
+ * Wraps @ref LodSelector so boundary transitions ramp smoothly over `durationSeconds` instead of
+ * popping. If the target reverses back to the outgoing level mid-fade, the blend flips cleanly
+ * from `1 - blend`.
+ */
+class LodCrossfadeSelector {
+public:
+	explicit LodCrossfadeSelector(float durationSeconds = 0.25f, float hysteresis = 0.1f,
+			std::uint32_t holdFrames = 0u) noexcept
+		: selector_(hysteresis, holdFrames)
+		, durationSeconds_(std::max(durationSeconds, 0.0f))
+	{
+	}
+
+	/// @brief Current target LOD level index.
+	[[nodiscard]] std::size_t current() const noexcept { return current_; }
+	/// @brief Crossfade duration in seconds (`0` snaps immediately).
+	[[nodiscard]] float durationSeconds() const noexcept { return durationSeconds_; }
+	/// @brief Sets the crossfade duration in seconds (clamped to `>= 0`).
+	void setDurationSeconds(float seconds) noexcept
+	{
+		durationSeconds_ = std::max(seconds, 0.0f);
+	}
+
+	/**
+	 * @brief Advances the active fade and evaluates @p chain for @p error.
+	 * @param chain Threshold chain ordered finest first.
+	 * @param error Current screen-space error.
+	 * @param deltaSeconds Elapsed frame time in seconds (negative values are clamped to 0).
+	 * @return Outgoing/incoming levels and blend factor in `[0, 1]`.
+	 */
+	[[nodiscard]] LodCrossfadeResult update(const LodChain& chain, float error,
+			float deltaSeconds) noexcept
+	{
+		const float dt = std::max(deltaSeconds, 0.0f);
+		if (previous_ != current_) {
+			if (durationSeconds_ <= 0.0f) {
+				previous_ = current_;
+				blend_ = 1.0f;
+			} else {
+				blend_ = Elv::Util::clamp01(blend_ + dt / durationSeconds_);
+				if (blend_ >= 1.0f) {
+					previous_ = current_;
+					blend_ = 1.0f;
+				}
+			}
+		}
+
+		const std::size_t target = selector_.select(chain, error);
+		if (target != current_) {
+			if (durationSeconds_ <= 0.0f) {
+				previous_ = target;
+				current_ = target;
+				blend_ = 1.0f;
+			} else if (previous_ != current_ && target == previous_) {
+				std::swap(previous_, current_);
+				blend_ = 1.0f - blend_;
+			} else {
+				previous_ = current_;
+				current_ = target;
+				blend_ = 0.0f;
+			}
+		}
+		return LodCrossfadeResult { current_, previous_, blend_ };
+	}
+
+	/// @brief Resets to level 0 with no active crossfade.
+	void reset() noexcept
+	{
+		selector_.reset();
+		previous_ = 0u;
+		current_ = 0u;
+		blend_ = 1.0f;
+	}
+
+private:
+	LodSelector selector_;
+	float durationSeconds_ = 0.25f;
+	std::size_t previous_ = 0u;
+	std::size_t current_ = 0u;
+	float blend_ = 1.0f;
+};
+
+/**
+ * @brief Screen-space dithered LOD crossfade test for the incoming level.
+ *
+ * Reuses `Material::interleavedGradientNoise` so coverage matches `blend` without sorting.
+ */
+[[nodiscard]] inline bool lodCrossfadeKeepIncoming(float blend, const glm::fvec2& screenPosition,
+		std::uint32_t frame = 0u) noexcept
+{
+	const float coverage = Elv::Util::clamp01(blend);
+	if (coverage >= 1.0f)
+		return true;
+	if (coverage <= 0.0f)
+		return false;
+	return Material::interleavedGradientNoise(screenPosition, frame) < coverage;
+}
+
+/**
+ * @brief Complementary screen-space dithered LOD crossfade test for the outgoing level.
+ *
+ * Exact logical complement of @ref lodCrossfadeKeepIncoming so the two levels partition every
+ * pixel with no holes and no double draw.
+ */
+[[nodiscard]] inline bool lodCrossfadeKeepOutgoing(float blend, const glm::fvec2& screenPosition,
+		std::uint32_t frame = 0u) noexcept
+{
+	return !lodCrossfadeKeepIncoming(blend, screenPosition, frame);
+}
+
+/**
+ * @brief Object-space dithered LOD crossfade test for the incoming level (no TAA required).
+ *
+ * Reuses `Material::objectSpaceNoise` with the same `cellSize`/`seed` contract as
+ * `Material::hashedAlphaObjectSpace`.
+ */
+[[nodiscard]] inline bool lodCrossfadeKeepIncomingObjectSpace(float blend,
+		const glm::vec3& objectPosition, float cellSize = 0.05f,
+		std::uint32_t seed = 0u) noexcept
+{
+	const float coverage = Elv::Util::clamp01(blend);
+	if (coverage >= 1.0f)
+		return true;
+	if (coverage <= 0.0f)
+		return false;
+	return Material::objectSpaceNoise(objectPosition, cellSize, seed) < coverage;
+}
+
+/**
+ * @brief Complementary object-space dithered LOD crossfade test for the outgoing level.
+ */
+[[nodiscard]] inline bool lodCrossfadeKeepOutgoingObjectSpace(float blend,
+		const glm::vec3& objectPosition, float cellSize = 0.05f,
+		std::uint32_t seed = 0u) noexcept
+{
+	return !lodCrossfadeKeepIncomingObjectSpace(blend, objectPosition, cellSize, seed);
+}
+
+/** @brief Mesh draw pair emitted by @ref LodMeshChain::selectCrossfade. */
+struct LodCrossfadeDraw {
+	/// @brief Incoming (target) mesh, or `nullptr` when the chain has no levels.
+	const MeshData* incoming = nullptr;
+	/// @brief Outgoing mesh while crossfading; `nullptr` otherwise.
+	const MeshData* outgoing = nullptr;
+	/// @brief Clamped incoming level index.
+	std::size_t incomingLevel = 0u;
+	/// @brief Clamped outgoing level index.
+	std::size_t outgoingLevel = 0u;
+	/// @brief Crossfade blend factor in `[0, 1]`.
+	float blend = 1.0f;
+
+	/// @brief True when both outgoing and incoming meshes should be drawn with stipple masks.
+	[[nodiscard]] bool isCrossfading() const noexcept
+	{
+		return outgoing != nullptr && outgoing != incoming && blend < 1.0f;
+	}
+};
+
 /**
  * @brief Owns one mesh per LOD level and selects a level from camera distance.
  *
@@ -153,11 +351,44 @@ public:
 			glm::length(centre - cameraPosition), fovYRadians, viewportHeight);
 		return std::min(chain_.select(error), levels_.size() - 1u);
 	}
+	/**
+	 * @brief Selects incoming/outgoing meshes and blend factor for a timed LOD crossfade.
+	 */
+	[[nodiscard]] LodCrossfadeDraw selectCrossfade(LodCrossfadeSelector& selector,
+			const glm::vec3& cameraPosition, const glm::vec3& centre, float radius,
+			float fovYRadians, float viewportHeight, float deltaSeconds) const noexcept
+	{
+		LodCrossfadeDraw draw;
+		if (levels_.empty())
+			return draw;
+		const float error = screenSpaceError(radius,
+			glm::length(centre - cameraPosition), fovYRadians, viewportHeight);
+		const LodCrossfadeResult res = selector.update(chain_, error, deltaSeconds);
+		const std::size_t maxLevel = levels_.size() - 1u;
+		draw.incomingLevel = std::min(res.currentLevel, maxLevel);
+		draw.outgoingLevel = std::min(res.previousLevel, maxLevel);
+		draw.incoming = &levels_[draw.incomingLevel];
+		draw.blend = res.blend;
+		if (res.isCrossfading() && draw.outgoingLevel != draw.incomingLevel)
+			draw.outgoing = &levels_[draw.outgoingLevel];
+		return draw;
+	}
 
 private:
 	LodChain chain_;
 	std::vector<MeshData> levels_;
 };
+
+/**
+ * @brief Loads a multi-LOD `.lmesh` chain from open devices, ordered finest first.
+ * @param chain Threshold chain describing the levels.
+ * @param devices One open `Elv::Io::Device*` per LOD level.
+ * @param errorOut Optional output string receiving the first failure message.
+ * @return The loaded `LodMeshChain`, or `std::nullopt` if any device is null or fails to read.
+ */
+[[nodiscard]] MH_LOTTE_API std::optional<LodMeshChain> loadLodMeshChain(
+		const LodChain& chain, std::span<Elv::Io::Device* const> devices,
+		std::string* errorOut = nullptr);
 
 /**
  * @brief Automatic LOD simplifier: vertex clustering on a regular grid.

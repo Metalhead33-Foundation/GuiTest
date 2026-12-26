@@ -102,6 +102,7 @@ public:
 
 	[[nodiscard]] const glm::vec3& minimum() const noexcept { return minimum_; }
 	[[nodiscard]] const glm::vec3& maximum() const noexcept { return maximum_; }
+	[[nodiscard]] const glm::vec3& fallback() const noexcept { return fallback_; }
 	[[nodiscard]] const glm::uvec3& counts() const noexcept { return counts_; }
 	[[nodiscard]] std::size_t probeCount() const noexcept { return probes_.size(); }
 

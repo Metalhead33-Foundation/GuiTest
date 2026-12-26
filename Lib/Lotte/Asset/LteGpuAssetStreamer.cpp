@@ -4,6 +4,7 @@
  * @brief Implements Lotte's Euphemy-to-Kaldi GPU asset scheduling bridge.
  */
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 namespace Lotte {
@@ -35,6 +36,75 @@ std::uint64_t decodeTargetBytes(const Euph::Media::Image::DecodeTarget& target)
 	return bytes;
 }
 
+bool isValidMipPyramid(const Euph::Media::Image::DecodeTarget& target) noexcept
+{
+	if (target.getIsAnimated() || target.getFrames().size() <= 1u)
+		return false;
+	const auto& frames = target.getFrames();
+	if (frames[0].width == 0u || frames[0].height == 0u)
+		return false;
+	for (std::size_t i = 1; i < frames.size(); ++i) {
+		const unsigned expectedW = std::max(1u, frames[i - 1].width / 2u);
+		const unsigned expectedH = std::max(1u, frames[i - 1].height / 2u);
+		if (frames[i].width != expectedW || frames[i].height != expectedH)
+			return false;
+	}
+	return true;
+}
+
+std::uint8_t computeMaxMipCount(unsigned width, unsigned height, std::uint8_t cap) noexcept
+{
+	const std::uint8_t limit = std::max<std::uint8_t>(1, cap);
+	unsigned extent = std::max(width, height);
+	std::uint8_t levels = 1;
+	while (extent > 1u && levels < limit && levels < 32u) {
+		extent = std::max(1u, extent / 2u);
+		++levels;
+	}
+	return levels;
+}
+
+std::shared_ptr<Euph::Media::Image::DecodeTarget> resolveMipPyramid(
+		const std::shared_ptr<Euph::Media::Image::DecodeTarget>& target,
+		std::uint8_t maxMipLevels)
+{
+	if (!target || target->getFrames().empty())
+		return nullptr;
+	if (isValidMipPyramid(*target))
+		return target;
+	return buildMipPyramidDecodeTarget(*target, std::max<std::uint8_t>(1, maxMipLevels));
+}
+
+std::uint64_t mipTailBytes(const Euph::Media::Image::DecodeTarget& pyramid,
+		std::uint8_t startMip, std::uint8_t totalMips) noexcept
+{
+	std::uint64_t bytes = 0;
+	const auto& frames = pyramid.getFrames();
+	const std::size_t end = std::min<std::size_t>(totalMips, frames.size());
+	for (std::size_t m = startMip; m < end; ++m)
+		bytes += static_cast<std::uint64_t>(frames[m].data.size());
+	return bytes;
+}
+
+std::uint64_t estimateProgressiveBytes(const GpuResourceRecord& record,
+		const Euph::Asset::ResidentPayload& payload)
+{
+	if (!isDecodeTargetPayloadType(payload.type) || !payload.data)
+		return 0;
+	const auto target = std::static_pointer_cast<Euph::Media::Image::DecodeTarget>(payload.data);
+	if (!target || target->getFrames().empty())
+		return 0;
+	const std::uint8_t maxMips = std::max<std::uint8_t>(1, record.textureOptions.mipLevels);
+	const auto pyramid = resolveMipPyramid(target, maxMips);
+	if (!pyramid || pyramid->getFrames().empty())
+		return 0;
+	const std::uint8_t totalMips = static_cast<std::uint8_t>(
+		std::min<std::size_t>(pyramid->getFrames().size(), maxMips));
+	const std::uint8_t startMip = std::min<std::uint8_t>(
+		record.targetMipStart, static_cast<std::uint8_t>(totalMips - 1u));
+	return mipTailBytes(*pyramid, startMip, totalMips);
+}
+
 std::uint64_t estimateUploadBytes(const GpuResourceRecord& record, const Euph::Asset::ResidentPayload& payload)
 {
 	if (record.kind == GpuResourceKind::Buffer) {
@@ -47,6 +117,8 @@ std::uint64_t estimateUploadBytes(const GpuResourceRecord& record, const Euph::A
 	}
 
 	if (record.kind == GpuResourceKind::Texture) {
+		if (record.textureOptions.progressiveMips)
+			return estimateProgressiveBytes(record, payload);
 		if (!isDecodeTargetPayloadType(payload.type) || !payload.data)
 			return 0;
 		if (payload.bytes != 0)
@@ -127,6 +199,72 @@ Euph::Asset::ResidentPayload makeDecodeTargetPayload(std::shared_ptr<Euph::Media
 	payload.bytes = bytes;
 	payload.type = "decode-target";
 	return payload;
+}
+
+std::shared_ptr<Euph::Media::Image::DecodeTarget> buildMipPyramidDecodeTarget(
+		const Euph::Media::Image::DecodeTarget& source, std::uint8_t maxMipLevels)
+{
+	auto out = std::make_shared<Euph::Media::Image::DecodeTarget>(source.getMemResource());
+	out->setFormat(source.getFormat());
+	out->setIsAnimated(false);
+	out->setDelayTime(std::nullopt);
+	if (source.getFrames().empty())
+		return out;
+
+	const std::uint8_t limit = std::max<std::uint8_t>(1, maxMipLevels);
+	if (isValidMipPyramid(source)) {
+		const std::size_t count = std::min<std::size_t>(source.getFrames().size(), limit);
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& src = source.getFrame(i);
+			auto& dst = out->addFrame(src.width, src.height);
+			dst.stride = src.stride;
+			dst.data = src.data;
+		}
+		return out;
+	}
+
+	const auto& base = source.getFrame(0);
+	auto& dst0 = out->addFrame(base.width, base.height);
+	dst0.stride = base.stride;
+	dst0.data = base.data;
+	if (source.getFormat() != Euph::Media::Image::Format::RGBA8U
+		|| base.width == 0u || base.height == 0u) {
+		return out;
+	}
+
+	const std::uint8_t totalLevels = computeMaxMipCount(base.width, base.height, limit);
+	for (std::uint8_t level = 1; level < totalLevels; ++level) {
+		const unsigned prevW = out->getFrame(level - 1u).width;
+		const unsigned prevH = out->getFrame(level - 1u).height;
+		const unsigned w = std::max(1u, prevW / 2u);
+		const unsigned h = std::max(1u, prevH / 2u);
+		out->addFrame(w, h).allocate(Euph::Media::Image::Format::RGBA8U, w, h);
+		const auto& prev = out->getFrame(level - 1u);
+		auto& next = out->getFrame(level);
+		const std::size_t prevStride = prev.stride != 0u ? prev.stride : static_cast<std::size_t>(prev.width) * 4u;
+		const std::size_t nextStride = next.stride != 0u ? next.stride : static_cast<std::size_t>(w) * 4u;
+		for (unsigned y = 0; y < h; ++y) {
+			for (unsigned x = 0; x < w; ++x) {
+				const unsigned x0 = std::min(x * 2u, prev.width - 1u);
+				const unsigned x1 = std::min(x0 + 1u, prev.width - 1u);
+				const unsigned y0 = std::min(y * 2u, prev.height - 1u);
+				const unsigned y1 = std::min(y0 + 1u, prev.height - 1u);
+				const std::byte* p00 = prev.data.data() + y0 * prevStride + x0 * 4u;
+				const std::byte* p10 = prev.data.data() + y0 * prevStride + x1 * 4u;
+				const std::byte* p01 = prev.data.data() + y1 * prevStride + x0 * 4u;
+				const std::byte* p11 = prev.data.data() + y1 * prevStride + x1 * 4u;
+				std::byte* dst = next.data.data() + y * nextStride + x * 4u;
+				for (std::size_t c = 0; c < 4u; ++c) {
+					const unsigned sum = static_cast<unsigned>(std::to_integer<std::uint8_t>(p00[c]))
+						+ static_cast<unsigned>(std::to_integer<std::uint8_t>(p10[c]))
+						+ static_cast<unsigned>(std::to_integer<std::uint8_t>(p01[c]))
+						+ static_cast<unsigned>(std::to_integer<std::uint8_t>(p11[c]));
+					dst[c] = static_cast<std::byte>((sum + 2u) / 4u);
+				}
+			}
+		}
+	}
+	return out;
 }
 
 GpuAssetStreamer::GpuAssetStreamer(Euph::Asset::ResourceRegistry& resourceRegistry, Kld::HandleId firstHandleId)
@@ -237,6 +375,12 @@ void GpuAssetStreamer::failRecord(GpuResourceRecord& record, GpuFailureReason re
 	record.failureMessage = std::move(message);
 	record.handle = 0;
 	record.gpuBytes = 0;
+	record.totalMipLevels = 0;
+	record.residentMipStart = 0;
+	record.recordedMipStart = 0;
+	record.previousMipStart = 0;
+	record.previousGpuBytes = 0;
+	record.inPlaceUpdate = false;
 	removeQueuedUpload(record.assetId);
 	removeQueuedDestroy(record.assetId);
 }
@@ -298,24 +442,87 @@ bool GpuAssetStreamer::recordTextureUpload(GpuCommandBatch& batch, GpuResourceRe
 		return false;
 	}
 
+	if (record.textureOptions.progressiveMips) {
+		if (target->getFrames().empty()) {
+			failRecord(record, GpuFailureReason::PayloadMissing, "Progressive texture payload has no frames");
+			return false;
+		}
+		const std::uint8_t maxMips = std::max<std::uint8_t>(1, record.textureOptions.mipLevels);
+		const auto pyramid = resolveMipPyramid(target, maxMips);
+		if (!pyramid || pyramid->getFrames().empty()) {
+			failRecord(record, GpuFailureReason::PayloadMissing, "Failed to build mip pyramid for progressive texture");
+			return false;
+		}
+		const std::uint8_t totalMips = static_cast<std::uint8_t>(
+			std::min<std::size_t>(pyramid->getFrames().size(), maxMips));
+		const std::uint8_t startMip = std::min<std::uint8_t>(
+			record.targetMipStart, static_cast<std::uint8_t>(totalMips - 1u));
+		const std::uint8_t residentCount = static_cast<std::uint8_t>(totalMips - startMip);
+		const auto& topFrame = pyramid->getFrame(startMip);
+		const std::uint64_t bytes = mipTailBytes(*pyramid, startMip, totalMips);
+		const auto format = pyramid->getFormat();
+		const auto width = static_cast<std::uint16_t>(topFrame.width);
+		const auto height = static_cast<std::uint16_t>(topFrame.height);
+
+		if (record.handle != 0) {
+			record.previousMipStart = record.residentMipStart;
+			record.previousGpuBytes = record.gpuBytes;
+			record.inPlaceUpdate = true;
+			batch.commands->push({ Kld::Opcode::ResizeTexture2D,
+				{ .opResizeTexture2D = { record.handle, format, residentCount, false, width, height } } });
+			for (std::uint8_t m = startMip; m < totalMips; ++m) {
+				const auto& frame = pyramid->getFrame(m);
+				const auto relMip = static_cast<std::uint8_t>(m - startMip);
+				batch.commands->push({ Kld::Opcode::UpdateTexture2D,
+					{ .opUpdateTexture2D = { record.handle, format, relMip, 0u, 0u,
+						static_cast<std::uint16_t>(frame.width),
+						static_cast<std::uint16_t>(frame.height),
+						frame.data.empty() ? nullptr : frame.data.data() } } });
+			}
+		} else {
+			record.previousMipStart = startMip;
+			record.previousGpuBytes = 0;
+			record.inPlaceUpdate = false;
+			auto texture = KldOopDetail::createTexture2D(*batch.commands, format, residentCount,
+				false, width, height, topFrame.data.empty() ? nullptr : topFrame.data.data());
+			record.handle = texture.release();
+			for (std::uint8_t m = static_cast<std::uint8_t>(startMip + 1u); m < totalMips; ++m) {
+				const auto& frame = pyramid->getFrame(m);
+				const auto relMip = static_cast<std::uint8_t>(m - startMip);
+				batch.commands->push({ Kld::Opcode::UpdateTexture2D,
+					{ .opUpdateTexture2D = { record.handle, format, relMip, 0u, 0u,
+						static_cast<std::uint16_t>(frame.width),
+						static_cast<std::uint16_t>(frame.height),
+						frame.data.empty() ? nullptr : frame.data.data() } } });
+			}
+		}
+		record.totalMipLevels = totalMips;
+		record.recordedMipStart = startMip;
+		record.gpuBytes = bytes;
+		record.state = GpuResidencyState::RecordedUpload;
+		record.failureReason = GpuFailureReason::None;
+		record.failureMessage.clear();
+		batch.retainedPayloads.push_back(pyramid);
+		batch.uploads.push_back({ record.assetId, record.kind, record.handle, record.gpuBytes });
+		return true;
+	}
+
 	// The caller asks for a full mip chain (`mipLevels` is an upper bound); clamp it to what
 	// the decoded dimensions can actually hold, otherwise `GL_TEXTURE_MAX_LEVEL` would name
 	// levels that do not exist and a backend might reject the texture.
 	std::uint8_t mipLevels = std::max<std::uint8_t>(1, record.textureOptions.mipLevels);
 	if (!target->getFrames().empty()) {
 		const Euph::Media::Image::Frame& frame = target->getFrames().front();
-		unsigned extent = std::max(frame.width, frame.height);
-		std::uint8_t levels = 1;
-		while (extent > 1 && levels < 32) {
-			extent = std::max(1u, extent / 2u);
-			++levels;
-		}
-		mipLevels = std::min(mipLevels, levels);
+		mipLevels = std::min(mipLevels, computeMaxMipCount(frame.width, frame.height, 32));
 	}
 	auto texture = KldOopDetail::createTexture2DFromDecodeTarget(*batch.commands, target.get(),
 			mipLevels, record.textureOptions.generateMipmaps && mipLevels > 1);
 	record.handle = texture.release();
 	record.gpuBytes = payload.bytes != 0 ? payload.bytes : decodeTargetBytes(*target);
+	record.totalMipLevels = mipLevels;
+	record.residentMipStart = 0;
+	record.recordedMipStart = 0;
+	record.inPlaceUpdate = false;
 	record.state = GpuResidencyState::RecordedUpload;
 	record.failureReason = GpuFailureReason::None;
 	record.failureMessage.clear();
@@ -426,11 +633,39 @@ bool GpuAssetStreamer::requestTexture(Euph::Asset::AssetId id, TextureUploadOpti
 	record.priority = priority;
 	if (record.state == GpuResidencyState::Resident || record.state == GpuResidencyState::Evictable)
 		return true;
+	record.targetMipStart = options.progressiveMips ? options.initialMipStart : 0;
 	record.state = GpuResidencyState::QueuedUpload;
 	record.failureReason = GpuFailureReason::None;
 	record.failureMessage.clear();
 	const bool queued = queueUpload(id);
 	notifyProgress(id, record.state, record.kind);
+	return queued;
+}
+
+bool GpuAssetStreamer::requestTextureMipLevel(Euph::Asset::AssetId id, std::uint8_t targetMipStart, Euph::Asset::StreamPriority priority)
+{
+	GpuResourceRecord* record = lookup(id);
+	if (!record || record->kind != GpuResourceKind::Texture || !record->textureOptions.progressiveMips)
+		return false;
+	if (record->state == GpuResidencyState::RecordedUpload
+		|| record->state == GpuResidencyState::QueuedDestroy
+		|| record->state == GpuResidencyState::RecordedDestroy)
+		return false;
+	record->priority = priority;
+	const std::uint8_t clampedTarget = record->totalMipLevels > 0u
+		? std::min<std::uint8_t>(targetMipStart, static_cast<std::uint8_t>(record->totalMipLevels - 1u))
+		: targetMipStart;
+	if (record->handle != 0
+		&& (record->state == GpuResidencyState::Resident || record->state == GpuResidencyState::Evictable)
+		&& clampedTarget == record->residentMipStart) {
+		return true;
+	}
+	record->targetMipStart = clampedTarget;
+	record->state = GpuResidencyState::QueuedUpload;
+	record->failureReason = GpuFailureReason::None;
+	record->failureMessage.clear();
+	const bool queued = queueUpload(id);
+	notifyProgress(id, record->state, record->kind);
 	return queued;
 }
 
@@ -458,7 +693,12 @@ bool GpuAssetStreamer::cancelUpload(Euph::Asset::AssetId id)
 	GpuResourceRecord* record = lookup(id);
 	if (!record || record->state != GpuResidencyState::QueuedUpload)
 		return false;
-	record->state = GpuResidencyState::Missing;
+	if (record->handle != 0) {
+		record->state = GpuResidencyState::Resident;
+		record->targetMipStart = record->residentMipStart;
+	} else {
+		record->state = GpuResidencyState::Missing;
+	}
 	removeQueuedUpload(id);
 	return true;
 }
@@ -577,29 +817,49 @@ GpuCommandBatch GpuAssetStreamer::recordUploads(std::uint64_t maxUploadBytes, st
 			continue;
 
 		const std::uint64_t estimatedBytes = estimateUploadBytes(*record, *payload);
+		const std::uint64_t existingBytes = record->handle != 0 ? record->gpuBytes : 0;
+		const std::uint64_t deltaBytes = estimatedBytes > existingBytes ? estimatedBytes - existingBytes : 0;
 		if (estimatedBytes > gpuBudgetBytes) {
-			failRecord(*record, GpuFailureReason::BudgetExceeded, "GPU resource is larger than the configured budget");
+			if (record->handle == 0) {
+				failRecord(*record, GpuFailureReason::BudgetExceeded, "GPU resource is larger than the configured budget");
+			} else {
+				record->state = GpuResidencyState::Resident;
+				record->targetMipStart = record->residentMipStart;
+				record->failureReason = GpuFailureReason::BudgetExceeded;
+				record->failureMessage = "Requested mip level is larger than the configured budget";
+				removeQueuedUpload(record->assetId);
+			}
 			continue;
 		}
-		if (recordedBytes + estimatedBytes > maxUploadBytes)
+		if (recordedBytes + deltaBytes > maxUploadBytes)
 			continue;
 		// Make room before recording the create command: evicting first keeps the batch's command
 		// order (destroy old, create new) legal and lets the budget govern replacements instead of
 		// silently postponing an upload forever. Only `Evictable`, unpinned, unreferenced handles
 		// are candidates; the caller marks resources unused through `makeEvictable`.
-		if (projectedUsage + estimatedBytes > gpuBudgetBytes) {
+		if (projectedUsage + deltaBytes > gpuBudgetBytes) {
 			for (GpuResourceRecord* candidate : evictionCandidates()) {
-				if (projectedUsage + estimatedBytes <= gpuBudgetBytes)
+				if (projectedUsage + deltaBytes <= gpuBudgetBytes)
 					break;
+				if (candidate->assetId == record->assetId)
+					continue;
 				const std::uint64_t candidateBytes = candidate->gpuBytes;
 				if (recordDestroy(batch, *candidate))
 					projectedUsage = projectedUsage > candidateBytes
 						? projectedUsage - candidateBytes : 0;
 			}
 		}
-		if (projectedUsage + estimatedBytes > gpuBudgetBytes) {
-			failRecord(*record, GpuFailureReason::BudgetExceeded,
-				"no evictable GPU resource can make room for this upload");
+		if (projectedUsage + deltaBytes > gpuBudgetBytes) {
+			if (record->handle == 0) {
+				failRecord(*record, GpuFailureReason::BudgetExceeded,
+					"no evictable GPU resource can make room for this upload");
+			} else {
+				record->state = GpuResidencyState::Resident;
+				record->targetMipStart = record->residentMipStart;
+				record->failureReason = GpuFailureReason::BudgetExceeded;
+				record->failureMessage = "no evictable GPU resource can make room for this mip upgrade";
+				removeQueuedUpload(record->assetId);
+			}
 			continue;
 		}
 
@@ -611,8 +871,12 @@ GpuCommandBatch GpuAssetStreamer::recordUploads(std::uint64_t maxUploadBytes, st
 		}
 
 		if (recorded) {
-			recordedBytes += record->gpuBytes;
-			projectedUsage += record->gpuBytes;
+			const std::uint64_t newBytes = record->gpuBytes;
+			const std::uint64_t addedBytes = newBytes > existingBytes ? newBytes - existingBytes : 0;
+			const std::uint64_t freedBytes = existingBytes > newBytes ? existingBytes - newBytes : 0;
+			recordedBytes += addedBytes;
+			projectedUsage = projectedUsage + addedBytes > freedBytes
+				? projectedUsage + addedBytes - freedBytes : 0;
 			removeQueuedUpload(record->assetId);
 		}
 	}
@@ -628,6 +892,10 @@ void GpuAssetStreamer::commitUploads(const GpuCommandBatch& batch)
 			continue;
 		record->state = GpuResidencyState::Resident;
 		record->gpuBytes = upload.gpuBytes;
+		record->previousGpuBytes = upload.gpuBytes;
+		record->residentMipStart = record->recordedMipStart;
+		record->previousMipStart = record->residentMipStart;
+		record->inPlaceUpdate = false;
 		record->failureReason = GpuFailureReason::None;
 		record->failureMessage.clear();
 	}
@@ -640,7 +908,18 @@ void GpuAssetStreamer::failUploads(const GpuCommandBatch& batch, GpuFailureReaso
 		GpuResourceRecord* record = lookup(upload.assetId);
 		if (!record || record->state != GpuResidencyState::RecordedUpload || record->handle != upload.handle)
 			continue;
-		failRecord(*record, reason, message);
+		if (record->inPlaceUpdate && record->handle != 0) {
+			record->state = GpuResidencyState::Resident;
+			record->gpuBytes = record->previousGpuBytes;
+			record->residentMipStart = record->previousMipStart;
+			record->recordedMipStart = record->residentMipStart;
+			record->targetMipStart = record->residentMipStart;
+			record->inPlaceUpdate = false;
+			record->failureReason = reason;
+			record->failureMessage = message;
+		} else {
+			failRecord(*record, reason, message);
+		}
 	}
 	notifyProgress();
 }
@@ -742,9 +1021,23 @@ std::optional<Kld::HandleId> GpuAssetStreamer::handle(Euph::Asset::AssetId id) c
 	const GpuResourceRecord* record = lookup(id);
 	if (!record || record->handle == 0)
 		return std::nullopt;
-	if (record->state == GpuResidencyState::Resident || record->state == GpuResidencyState::Evictable)
+	if (record->state == GpuResidencyState::Resident
+		|| record->state == GpuResidencyState::Evictable
+		|| (record->inPlaceUpdate && record->state == GpuResidencyState::RecordedUpload))
 		return record->handle;
 	return std::nullopt;
+}
+
+std::uint8_t GpuAssetStreamer::residentMipStart(Euph::Asset::AssetId id) const noexcept
+{
+	const GpuResourceRecord* record = lookup(id);
+	return record ? record->residentMipStart : 0;
+}
+
+std::uint8_t GpuAssetStreamer::totalMipLevels(Euph::Asset::AssetId id) const noexcept
+{
+	const GpuResourceRecord* record = lookup(id);
+	return record ? record->totalMipLevels : 0;
 }
 
 std::size_t GpuAssetStreamer::pendingUploads() const noexcept

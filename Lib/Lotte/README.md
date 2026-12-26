@@ -1003,14 +1003,23 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       opaque G-buffer, clustered punctual + directional sun lighting sharing `pbr_shading.hlsl`,
       CPU `packGBuffer`/`unpackGBuffer`/`shadeDeferredSample`, and `recordWithWboit` composition;
       `[framegraph][executor][batch8c]`, `[deferred][batch8c]`, \ref doc_sdk_roadmap §7).
-- [ ] **Asset assembly, multi-LOD chains, mip streaming and renderer payloads (`Asset/`, `GFX/`,
-      `Scene/`).** Define a transform-free model-binding descriptor pairing `.lmesh` + `.lss` +
-      `.lskin` + `.lmorph` + `.lskel` + LODs without becoming a scene format
-      (`docs/ASSET_PIPELINE.md` §6); add multi-LOD `.lmesh` chains with dithered LOD crossfade;
-      support progressive per-mip texture streaming in `GpuAssetStreamer`; wire asynchronous
-      `ScenePager` residency to `Euph::Asset::StreamingScheduler` and `GpuAssetStreamer`; and add
-      versioned binary codecs + GPU upload helpers for `IrradianceProbeGrid` (`.lprobe`),
-      `FogVolumeScene` and `SkyShell` (`docs/ASSET_STREAMING.md` §7, \ref doc_sdk_roadmap §7).
+- [x] **Asset assembly, multi-LOD chains, mip streaming and renderer payloads (`Asset/`, `GFX/`,
+      `Scene/`).** Added the transform-free `.lmodel` model-binding descriptor
+      (`Asset/LteModelFormat.hpp` / `.cpp`, `'LMDL'` v1.0 over `Asset::RecordStream`) pairing
+      `.lmesh` LODs + `.lss` material slots + `.lskel`/`.lskin`/`.lmorph`/`.lanim`/`.lvis`/`.lvmap`
+      refs with `loadModelLodMeshChain()`; multi-LOD `.lmesh` chain loading (`loadLodMeshChain`)
+      and timed/hysteresis dithered LOD crossfade (`LodCrossfadeSelector`, `LodCrossfadeDraw`,
+      `lodCrossfadeKeepIncoming`/`Outgoing` + object-space twins reusing
+      `Material::interleavedGradientNoise`/`objectSpaceNoise`); progressive per-mip texture
+      streaming in `GpuAssetStreamer` (`buildMipPyramidDecodeTarget`, `requestTextureMipLevel`,
+      in-place `ResizeTexture2D` + `UpdateTexture2D`, budget delta accounting and rollback);
+      asynchronous `ScenePager` residency (`ScenePageResidency::Loading`, `pollLoad`/`cancelLoad`)
+      wired to `Euph::Asset::StreamingScheduler` and `GpuAssetStreamer` via
+      `Scene/LteSceneStreaming.hpp` / `.cpp` (`StreamingScenePageProvider`); and versioned
+      big-endian binary codecs + GPU upload helpers (`GFX/LteWorldDataFormat.hpp` / `.cpp`) for
+      `IrradianceProbeGrid` (`.lprobe`), `FogVolumeScene` (`.lfog`) and `SkyShell` (`.lsky`)
+      (`[batch8d]`, `docs/ASSET_PIPELINE.md` §6, `docs/ASSET_STREAMING.md` §7,
+      \ref doc_sdk_roadmap §7).
 - [x] **Immediate 3D debug draw (`GFX/`).** Added `GFX/LteDebugDraw.hpp` / `.cpp` with
       `debug_line.vert`/`debug_line.frag`, `DebugDrawBuffer` (lines, axes, AABBs, OBBs, spheres,
       capsules, frustums, cones, rays, skeleton hierarchies, point/spot light gizmos, probe grids,

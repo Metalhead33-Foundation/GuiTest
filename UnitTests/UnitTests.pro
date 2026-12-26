@@ -534,6 +534,7 @@ SOURCES += \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/Batch7Tests.cpp \
     tests/graphics/Batch8CTests.cpp \
+    tests/graphics/Batch8DTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \
     tests/graphics/SceneSeamsTests.cpp \

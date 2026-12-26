@@ -47,6 +47,7 @@ include($$PWD/../../extern/netsurf/netsurf.pri)
 SOURCES += \
     Asset/LteAnimationMetadata.cpp \
     Asset/LteClipFormat.cpp \
+    Asset/LteModelFormat.cpp \
     Asset/LteMorphFormat.cpp \
     Asset/LteRecordFormat.cpp \
     Asset/LteSkeletonFormat.cpp \
@@ -59,6 +60,7 @@ SOURCES += \
     Scene/LteSceneAnimation.cpp \
     Scene/LteSceneRender.cpp \
     Scene/LteScenePaging.cpp \
+    Scene/LteSceneStreaming.cpp \
     Scene/LteSceneTerrain.cpp \
     Scene/LteSceneParticles.cpp \
     Scene/LteSceneManipulator.cpp \
@@ -126,6 +128,8 @@ SOURCES += \
     GFX/LteGodRays.cpp \
     GFX/LteFlares.cpp \
     GFX/LteWorldData.cpp \
+    GFX/LteWorldDataFormat.cpp \
+    GFX/LteLod.cpp \
     Procedural/LteMaterialGpu.cpp \
     Procedural/LteIconGpu.cpp \
     Procedural/LteIconGpuRenderer.cpp \
@@ -253,6 +257,7 @@ SOURCES += \
 HEADERS += \
     Asset/LteAnimationMetadata.hpp \
     Asset/LteClipFormat.hpp \
+    Asset/LteModelFormat.hpp \
     Asset/LteMorphFormat.hpp \
     Asset/LteRecordFormat.hpp \
     Asset/LteSkeletonFormat.hpp \
@@ -268,6 +273,7 @@ HEADERS += \
     Scene/LteSceneAnimation.hpp \
     Scene/LteSceneRender.hpp \
     Scene/LteScenePaging.hpp \
+    Scene/LteSceneStreaming.hpp \
     Scene/LteSceneTerrain.hpp \
     Scene/LteSceneParticles.hpp \
     Scene/LteSceneManipulator.hpp \
@@ -340,6 +346,7 @@ HEADERS += \
     GFX/LteGodRays.hpp \
     GFX/LteFlares.hpp \
     GFX/LteWorldData.hpp \
+    GFX/LteWorldDataFormat.hpp \
     Procedural/LteMaterialGpu.hpp \
     Procedural/LteIconGpu.hpp \
     Procedural/LteIconGpuRenderer.hpp \

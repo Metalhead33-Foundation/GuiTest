@@ -74,10 +74,16 @@ struct BufferUploadOptions {
 
 /** @brief Options used when recording a Kaldi texture create command. */
 struct TextureUploadOptions {
+	/** @brief Sentinel asking progressive streaming to start from the coarsest mip tail. */
+	static constexpr std::uint8_t CoarsestMip = 0xFFu;
 	/** @brief Number of mip levels requested for the texture. */
 	std::uint8_t mipLevels = 1;
 	/** @brief Whether the backend should generate mipmaps when supported. */
 	bool generateMipmaps = false;
+	/** @brief When true, uploads a mip tail first and supports in-place mip upgrades/downgrades. */
+	bool progressiveMips = false;
+	/** @brief Initial coarsest resident top mip index (`0` = full resolution, `CoarsestMip` = 1x1 tail). */
+	std::uint8_t initialMipStart = 0;
 };
 
 /** @brief Diagnostic and policy record for one GPU-side resource. */
@@ -108,6 +114,20 @@ struct GpuResourceRecord {
 	BufferUploadOptions bufferOptions {};
 	/** @brief Last requested texture upload options. */
 	TextureUploadOptions textureOptions {};
+	/** @brief Total mip levels in the source pyramid for progressive textures. */
+	std::uint8_t totalMipLevels = 0;
+	/** @brief Finest mip index currently resident (`0` = full res). */
+	std::uint8_t residentMipStart = 0;
+	/** @brief Finest mip index requested for the next upload/update. */
+	std::uint8_t targetMipStart = 0;
+	/** @brief Finest mip index encoded in the pending recorded batch. */
+	std::uint8_t recordedMipStart = 0;
+	/** @brief Previous @ref residentMipStart preserved for in-place rollback. */
+	std::uint8_t previousMipStart = 0;
+	/** @brief Previous @ref gpuBytes preserved for in-place rollback. */
+	std::uint64_t previousGpuBytes = 0;
+	/** @brief True while an in-place mip resize/update is recorded on a live handle. */
+	bool inPlaceUpdate = false;
 };
 
 /** @brief One GPU resource affected by a recorded command batch. */
@@ -206,6 +226,17 @@ public:
 MH_LOTTE_API Euph::Asset::ResidentPayload makeDecodeTargetPayload(std::shared_ptr<Euph::Media::Image::DecodeTarget> target, std::uint64_t bytes = 0);
 
 /**
+ * @brief Builds a CPU mip pyramid `DecodeTarget` from @p source.
+ *
+ * If @p source already contains multiple halving non-animated frames, copies up to
+ * @p maxMipLevels levels. For a single-frame `RGBA8U` source, generates deterministic 2x2
+ * box-filtered levels down to `1x1` (capped at @p maxMipLevels). Other single-frame formats
+ * return a single-level copy of frame 0.
+ */
+[[nodiscard]] MH_LOTTE_API std::shared_ptr<Euph::Media::Image::DecodeTarget> buildMipPyramidDecodeTarget(
+		const Euph::Media::Image::DecodeTarget& source, std::uint8_t maxMipLevels = 32);
+
+/**
  * @brief Schedules GPU upload and removal commands for Euphemy resident assets.
  *
  * GpuAssetStreamer does not submit to a backend or wait on fences. Callers
@@ -261,6 +292,14 @@ public:
 	bool requestBuffer(Euph::Asset::AssetId id, BufferUploadOptions options = {}, Euph::Asset::StreamPriority priority = {});
 	/** @brief Queues a texture upload from a Euphemy DecodeTarget payload. */
 	bool requestTexture(Euph::Asset::AssetId id, TextureUploadOptions options = {}, Euph::Asset::StreamPriority priority = {});
+	/**
+	 * @brief Requests an in-place mip-tail upgrade or downgrade for a progressive texture.
+	 *
+	 * Smaller @p targetMipStart values stream higher-resolution mips; larger values (up to
+	 * `TextureUploadOptions::CoarsestMip`) drop fine levels to reclaim GPU memory while keeping
+	 * the same `Kld::HandleId`.
+	 */
+	bool requestTextureMipLevel(Euph::Asset::AssetId id, std::uint8_t targetMipStart, Euph::Asset::StreamPriority priority = {});
 	/** @brief Cancels a queued upload that has not yet been recorded. */
 	bool cancelUpload(Euph::Asset::AssetId id);
 
@@ -325,6 +364,10 @@ public:
 	const std::string& failureMessage(Euph::Asset::AssetId id) const;
 	/** @brief Returns a committed Kaldi handle when the resource is visible. */
 	std::optional<Kld::HandleId> handle(Euph::Asset::AssetId id) const;
+	/** @brief Returns the finest currently resident mip index for a progressive texture. */
+	[[nodiscard]] std::uint8_t residentMipStart(Euph::Asset::AssetId id) const noexcept;
+	/** @brief Returns the total mip count of a tracked progressive texture. */
+	[[nodiscard]] std::uint8_t totalMipLevels(Euph::Asset::AssetId id) const noexcept;
 	/** @brief Returns the number of upload requests waiting to be recorded. */
 	std::size_t pendingUploads() const noexcept;
 	/** @brief Returns the number of explicit destroy requests waiting to be recorded. */
