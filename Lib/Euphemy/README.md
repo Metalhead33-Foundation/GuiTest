@@ -74,6 +74,7 @@ built-ins (`HttpBodyCodec`, `HttpServerHooks`, `HttpClientOptions::transport`,
 | `EuphWSAPollPoller.hpp` / `.cpp` | `WSAPollPoller` implements the same seam for Windows sockets; non-Windows builds provide an unavailable stub |
 | `EuphSelectPoller.hpp` / `.cpp` | `SelectPoller` is the portable `select(2)` fallback (level-triggered, `FD_SETSIZE` handle limit); `Auto` uses it when the preferred backend cannot be created |
 | `EuphEventLoopWakeup.hpp` / `.cpp` | `WakeupEvent` uses eventfd/pipe on POSIX and a loopback UDP pair on Windows; `createWakeupEvent()` returns null when unsupported |
+| `EuphFileWatcher.hpp` / `.cpp` | `FileWatcher` (`inotify` on Linux, `kqueue` snapshot diff on macOS/BSD, overlapped `ReadDirectoryChangesW` on Windows; exposes `Elv::Io::NativeHandle`) and `AssetHotReloader` mapping changed paths back to `Euph::Asset::AssetId` |
 | `EuphIoUring.hpp` / `.cpp` | `IoUring` RAII wrapper over liburing: NOP/read/write/accept/connect/poll/timeout, registered fixed buffers, batched completion wait and runtime availability probe. Compiled only against liburing when detected; otherwise stubbed with `-ENOSYS` |
 | `EuphIocp.hpp` / `.cpp` | `Iocp` RAII wrapper over Windows I/O completion ports: associate handles, post packets, batched wait. Overlapped accept/connect/send/receive are caller-submitted operations delivered through the port |
 
@@ -300,11 +301,10 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
       STUN reflexive-endpoint discovery and UDP hole-punching helper for `Elv::Net::NatTraversal`;
       and provide an OpenSSL-backed `TlsDevice` stream wrapper plus chunked/keep-alive
       `HttpBodyCodec` so `EuphHttpClient` can talk to HTTPS endpoints (\ref doc_sdk_roadmap §4).
-- [ ] Filesystem watcher for asset hot-reload (`Io/`, `Platform/`): cross-platform directory/file
-      change notifications (`inotify` on Linux, `ReadDirectoryChangesW` on Win32,
-      `kqueue`/`FSEvents` on BSD/macOS) feeding `EuphAssetRuntime` so modified `.lss` scripts,
-      `.lmesh` payloads, textures and localization files invalidate and reload live in development
-      builds (\ref doc_sdk_roadmap §4).
+- [x] Filesystem watcher for asset hot-reload (`Platform/`): `FileWatcher` (`inotify` on Linux,
+      `kqueue` on BSD/macOS, `ReadDirectoryChangesW` on Windows) and `AssetHotReloader`
+      (`EuphFileWatcher.hpp`, `[euphemy][platform][watcher]`) integrate with `EventPoller` and
+      map modified files back to `AssetCatalog` IDs (\ref doc_sdk_roadmap §4).
 - [ ] Royalty-free streaming video demux and decode (`Media/`): streaming container/codec path
       (for example WebM VP9/AV1 + Opus, or a lightweight MPEG-1/QOI stream fallback) producing YUV
       planes for Lotte surfaces/textures and synchronised PCM audio frames for Haruka streamers

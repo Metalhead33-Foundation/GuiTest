@@ -80,6 +80,7 @@ SOURCES += \
  Platform/EuphSelectPoller.cpp \
  Platform/EuphEventLoopWakeup.cpp \
  Platform/EuphEventPollerFactory.cpp \
+ Platform/EuphFileWatcher.cpp \
  Platform/EuphIocp.cpp \
  Platform/EuphIoUring.cpp \
  Platform/EuphKqueuePoller.cpp \
@@ -151,6 +152,7 @@ HEADERS += \
  Platform/EuphSelectPoller.hpp \
  Platform/EuphEventLoopWakeup.hpp \
  Platform/EuphEventPollerFactory.hpp \
+ Platform/EuphFileWatcher.hpp \
  Platform/EuphIocp.hpp \
  Platform/EuphIoUring.hpp \
  Platform/EuphKqueuePoller.hpp \

@@ -468,6 +468,7 @@ failure this section exists to catch.
 | [`EuphEpollPoller.hpp`](../Lib/Euphemy/Platform/EuphEpollPoller.hpp) | `EpollPoller` | what is the Linux `EventPoller`? |
 | [`EuphEventLoopWakeup.hpp`](../Lib/Euphemy/Platform/EuphEventLoopWakeup.hpp) | `WakeupEvent` | what is the platform wakeup primitive? |
 | [`EuphEventPollerFactory.hpp`](../Lib/Euphemy/Platform/EuphEventPollerFactory.hpp) | `PollerBackend`, `AsyncIoBackend`, `createEventPoller`, `selectAsyncIoBackend` | which poller and async backend should this platform use? |
+| [`EuphFileWatcher.hpp`](../Lib/Euphemy/Platform/EuphFileWatcher.hpp) | `FileWatcher`, `FileWatchEvent`, `FileWatchAction`, `AssetHotReloader` | how do I watch directories for changes and map modified files back to `AssetCatalog` IDs? |
 | [`EuphIoUring.hpp`](../Lib/Euphemy/Platform/EuphIoUring.hpp) | `IoUring`, `IoUringOptions`, `FutexDomain` | what wraps io_uring? (the module README and `docs/networking/PLATFORM.md` say what it covers) |
 | [`EuphIocp.hpp`](../Lib/Euphemy/Platform/EuphIocp.hpp) | `Iocp`, `IocpCompletion` | what wraps Windows I/O completion ports? |
 | [`EuphKqueuePoller.hpp`](../Lib/Euphemy/Platform/EuphKqueuePoller.hpp) | `KqueuePoller` | what is the BSD/macOS `EventPoller`? |

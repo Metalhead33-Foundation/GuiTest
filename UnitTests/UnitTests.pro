@@ -612,6 +612,7 @@ SOURCES += \
     tests/graphics/mesh/MeshFormatTests.cpp \
     tests/graphics/mesh/MeshUploadTests.cpp \
     tests/platform/NativeWindowTests.cpp \
+    tests/platform/FileWatcherTests.cpp \
     tests/net/NetClockRpcTests.cpp \
     tests/net/NetPredictionInterpolationTests.cpp \
     tests/net/NetReplicationPipelineTests.cpp \
