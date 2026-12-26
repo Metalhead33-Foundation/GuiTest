@@ -22,6 +22,12 @@
 #if defined(MH_SEPHA_HAS_XCB_XINPUT)
 #include <xcb/xinput.h>
 #endif
+#if defined(MH_SEPHA_HAS_XCB_CURSOR)
+#include <xcb/xcb_cursor.h>
+#endif
+#if defined(MH_SEPHA_HAS_XCB_RENDER)
+#include <xcb/render.h>
+#endif
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -164,6 +170,16 @@ struct XcbWindow::Impl {
 	xcb_atom_t utf8String = XCB_ATOM_NONE;
 	/** @brief 1x1 blank cursor; created the first time the pointer is hidden. */
 	xcb_cursor_t blankCursor = XCB_CURSOR_NONE;
+	/** @brief Currently installed shape or custom hardware cursor; `XCB_CURSOR_NONE` means default. */
+	xcb_cursor_t activeCursor = XCB_CURSOR_NONE;
+#if defined(MH_SEPHA_HAS_XCB_CURSOR)
+	/** @brief Lazily initialized xcb-cursor theme context. */
+	xcb_cursor_context_t* cursorCtx = nullptr;
+#endif
+	/** @brief Applies either the blank cursor (hidden) or @ref activeCursor to @ref window. */
+	void applyWindowCursor(const WindowState& state);
+	/** @brief Replaces @ref activeCursor, freeing any previous cursor. */
+	void replaceActiveCursor(xcb_cursor_t cursor);
 	/** @brief Translated events waiting for the host. */
 	std::deque<Event> ready;
 	/** @brief Dead-key composition used when XIM is not available. */
@@ -960,6 +976,14 @@ XcbWindow::~XcbWindow()
 	if (impl_->symbols != nullptr) {
 		xcb_key_symbols_free(impl_->symbols);
 	}
+	if (impl_->activeCursor != XCB_CURSOR_NONE) {
+		xcb_free_cursor(impl_->connection, impl_->activeCursor);
+	}
+#if defined(MH_SEPHA_HAS_XCB_CURSOR)
+	if (impl_->cursorCtx != nullptr) {
+		xcb_cursor_context_free(impl_->cursorCtx);
+	}
+#endif
 	if (impl_->blankCursor != XCB_CURSOR_NONE) {
 		xcb_free_cursor(impl_->connection, impl_->blankCursor);
 	}
@@ -1305,21 +1329,144 @@ void XcbWindow::Impl::releasePointerCapture()
 	xcb_flush(connection);
 }
 
+void XcbWindow::Impl::replaceActiveCursor(xcb_cursor_t cursor)
+{
+	if (connection != nullptr && activeCursor != XCB_CURSOR_NONE) {
+		xcb_free_cursor(connection, activeCursor);
+	}
+	activeCursor = cursor;
+}
+
+void XcbWindow::Impl::applyWindowCursor(const WindowState& state)
+{
+	if (connection == nullptr || window == XCB_WINDOW_NONE) {
+		return;
+	}
+	const std::uint32_t cursor =
+		!state.cursorVisible ? ensureBlankCursor() : activeCursor;
+	xcb_change_window_attributes(connection, window, XCB_CW_CURSOR, &cursor);
+	xcb_flush(connection);
+}
+
 void XcbWindow::setCursorVisible(bool visible)
 {
 	if (!isValid()) {
 		return;
 	}
 	state_.cursorVisible = visible;
-	if (visible) {
-		const std::uint32_t noCursor = XCB_CURSOR_NONE;
-		xcb_change_window_attributes(impl_->connection, impl_->window, XCB_CW_CURSOR, &noCursor);
-		xcb_flush(impl_->connection);
+	impl_->applyWindowCursor(state_);
+}
+
+void XcbWindow::setCursorShape(PointerCursorShape shape)
+{
+	state_.cursorShape = shape;
+	state_.customCursor = false;
+	state_.customCursorSize = Extent {};
+	state_.customCursorHotspot = Position {};
+	if (!isValid()) {
 		return;
 	}
-	const std::uint32_t cursor = impl_->ensureBlankCursor();
-	xcb_change_window_attributes(impl_->connection, impl_->window, XCB_CW_CURSOR, &cursor);
-	xcb_flush(impl_->connection);
+	xcb_cursor_t cursor = XCB_CURSOR_NONE;
+#if defined(MH_SEPHA_HAS_XCB_CURSOR)
+	if (impl_->cursorCtx == nullptr) {
+		xcb_cursor_context_new(impl_->connection, impl_->screen, &impl_->cursorCtx);
+	}
+	if (impl_->cursorCtx != nullptr) {
+		cursor = xcb_cursor_load_cursor(impl_->cursorCtx, x11CursorThemeName(shape));
+	}
+#endif
+	if (cursor == XCB_CURSOR_NONE) {
+		const xcb_font_t font = xcb_generate_id(impl_->connection);
+		static constexpr char kCursorFont[] = "cursor";
+		xcb_open_font(impl_->connection, font, sizeof(kCursorFont) - 1, kCursorFont);
+		cursor = xcb_generate_id(impl_->connection);
+		const std::uint16_t glyph = static_cast<std::uint16_t>(x11CursorFontGlyph(shape));
+		xcb_create_glyph_cursor(impl_->connection, cursor, font, font, glyph, glyph + 1,
+			0, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF);
+		xcb_close_font(impl_->connection, font);
+	}
+	impl_->replaceActiveCursor(cursor);
+	impl_->applyWindowCursor(state_);
+}
+
+PointerCursorShape XcbWindow::cursorShape() const
+{
+	return state_.cursorShape;
+}
+
+bool XcbWindow::setCustomCursor(const CursorBitmap& bitmap)
+{
+	if (!bitmap.valid() || !isValid()) {
+		return false;
+	}
+#if defined(MH_SEPHA_HAS_XCB_RENDER)
+	const std::vector<std::uint32_t> argb = premultiplyCursorArgb32(bitmap);
+	if (argb.empty()) {
+		return false;
+	}
+	xcb_render_query_pict_formats_reply_t* formats = xcb_render_query_pict_formats_reply(
+		impl_->connection, xcb_render_query_pict_formats(impl_->connection), nullptr);
+	if (formats == nullptr) {
+		return false;
+	}
+	xcb_render_pictformat_t argbFormat = XCB_NONE;
+	for (xcb_render_pictforminfo_iterator_t it =
+			 xcb_render_query_pict_formats_formats_iterator(formats);
+		 it.rem != 0; xcb_render_pictforminfo_next(&it)) {
+		const xcb_render_pictforminfo_t* info = it.data;
+		if (info->type == XCB_RENDER_PICT_TYPE_DIRECT && info->depth == 32
+		    && info->direct.alpha_shift == 24 && info->direct.red_shift == 16
+		    && info->direct.green_shift == 8 && info->direct.blue_shift == 0) {
+			argbFormat = info->id;
+			break;
+		}
+	}
+	std::free(formats);
+	if (argbFormat == XCB_NONE) {
+		return false;
+	}
+	const std::uint16_t width = static_cast<std::uint16_t>(bitmap.width);
+	const std::uint16_t height = static_cast<std::uint16_t>(bitmap.height);
+	const xcb_pixmap_t pixmap = xcb_generate_id(impl_->connection);
+	xcb_create_pixmap(impl_->connection, 32, pixmap, impl_->screen->root, width, height);
+	const xcb_gcontext_t gc = xcb_generate_id(impl_->connection);
+	xcb_create_gc(impl_->connection, gc, pixmap, 0, nullptr);
+	xcb_put_image(impl_->connection, XCB_IMAGE_FORMAT_Z_PIXMAP, pixmap, gc, width, height,
+		0, 0, 0, 32, static_cast<std::uint32_t>(argb.size() * sizeof(std::uint32_t)),
+		reinterpret_cast<const std::uint8_t*>(argb.data()));
+	xcb_free_gc(impl_->connection, gc);
+
+	const xcb_render_picture_t picture = xcb_generate_id(impl_->connection);
+	xcb_render_create_picture(impl_->connection, picture, pixmap, argbFormat, 0, nullptr);
+	const Position hotspot = clampedCursorHotspot(bitmap);
+	const xcb_cursor_t cursor = xcb_generate_id(impl_->connection);
+	xcb_render_create_cursor(impl_->connection, cursor, picture,
+		static_cast<std::uint16_t>(hotspot.x), static_cast<std::uint16_t>(hotspot.y));
+	xcb_render_free_picture(impl_->connection, picture);
+	xcb_free_pixmap(impl_->connection, pixmap);
+
+	impl_->replaceActiveCursor(cursor);
+	state_.customCursor = true;
+	state_.customCursorSize = Extent { bitmap.width, bitmap.height };
+	state_.customCursorHotspot = hotspot;
+	impl_->applyWindowCursor(state_);
+	return true;
+#else
+	return false;
+#endif
+}
+
+void XcbWindow::clearCustomCursor()
+{
+	if (!state_.customCursor) {
+		return;
+	}
+	setCursorShape(state_.cursorShape);
+}
+
+bool XcbWindow::hasCustomCursor() const
+{
+	return state_.customCursor;
 }
 
 void XcbWindow::setRelativePointerMode(bool enabled)
@@ -1332,10 +1479,7 @@ void XcbWindow::setRelativePointerMode(bool enabled)
 	if (!enabled) {
 		impl_->rawAccumulator.reset();
 		impl_->releasePointerCapture();
-		const std::uint32_t cursor =
-			state_.cursorVisible ? XCB_CURSOR_NONE : impl_->ensureBlankCursor();
-		xcb_change_window_attributes(impl_->connection, impl_->window, XCB_CW_CURSOR, &cursor);
-		xcb_flush(impl_->connection);
+		impl_->applyWindowCursor(state_);
 		return;
 	}
 	impl_->acquirePointerCapture();

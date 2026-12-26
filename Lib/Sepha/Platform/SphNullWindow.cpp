@@ -3,6 +3,7 @@
  * @brief The bookkeeping half of the platform-independent window.
  */
 #include "SphNullWindow.hpp"
+#include <Sepha/Platform/SphPlatformAdapters.hpp>
 
 namespace Sph {
 
@@ -89,6 +90,42 @@ bool NullWindow::isFullscreen() const
 void NullWindow::setCursorVisible(bool visible)
 {
 	state_.cursorVisible = visible;
+}
+
+void NullWindow::setCursorShape(PointerCursorShape shape)
+{
+	state_.cursorShape = shape;
+	state_.customCursor = false;
+	state_.customCursorSize = Extent {};
+	state_.customCursorHotspot = Position {};
+}
+
+PointerCursorShape NullWindow::cursorShape() const
+{
+	return state_.cursorShape;
+}
+
+bool NullWindow::setCustomCursor(const CursorBitmap& bitmap)
+{
+	if (!bitmap.valid()) {
+		return false;
+	}
+	state_.customCursor = true;
+	state_.customCursorSize = Extent { bitmap.width, bitmap.height };
+	state_.customCursorHotspot = clampedCursorHotspot(bitmap);
+	return true;
+}
+
+void NullWindow::clearCustomCursor()
+{
+	state_.customCursor = false;
+	state_.customCursorSize = Extent {};
+	state_.customCursorHotspot = Position {};
+}
+
+bool NullWindow::hasCustomCursor() const
+{
+	return state_.customCursor;
 }
 
 void NullWindow::setRelativePointerMode(bool enabled)

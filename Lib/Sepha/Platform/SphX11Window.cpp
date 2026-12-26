@@ -38,6 +38,9 @@
 #if defined(MH_SEPHA_HAS_XI2)
 #include <X11/extensions/XInput2.h>
 #endif
+#if defined(MH_SEPHA_HAS_XCURSOR)
+#include <X11/Xcursor/Xcursor.h>
+#endif
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -124,6 +127,12 @@ struct X11Window::Impl {
 	Atom utf8String = 0;
 	/** @brief 1x1 transparent cursor used to hide the pointer; 0 until first needed. */
 	Cursor blankCursor = 0;
+	/** @brief Currently installed shape or custom hardware cursor; 0 means default root cursor. */
+	Cursor activeCursor = 0;
+	/** @brief Applies either the blank cursor (hidden) or @ref activeCursor to @ref window. */
+	void applyWindowCursor(const WindowState& state);
+	/** @brief Replaces @ref activeCursor, freeing any previous cursor. */
+	void replaceActiveCursor(Cursor cursor);
 	/** @brief Translated events waiting for the host. */
 	std::deque<Event> ready;
 	/** @brief Last keycode seen, for detectable auto-repeat. */
@@ -1000,6 +1009,9 @@ X11Window::~X11Window()
 	impl_->state = nullptr; // the callbacks below must not touch a dying window state
 	impl_->releasePointerCapture();
 	impl_->closeInputMethod();
+	if (impl_->activeCursor != 0) {
+		XFreeCursor(impl_->display, impl_->activeCursor);
+	}
 	if (impl_->blankCursor != 0) {
 		XFreeCursor(impl_->display, impl_->blankCursor);
 	}
@@ -1312,19 +1324,108 @@ void X11Window::Impl::releasePointerCapture()
 	XFlush(display);
 }
 
+void X11Window::Impl::replaceActiveCursor(Cursor cursor)
+{
+	if (display != nullptr && activeCursor != 0) {
+		XFreeCursor(display, activeCursor);
+	}
+	activeCursor = cursor;
+}
+
+void X11Window::Impl::applyWindowCursor(const WindowState& state)
+{
+	if (display == nullptr || window == 0) {
+		return;
+	}
+	if (!state.cursorVisible) {
+		XDefineCursor(display, window, ensureBlankCursor());
+	} else if (activeCursor != 0) {
+		XDefineCursor(display, window, activeCursor);
+	} else {
+		XUndefineCursor(display, window);
+	}
+	XFlush(display);
+}
+
 void X11Window::setCursorVisible(bool visible)
 {
 	if (!isValid()) {
 		return;
 	}
 	state_.cursorVisible = visible;
-	if (visible) {
-		XUndefineCursor(impl_->display, impl_->window);
-		XFlush(impl_->display);
+	impl_->applyWindowCursor(state_);
+}
+
+void X11Window::setCursorShape(PointerCursorShape shape)
+{
+	state_.cursorShape = shape;
+	state_.customCursor = false;
+	state_.customCursorSize = Extent {};
+	state_.customCursorHotspot = Position {};
+	if (!isValid()) {
 		return;
 	}
-	XDefineCursor(impl_->display, impl_->window, impl_->ensureBlankCursor());
-	XFlush(impl_->display);
+	Cursor cursor = 0;
+#if defined(MH_SEPHA_HAS_XCURSOR)
+	cursor = XcursorLibraryLoadCursor(impl_->display, x11CursorThemeName(shape));
+#endif
+	if (cursor == 0) {
+		cursor = XCreateFontCursor(impl_->display, x11CursorFontGlyph(shape));
+	}
+	impl_->replaceActiveCursor(cursor);
+	impl_->applyWindowCursor(state_);
+}
+
+PointerCursorShape X11Window::cursorShape() const
+{
+	return state_.cursorShape;
+}
+
+bool X11Window::setCustomCursor(const CursorBitmap& bitmap)
+{
+	if (!bitmap.valid() || !isValid()) {
+		return false;
+	}
+#if defined(MH_SEPHA_HAS_XCURSOR)
+	const std::vector<std::uint32_t> argb = premultiplyCursorArgb32(bitmap);
+	if (argb.empty()) {
+		return false;
+	}
+	XcursorImage* image = XcursorImageCreate(bitmap.width, bitmap.height);
+	if (image == nullptr) {
+		return false;
+	}
+	const Position hotspot = clampedCursorHotspot(bitmap);
+	image->xhot = static_cast<XcursorDim>(hotspot.x);
+	image->yhot = static_cast<XcursorDim>(hotspot.y);
+	std::memcpy(image->pixels, argb.data(), argb.size() * sizeof(std::uint32_t));
+	const Cursor cursor = XcursorImageLoadCursor(impl_->display, image);
+	XcursorImageDestroy(image);
+	if (cursor == 0) {
+		return false;
+	}
+	impl_->replaceActiveCursor(cursor);
+	state_.customCursor = true;
+	state_.customCursorSize = Extent { bitmap.width, bitmap.height };
+	state_.customCursorHotspot = hotspot;
+	impl_->applyWindowCursor(state_);
+	return true;
+#else
+	return false;
+#endif
+}
+
+void X11Window::clearCustomCursor()
+{
+	if (!state_.customCursor) {
+		return;
+	}
+	setCursorShape(state_.cursorShape);
+}
+
+bool X11Window::hasCustomCursor() const
+{
+	return state_.customCursor;
 }
 
 void X11Window::setRelativePointerMode(bool enabled)
@@ -1337,12 +1438,7 @@ void X11Window::setRelativePointerMode(bool enabled)
 	if (!enabled) {
 		impl_->rawAccumulator.reset();
 		impl_->releasePointerCapture();
-		if (state_.cursorVisible) {
-			XUndefineCursor(impl_->display, impl_->window);
-		} else {
-			XDefineCursor(impl_->display, impl_->window, impl_->ensureBlankCursor());
-		}
-		XFlush(impl_->display);
+		impl_->applyWindowCursor(state_);
 		return;
 	}
 	impl_->acquirePointerCapture();

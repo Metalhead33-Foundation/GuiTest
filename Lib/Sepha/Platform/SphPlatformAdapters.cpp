@@ -260,4 +260,74 @@ void RelativePointerAccumulator::reset() noexcept
 	remainderY_ = 0.0f;
 }
 
+const char* x11CursorThemeName(PointerCursorShape shape) noexcept
+{
+	switch (shape) {
+		case PointerCursorShape::Arrow: return "left_ptr";
+		case PointerCursorShape::Text: return "xterm";
+		case PointerCursorShape::Hand: return "pointer";
+		case PointerCursorShape::Crosshair: return "crosshair";
+		case PointerCursorShape::Wait: return "watch";
+		case PointerCursorShape::Progress: return "left_ptr_watch";
+		case PointerCursorShape::ResizeHorizontal: return "ew-resize";
+		case PointerCursorShape::ResizeVertical: return "ns-resize";
+		case PointerCursorShape::ResizeNwSe: return "nwse-resize";
+		case PointerCursorShape::ResizeNeSw: return "nesw-resize";
+		case PointerCursorShape::ResizeAll: return "fleur";
+		case PointerCursorShape::NotAllowed: return "not-allowed";
+	}
+	return "left_ptr";
+}
+
+unsigned x11CursorFontGlyph(PointerCursorShape shape) noexcept
+{
+	// Standard X11/cursorfont.h glyph indices; duplicated numerically so this header needs no Xlib.
+	switch (shape) {
+		case PointerCursorShape::Arrow: return 68;            // XC_left_ptr
+		case PointerCursorShape::Text: return 152;            // XC_xterm
+		case PointerCursorShape::Hand: return 60;             // XC_hand2
+		case PointerCursorShape::Crosshair: return 34;        // XC_crosshair
+		case PointerCursorShape::Wait: return 150;            // XC_watch
+		case PointerCursorShape::Progress: return 150;        // XC_watch
+		case PointerCursorShape::ResizeHorizontal: return 108;// XC_sb_h_double_arrow
+		case PointerCursorShape::ResizeVertical: return 116;  // XC_sb_v_double_arrow
+		case PointerCursorShape::ResizeNwSe: return 134;      // XC_top_left_corner
+		case PointerCursorShape::ResizeNeSw: return 136;      // XC_top_right_corner
+		case PointerCursorShape::ResizeAll: return 52;        // XC_fleur
+		case PointerCursorShape::NotAllowed: return 0;        // XC_X_cursor
+	}
+	return 68;
+}
+
+Position clampedCursorHotspot(const CursorBitmap& bitmap) noexcept
+{
+	if (!bitmap.valid()) {
+		return Position { 0, 0 };
+	}
+	return Position {
+		std::clamp(bitmap.hotspotX, 0, bitmap.width - 1),
+		std::clamp(bitmap.hotspotY, 0, bitmap.height - 1)
+	};
+}
+
+std::vector<std::uint32_t> premultiplyCursorArgb32(const CursorBitmap& bitmap)
+{
+	std::vector<std::uint32_t> out;
+	if (!bitmap.valid()) {
+		return out;
+	}
+	const std::size_t count = static_cast<std::size_t>(bitmap.width)
+		* static_cast<std::size_t>(bitmap.height);
+	out.reserve(count);
+	for (std::size_t i = 0; i < count; ++i) {
+		const auto& p = bitmap.pixels[i];
+		const std::uint32_t a = p.a;
+		const std::uint32_t r = (static_cast<std::uint32_t>(p.r) * a + 127u) / 255u;
+		const std::uint32_t g = (static_cast<std::uint32_t>(p.g) * a + 127u) / 255u;
+		const std::uint32_t b = (static_cast<std::uint32_t>(p.b) * a + 127u) / 255u;
+		out.push_back((a << 24) | (r << 16) | (g << 8) | b);
+	}
+	return out;
+}
+
 } // namespace Sph

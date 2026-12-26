@@ -76,5 +76,34 @@ private:
 	float remainderY_ = 0.0f;
 };
 
+/**
+ * @brief Returns the Xcursor theme name for a @ref PointerCursorShape.
+ * @param shape Cursor shape to map.
+ * @return Non-null static ASCII cursor name.
+ */
+[[nodiscard]] MH_SEPHA_API const char* x11CursorThemeName(PointerCursorShape shape) noexcept;
+
+/**
+ * @brief Returns the core X11 `cursorfont` glyph id for a @ref PointerCursorShape.
+ * @param shape Cursor shape to map.
+ * @return Standard `XC_*` glyph constant.
+ */
+[[nodiscard]] MH_SEPHA_API unsigned x11CursorFontGlyph(PointerCursorShape shape) noexcept;
+
+/**
+ * @brief Clamps a custom cursor bitmap's hotspot into `[0, width - 1] x [0, height - 1]`.
+ * @param bitmap Cursor bitmap whose hotspot is normalized.
+ * @return Clamped hotspot, or `{0, 0}` when @p bitmap is invalid.
+ */
+[[nodiscard]] MH_SEPHA_API Position clampedCursorHotspot(const CursorBitmap& bitmap) noexcept;
+
+/**
+ * @brief Converts straight-alpha `PixelRGBA_U8` pixels into premultiplied `0xAARRGGBB` words.
+ * @param bitmap Source cursor bitmap.
+ * @return Premultiplied ARGB32 pixels for Xcursor/XRender, or empty when @p bitmap is invalid.
+ */
+[[nodiscard]] MH_SEPHA_API std::vector<std::uint32_t> premultiplyCursorArgb32(
+	const CursorBitmap& bitmap);
+
 } // namespace Sph
 #endif // SPHPLATFORMADAPTERS_HPP

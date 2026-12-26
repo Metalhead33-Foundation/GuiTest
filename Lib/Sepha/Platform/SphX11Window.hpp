@@ -101,6 +101,16 @@ public:
 	bool isFullscreen() const override;
 	/** @brief Swaps in a 1x1 blank cursor, or restores the default one. */
 	void setCursorVisible(bool visible) override;
+	/** @brief Selects a standard Xcursor / cursorfont hardware cursor shape. */
+	void setCursorShape(PointerCursorShape shape) override;
+	/** @brief Returns the cursor shape last selected. */
+	PointerCursorShape cursorShape() const override;
+	/** @brief Installs a custom premultiplied RGBA8 hardware cursor via Xcursor. */
+	bool setCustomCursor(const CursorBitmap& bitmap) override;
+	/** @brief Clears any custom cursor and restores the active @ref PointerCursorShape. */
+	void clearCustomCursor() override;
+	/** @brief True while a custom hardware cursor is active. */
+	bool hasCustomCursor() const override;
 	void setRelativePointerMode(bool enabled) override;
 	/** @brief True while relative pointer mode was last requested. */
 	bool isRelativePointerMode() const override;

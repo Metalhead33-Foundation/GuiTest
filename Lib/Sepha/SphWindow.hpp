@@ -63,10 +63,12 @@
  *       host adapter's), plus the window events a host must react to (resize, move, focus,
  *       close, display scale, input language).
  */
+#include <Euphemy/Media/Image/EuphPixelFormat.hpp>
 #include <Kaldi/KldNativeWindow.hpp>
 #include <Sepha/SephaLib.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace Sph {
@@ -414,6 +416,46 @@ inline constexpr bool hasModifier(KeyModifiers modifiers, KeyModifier modifier) 
 {
 	return (modifiers & static_cast<KeyModifiers>(modifier)) != 0;
 }
+
+/** @brief Standard system cursor shapes.
+ *
+ * The six editing/navigation shapes match `Lotte::Gui::PointerCursor` directly (kept separate
+ * because Sepha sits below Lotte, `docs/REUSE.md` §3.2).
+ */
+enum class PointerCursorShape : std::uint8_t {
+	Arrow,            /**< Standard arrow pointer. */
+	Text,             /**< I-beam over selectable/editable text. */
+	Hand,             /**< Pointing hand for links or buttons. */
+	Crosshair,        /**< Precision crosshair. */
+	Wait,             /**< Busy/wait spinner. */
+	Progress,         /**< Working in background (arrow + spinner). */
+	ResizeHorizontal, /**< Horizontal resize / splitter. */
+	ResizeVertical,   /**< Vertical resize / splitter. */
+	ResizeNwSe,       /**< Diagonal resize (top-left to bottom-right). */
+	ResizeNeSw,       /**< Diagonal resize (top-right to bottom-left). */
+	ResizeAll,        /**< Four-way move cursor. */
+	NotAllowed        /**< Action unavailable / forbidden. */
+};
+
+/** @brief Non-owning RGBA8 bitmap and hotspot for a custom hardware cursor. */
+struct CursorBitmap {
+	int width = 0;  /**< Width in pixels; must be positive. */
+	int height = 0; /**< Height in pixels; must be positive. */
+	int hotspotX = 0; /**< Active click column in `[0, width - 1]`. */
+	int hotspotY = 0; /**< Active click row in `[0, height - 1]`. */
+	/** @brief Row-major straight-alpha RGBA8 pixels (`width * height` entries). */
+	std::span<const Euph::Media::Image::PixelRGBA_U8> pixels;
+
+	/**
+	 * @brief Reports whether the dimensions and pixel buffer describe a usable cursor.
+	 * @return True when dimensions are positive and `pixels` holds at least `width * height` texels.
+	 */
+	[[nodiscard]] constexpr bool valid() const noexcept
+	{
+		return width > 0 && height > 0
+			&& pixels.size() >= static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+	}
+};
 
 /** @brief A mouse button; the order is the one a host indexes a per-button table with. */
 enum class MouseButton : std::uint8_t {
@@ -970,6 +1012,38 @@ public:
 	 * @param visible False hides it, for a host that draws its own cursor.
 	 */
 	virtual void setCursorVisible(bool visible) = 0;
+
+	/**
+	 * @brief Selects a standard OS hardware cursor shape.
+	 * @param shape Cursor role to display when visible and not overridden by a custom bitmap.
+	 */
+	virtual void setCursorShape(PointerCursorShape shape) { (void)shape; }
+
+	/**
+	 * @brief Returns the standard cursor shape last selected on this window.
+	 * @return Current @ref PointerCursorShape (defaults to @ref PointerCursorShape::Arrow).
+	 */
+	virtual PointerCursorShape cursorShape() const { return PointerCursorShape::Arrow; }
+
+	/**
+	 * @brief Installs a custom RGBA8 hardware cursor bitmap with hotspot.
+	 * @param bitmap Pixel buffer and hotspot; invalid bitmaps are rejected.
+	 * @return True when the backend installed the custom cursor, false when unsupported or invalid.
+	 */
+	virtual bool setCustomCursor(const CursorBitmap& bitmap)
+	{
+		(void)bitmap;
+		return false;
+	}
+
+	/** @brief Clears any custom cursor bitmap and restores the selected @ref PointerCursorShape. */
+	virtual void clearCustomCursor() {}
+
+	/**
+	 * @brief Reports whether a custom hardware cursor is currently installed.
+	 * @return True while a custom cursor bitmap is active.
+	 */
+	virtual bool hasCustomCursor() const { return false; }
 
 	/**
 	 * @brief Asks for *relative* pointer motion: deltas with no edge to hit.

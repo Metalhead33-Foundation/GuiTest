@@ -94,6 +94,16 @@ public:
 	bool isFullscreen() const override;
 	/** @brief Creates a 1x1 blank cursor and selects it, or restores the default. */
 	void setCursorVisible(bool visible) override;
+	/** @brief Selects a standard `xcb-cursor` / cursorfont hardware cursor shape. */
+	void setCursorShape(PointerCursorShape shape) override;
+	/** @brief Returns the cursor shape last selected. */
+	PointerCursorShape cursorShape() const override;
+	/** @brief Installs a custom premultiplied RGBA8 hardware cursor via XRender. */
+	bool setCustomCursor(const CursorBitmap& bitmap) override;
+	/** @brief Clears any custom cursor and restores the active @ref PointerCursorShape. */
+	void clearCustomCursor() override;
+	/** @brief True while a custom hardware cursor is active. */
+	bool hasCustomCursor() const override;
 	void setRelativePointerMode(bool enabled) override;
 	/** @brief True while relative pointer mode was last requested. */
 	bool isRelativePointerMode() const override;

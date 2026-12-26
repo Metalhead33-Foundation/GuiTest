@@ -81,6 +81,20 @@ public:
 	bool isFullscreen() const override;
 	/** @brief Records the request; there is no pointer to hide. */
 	void setCursorVisible(bool visible) override;
+	/** @brief Records the selected cursor shape. */
+	void setCursorShape(PointerCursorShape shape) override;
+	/** @brief Returns the cursor shape last recorded. */
+	PointerCursorShape cursorShape() const override;
+	/** @brief Validates and records custom cursor dimensions and clamped hotspot. */
+	bool setCustomCursor(const CursorBitmap& bitmap) override;
+	/** @brief Clears the recorded custom cursor. */
+	void clearCustomCursor() override;
+	/** @brief True while a custom cursor is recorded. */
+	bool hasCustomCursor() const override;
+	/** @brief Dimensions of the last accepted custom cursor bitmap. */
+	Extent customCursorSize() const noexcept { return state_.customCursorSize; }
+	/** @brief Clamped hotspot of the last accepted custom cursor bitmap. */
+	Position customCursorHotspot() const noexcept { return state_.customCursorHotspot; }
 	/** @brief Records the relative pointer request for headless verification. */
 	void setRelativePointerMode(bool enabled) override;
 	/** @brief True while relative pointer mode was last requested. */

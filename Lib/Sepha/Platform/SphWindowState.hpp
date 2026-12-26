@@ -32,6 +32,14 @@ struct WindowState {
 	bool fullscreen = false;
 	/** @brief True while the system pointer should be shown over the client area. */
 	bool cursorVisible = true;
+	/** @brief Standard hardware cursor shape last selected. */
+	PointerCursorShape cursorShape = PointerCursorShape::Arrow;
+	/** @brief True while a custom hardware cursor bitmap is installed. */
+	bool customCursor = false;
+	/** @brief Dimensions of the installed custom cursor bitmap. */
+	Extent customCursorSize {};
+	/** @brief Clamped hotspot of the installed custom cursor bitmap. */
+	Position customCursorHotspot {};
 	/** @brief True while relative pointer capture is requested. */
 	bool relativePointerMode = false;
 	/** @brief True while platform text input should be composed. */
