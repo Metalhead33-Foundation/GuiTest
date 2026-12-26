@@ -247,22 +247,22 @@ The strongest next move is probably not to add every modern GPU concept. It is t
       and wired through `kld_attach_shader_cache` (`<dir>/vk/<key>.bin`); extending the seam to
       DXBC/DXIL bytecode and `ID3D12PipelineLibrary` PSOs on Direct3D 11/12 remains pending native
       Windows validation (\ref doc_sdk_roadmap §6).
-- [ ] **Present modes, frame pacing and swapchain resilience.** Expose portable VSync and
-      present-mode control (`Immediate`, `Fifo`, `Mailbox`, tearing/adaptive VRR where supported),
-      frame-latency pacing caps so frames in flight do not add multi-frame input lag when
-      GPU-bound, and uniform zero-area window minimize / `SwapchainLost` recovery across all five
-      backends (\ref doc_sdk_roadmap §6).
+- [x] **Present modes, frame pacing and swapchain resilience.** `PresentModeFlags` /
+      `HalCapabilities::supportedPresentModes`, `MhRenderingDeviceCreationInfo::presentMode` and
+      `maxFramesInFlight`, Vulkan surface present-mode selection and frame-slot clamping, and
+      zero-area minimized swapchain `SwapchainLost` handling across `KaldiVK` and `KaldiGL`/`GLES`
+      (`[kaldi][capabilities]`; \ref doc_sdk_roadmap §6).
 - [x] **GPU memory telemetry and calibrated timestamps (HAL 1.5).** `HalCapabilities::timestampPeriodNs`
       (`timestampTicksToNanoseconds()`) and `Device::queryMemoryTelemetry()` (`GpuMemoryTelemetry`)
       are wired across `KaldiVK` (VMA `vmaGetHeapBudgets` + `limits.timestampPeriod`), `KaldiGL` /
       `KaldiGLES` (`GL_NVX_gpu_memory_info` + `1.0f` ns queries), and `KaldiD3D11`/`KaldiD3D12`
       capabilities probes (`[kaldi][capabilities]`; \ref doc_sdk_roadmap §6).
-- [ ] **Device-lost diagnostics, async upload staging and native Windows validation.** Report
-      structured `VK_ERROR_DEVICE_LOST` and `DXGI_ERROR_DEVICE_REMOVED` (`GetDeviceRemovedReason` /
-      DRED) diagnostics naming the last executed pass / debug-label breadcrumb; add time-sliced or
-      transfer-queue staging so large texture uploads do not stall frame submission; and
-      compile/validate `KaldiD3D11` and `KaldiD3D12` against a native Windows SDK on Windows
-      hardware (\ref doc_sdk_roadmap §6).
+- [ ] **Device-lost diagnostics, async upload staging and native Windows validation (breadcrumbs landed).**
+      `HalStatusCode::DeviceLost`, `VK_ERROR_DEVICE_LOST` mapping, and CPU debug-label/opcode
+      breadcrumbs via `Device::lastDiagnosticBreadcrumb()` are implemented across `KaldiVK`,
+      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). Remaining: DXGI DRED /
+      `GetDeviceRemovedReason`, time-sliced/transfer-queue async staging uploads, and native
+      Windows SDK validation of `KaldiD3D11` and `KaldiD3D12` (\ref doc_sdk_roadmap §6).
 
 ## Capability reporting, and what is deliberately not here
 

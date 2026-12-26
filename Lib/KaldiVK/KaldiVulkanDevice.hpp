@@ -57,6 +57,9 @@ public:
 	/** @brief Queries live device-local VRAM budget and usage through VMA. */
 	Kld::GpuMemoryTelemetry queryMemoryTelemetry() const noexcept override;
 
+	/** @brief Returns the last debug-label/opcode breadcrumb captured on failure. */
+	const char* lastDiagnosticBreadcrumb() const noexcept override;
+
 	/** @brief The owned context, or @c nullptr for a detached device. */
 	Context* context() noexcept { return context_.get(); }
 	/** @brief The owned context, or @c nullptr for a detached device. */

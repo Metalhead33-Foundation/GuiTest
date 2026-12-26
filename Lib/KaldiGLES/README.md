@@ -68,7 +68,7 @@ A CPU-side conversion in Euphemy is the intended fix.
 
 ## TODO
 
-- [x] Implement `Device::capabilities()` and report `KaldiHalVersion1_5` with probed limits, `timestampPeriodNs`, and `queryMemoryTelemetry()` (`GL_NVX_gpu_memory_info` when present).
+- [x] Implement `Device::capabilities()` and report `KaldiHalVersion1_5` with probed limits, `timestampPeriodNs`, `supportedPresentModes`, `queryMemoryTelemetry()` (`GL_NVX_gpu_memory_info` when present), and `lastDiagnosticBreadcrumb()`.
 - [x] Implement `Device::processCommandQueue(std::span<const GfxOp>)` for the Kaldi opcode set, including explicit swapchain objects (a validated view of the default drawable).
 - [x] Create and own an OpenGL ES 3.2 context from the native window handle (EGL, via `GLES::createContext`).
 - [x] Implement the backend-owned `DefaultFramebuffer` and the `BeginFrame`/`EndFrame`/`Present` path, plus explicit swapchain objects. (A GL swapchain is a validated view of the context drawable: one backend-owned image at index 0, and `PresentSwapchain` swaps the window buffers.)

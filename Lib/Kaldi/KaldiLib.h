@@ -15,6 +15,7 @@
  *       the last place in Kaldi that named a windowing library at all.
  */
 #include <stddef.h>
+#include <stdint.h>
 #include <Kaldi/KldNativeWindow.hpp>
 #ifdef __cplusplus
 extern "C" {
@@ -59,6 +60,17 @@ typedef struct MhRenderingDeviceCreationInfo_t {
 	 * default on every backend, and a backend that cannot present ten bits ignores the flag.
 	 */
 	bool tenBitOutput;
+	/**
+	 * @brief Requested presentation pacing policy for the default swapchain.
+	 *
+	 * `0` uses the backend default (`Fifo`), `1` selects `Immediate`, `2` selects
+	 * `Fifo`, and `3` selects `Mailbox` when advertised by the surface.
+	 */
+	int presentMode;
+	/**
+	 * @brief Optional cap on frames kept in flight (`0` uses the backend default).
+	 */
+	uint32_t maxFramesInFlight;
 } MhRenderingDeviceCreationInfo;
 
 // --- Function Pointer Typedefs for Dynamic Loading ---

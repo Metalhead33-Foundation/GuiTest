@@ -53,6 +53,15 @@ public:
 	{
 		return GpuMemoryTelemetry {};
 	}
+
+	/**
+	 * @brief Returns the last debug-label/opcode breadcrumb captured on a failure.
+	 * @return Backend-owned NUL-terminated string, or `""` when none was recorded.
+	 */
+	virtual const char* lastDiagnosticBreadcrumb() const noexcept
+	{
+		return "";
+	}
 };
 
 }

@@ -124,6 +124,31 @@ inline constexpr bool supportsCompressedFormat(uint32_t compressedFamilies,
 	return (compressedFamilies & static_cast<uint32_t>(format)) != 0;
 }
 
+/** @brief Present modes supported by a backend surface, as bits in @ref HalCapabilities::supportedPresentModes. */
+enum PresentModeFlags : uint32_t {
+	PresentModeFlagNone = 0,
+	PresentModeFlagFifo = 1u << 0,      /**< Vertical-sync FIFO pacing. */
+	PresentModeFlagImmediate = 1u << 1, /**< Uncapped immediate presentation. */
+	PresentModeFlagMailbox = 1u << 2    /**< Low-latency triple-buffered mailbox. */
+};
+
+/**
+ * @brief True when @p mode is advertised in @p presentModeMask.
+ * @param presentModeMask @ref HalCapabilities::supportedPresentModes.
+ * @param mode Requested @ref PresentMode.
+ * @return True if the bit matching @p mode is set.
+ */
+inline constexpr bool supportsPresentMode(uint32_t presentModeMask, PresentMode mode) noexcept
+{
+	uint32_t bit = PresentModeFlagNone;
+	switch (mode) {
+		case PresentMode::Fifo: bit = PresentModeFlagFifo; break;
+		case PresentMode::Immediate: bit = PresentModeFlagImmediate; break;
+		case PresentMode::Mailbox: bit = PresentModeFlagMailbox; break;
+	}
+	return (presentModeMask & bit) != 0;
+}
+
 enum class ClipSpaceYAxis : uint8_t {
 	/** @brief NDC `y = +1` is the top of the framebuffer (OpenGL, Direct3D). */
 	Up,
@@ -259,6 +284,12 @@ struct HalCapabilities {
 	 * report nanoseconds directly (`1.0f`).
 	 */
 	float timestampPeriodNs = 0.0f;
+	/**
+	 * @brief Supported presentation pacing modes as bits of @ref PresentModeFlags.
+	 *
+	 * Defaults to `0` (`PresentModeFlagNone`) on detached capability snapshots.
+	 */
+	uint32_t supportedPresentModes = 0;
 };
 
 /**
@@ -349,6 +380,8 @@ enum class HalStatusCode : uint8_t {
 	ShaderCreationFailed,
 	/** @brief Backend graphics or compute pipeline creation failed. */
 	PipelineCreationFailed,
+	/** @brief The underlying GPU device was lost or removed (`VK_ERROR_DEVICE_LOST`, `DXGI_ERROR_DEVICE_REMOVED`). */
+	DeviceLost,
 	/** @brief Backend-specific failure that has no narrower portable code. */
 	BackendError
 };

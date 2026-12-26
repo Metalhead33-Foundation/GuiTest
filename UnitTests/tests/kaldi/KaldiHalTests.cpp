@@ -136,6 +136,33 @@ TEST_CASE("The HAL 1.5 timestamp and GPU memory telemetry additions are additive
 	CHECK(vkMem.deviceLocalBlockBytes == 0);
 }
 
+TEST_CASE("Present mode flags, DeviceLost status, creation defaults, and diagnostic breadcrumbs", "[kaldi][capabilities]")
+{
+	const Kld::HalCapabilities detached = Kld::halCapabilitiesNone();
+	CHECK(detached.supportedPresentModes == Kld::PresentModeFlagNone);
+	CHECK_FALSE(Kld::supportsPresentMode(detached.supportedPresentModes, Kld::PresentMode::Fifo));
+
+	const uint32_t mask = Kld::PresentModeFlagFifo | Kld::PresentModeFlagMailbox;
+	CHECK(Kld::supportsPresentMode(mask, Kld::PresentMode::Fifo));
+	CHECK(Kld::supportsPresentMode(mask, Kld::PresentMode::Mailbox));
+	CHECK_FALSE(Kld::supportsPresentMode(mask, Kld::PresentMode::Immediate));
+
+	const Kld::HalStatus lost { Kld::HalStatusCode::DeviceLost, "device lost" };
+	CHECK_FALSE(lost.ok());
+	CHECK(lost.code == Kld::HalStatusCode::DeviceLost);
+	CHECK(lost.code != Kld::HalStatusCode::BackendError);
+
+	const MhRenderingDeviceCreationInfo defaults {};
+	CHECK(defaults.presentMode == 0);
+	CHECK(defaults.maxFramesInFlight == 0);
+
+	UnitTests::Support::NullDevice nullDevice;
+	CHECK(std::strcmp(nullDevice.lastDiagnosticBreadcrumb(), "") == 0);
+
+	Vk::Device detachedVk;
+	CHECK(std::strcmp(detachedVk.lastDiagnosticBreadcrumb(), "") == 0);
+}
+
 TEST_CASE("The HAL 1.2 additions are additive only", "[kaldi][capabilities]")
 {
 	CHECK(Kld::KaldiHalVersion1_2.major == 1);

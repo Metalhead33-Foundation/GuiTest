@@ -56,6 +56,14 @@ Kld::GpuMemoryTelemetry Device::queryMemoryTelemetry() const noexcept
 	return executor_->memory().queryMemoryTelemetry();
 }
 
+const char* Device::lastDiagnosticBreadcrumb() const noexcept
+{
+	if (executor_ == nullptr) {
+		return "";
+	}
+	return executor_->lastBreadcrumb();
+}
+
 const char* Device::apiName() const noexcept
 {
 	return context_ != nullptr ? "Vulkan" : "none";
@@ -73,7 +81,17 @@ MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo*
 		// The swapchain derives its extent from the surface; the one creation flag this backend
 		// reads is the 10-bit presentation opt-in (`ContextConfig::tenBitOutput`).
 		Vk::ContextConfig config;
-		config.tenBitOutput = creationInfo != nullptr && creationInfo->tenBitOutput;
+		if (creationInfo != nullptr) {
+			config.tenBitOutput = creationInfo->tenBitOutput;
+			if (creationInfo->presentMode == 1) {
+				config.presentMode = Kld::PresentMode::Immediate;
+			} else if (creationInfo->presentMode == 3) {
+				config.presentMode = Kld::PresentMode::Mailbox;
+			} else {
+				config.presentMode = Kld::PresentMode::Fifo;
+			}
+			config.maxFramesInFlight = creationInfo->maxFramesInFlight;
+		}
 		return reinterpret_cast<MhRenderingDeviceHandle>(new Vk::Device(*window_info, config));
 	} catch (const std::exception& error) {
 		vkLastError = error.what();

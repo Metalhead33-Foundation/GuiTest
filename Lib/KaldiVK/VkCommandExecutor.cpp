@@ -18,6 +18,7 @@ namespace {
 #define KALDI_VK_HANDLER_PAYLOAD(Name, payload, handler) \
 	KLD_DISPATCH_ON(Name) \
 	{ \
+		lastOpcode_ = kldIp->opcode; \
 		kldStatus = handler(kldIp->opt.payload); \
 		if (kldStatus.ok()) { \
 			++executedCommands_; \
@@ -36,6 +37,10 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 	, memory_(context)
 {
 	vertexBindings_.resize(std::max<std::uint32_t>(capabilities_.maxVertexBuffers, 16));
+	if (context_.config().maxFramesInFlight > 0) {
+		activeFramesInFlight_ = std::clamp<std::uint32_t>(
+			context_.config().maxFramesInFlight, 1u, static_cast<std::uint32_t>(kFramesInFlight));
+	}
 	// Staging slices have to satisfy both the copy alignment and the atom size that
 	// a non-coherent flush requires.
 	const VkPhysicalDeviceLimits& limits = context_.properties().limits;
@@ -167,9 +172,41 @@ CommandExecutor::~CommandExecutor()
 	releaseAll();
 }
 
+std::string CommandExecutor::formatBreadcrumb() const
+{
+	std::string result;
+	for (std::size_t i = 0; i < debugBreadcrumbStack_.size(); ++i) {
+		if (i > 0) {
+			result.push_back('/');
+		}
+		result += debugBreadcrumbStack_[i];
+	}
+	if (!lastMarker_.empty()) {
+		if (!result.empty()) {
+			result += " | ";
+		}
+		result += lastMarker_;
+	}
+	const char* opName = Kld::opcodeName(lastOpcode_);
+	if (opName != nullptr) {
+		if (!result.empty()) {
+			result += " | ";
+		}
+		result += "op=";
+		result += opName;
+	}
+	return result;
+}
+
 Kld::HalStatus CommandExecutor::fail(Kld::HalStatusCode code, std::string message)
 {
+	lastBreadcrumb_ = formatBreadcrumb();
 	message_ = std::move(message);
+	if (!lastBreadcrumb_.empty()) {
+		message_ += " [breadcrumb: ";
+		message_ += lastBreadcrumb_;
+		message_ += "]";
+	}
 	return Kld::HalStatus { code, message_.c_str() };
 }
 
@@ -346,7 +383,10 @@ Kld::HalStatus CommandExecutor::submitCurrent(bool wait)
 			vkQueueSubmit(context_.graphicsQueue(), 1, &submitInfo, slot.fence);
 		if (submitResult != VK_SUCCESS) {
 			recording_ = false;
-			return fail(Kld::HalStatusCode::BackendError,
+			const Kld::HalStatusCode code = (submitResult == VK_ERROR_DEVICE_LOST)
+				? Kld::HalStatusCode::DeviceLost
+				: Kld::HalStatusCode::BackendError;
+			return fail(code,
 				    std::string("vkQueueSubmit failed: ") + resultName(submitResult));
 		}
 		slot.pending = true;
@@ -360,7 +400,7 @@ Kld::HalStatus CommandExecutor::submitCurrent(bool wait)
 	} else {
 		// Keep the submission running and record into the next slot. Reusing this
 		// slot waits for its fence in `ensureRecording()`, which is the ring.
-		currentSlot_ = (currentSlot_ + 1) % kFramesInFlight;
+		currentSlot_ = (currentSlot_ + 1) % activeFramesInFlight_;
 	}
 	return Kld::HalOk;
 }
@@ -1206,9 +1246,10 @@ Kld::HalStatus CommandExecutor::waitFence(const Kld::OpWaitFence& op)
 
 Kld::HalStatus CommandExecutor::debugLabelBegin(const Kld::OpDebugLabelBegin& op)
 {
+	debugBreadcrumbStack_.emplace_back(op.name != nullptr ? op.name : "");
 	if (!debugLabels_) {
 		// No VK_EXT_debug_utils: capabilities() already reported
-		// supportsDebugLabels == false, so the label is consumed and dropped.
+		// supportsDebugLabels == false, so only the CPU diagnostic stack updates.
 		return Kld::HalOk;
 	}
 	Kld::HalStatus status = ensureRecording();
@@ -1228,6 +1269,9 @@ Kld::HalStatus CommandExecutor::debugLabelBegin(const Kld::OpDebugLabelBegin& op
 
 Kld::HalStatus CommandExecutor::debugLabelEnd(const Kld::OpDebugLabelEnd&)
 {
+	if (!debugBreadcrumbStack_.empty()) {
+		debugBreadcrumbStack_.pop_back();
+	}
 	if (!debugLabels_ || debugLabelDepth_ == 0) {
 		return Kld::HalOk;
 	}
@@ -1240,6 +1284,7 @@ Kld::HalStatus CommandExecutor::debugLabelEnd(const Kld::OpDebugLabelEnd&)
 
 Kld::HalStatus CommandExecutor::debugMarker(const Kld::OpDebugMarker& op)
 {
+	lastMarker_ = op.name != nullptr ? op.name : "";
 	if (!debugLabels_) {
 		return Kld::HalOk;
 	}

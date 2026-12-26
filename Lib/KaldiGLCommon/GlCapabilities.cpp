@@ -251,6 +251,7 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	// an `RGB10A2U` render target; it just cannot present it as ten bits through this path.
 	// OpenGL timer queries (GL_TIMESTAMP) already report results in nanoseconds.
 	capabilities.timestampPeriodNs = capabilities.supportsQueries ? 1.0f : 0.0f;
+	capabilities.supportedPresentModes = Kld::PresentModeFlagFifo | Kld::PresentModeFlagImmediate;
 	capabilities.version = Kld::KaldiHalVersion1_5;
 
 	return capabilities;

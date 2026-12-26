@@ -158,8 +158,8 @@ Kld::HalStatus CommandExecutor::buildSwapchainObjects(VkSwapchainObject& object,
 	extent.height =
 		std::clamp(extent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
 	if (extent.width == 0 || extent.height == 0) {
-		return fail(Kld::HalStatusCode::InvalidCommand,
-			    "the swapchain extent is zero after clamping to the surface limits");
+		return fail(Kld::HalStatusCode::SwapchainLost,
+			    "the swapchain extent is zero after clamping to the surface limits (window minimized)");
 	}
 
 	VkPresentModeKHR vkPresentMode = toVkPresentMode(presentMode);

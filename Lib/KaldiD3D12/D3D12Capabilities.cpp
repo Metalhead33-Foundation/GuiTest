@@ -268,6 +268,7 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 	// false while `D3DUtil` translates `RGB10A2U` to `DXGI_FORMAT_R10G10B10A2_UNORM` already.
 	// D3D12 timestamp frequency is queried from the command queue rather than the device,
 	// so `timestampPeriodNs` remains `0.0f` in the device-only capability probe.
+	capabilities.supportedPresentModes = Kld::PresentModeFlagFifo | Kld::PresentModeFlagImmediate;
 	capabilities.version = Kld::KaldiHalVersion1_5;
 	// BeginEvent/EndEvent are part of the command-list interface (PIX markers).
 	capabilities.supportsDebugLabels = true;

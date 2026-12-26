@@ -106,6 +106,14 @@ Kld::GpuMemoryTelemetry Device::queryMemoryTelemetry() const noexcept
 	return telemetry;
 }
 
+const char* Device::lastDiagnosticBreadcrumb() const noexcept
+{
+	if (executor_ == nullptr) {
+		return "";
+	}
+	return executor_->lastBreadcrumb();
+}
+
 const char* Device::apiName() const noexcept
 {
 	return context_ != nullptr ? context_->apiName().data() : "none";
