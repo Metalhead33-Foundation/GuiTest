@@ -40,6 +40,7 @@
  * `VMA_IMPLEMENTATION` before including it.
  */
 #include "VkContext.hpp"
+#include <Kaldi/KldHal.hpp>
 #include <cstdint>
 
 #ifndef VMA_VULKAN_VERSION
@@ -105,6 +106,12 @@ public:
 
 	/** @brief Bytes handed out to allocations, rounding and unused space excluded. */
 	std::uint64_t allocationBytes() const noexcept;
+
+	/**
+	 * @brief Queries live device-local heap budget and allocation usage through VMA.
+	 * @return Populated `Kld::GpuMemoryTelemetry` snapshot (empty when allocator is invalid).
+	 */
+	Kld::GpuMemoryTelemetry queryMemoryTelemetry() const noexcept;
 
 private:
 	/** @brief The context the allocator was created for; only read for lifetime. */

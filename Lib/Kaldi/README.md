@@ -143,6 +143,8 @@ Any renderer that builds clip-space positions itself - a 2D UI whose vertices ar
 
 HAL 1.4 (`KaldiHalVersion1_4`) adds the two facts a ten-bit output needs: `HalCapabilities::presentationFormat` (the default framebuffer's texel format - `INVALID` means "not reported", treat it as `RGBA8U`; `RGB10A2U` is ten bits per channel) and `HalCapabilities::supportsTenBitStorageImage` (whether `RGB10A2U` can be bound as a storage image, which the compute post chain needs). The request side is `DeviceConfig::tenBitOutput` / `MhRenderingDeviceCreationInfo::tenBitOutput`. Only the Vulkan backend selects a ten-bit swapchain (`Vk::chooseSurfaceFormat`: `VK_FORMAT_A2B10G10R10_UNORM_PACK32` with `SRGB_NONLINEAR`); the GL family and both Direct3D backends translate the format (`GlUtil`, `D3DUtil`) but report an 8-bit presentation, so the flag degrades cleanly.
 
+HAL 1.5 (`KaldiHalVersion1_5`) adds `HalCapabilities::timestampPeriodNs` (nanoseconds per GPU timestamp tick, with `Kld::timestampTicksToNanoseconds()`), plus `Kld::GpuMemoryTelemetry` returned by `Kld::Device::queryMemoryTelemetry()`. Vulkan reports `VkPhysicalDeviceLimits::timestampPeriod` and device-local VMA heap budgets; OpenGL/GLES report `1.0f` when timer queries are supported and read `GL_NVX_gpu_memory_info` when exposed.
+
 ## Facade model
 
 `KldCommandBuffer.hpp` provides a thin client-side object-oriented facade over the VM command interface. `Kld::CommandBuffer` owns command storage with `std::pmr::vector<GfxOp>`, allocates local monotonic `HandleId` values starting at `1`, and submits spans to `Kld::Device`. Resource proxy classes are move-only RAII wrappers; when an owning wrapper is destroyed, it appends the matching destroy operation to its command buffer.
@@ -250,11 +252,11 @@ The strongest next move is probably not to add every modern GPU concept. It is t
       frame-latency pacing caps so frames in flight do not add multi-frame input lag when
       GPU-bound, and uniform zero-area window minimize / `SwapchainLost` recovery across all five
       backends (\ref doc_sdk_roadmap §6).
-- [ ] **GPU memory telemetry and calibrated timestamps.** Report `timestampPeriod` (nanoseconds
-      per GPU timestamp tick) in `HalCapabilities` so `QueryType::Timestamp` ticks convert portably
-      across backends, and expose live VRAM usage/budget queries (`VK_EXT_memory_budget` / VMA
-      statistics, `IDXGIAdapter3::QueryVideoMemoryInfo`, GL vendor memory queries) for
-      `Lotte::Asset::GpuAssetStreamer` (\ref doc_sdk_roadmap §6).
+- [x] **GPU memory telemetry and calibrated timestamps (HAL 1.5).** `HalCapabilities::timestampPeriodNs`
+      (`timestampTicksToNanoseconds()`) and `Device::queryMemoryTelemetry()` (`GpuMemoryTelemetry`)
+      are wired across `KaldiVK` (VMA `vmaGetHeapBudgets` + `limits.timestampPeriod`), `KaldiGL` /
+      `KaldiGLES` (`GL_NVX_gpu_memory_info` + `1.0f` ns queries), and `KaldiD3D11`/`KaldiD3D12`
+      capabilities probes (`[kaldi][capabilities]`; \ref doc_sdk_roadmap §6).
 - [ ] **Device-lost diagnostics, async upload staging and native Windows validation.** Report
       structured `VK_ERROR_DEVICE_LOST` and `DXGI_ERROR_DEVICE_REMOVED` (`GetDeviceRemovedReason` /
       DRED) diagnostics naming the last executed pass / debug-label breadcrumb; add time-sliced or

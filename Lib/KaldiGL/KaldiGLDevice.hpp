@@ -68,6 +68,9 @@ public:
 	/** @brief Executes the command queue through the owned GL executor. */
 	Kld::HalStatus processCommandQueue(std::span<const Kld::GfxOp> commands) override;
 
+	/** @brief Queries live GPU memory telemetry when vendor GL extensions expose it. */
+	Kld::GpuMemoryTelemetry queryMemoryTelemetry() const noexcept override;
+
 	/** @brief The owned context, or @c nullptr for a detached device. */
 	Context* context() noexcept { return context_.get(); }
 	/** @brief The owned context, or @c nullptr for a detached device. */

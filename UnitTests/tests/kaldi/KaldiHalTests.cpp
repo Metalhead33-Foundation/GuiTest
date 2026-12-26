@@ -11,6 +11,8 @@
 #include <Kaldi/KldHal.hpp>
 #include <Kaldi/KaldiOperation.hpp>
 #include "../../KaldiD3DCommon/D3DFeatureLevel.hpp"
+#include "support/NullDevice.hpp"
+#include <KaldiVK/KaldiVulkanDevice.hpp>
 #include <cstring>
 
 static_assert(Kld::halCapabilitiesNone().maxTexture2DSize == 0,
@@ -101,6 +103,37 @@ TEST_CASE("The HAL 1.4 additions are additive only", "[kaldi][capabilities]")
 	const Kld::HalCapabilities capabilities = Kld::halCapabilitiesNone();
 	CHECK(capabilities.presentationFormat == Kld::TextureFormat::INVALID);
 	CHECK_FALSE(capabilities.supportsTenBitStorageImage);
+}
+
+TEST_CASE("The HAL 1.5 timestamp and GPU memory telemetry additions are additive", "[kaldi][capabilities]")
+{
+	CHECK(Kld::KaldiHalVersion1_5.major == 1);
+	CHECK(Kld::KaldiHalVersion1_5.minor == 5);
+	CHECK(Kld::KaldiHalVersion1_5.patch == 0);
+	CHECK(Kld::KaldiHalVersion1_5.major == Kld::KaldiHalVersion1_4.major);
+	CHECK(Kld::KaldiHalVersion1_5.minor > Kld::KaldiHalVersion1_4.minor);
+
+	const Kld::HalCapabilities detached = Kld::halCapabilitiesNone();
+	CHECK(detached.timestampPeriodNs == 0.0f);
+	CHECK(Kld::timestampTicksToNanoseconds(1000, 0.0f) == 0.0);
+	CHECK(Kld::timestampTicksToNanoseconds(400, 2.5f) == 1000.0);
+
+	const Kld::GpuMemoryTelemetry emptyTelemetry {};
+	CHECK(emptyTelemetry.budgetBytes == 0);
+	CHECK(emptyTelemetry.usageBytes == 0);
+	CHECK(emptyTelemetry.deviceLocalAllocatedBytes == 0);
+	CHECK(emptyTelemetry.deviceLocalBlockBytes == 0);
+	CHECK_FALSE(emptyTelemetry.budgetAvailable);
+
+	UnitTests::Support::NullDevice nullDevice;
+	const Kld::GpuMemoryTelemetry nullMem = nullDevice.queryMemoryTelemetry();
+	CHECK_FALSE(nullMem.budgetAvailable);
+	CHECK(nullMem.budgetBytes == 0);
+
+	Vk::Device detachedVk;
+	const Kld::GpuMemoryTelemetry vkMem = detachedVk.queryMemoryTelemetry();
+	CHECK_FALSE(vkMem.budgetAvailable);
+	CHECK(vkMem.deviceLocalBlockBytes == 0);
 }
 
 TEST_CASE("The HAL 1.2 additions are additive only", "[kaldi][capabilities]")

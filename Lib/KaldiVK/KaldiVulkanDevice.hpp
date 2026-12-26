@@ -54,6 +54,9 @@ public:
 	/** @brief Executes the command queue through the owned Vulkan executor. */
 	Kld::HalStatus processCommandQueue(std::span<const Kld::GfxOp> commands) override;
 
+	/** @brief Queries live device-local VRAM budget and usage through VMA. */
+	Kld::GpuMemoryTelemetry queryMemoryTelemetry() const noexcept override;
+
 	/** @brief The owned context, or @c nullptr for a detached device. */
 	Context* context() noexcept { return context_.get(); }
 	/** @brief The owned context, or @c nullptr for a detached device. */

@@ -429,6 +429,9 @@ public:
 	/** @brief Executes @p commands; see the file comment for the submission model. */
 	Kld::HalStatus process(std::span<const Kld::GfxOp> commands);
 
+	/** @brief Returns the VMA memory allocator backing this executor. */
+	const MemoryAllocator& memory() const noexcept { return memory_; }
+
 	/** @brief Releases every resource and swapchain object. Requires an idle device. */
 	void releaseAll() noexcept;
 

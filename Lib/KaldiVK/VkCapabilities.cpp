@@ -176,7 +176,10 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 			}
 		}
 	}
-	capabilities.version = Kld::KaldiHalVersion1_4;
+	// Vulkan reports nanoseconds per timestamp tick directly in device limits.
+	capabilities.timestampPeriodNs =
+		(limits.timestampPeriod > 0.0f) ? limits.timestampPeriod : 0.0f;
+	capabilities.version = Kld::KaldiHalVersion1_5;
 
 	return capabilities;
 }

@@ -43,6 +43,16 @@ public:
 	 * that can reference the resource has completed.
 	 */
 	virtual HalStatus processCommandQueue(std::span<const GfxOp> commands) = 0;
+
+	/**
+	 * @brief Queries live GPU memory budget and usage telemetry (HAL 1.5).
+	 * @return Memory telemetry snapshot; defaults to zero-initialized with
+	 *         `budgetAvailable == false` when the backend does not report it.
+	 */
+	virtual GpuMemoryTelemetry queryMemoryTelemetry() const noexcept
+	{
+		return GpuMemoryTelemetry {};
+	}
 };
 
 }

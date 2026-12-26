@@ -47,6 +47,14 @@ Kld::HalStatus Device::processCommandQueue(std::span<const Kld::GfxOp> commands)
 	return status;
 }
 
+Kld::GpuMemoryTelemetry Device::queryMemoryTelemetry() const noexcept
+{
+	if (executor_ == nullptr) {
+		return Kld::GpuMemoryTelemetry {};
+	}
+	return executor_->memory().queryMemoryTelemetry();
+}
+
 const char* Device::apiName() const noexcept
 {
 	return context_ != nullptr ? "Vulkan" : "none";
