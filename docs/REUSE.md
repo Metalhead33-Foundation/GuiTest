@@ -442,6 +442,7 @@ failure this section exists to catch.
 | [`EuphResampler.hpp`](../Lib/Euphemy/Media/Audio/EuphResampler.hpp) | `SimpleResampler`, `FullResampler`, `CallbackResampler`, `ResampleType` | how do I resample audio, streaming or in one block? |
 | [`EuphSoundClip.hpp`](../Lib/Euphemy/Media/Audio/EuphSoundClip.hpp) | `SoundClip` | what is a decoded, mixer-ready block of PCM? |
 | [`EuphSoundFile.hpp`](../Lib/Euphemy/Media/Audio/EuphSoundFile.hpp) | `SoundFile`, `SoundFormat` | how do I decode an audio file into samples? |
+| [`EuphWaveMetadata.hpp`](../Lib/Euphemy/Media/Audio/EuphWaveMetadata.hpp) | `WaveMetadata`, `WaveSampleLoop`, `WaveCuePoint`, `WaveLoopType`, `parseWaveMetadata` | how do I parse RIFF `smpl`, `cue `, and `LIST`/`adtl` loop and marker chunks? |
 
 ### 7.8 Lib/Euphemy/Asset, Config, Memory and Localization
 

@@ -10,6 +10,7 @@
  */
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Euphemy/Media/Audio/EuphAudioIterator.hpp>
+#include <Euphemy/Media/Audio/EuphWaveMetadata.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <sndfile.h>
 namespace Euph {
@@ -1144,6 +1145,12 @@ public:
 	 * @return Non-zero on success
 	 */
 	int setGenre(const char *str) const;
+
+	/**
+	 * @brief Reads RIFF `smpl`, `cue `, and `LIST`/`adtl` loop and marker metadata.
+	 * @return Parsed WaveMetadata (empty when unavailable or not a RIFF/WAVE stream).
+	 */
+	[[nodiscard]] WaveMetadata readWaveMetadata() const;
 };
 
 }

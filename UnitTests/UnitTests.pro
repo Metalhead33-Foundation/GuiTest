@@ -624,6 +624,7 @@ SOURCES += \
     tests/euphemy/NoiseTests.cpp \
     tests/euphemy/PackageArchiveTests.cpp \
     tests/euphemy/SaveStorageTests.cpp \
+    tests/euphemy/WaveMetadataTests.cpp \
     tests/graphics/OcclusionTests.cpp \
     tests/platform/PlatformWrappersTests.cpp \
     tests/graphics/procedural/ProceduralAtlasTests.cpp \

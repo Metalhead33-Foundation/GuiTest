@@ -52,6 +52,7 @@ SOURCES += \
  Media/Audio/EuphResampler.cpp \
  Media/Audio/EuphSoundFile.cpp \
  Media/Audio/EuphSoundClip.cpp \
+ Media/Audio/EuphWaveMetadata.cpp \
  Media/Audio/FFTConvolver/AudioFFT.cpp \
  Media/Audio/FFTConvolver/FFTConvolver.cpp \
  Media/Audio/FFTConvolver/TwoStageFFTConvolver.cpp \
@@ -119,6 +120,7 @@ HEADERS += \
  Media/Audio/EuphResampler.hpp \
  Media/Audio/EuphSoundFile.hpp \
  Media/Audio/EuphSoundClip.hpp \
+ Media/Audio/EuphWaveMetadata.hpp \
  Media/Audio/FFTConvolver/AudioFFT.h \
  Media/Audio/FFTConvolver/FFTConvolver.h \
  Media/Audio/FFTConvolver/TwoStageFFTConvolver.h \

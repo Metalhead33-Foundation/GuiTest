@@ -116,7 +116,8 @@ KTX 2.0's **container** is implemented (`EuphKTX2.hpp`); the Basis Universal **t
 |---|---|
 | `EuphAudioIterator.hpp` | `ChannelCount`, `FrameCount`, `FrameIndex`, `SampleCount`, `SampleRate` and frame/sample conversion helpers |
 | `EuphSoundClip.hpp` / `.cpp` | `SoundClip` - a whole sound file decoded into interleaved float frames, plus the one-shot conversions a mixer needs: `mapChannels()` (mono replicated, several channels averaged, otherwise a plain cyclic channel map, no pan law), `resample()` (libsamplerate in one pass) and `conformTo()` which does both. `SoundSource` throws on a format mismatch from the audio callback, so this is where a clip becomes playable |
-| `EuphSoundFile.hpp` / `.cpp` | `SoundFile` - libsndfile wrapper with typed `read`/`write`, `readf`/`writef`, seeking, format query and metadata setters, plus the large `SoundFormat` enum |
+| `EuphSoundFile.hpp` / `.cpp` | `SoundFile` - libsndfile wrapper with typed `read`/`write`, `readf`/`writef`, seeking, format query, metadata setters and `readWaveMetadata()`, plus the large `SoundFormat` enum |
+| `EuphWaveMetadata.hpp` / `.cpp` | `WaveMetadata`, `WaveSampleLoop`, `WaveCuePoint`, `parseWaveMetadata` — shared RIFF `smpl`, `cue ` and `LIST`/`adtl` (`labl`/`note`/`ltxt`) parser used by `SoundFile` and `Hrk::parseWaveLoopInfo` |
 | `EuphModuleRenderer.hpp` / `.cpp` | `ModuleRenderer` - libopenmpt-backed tracker/module rendering (MOD, S3M, XM, IT, ...); `isValid()` reports whether the stream parsed before playback calls |
 | `EuphResampler.hpp` / `.cpp` | libsamplerate wrappers: `SimpleResampler`, `FullResampler`, `CallbackResampler`/`CallbackInterface`, `ResampleType` |
 | `EuphConvolver.hpp` / `.cpp` | RAII wrappers over the vendored FFTConvolver: `AudioFFT`, `FFTConvolver`, `TwoStageFFTConvolver` |
@@ -289,9 +290,10 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
       (`docs/ASSET_PIPELINE.md` §6) or platform-variant `.epak` resolution is needed so one cooked
       asset pipeline cleanly serves both desktop (`BC1`–`BC7` DDS) and GLES 3.2 (`ETC2`/`ASTC`)
       (\ref doc_sdk_roadmap §4).
-- [ ] RIFF loop metadata: the `smpl` chunk is parsed on the Haruka side (`HrkWaveMetadata`), but
-      the Euphemy `SoundFile` wrapper carries no loop points and the `cue`/`LIST` chunks are
-      not read at all.
+- [x] RIFF loop metadata: `EuphWaveMetadata.hpp` (`parseWaveMetadata` over byte spans and
+      `Elv::Io::Device`) reads `smpl`, `cue `, and `LIST`/`adtl` (`labl`/`note`/`ltxt`) chunks,
+      `SoundFile::readWaveMetadata()` exposes them, and `Hrk::parseWaveLoopInfo` delegates to the
+      same implementation (`[euphemy][audio][riff]`, `[audio][wave]`).
 - [ ] Concrete netcode security, STUN and HTTPS/TLS over OpenSSL (`Net/`, `Io/`): implement
       authenticated/encrypted UDP session protection (key agreement, AEAD datagram sealing,
       anti-replay window) for `Elv::Net::SessionSecurity` and `UdpSecurityPolicy`; add an RFC 5389
