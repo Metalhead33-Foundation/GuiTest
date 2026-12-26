@@ -5,8 +5,18 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <Lotte/GFX/LteDebugDraw.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteMorphUpload.hpp>
+#include <Lotte/GFX/LteOutlinePass.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
+#include <Lotte/GFX/LteVertexFormat.hpp>
+#include <KaldiGLCommon/GlSpirvShader.hpp>
 #include <Lotte/Scene/LteSceneNode.hpp>
 #include <Lotte/Scene/LteScenePose.hpp>
 #include <Lotte/Scene/LteSceneSkin.hpp>
@@ -308,4 +318,163 @@ TEST_CASE("solveTwoBoneIk reaches target and solveLookAt respects clamps", "[sce
 	const glm::dvec3 aimed = head->rotation() * glm::dvec3(0.0, 0.0, 1.0);
 	const double yaw = std::atan2(aimed.x, aimed.z);
 	CHECK(yaw == Catch::Approx(glm::radians(45.0)).margin(1e-4)); // clamped to 45 deg
+}
+
+// ---------------------------------------------------------------------------
+// Feature 7.3 — Full textured PBR GPU skinning, instanced skinning & outlines
+// ---------------------------------------------------------------------------
+
+namespace {
+
+VertexLayout fullPbrSkinnedLayout() {
+	return VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.with(VertexChannel::Joints0)
+		.with(VertexChannel::Weights0)
+		.build();
+}
+
+MeshData fullPbrSkinnedQuad() {
+	MeshData mesh { fullPbrSkinnedLayout() };
+	const float positions[4][3] { { -1, -1, 0 }, { 1, -1, 0 }, { 1, 1, 0 }, { -1, 1, 0 } };
+	const float normal[3] { 0, 0, 1 };
+	const float tangent[4] { 1, 0, 0, 1 };
+	const float colour[4] { 1, 1, 1, 1 };
+	const float uv[4][2] { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+	const float joints[4] { 0, 0, 0, 0 };
+	const float weights[4] { 1, 0, 0, 0 };
+	for (int i = 0; i < 4; ++i) {
+		const std::uint32_t v = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::Position, positions[i]));
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::Normal, normal));
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::Tangent, tangent));
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::Colour0, colour));
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::TexCoord0, uv[i]));
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::TexCoord1, uv[i]));
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::Joints0, joints));
+		REQUIRE(mesh.setVertexChannel(v, VertexChannel::Weights0, weights));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[6] { 0, 1, 2, 0, 2, 3 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
+Pipeline makeVertFragPipeline(const VertexLayout& layout, const char* vsName, const char* fsName) {
+	const EmbeddedShader& vs = embeddedShader(vsName);
+	const EmbeddedShader& fs = embeddedShader(fsName);
+	return Pipeline({ ShaderBinary(vs.stage, vs.wordSpan()), ShaderBinary(fs.stage, fs.wordSpan()) },
+		layout.attributes(), layout.stride());
+}
+
+} // namespace
+
+TEST_CASE("Skinned PBR vertex shaders emit UVs and tangents in cross-compiled GLSL", "[forwardpass][skin][lotte]") {
+	GL::GlslOptions options;
+	options.version = 430;
+	options.es = false;
+	for (const char* name : { "lambert_skinned.vert", "lambert_morph_skinned.vert",
+			"lambert_instanced_skinned.vert", "lambert_instanced_morph_skinned.vert" }) {
+		const EmbeddedShader& vs = embeddedShader(name);
+		const std::string glsl = GL::spirvToGlsl(vs.descriptor(), options);
+		CHECK(glsl.find("out vec2") != std::string::npos); // UV0 / UV1 outputs
+		CHECK(glsl.find("out vec4") != std::string::npos); // tangent / colour outputs
+	}
+}
+
+TEST_CASE("Textured PBR skinned, instanced-skinned, shadow, and outline passes record cleanly", "[forwardpass][skin][outline][lotte]") {
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = fullPbrSkinnedLayout();
+	const MeshData mesh = fullPbrSkinnedQuad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	MeshDrawRange range = drawRangesOf(mesh).front();
+	range.instanceCount = 2u;
+
+	RenderTargetDescription desc;
+	desc.width = 32;
+	desc.height = 32;
+	desc.colorFormat = Kld::TextureFormat::RGBA16F;
+	desc.depth = true;
+	RenderTarget target = RenderTarget::create(factory, desc);
+
+	UploadedSkinPalette palette(1);
+	palette.recordCreate(commands);
+	std::vector<InstanceRecord> instanceRecords(2);
+	InstanceBuffer instances = InstanceBuffer::create(factory, instanceRecords);
+	REQUIRE(instances.isValid());
+
+	FrameUniforms frame;
+	Lotte::Material::SurfaceConstants surface;
+	MaterialTextureHandles textures;
+	const std::array<Kld::HandleId, 3> shadows { 0, 0, 0 };
+
+	// Textured PBR skinned forward draw.
+	{
+		ForwardPass fwd = ForwardPass::createSkinned(factory,
+			makeVertFragPipeline(layout, "lambert_skinned.vert", "lambert.frag"),
+			SkinPaletteForm::Matrix, SkinPaletteBinding::StorageBuffer);
+		REQUIRE(fwd.isValid());
+		MeshDrawRange single = range;
+		single.instanceCount = 1u;
+		fwd.record(target, frame, surface, view, single, palette, shadows, textures);
+	}
+
+	// Instanced + skinned forward draw.
+	{
+		ForwardPass fwd = ForwardPass::createInstancedSkinned(factory,
+			makeVertFragPipeline(layout, "lambert_instanced_skinned.vert", "lambert.frag"));
+		REQUIRE(fwd.isValid());
+		fwd.setInstanceBuffer(instances.handle(), instances.count());
+		fwd.record(target, frame, surface, view, range, palette, shadows, textures);
+		const auto ops = writeOps(commands);
+		bool sawInstanced = false;
+		for (const auto& op : ops) {
+			if (op.opcode == Kld::Opcode::DrawIndexedTrianglesInstanced) sawInstanced = true;
+		}
+		REQUIRE(sawInstanced);
+	}
+
+	// Instanced + morph + skinned forward draw.
+	{
+		ForwardPass fwd = ForwardPass::createInstancedMorphedSkinned(factory,
+			makeVertFragPipeline(layout, "lambert_instanced_morph_skinned.vert", "lambert.frag"));
+		REQUIRE(fwd.isValid());
+		fwd.setInstanceBuffer(instances.handle(), instances.count());
+		fwd.record(target, frame, surface, view, range, palette, shadows, textures);
+	}
+
+	// Instanced + skinned shadow caster.
+	{
+		ShadowPass shadow = ShadowPass::createInstancedSkinned(factory,
+			makeVertFragPipeline(layout, "shadow_instanced_skinned.vert", "shadow.frag"));
+		REQUIRE(shadow.isValid());
+		shadow.record(target, glm::mat4(1.0f), view, range, palette, instances);
+	}
+
+	// Skinned selection outline mask.
+	{
+		OutlinePass outline = OutlinePass::create(factory, 32, 32, factory.conventions(),
+			target.depthImage().id());
+		REQUIRE(outline.isValid());
+		outline.setSkinnedMaskPipeline(
+			makeVertFragPipeline(layout, "lambert_skinned.vert", "outline.frag"),
+			SkinPaletteBinding::StorageBuffer);
+		REQUIRE(outline.hasSkinnedMaskPipeline());
+		MeshDrawRange single = range;
+		single.instanceCount = 1u;
+		OutlineDraw draw;
+		draw.mesh = view;
+		draw.range = single;
+		draw.skinPalette = &palette;
+		const std::array<OutlineDraw, 1> draws { draw };
+		outline.recordMask(frame, draws);
+	}
 }

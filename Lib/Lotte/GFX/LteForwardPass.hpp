@@ -621,6 +621,34 @@ public:
 			SkinPaletteForm form, SkinPaletteBinding binding,
 			GraphicsPipelineCache* cache = nullptr);
 
+	/**
+	 * @brief Creates an instanced hard-skinned pass (`lambert_instanced_skinned.vert` + `lambert.frag`).
+	 * @param factory Resource factory.
+	 * @param pipeline `lambert_instanced_skinned.vert` + `lambert.frag`.
+	 * @param form Matrix or dual-quaternion payload.
+	 * @param binding Storage buffer or `RGBA32F` texture.
+	 * @param cache Optional pipeline cache.
+	 * @return The pass.
+	 */
+	static ForwardPass createInstancedSkinned(ResourceFactory& factory, const Pipeline& pipeline,
+			SkinPaletteForm form = SkinPaletteForm::Matrix,
+			SkinPaletteBinding binding = SkinPaletteBinding::StorageBuffer,
+			GraphicsPipelineCache* cache = nullptr);
+
+	/**
+	 * @brief Creates an instanced morphing hard-skinned pass (`lambert_instanced_morph_skinned.vert` + `lambert.frag`).
+	 * @param factory Resource factory.
+	 * @param pipeline `lambert_instanced_morph_skinned.vert` + `lambert.frag`.
+	 * @param form Matrix or dual-quaternion payload.
+	 * @param binding Storage buffer or `RGBA32F` texture.
+	 * @param cache Optional pipeline cache.
+	 * @return The pass.
+	 */
+	static ForwardPass createInstancedMorphedSkinned(ResourceFactory& factory,
+			const Pipeline& pipeline, SkinPaletteForm form = SkinPaletteForm::Matrix,
+			SkinPaletteBinding binding = SkinPaletteBinding::StorageBuffer,
+			GraphicsPipelineCache* cache = nullptr);
+
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
@@ -1004,6 +1032,48 @@ public:
 	void record(const RenderTarget& target, const FrameUniforms& frame,
 				const Material::SurfaceConstants& surface, const MeshView& mesh,
 				const MeshDrawRange& range, UploadedSkinPaletteTexture& palette,
+				const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one textured, shadowed hard-skinned draw (storage-buffer palette).
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface Surface material constants.
+	 * @param mesh Skinned mesh (canonical 8-channel PBR layout).
+	 * @param range Submesh range (or instanced range when created with `createInstancedSkinned`).
+	 * @param palette Uploaded joint palette.
+	 * @param shadowDepthMaps Cascade 0/1/2 depth images.
+	 * @param textures Material texture handles.
+	 * @param samplers Resolved per-binding samplers.
+	 * @param options Clear choices.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, UploadedSkinPalette& palette,
+				const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				const MaterialTextureHandles& textures,
+				const MaterialSamplerDescriptions& samplers = {},
+				const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one textured, shadowed hard-skinned draw (texture palette).
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface Surface material constants.
+	 * @param mesh Skinned mesh (canonical 8-channel PBR layout).
+	 * @param range Submesh range.
+	 * @param palette Uploaded palette texture.
+	 * @param shadowDepthMaps Cascade 0/1/2 depth images.
+	 * @param textures Material texture handles.
+	 * @param samplers Resolved per-binding samplers.
+	 * @param options Clear choices.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, UploadedSkinPaletteTexture& palette,
+				const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				const MaterialTextureHandles& textures,
+				const MaterialSamplerDescriptions& samplers = {},
 				const RenderPassOptions& options = {});
 
 	/**

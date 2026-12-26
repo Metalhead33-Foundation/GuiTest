@@ -47,6 +47,26 @@ struct MaskLayout {
 	Kld::PipelineBindingLayout binding {};
 };
 
+/// @brief Binding layout for skinned mask pipelines (`b0`, `b4`, plus SSBO or texture palette).
+struct SkinnedMaskLayout {
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::UniformBufferBindingLayout, 2> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+			Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+			Kld::ShaderStage::Vertex },
+	} };
+	Kld::StorageBufferBindingLayout palette {
+		0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
+	};
+	Kld::SampledTextureBindingLayout paletteTexture {
+		SkinPaletteTextureSlot, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Vertex
+	};
+	Kld::PipelineBindingLayout binding {};
+};
+
 /// @brief Creates one mask pipeline from a caller-built `Pipeline` and its shared layout.
 Lotte::Pipeline createMaskPipeline(ResourceFactory& factory, const char* name,
 		const Pipeline& source, bool instanced, std::shared_ptr<MaskLayout>& layout)
@@ -153,17 +173,61 @@ void OutlinePass::setMaskPipelines(const Pipeline& worldPipeline,
 	}
 }
 
+void OutlinePass::setSkinnedMaskPipeline(const Pipeline& skinnedPipeline,
+		SkinPaletteBinding binding)
+{
+	if (!isValid() || factory_ == nullptr)
+		throw std::logic_error("OutlinePass: the pass is invalid");
+	if (skinnedPipeline.shaderBinaries().empty())
+		throw std::invalid_argument("OutlinePass: the skinned mask pipeline has no shader binary");
+	skinnedMaskPipeline_ = skinnedPipeline;
+	skinnedMaskBinding_ = binding;
+	auto layout = std::make_shared<SkinnedMaskLayout>();
+	layout->binaries = skinnedMaskPipeline_.shaderDescriptors();
+	layout->vertexInput = skinnedMaskPipeline_.vertexInput();
+	layout->binding.uniformBuffers = layout->uniforms.data();
+	layout->binding.uniformBufferCount = static_cast<std::uint32_t>(layout->uniforms.size());
+	if (binding == SkinPaletteBinding::StorageBuffer) {
+		layout->binding.storageBuffers = &layout->palette;
+		layout->binding.storageBufferCount = 1;
+	} else {
+		layout->binding.sampledTextures = &layout->paletteTexture;
+		layout->binding.sampledTextureCount = 1;
+	}
+	factory_->retain(layout);
+	skinnedMaskHandle_ = factory_->createPipeline("LotteOutlineMaskSkinned",
+		layout->binaries.data(), static_cast<std::uint32_t>(layout->binaries.size()),
+		&layout->vertexInput, &layout->binding);
+	objectData_ = std::make_shared<ObjectUniforms>();
+	objectBuffer_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, objectData_.get(), objectData_);
+}
+
 void OutlinePass::recordMask(const FrameUniforms& frame, std::span<const OutlineDraw> draws)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("OutlinePass: the pass is invalid");
-	if (!hasMaskPipelines())
+	if (!hasMaskPipelines() && !hasSkinnedMaskPipeline())
 		throw std::logic_error("OutlinePass: the mask stage has no pipeline");
 	// Validate every draw before any command is recorded: a bad selection must fail cleanly
 	// without leaving a half-open mask pass behind.
+	bool needsObjectBuffer = false;
 	for (const OutlineDraw& draw : draws) {
 		if (!draw.mesh.isValid() || draw.range.indexCount == 0)
 			continue;
+		const bool skinned = draw.skinPalette != nullptr || draw.skinPaletteTexture != nullptr;
+		if (skinned) {
+			if (!hasSkinnedMaskPipeline())
+				throw std::logic_error("OutlinePass: the skinned mask pipeline is not installed");
+			if (draw.skinPalette != nullptr && !draw.skinPalette->isValid())
+				throw std::logic_error("OutlinePass: the skin palette has no storage buffer");
+			if (draw.skinPaletteTexture != nullptr && !draw.skinPaletteTexture->isValid())
+				throw std::logic_error("OutlinePass: the skin palette has no texture");
+			needsObjectBuffer = true;
+			continue;
+		}
+		if (!hasMaskPipelines())
+			throw std::logic_error("OutlinePass: the mask stage has no pipeline");
 		if (draw.instances != nullptr) {
 			if (instancedMaskHandle_.id() == 0)
 				throw std::logic_error("OutlinePass: the instanced mask pipeline is not installed");
@@ -182,6 +246,15 @@ void OutlinePass::recordMask(const FrameUniforms& frame, std::span<const Outline
 		frameBuffer_ = factory_->createBuffer(
 			static_cast<std::uint32_t>(sizeof(FrameUniforms)), Kld::BUFFER_USAGE_UNIFORM,
 			frameData_.get(), frameData_);
+		for (const OutlineDraw& draw : draws) {
+			if (draw.skinPalette != nullptr) draw.skinPalette->recordUpdate(commands);
+			if (draw.skinPaletteTexture != nullptr) draw.skinPaletteTexture->recordUpdate(commands);
+		}
+		if (needsObjectBuffer && objectBuffer_.id() == 0) {
+			objectData_ = std::make_shared<ObjectUniforms>();
+			objectBuffer_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+				Kld::BUFFER_USAGE_UNIFORM, objectData_.get(), objectData_);
+		}
 	}
 	RenderPassOptions options;
 	options.clearColor = true;
@@ -226,15 +299,34 @@ void OutlinePass::recordMask(const FrameUniforms& frame, std::span<const Outline
 	for (const OutlineDraw& draw : draws) {
 		if (!draw.mesh.isValid() || draw.range.indexCount == 0 || draw.range.instanceCount == 0)
 			continue;
-		const bool instanced = draw.instances != nullptr;
-		const Kld::HandleId pipeline =
-			instanced ? instancedMaskHandle_.id() : worldMaskHandle_.id();
+		const bool skinned = draw.skinPalette != nullptr || draw.skinPaletteTexture != nullptr;
+		const bool instanced = !skinned && draw.instances != nullptr;
+		const Kld::HandleId pipeline = skinned
+			? skinnedMaskHandle_.id()
+			: (instanced ? instancedMaskHandle_.id() : worldMaskHandle_.id());
 		if (pipeline != boundPipeline) {
 			commands.push({ Kld::Opcode::BindPipeline,
 				{ .opBindPipeline = { pipeline } } });
 			boundPipeline = pipeline;
 		}
 		Lotte::Gfx::recordBind(commands, draw.mesh);
+		if (skinned) {
+			commands.push({ Kld::Opcode::BindUniformBuffer,
+				{ .opBindUniformBuffer = { 4, objectBuffer_.id(), 0,
+					static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
+			if (draw.skinPalette != nullptr) {
+				commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 0, draw.skinPalette->bufferHandle(), 0,
+						draw.skinPalette->sizeBytes(), Kld::StorageAccess::ReadOnly } } });
+			} else if (draw.skinPaletteTexture != nullptr) {
+				commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { SkinPaletteTextureSlot,
+						draw.skinPaletteTexture->textureHandle(),
+						Kld::TextureBindingType::Texture2D } } });
+			}
+			Lotte::Gfx::recordDraw(commands, draw.mesh, draw.range);
+			continue;
+		}
 		if (instanced)
 			draw.instances->recordBind(commands, 1);
 		if (instanced)

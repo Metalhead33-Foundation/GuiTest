@@ -33,6 +33,8 @@ lambert_skinned_dq.vert    hlsl      vertex     main   lambert_skinned_dq.vert.h
 lambert_skinned_tex.vert   hlsl      vertex     main   lambert_skinned_tex.vert.hlsl
 lambert_instanced.vert hlsl   vertex     main   lambert_instanced.vert.hlsl
 lambert_instanced_morph.vert hlsl vertex main lambert_instanced_morph.vert.hlsl
+lambert_instanced_skinned.vert hlsl vertex main lambert_instanced_skinned.vert.hlsl
+lambert_instanced_morph_skinned.vert hlsl vertex main lambert_instanced_morph_skinned.vert.hlsl
 lambert_morph.vert  hlsl      vertex     main   lambert_morph.vert.hlsl
 lambert_morph_skinned.vert hlsl vertex    main   lambert_morph_skinned.vert.hlsl
 lambert_morph_skinned_dq_tex.vert hlsl      vertex     main   lambert_morph_skinned_dq_tex.vert.hlsl
@@ -45,6 +47,7 @@ shadow_skinned_dq_tex.vert hlsl      vertex     main   shadow_skinned_dq_tex.ver
 shadow_skinned_dq.vert     hlsl      vertex     main   shadow_skinned_dq.vert.hlsl
 shadow_skinned_tex.vert    hlsl      vertex     main   shadow_skinned_tex.vert.hlsl
 shadow_instanced.vert hlsl    vertex     main   shadow_instanced.vert.hlsl
+shadow_instanced_skinned.vert hlsl vertex main shadow_instanced_skinned.vert.hlsl
 shadow_morph.vert   hlsl      vertex     main   shadow_morph.vert.hlsl
 shadow_morph_skinned.vert hlsl vertex    main   shadow_morph_skinned.vert.hlsl
 shadow_morph_skinned_dq_tex.vert hlsl      vertex     main   shadow_morph_skinned_dq_tex.vert.hlsl

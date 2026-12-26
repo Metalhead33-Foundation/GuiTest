@@ -8,8 +8,8 @@
 //   lambert_skinned_dq.vert.hlsl       dual quaternion, storage buffer
 //   lambert_skinned_dq_tex.vert.hlsl   dual quaternion, RGBA32F texture
 //
-// After the skin the object transform, the floating-origin offset and the projection follow in
-// the same order `lambert.vert.hlsl` uses for its unskinned vertex.
+// Uses the canonical 8-channel PBR skinned vertex layout and emits full `lambert.frag` outputs
+// (UV0, UV1, world-space cofactor-transformed normal and tangent with handedness).
 #ifndef LOTTE_LAMBERT_SKINNED_BODY_HLSL
 #define LOTTE_LAMBERT_SKINNED_BODY_HLSL
 #include "frame_constants.hlsl"
@@ -23,9 +23,12 @@
 struct VsInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
-    [[vk::location(2)]] float4 colour : COLOR0;
-    [[vk::location(3)]] uint4 joints : BLENDINDICES0;
-    [[vk::location(4)]] float4 weights : BLENDWEIGHT0;
+    [[vk::location(2)]] float4 tangent : TANGENT;
+    [[vk::location(3)]] float4 colour : COLOR0;
+    [[vk::location(4)]] float2 uv : TEXCOORD0;
+    [[vk::location(5)]] float2 uv1 : TEXCOORD1;
+    [[vk::location(6)]] uint4 joints : BLENDINDICES0;
+    [[vk::location(7)]] float4 weights : BLENDWEIGHT0;
 };
 
 struct VsOutput {
@@ -33,6 +36,9 @@ struct VsOutput {
     [[vk::location(0)]] float3 normal : NORMAL;
     [[vk::location(1)]] float4 colour : COLOR0;
     [[vk::location(2)]] float3 worldPosition : TEXCOORD2;
+    [[vk::location(3)]] float2 uv : TEXCOORD0;
+    [[vk::location(4)]] float4 tangent : TANGENT;
+    [[vk::location(5)]] float2 uv1 : TEXCOORD1;
     // Object-space (post-skin, pre-model) position for the hashed-alpha object-space stipple.
     [[vk::location(6)]] float3 objectPosition : TEXCOORD6;
 };
@@ -45,9 +51,31 @@ VsOutput main(VsInput input) {
     const float4 world = mul(objectModel, local) + float4(worldOrigin.xyz, 0.0);
     output.position = mul(viewProjection, world);
     output.objectPosition = local.xyz;
-    output.normal = normalize(mul((float3x3)combined, input.normal));
+
+    // Cofactor (adjugate transpose) of `combined` upper 3x3 matches `lambert.vert.hlsl`.
+    const float3 axisX = combined[0].xyz;
+    const float3 axisY = combined[1].xyz;
+    const float3 axisZ = combined[2].xyz;
+    const float3 cofactorX = cross(axisY, axisZ);
+    const float3 cofactorY = cross(axisZ, axisX);
+    const float3 cofactorZ = cross(axisX, axisY);
+
+    const float3 modelNormal = cofactorX * input.normal.x + cofactorY * input.normal.y
+                             + cofactorZ * input.normal.z;
+    const float normalLength = length(modelNormal);
+    output.normal = normalLength > 1e-12 ? modelNormal / normalLength : input.normal;
+
+    const float3 modelTangent = cofactorX * input.tangent.x + cofactorY * input.tangent.y
+                              + cofactorZ * input.tangent.z;
+    const float tangentLength = length(modelTangent);
+    output.tangent = tangentLength > 1e-12
+        ? float4(modelTangent / tangentLength, input.tangent.w)
+        : float4(0.0, 0.0, 0.0, input.tangent.w);
+
     output.colour = input.colour * objectTint;
     output.worldPosition = world.xyz;
+    output.uv = input.uv;
+    output.uv1 = input.uv1;
     return output;
 }
 

@@ -124,13 +124,16 @@ FrameUniforms frameFromPlusZ()
 	return frame;
 }
 
-/// @brief The skinned surface layout: three surface channels plus four influences.
+/// @brief The canonical 8-channel PBR skinned surface layout.
 VertexLayout skinnedLayout()
 {
 	return VertexLayoutBuilder {}
 		.with(VertexChannel::Position)
 		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
 		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
 		.with(VertexChannel::Joints0)
 		.with(VertexChannel::Weights0)
 		.build();
@@ -145,14 +148,19 @@ MeshData skinnedQuad()
 								  { 1.0f, 1.0f, 0.0f },
 								  { -1.0f, 1.0f, 0.0f } };
 	const float normal[3] { 0.0f, 0.0f, 1.0f };
+	const float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
 	const float colour[4] { 1.0f, 0.5f, 0.25f, 1.0f };
+	const float uvs[4][2] { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
 	const float joints[4] { 0.0f, 0.0f, 0.0f, 0.0f };
 	const float weights[4] { 1.0f, 0.0f, 0.0f, 0.0f };
 	for (int vertex = 0; vertex < 4; ++vertex) {
 		const std::uint32_t index = mesh.pushVertex();
 		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Position, positions[vertex]));
 		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Normal, normal));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Tangent, tangent));
 		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Colour0, colour));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::TexCoord0, uvs[vertex]));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::TexCoord1, uvs[vertex]));
 		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Joints0, joints));
 		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Weights0, weights));
 	}
