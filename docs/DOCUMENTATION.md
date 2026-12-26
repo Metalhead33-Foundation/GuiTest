@@ -4,8 +4,8 @@
 
 Status: policy - governs header Doxygen blocks, module READMEs, and the note tree (`UnitTests "[docs]"` + `doxygen Doxyfile`).
 `build/` is covered by §4–§7; the Markdown note tree is part of the generated site with
-six index pages (`docs/`, plus `graphics/`, `gui/`, `text/`, `networking/`, `modules/`),
-stable page ids, and §11 carries the rules that keep the sidebar readable. Revision
+seven index pages (`docs/`, plus `tutorials/`, `graphics/`, `gui/`, `text/`, `networking/`,
+`modules/`), stable page ids, and §11 carries the rules that keep the sidebar readable. Revision
 history lives in git.
 Audience: anyone adding or editing a header, a note or a module README, or reviewing a
 change that touches one.
@@ -337,7 +337,8 @@ what a flat tree is. The root hierarchy is therefore built by six index pages:
 
 | Index page | Id | Children |
 |---|---|---|
-| [`index.md`](index.md) | `docs_index` | The five root folder nodes, the WasmJIT note-tree node, and the top-level notes directly in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `BINARY_FORMATS.md`, `DOCUMENTATION.md`, `LEVEL_FORMATS.md`, `PLUGINS.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`, `SDK_ROADMAP.md`) |
+| [`index.md`](index.md) | `docs_index` | The six root folder nodes, the WasmJIT note-tree node, and the top-level notes directly in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `BINARY_FORMATS.md`, `DOCUMENTATION.md`, `LEVEL_FORMATS.md`, `PLUGINS.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`, `SDK_ROADMAP.md`) |
+| [`tutorials/index.md`](tutorials/index.md) | `docs_tutorials_index` | The subsystem tutorials and the end-to-end roadmap to a game |
 | [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The graphics notes |
 | [`gui/index.md`](gui/index.md) | `docs_gui_index` | The GUI notes |
 | [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: every module `README.md` under `Lib/`, `Plugins/`, `Tools/` and the root |

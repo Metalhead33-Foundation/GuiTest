@@ -153,7 +153,7 @@ std::string expectedModuleId(const std::string& folder)
 }
 
 /// @brief Every folder that holds notes, relative to `docs/`; the empty string is `docs/` itself.
-const std::vector<std::string> kNoteFolders{"", "graphics", "gui", "text", "networking"};
+const std::vector<std::string> kNoteFolders{"", "tutorials", "graphics", "gui", "text", "networking"};
 
 /// @brief Pages that live next to the code they document instead of under `docs/`.
 ///
@@ -162,7 +162,7 @@ const std::vector<std::string> kNoteFolders{"", "graphics", "gui", "text", "netw
 /// to the index-row check even though they are outside the folders that hold notes.
 const std::vector<std::string> kExternalPages{"Lib/Lotte/Text/MML.md", "WasmJIT/docs/index.md"};
 
-/// @brief `docs/index.md`, the four note-folder indexes, and the index-only `modules/` page.
+/// @brief `docs/index.md`, the five note-folder indexes, and the index-only `modules/` page.
 /// @return The index pages, in tree order.
 std::vector<fs::path> indexPages()
 {
