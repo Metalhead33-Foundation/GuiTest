@@ -3,10 +3,11 @@
 *Passes, resources and dependencies - the interface, and the stub that proves the ordering*
 
 Status: note - `Lib/Lotte/GFX/LteFrameGraph.hpp` and `.cpp` hold the interface and
-one implementation, `LinearFrameGraph`, covered by `UnitTests '[lotte][framegraph]'`. The graph now
-schedules, derives a barrier plan, plans transient aliasing, assigns passes to the graphics/compute
-queues and optionally culls dead passes. Recording the plan into `Kld::GfxOp` remains the renderer's
-translation step (§5).
+`LinearFrameGraph` (`UnitTests '[lotte][framegraph]'`), which schedules, derives a barrier plan,
+plans transient aliasing, assigns passes to the graphics/compute queues and optionally culls dead
+passes. `Lib/Lotte/GFX/LteFrameGraphExecutor.hpp` and `.cpp` execute compiled plans into
+`Kld::GfxOp` streams with derived `OpImageBarrier`/`OpBufferBarrier` emission and physical
+transient aliasing (`[framegraph][executor]`, §5).
 
 ## 1. Start from the question
 
@@ -96,12 +97,19 @@ The CPU plan now includes the four pieces that do not need a device:
 - **Dead-pass culling.** With `setCullDeadPasses(true)`, the graph keeps only passes that write an
   `external` resource or declare `sideEffects`, plus the transitive producers of what they read.
 
-Still deferred, and deliberately so:
+Implemented in `FrameGraphExecutor`:
 
-- **Recording.** Turning the plan into `Kld::GfxOp` streams is the renderer's job. The plan has
-  passes, barriers and alias slots, but it has no command callback and no device.
-- **A GPU test.** The stub is CPU-only; when a renderer binds the plan, the recorded command stream
-  can be compared against the plan.
+- **Recording and barriers.** `Lib/Lotte/GFX/LteFrameGraphExecutor.hpp` walks
+  `LinearFrameGraph::executionOrder()`, emits `OpImageBarrier` (including MRT colour attachments
+  and depth) or `OpBufferBarrier` for each `FrameGraphBarrier`, brackets active passes with
+  optional `DebugLabelBegin`/`DebugLabelEnd` markers, and skips culled passes.
+- **Physical transient aliasing.** Disjoint transients sharing a `FrameGraphAlias::slot` and
+  compatible physical descriptors reuse a single pooled `RenderTarget`, `StorageTarget` or
+  `Buffer`; incompatible descriptors sharing a byte-size slot safely receive distinct allocations.
+
+Still deferred:
+
+- **A live GPU test** comparing rendered output across aliased and non-aliased schedules.
 
 ## References
 

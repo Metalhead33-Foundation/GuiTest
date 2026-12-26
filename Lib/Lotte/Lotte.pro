@@ -74,6 +74,7 @@ SOURCES += \
     GFX/LteDepthHierarchy.cpp \
     GFX/LteOccluderPass.cpp \
     GFX/LteDeferredDetail.cpp \
+    GFX/LteDeferredPass.cpp \
     Gui/Controls/LteAssetPicker.cpp \
     Material/LteLegacyOracle.cpp \
     Gui/Core/LtePropertyModel.cpp \
@@ -139,6 +140,7 @@ SOURCES += \
     GFX/LteVertexFormat.cpp \
     GFX/LteEmbeddedShader.cpp \
     GFX/LteFrameGraph.cpp \
+    GFX/LteFrameGraphExecutor.cpp \
     GFX/LteImageDecode.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/Core/LteControlPaint.cpp \
@@ -281,6 +283,7 @@ HEADERS += \
     GFX/LteDepthHierarchy.hpp \
     GFX/LteOccluderPass.hpp \
     GFX/LteDeferredDetail.hpp \
+    GFX/LteDeferredPass.hpp \
     Gui/Controls/LteAssetPicker.hpp \
     Material/LteLegacyOracle.hpp \
     Gui/Core/LteLabelEdit.hpp \
@@ -354,6 +357,7 @@ HEADERS += \
     GFX/LteResourceFactory.hpp \
     GFX/LteEmbeddedShader.hpp \
     GFX/LteFrameGraph.hpp \
+    GFX/LteFrameGraphExecutor.hpp \
     GFX/LteImageDecode.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/Core/LteControlPaint.hpp \

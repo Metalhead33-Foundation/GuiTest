@@ -171,3 +171,5 @@ debug_line.frag     hlsl      fragment   main   debug_line.frag.hlsl
 velocity_dynamic.vert hlsl    vertex     main   velocity_dynamic.vert.hlsl
 velocity_dynamic_skinned.vert hlsl vertex main  velocity_dynamic_skinned.vert.hlsl
 velocity_dynamic.frag hlsl    fragment   main   velocity_dynamic.frag.hlsl
+gbuffer.frag        hlsl      fragment   main   gbuffer.frag.hlsl
+deferred_lighting.comp hlsl   compute    main   deferred_lighting.comp.hlsl

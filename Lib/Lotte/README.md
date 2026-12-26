@@ -994,13 +994,15 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       additive mode, `PoseCrossfade`, `extractRootMotion` with loop wrap-around, analytic
       `solveTwoBoneIk`, and clamped `solveLookAt`) above `.lanim` clips
       (`[scene][pose][lotte]`, \ref doc_sdk_roadmap §7).
-- [ ] **Frame-graph command execution and Tier-5 Clustered Deferred path (`GFX/`).** Record
-      compiled `LinearFrameGraph` plans into `Kld::GfxOp` streams (emitting derived barriers and
-      physically aliasing transient VRAM render targets, `docs/graphics/FRAME_GRAPH.md` §5), and
-      implement Tier 5's Clustered Deferred opaque G-buffer + Forward WBOIT transparent option
-      (sharing `Material::shadeMaterial`) to lift the forward pass's 32-sampled-texture /
-      16-sampler ceiling (`docs/graphics/TEXTURE_SLOTS.md`) and simplify projected decals
-      (\ref doc_sdk_roadmap §7).
+- [x] **Frame-graph command execution and Tier-5 Clustered Deferred path (`GFX/`).** Added
+      `GFX/LteFrameGraphExecutor.hpp` / `.cpp` (executes compiled `LinearFrameGraph` plans into
+      `Kld::GfxOp` streams with derived `OpImageBarrier`/`OpBufferBarrier` emission, optional
+      `DebugLabelBegin`/`DebugLabelEnd` brackets, dead-pass skipping, and physical transient
+      pooling/aliasing across compatible `FrameGraphAlias` slots) and `GFX/LteDeferredPass.hpp` /
+      `.cpp` with offline-compiled `gbuffer.frag.hlsl` and `deferred_lighting.comp.hlsl` (4-MRT
+      opaque G-buffer, clustered punctual + directional sun lighting sharing `pbr_shading.hlsl`,
+      CPU `packGBuffer`/`unpackGBuffer`/`shadeDeferredSample`, and `recordWithWboit` composition;
+      `[framegraph][executor][batch8c]`, `[deferred][batch8c]`, \ref doc_sdk_roadmap §7).
 - [ ] **Asset assembly, multi-LOD chains, mip streaming and renderer payloads (`Asset/`, `GFX/`,
       `Scene/`).** Define a transform-free model-binding descriptor pairing `.lmesh` + `.lss` +
       `.lskin` + `.lmorph` + `.lskel` + LODs without becoming a scene format

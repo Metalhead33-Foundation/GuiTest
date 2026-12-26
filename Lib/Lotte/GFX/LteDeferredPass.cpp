@@ -1,0 +1,517 @@
+#include <Lotte/GFX/LteDeferredPass.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteWriteableTexture2D.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+
+namespace Lotte {
+namespace Gfx {
+
+namespace {
+
+/** @brief Canonical 6-attribute vertex layout matching `lambert.vert.hlsl`. */
+struct CanonicalDeferredVertex {
+	glm::fvec3 position;
+	glm::fvec3 normal;
+	glm::fvec4 tangent;
+	glm::fvec4 colour;
+	glm::fvec2 uv;
+	glm::fvec2 uv1;
+};
+
+std::vector<Kld::AttributeDescriptor> canonicalAttributes()
+{
+	return {
+		Kld::AttributeDescriptor { "POSITION", 0, Kld::PrimitiveType::F32x3, offsetof(CanonicalDeferredVertex, position) },
+		Kld::AttributeDescriptor { "NORMAL",   0, Kld::PrimitiveType::F32x3, offsetof(CanonicalDeferredVertex, normal) },
+		Kld::AttributeDescriptor { "TANGENT",  0, Kld::PrimitiveType::F32x4, offsetof(CanonicalDeferredVertex, tangent) },
+		Kld::AttributeDescriptor { "COLOR",    0, Kld::PrimitiveType::F32x4, offsetof(CanonicalDeferredVertex, colour) },
+		Kld::AttributeDescriptor { "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(CanonicalDeferredVertex, uv) },
+		Kld::AttributeDescriptor { "TEXCOORD", 1, Kld::PrimitiveType::F32x2, offsetof(CanonicalDeferredVertex, uv1) },
+	};
+}
+
+Lotte::Texture makeSolid1x1(ResourceFactory& factory, std::uint8_t r, std::uint8_t g,
+							std::uint8_t b, std::uint8_t a)
+{
+	const std::array<std::uint8_t, 4> pixel { r, g, b, a };
+	auto payload = std::make_shared<std::array<std::uint8_t, 4>>(pixel);
+	const void* data = payload->data();
+	factory.retain(std::move(payload));
+	return factory.createTexture2D(Kld::TextureFormat::RGBA8U, 1u, 1u, data);
+}
+
+GpuPunctualLight packPunctualLight(const Material::PunctualLight& light) noexcept
+{
+	GpuPunctualLight gpu;
+	gpu.positionRange = glm::fvec4(light.position, light.intensity);
+	gpu.colourIntensity = glm::fvec4(light.colour, light.range);
+	const bool isSpot = (light.kind == Material::LightKind::Spot);
+	gpu.directionKind = glm::fvec4(light.direction, isSpot ? 1.0f : 0.0f);
+	gpu.cone = glm::fvec4(std::cos(light.innerConeRadians),
+						  std::cos(light.outerConeRadians), 0.0f, 0.0f);
+	return gpu;
+}
+
+} // namespace
+
+GBufferEncoded packGBuffer(const GBufferSample& sample) noexcept
+{
+	GBufferEncoded out;
+	const glm::vec3 n = Material::normalizeOr(sample.normal, glm::vec3(0.0f, 1.0f, 0.0f));
+	out.rt0 = glm::fvec4(glm::clamp(sample.albedo, 0.0f, 1.0f),
+						 Elv::Util::clamp01(sample.metallic));
+	out.rt1 = glm::fvec4(n * 0.5f + 0.5f,
+						 std::clamp(sample.roughness, Material::kMinRoughness, 1.0f));
+	out.rt2 = glm::fvec4(glm::max(sample.emissive, glm::vec3(0.0f)),
+						 Elv::Util::clamp01(sample.ambientOcclusion));
+	out.rt3 = glm::fvec4(sample.baseUv, sample.unlit ? 1.0f : 0.0f, 0.0f);
+	return out;
+}
+
+GBufferSample unpackGBuffer(const GBufferEncoded& encoded) noexcept
+{
+	GBufferSample out;
+	out.albedo = glm::clamp(glm::vec3(encoded.rt0), 0.0f, 1.0f);
+	out.metallic = Elv::Util::clamp01(encoded.rt0.w);
+	out.normal = Material::normalizeOr(glm::vec3(encoded.rt1) * 2.0f - 1.0f,
+									   glm::vec3(0.0f, 1.0f, 0.0f));
+	out.roughness = std::clamp(encoded.rt1.w, Material::kMinRoughness, 1.0f);
+	out.emissive = glm::max(glm::vec3(encoded.rt2), glm::vec3(0.0f));
+	out.ambientOcclusion = Elv::Util::clamp01(encoded.rt2.w);
+	out.baseUv = glm::fvec2(encoded.rt3.x, encoded.rt3.y);
+	out.unlit = encoded.rt3.z > 0.5f;
+	return out;
+}
+
+glm::vec3 shadeDeferredSample(const GBufferSample& sample,
+							  const glm::vec3& worldPosition,
+							  const glm::vec3& cameraPosition,
+							  const Material::LightSet& sun,
+							  std::span<const Material::PunctualLight> lights) noexcept
+{
+	if (sample.unlit) {
+		return sample.albedo + sample.emissive;
+	}
+	Material::SurfaceInputs surface;
+	surface.worldPosition = worldPosition;
+	surface.geometricNormal = Material::normalizeOr(sample.normal, glm::vec3(0.0f, 1.0f, 0.0f));
+	surface.albedo = sample.albedo;
+	surface.viewDirection = Material::normalizeOr(cameraPosition - worldPosition,
+												  glm::vec3(0.0f, 0.0f, 1.0f));
+	surface.unlit = false;
+
+	Material::MaterialSample mat;
+	mat.metallic = Elv::Util::clamp01(sample.metallic);
+	mat.roughness = std::clamp(sample.roughness, Material::kMinRoughness, 1.0f);
+
+	Material::LightSet modulatedSun = sun;
+	modulatedSun.ambient = sun.ambient * Material::multiBounceAO(sample.ambientOcclusion, sample.albedo);
+	glm::vec3 radiance = Material::shadePbr(surface, modulatedSun, mat);
+	if (!lights.empty()) {
+		radiance += Material::shadePunctualLights(surface, lights, mat);
+	}
+	radiance += sample.emissive;
+	return radiance;
+}
+
+struct DeferredPass::GBufferLayout {
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::UniformBufferBindingLayout, 3> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
+										  Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
+	} };
+	std::array<Kld::SampledTextureBindingLayout, 5> sampledTextures { {
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+struct DeferredPass::LightingLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 5> sampledTextures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(DeferredLightingUniforms)),
+										  Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageBufferBindingLayout, 3> storageBuffers { {
+		Kld::StorageBufferBindingLayout { 0, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Compute },
+		Kld::StorageBufferBindingLayout { 1, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Compute },
+		Kld::StorageBufferBindingLayout { 2, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> storageImages { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly, Kld::ShaderStage::Compute },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+DeferredPass::DeferredPass() = default;
+DeferredPass::~DeferredPass() = default;
+DeferredPass::DeferredPass(DeferredPass&&) noexcept = default;
+DeferredPass& DeferredPass::operator=(DeferredPass&&) noexcept = default;
+
+DeferredPass DeferredPass::create(ResourceFactory& factory,
+								  std::uint16_t width,
+								  std::uint16_t height,
+								  Kld::TextureFormat hdrFormat,
+								  Kld::TextureFormat depthFormat)
+{
+	if (width == 0 || height == 0) {
+		throw std::invalid_argument("DeferredPass: target extent must be non-zero");
+	}
+
+	DeferredPass pass;
+	pass.factory_ = &factory;
+	pass.width_ = width;
+	pass.height_ = height;
+
+	RenderTargetDescription gbufDesc;
+	gbufDesc.width = width;
+	gbufDesc.height = height;
+	gbufDesc.colorFormat = Kld::TextureFormat::RGBA8U;
+	gbufDesc.extraColorFormats = {
+		Kld::TextureFormat::RGBA16F,
+		Kld::TextureFormat::RGBA16F,
+		Kld::TextureFormat::RGBA16F,
+	};
+	gbufDesc.extraClearColors = {
+		glm::fvec4(0.5f, 1.0f, 0.5f, 0.5f),
+		glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f),
+		glm::fvec4(0.0f, 0.0f, 0.0f, 0.0f),
+	};
+	gbufDesc.sampleable = true;
+	gbufDesc.storage = false;
+	gbufDesc.depth = true;
+	gbufDesc.depthFormat = depthFormat;
+	gbufDesc.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 0.0f);
+	pass.gbuffer_ = RenderTarget::create(factory, gbufDesc);
+
+	StorageTargetDescription litDesc;
+	litDesc.width = width;
+	litDesc.height = height;
+	litDesc.format = hdrFormat;
+	pass.litTarget_ = StorageTarget::create(factory, litDesc);
+
+	const EmbeddedShader& vert = embeddedShader("lambert.vert");
+	const EmbeddedShader& frag = embeddedShader("gbuffer.frag");
+	Pipeline shaderProgram(
+		{ ShaderBinary(vert.stage, vert.wordSpan()),
+		  ShaderBinary(frag.stage, frag.wordSpan()) },
+		canonicalAttributes(), sizeof(CanonicalDeferredVertex));
+
+	auto gLayout = std::make_shared<GBufferLayout>();
+	gLayout->binaries = shaderProgram.shaderDescriptors();
+	gLayout->vertexInput = shaderProgram.vertexInput();
+	gLayout->binding.uniformBuffers = gLayout->uniformBuffers.data();
+	gLayout->binding.uniformBufferCount = static_cast<std::uint32_t>(gLayout->uniformBuffers.size());
+	gLayout->binding.sampledTextures = gLayout->sampledTextures.data();
+	gLayout->binding.sampledTextureCount = static_cast<std::uint32_t>(gLayout->sampledTextures.size());
+	gLayout->binding.samplers = gLayout->samplers.data();
+	gLayout->binding.samplerCount = static_cast<std::uint32_t>(gLayout->samplers.size());
+	factory.retain(gLayout);
+	pass.gbufferPipeline_ = factory.createPipeline(
+		"LotteDeferredGBuffer",
+		gLayout->binaries.data(),
+		static_cast<std::uint32_t>(gLayout->binaries.size()),
+		&gLayout->vertexInput,
+		&gLayout->binding);
+
+	const EmbeddedShader& comp = embeddedShader("deferred_lighting.comp");
+	auto lLayout = std::make_shared<LightingLayout>();
+	lLayout->shader = comp.descriptor();
+	lLayout->binding.sampledTextures = lLayout->sampledTextures.data();
+	lLayout->binding.sampledTextureCount = static_cast<std::uint32_t>(lLayout->sampledTextures.size());
+	lLayout->binding.samplers = lLayout->samplers.data();
+	lLayout->binding.samplerCount = static_cast<std::uint32_t>(lLayout->samplers.size());
+	lLayout->binding.uniformBuffers = lLayout->uniformBuffers.data();
+	lLayout->binding.uniformBufferCount = static_cast<std::uint32_t>(lLayout->uniformBuffers.size());
+	lLayout->binding.storageBuffers = lLayout->storageBuffers.data();
+	lLayout->binding.storageBufferCount = static_cast<std::uint32_t>(lLayout->storageBuffers.size());
+	lLayout->binding.storageImages = lLayout->storageImages.data();
+	lLayout->binding.storageImageCount = static_cast<std::uint32_t>(lLayout->storageImages.size());
+	factory.retain(lLayout);
+	pass.lightingPipeline_ = factory.createComputePipeline(
+		"LotteDeferredLighting", &lLayout->shader, &lLayout->binding);
+
+	pass.linearSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
+												Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.whiteFallback_ = makeSolid1x1(factory, 255, 255, 255, 255);
+	pass.flatNormalFallback_ = makeSolid1x1(factory, 128, 128, 255, 255);
+	pass.blackFallback_ = makeSolid1x1(factory, 0, 0, 0, 255);
+	return pass;
+}
+
+void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
+								  const Camera& camera,
+								  bool clear)
+{
+	if (!isValid()) {
+		throw std::logic_error("DeferredPass::recordGeometry: pass is invalid");
+	}
+	// Pre-create all uniform buffers BEFORE opening RenderPassScope.
+	const FrameUniforms frame = frameUniformsOf(camera, Material::LightSet {});
+	auto frameData = std::make_shared<FrameUniforms>(frame);
+	const void* framePtr = frameData.get();
+	factory_->retain(std::move(frameData));
+	frameBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, framePtr));
+
+	struct DrawBuffers {
+		Buffer object;
+		Buffer surface;
+	};
+	std::vector<DrawBuffers> perDraw;
+	perDraw.reserve(draws.size());
+	for (const DeferredDraw& draw : draws) {
+		auto objData = std::make_shared<ObjectUniforms>();
+		objData->model = draw.model;
+		objData->tint = draw.tint;
+		const void* objPtr = objData.get();
+		factory_->retain(std::move(objData));
+
+		auto surfData = std::make_shared<DeferredSurfaceUniforms>(draw.surface);
+		const void* surfPtr = surfData.get();
+		factory_->retain(std::move(surfData));
+
+		DrawBuffers buffers;
+		buffers.object = factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+			Kld::BUFFER_USAGE_UNIFORM, objPtr);
+		buffers.surface = factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
+			Kld::BUFFER_USAGE_UNIFORM, surfPtr);
+		perDraw.push_back(std::move(buffers));
+	}
+
+	RenderPassOptions options;
+	options.clearColor = clear;
+	options.clearDepth = clear;
+	options.storeColor = true;
+	options.storeDepth = true;
+	CommandBuffer& commands = factory_->commands();
+	RenderPassScope scope = gbuffer_.beginPass(commands, options);
+
+	const ClipSpaceConventions& conv = camera.conventions();
+	const PixelRect vp = conv.halRect(
+		PixelRect { 0.0f, 0.0f, float(width_), float(height_) }, float(height_));
+	KldOopDetail::setViewport(commands, vp.x, vp.y, vp.width, vp.height, 0.0f, 1.0f);
+	KldOopDetail::setScissor(commands, static_cast<std::int32_t>(std::lround(vp.x)),
+							 static_cast<std::int32_t>(std::lround(vp.y)),
+							 static_cast<std::uint32_t>(std::max(vp.width, 0.0f)),
+							 static_cast<std::uint32_t>(std::max(vp.height, 0.0f)));
+
+	Kld::OpSetDepthStencilState depthState {};
+	depthState.depthTestEnabled = true;
+	depthState.depthWriteEnabled = true;
+	depthState.depthCompare = Kld::CompareOp::LessOrEqual;
+	KldOopDetail::setDepthStencilState(commands, depthState);
+
+	Kld::OpSetBlendState blendState {};
+	blendState.enabled = false;
+	blendState.colorWriteMask = static_cast<std::uint8_t>(Kld::COLOR_WRITE_ALL);
+	KldOopDetail::setBlendState(commands, blendState);
+
+	gbufferPipeline_.bind();
+	linearSampler_.bind(1);
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 0u, frameBuffer_->id(), 0u,
+			static_cast<std::uint32_t>(sizeof(FrameUniforms)) } } });
+
+	for (std::size_t i = 0; i < draws.size(); ++i) {
+		const DeferredDraw& draw = draws[i];
+		Kld::OpSetRasterizerState raster {};
+		raster.cullMode = draw.cull;
+		raster.frontFace = Kld::FrontFace::CounterClockwise;
+		raster.polygonMode = Kld::PolygonMode::Fill;
+		KldOopDetail::setRasterizerState(commands, raster);
+
+		const Kld::HandleId t1 = draw.baseColourTexture != 0 ? draw.baseColourTexture : whiteFallback_.id();
+		const Kld::HandleId t2 = draw.metallicRoughnessTexture != 0 ? draw.metallicRoughnessTexture : whiteFallback_.id();
+		const Kld::HandleId t3 = draw.normalTexture != 0 ? draw.normalTexture : flatNormalFallback_.id();
+		const Kld::HandleId t4 = draw.occlusionTexture != 0 ? draw.occlusionTexture : whiteFallback_.id();
+		const Kld::HandleId t5 = draw.emissiveTexture != 0 ? draw.emissiveTexture : blackFallback_.id();
+		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 1u, t1, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 2u, t2, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 3u, t3, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 4u, t4, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 5u, t5, Kld::TextureBindingType::Texture2D } } });
+
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 1u, perDraw[i].surface.id(), 0u,
+				static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)) } } });
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 4u, perDraw[i].object.id(), 0u,
+				static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
+		recordBind(commands, draw.mesh);
+		recordDraw(commands, draw.mesh, draw.range);
+	}
+}
+
+void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
+{
+	if (!isValid()) {
+		throw std::logic_error("DeferredPass::recordLighting: pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+
+	// Transition all 4 G-buffer colour attachments + depth to shader-read before compute.
+	for (std::size_t idx = 0; idx < gbuffer_.colorAttachmentCount(); ++idx) {
+		recordImageBarrier(commands, gbuffer_.colorImage(idx).id(),
+			Kld::ResourceState::ColorAttachment, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::ACCESS_COLOR_ATTACHMENT_WRITE, Kld::ACCESS_SHADER_READ);
+	}
+	if (gbuffer_.depthImage().id() != 0) {
+		recordImageBarrier(commands, gbuffer_.depthImage().id(),
+			Kld::ResourceState::DepthStencilAttachment, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_LATE_FRAGMENT_TESTS, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::ACCESS_DEPTH_STENCIL_WRITE, Kld::ACCESS_SHADER_READ);
+	}
+
+	const bool useClusters = (settings.clusterLists != nullptr
+		&& settings.clusterGrid.clusterCount() > 0
+		&& settings.clusterLists->maxLightsPerCluster() > 0);
+
+	auto uniforms = std::make_shared<DeferredLightingUniforms>();
+	uniforms->inverseViewProjection = glm::inverse(settings.camera.canonicalViewProjection());
+	uniforms->cameraPosition = glm::fvec4(settings.camera.position(), 1.0f);
+	const bool sunEnabled = glm::dot(settings.sun.directional.colour, settings.sun.directional.colour) > 0.0f;
+	uniforms->lightDirection = glm::fvec4(settings.sun.directional.direction,
+										  sunEnabled ? 1.0f : 0.0f);
+	uniforms->lightColour = glm::fvec4(settings.sun.directional.colour, 1.0f);
+	uniforms->ambient = glm::fvec4(settings.sun.ambient, 1.0f);
+	const bool yUp = (settings.camera.conventions().yAxis() == Kld::ClipSpaceYAxis::Up);
+	const bool zeroToOne = (settings.camera.depthRange() == Elv::Util::ClipDepthRange::ZeroToOne);
+	uniforms->viewportInfo = glm::fvec4(float(width_), float(height_),
+										yUp ? 1.0f : 0.0f, zeroToOne ? 1.0f : 0.0f);
+	uniforms->clusterGrid = useClusters
+		? glm::uvec4(settings.clusterGrid.x, settings.clusterGrid.y, settings.clusterGrid.z,
+					 settings.clusterLists->maxLightsPerCluster())
+		: glm::uvec4(0u, 0u, 0u, 0u);
+	uniforms->clusterSliceDepth = glm::fvec4(
+		settings.clusterGrid.nearPlane,
+		settings.clusterGrid.farPlane,
+		settings.clusterGrid.slices == ClusterSliceDistribution::Logarithmic ? 1.0f : 0.0f,
+		static_cast<float>(settings.punctualLights.size()));
+	uniforms->clearColour = glm::fvec4(settings.clearColor, 1.0f);
+	const void* uPtr = uniforms.get();
+	factory_->retain(std::move(uniforms));
+	lightingUniformBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(DeferredLightingUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, uPtr));
+
+	auto lightsVec = std::make_shared<std::vector<GpuPunctualLight>>();
+	if (settings.punctualLights.empty()) {
+		lightsVec->push_back(GpuPunctualLight {});
+	} else {
+		lightsVec->reserve(settings.punctualLights.size());
+		for (const Material::PunctualLight& light : settings.punctualLights) {
+			lightsVec->push_back(packPunctualLight(light));
+		}
+	}
+	const std::uint32_t lightsBytes = static_cast<std::uint32_t>(lightsVec->size() * sizeof(GpuPunctualLight));
+	const void* lightsPtr = lightsVec->data();
+	factory_->retain(std::move(lightsVec));
+	punctualBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
+		lightsBytes, Kld::BUFFER_USAGE_STORAGE, lightsPtr));
+
+	auto countsVec = std::make_shared<std::vector<std::uint32_t>>();
+	auto indicesVec = std::make_shared<std::vector<std::uint32_t>>();
+	if (useClusters) {
+		const std::size_t cellCount = settings.clusterLists->clusterCount();
+		const std::uint32_t cap = settings.clusterLists->maxLightsPerCluster();
+		countsVec->resize(cellCount, 0u);
+		indicesVec->resize(cellCount * std::size_t(cap), 0u);
+		for (std::size_t cell = 0; cell < cellCount; ++cell) {
+			const std::span<const std::uint32_t> cellLights = settings.clusterLists->lights(cell);
+			(*countsVec)[cell] = static_cast<std::uint32_t>(cellLights.size());
+			const std::size_t base = cell * std::size_t(cap);
+			for (std::size_t i = 0; i < cellLights.size(); ++i) {
+				(*indicesVec)[base + i] = cellLights[i];
+			}
+		}
+	}
+	if (countsVec->empty()) countsVec->push_back(0u);
+	if (indicesVec->empty()) indicesVec->push_back(0u);
+	const std::uint32_t countsBytes = static_cast<std::uint32_t>(countsVec->size() * sizeof(std::uint32_t));
+	const std::uint32_t indicesBytes = static_cast<std::uint32_t>(indicesVec->size() * sizeof(std::uint32_t));
+	const void* countsPtr = countsVec->data();
+	const void* indicesPtr = indicesVec->data();
+	factory_->retain(std::move(countsVec));
+	factory_->retain(std::move(indicesVec));
+	clusterCountBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
+		countsBytes, Kld::BUFFER_USAGE_STORAGE, countsPtr));
+	clusterIndexBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
+		indicesBytes, Kld::BUFFER_USAGE_STORAGE, indicesPtr));
+
+	lightingPipeline_.bind();
+	linearSampler_.bind(0);
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 0u, gbuffer_.colorImage(0).id(), Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 1u, gbuffer_.colorImage(1).id(), Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 2u, gbuffer_.colorImage(2).id(), Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 3u, gbuffer_.colorImage(3).id(), Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 4u, gbuffer_.depthImage().id(), Kld::TextureBindingType::Texture2D } } });
+
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 0u, lightingUniformBuffer_->id(), 0u,
+			static_cast<std::uint32_t>(sizeof(DeferredLightingUniforms)) } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+		{ .opBindStorageBuffer = { 0u, punctualBuffer_->id(), 0u, lightsBytes } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+		{ .opBindStorageBuffer = { 1u, clusterCountBuffer_->id(), 0u, countsBytes } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+		{ .opBindStorageBuffer = { 2u, clusterIndexBuffer_->id(), 0u, indicesBytes } } });
+	litTarget_.bindStorage(0, Kld::StorageAccess::WriteOnly);
+
+	const std::uint32_t groupsX = (std::uint32_t(width_) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(height_) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+		{ .opDispatchCompute = { groupsX, groupsY, 1u } } });
+
+	recordImageBarrier(commands, litTarget_.imageHandle(),
+		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::PIPELINE_STAGE_FRAGMENT_SHADER | Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+}
+
+void DeferredPass::recordWithWboit(std::span<const DeferredDraw> opaqueDraws,
+								   const DeferredLightingSettings& settings,
+								   WboitPass& wboit,
+								   std::span<const WboitEmitDraw> transparentDraws,
+								   bool clearGBuffer)
+{
+	recordGeometry(opaqueDraws, settings.camera, clearGBuffer);
+	recordLighting(settings);
+	const FrameUniforms frame = frameUniformsOf(settings.camera, settings.sun);
+	wboit.recordEmit(frame, transparentDraws);
+	wboit.record(litTarget_.imageHandle());
+}
+
+} // namespace Gfx
+} // namespace Lotte

@@ -533,6 +533,7 @@ SOURCES += \
     tests/elvavena/SpatialMathTests.cpp \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/Batch7Tests.cpp \
+    tests/graphics/Batch8CTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \
     tests/graphics/SceneSeamsTests.cpp \
