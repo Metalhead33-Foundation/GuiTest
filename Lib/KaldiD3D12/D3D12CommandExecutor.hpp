@@ -300,6 +300,8 @@ struct FrameSlot {
 	std::array<std::uint32_t, 4> used {};
 	/** @brief Bytes used in the upload ring. */
 	std::uint64_t uploaded = 0;
+	/** @brief Dedicated upload buffers allocated when a frame exceeds its ring slice. */
+	std::vector<ID3D12Resource*> overflowUploads;
 };
 
 /**
@@ -478,8 +480,9 @@ private:
 	FrameSlot& slot() noexcept { return frames_[frameSlot_]; }
 	Kld::HalStatus transitionTexture(TextureObject& object, D3D12_RESOURCE_STATES state);
 	Kld::HalStatus transitionBuffer(BufferObject& object, D3D12_RESOURCE_STATES state);
-	/** @brief Copies @p size bytes into the upload ring and returns the GPU virtual address. */
-	Kld::HalStatus stageUpload(const void* data, std::uint64_t size, D3D12_GPU_VIRTUAL_ADDRESS& address);
+	/** @brief Copies @p size bytes into the current slot's upload slice (or an overflow buffer). */
+	Kld::HalStatus stageUpload(const void* data, std::uint64_t size,
+				   ID3D12Resource*& outResource, std::uint64_t& outOffset);
 
 	// Descriptors.
 	/** @brief Allocates @p count descriptors of @p kind from the current slot's ring. */
@@ -585,7 +588,7 @@ private:
 	bool recording_ = false;
 	bool frameOpen_ = false;
 
-	/** @brief Upload ring, persistently mapped. */
+	/** @brief Upload ring, persistently mapped (one slice of @ref uploadRingSize per frame slot). */
 	ID3D12Resource* uploadBuffer_ = nullptr;
 	std::uint8_t* uploadMapped_ = nullptr;
 	static constexpr std::uint64_t uploadRingSize = 8ull * 1024ull * 1024ull;

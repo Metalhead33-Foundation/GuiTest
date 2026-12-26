@@ -246,9 +246,9 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 		throw std::runtime_error("D3D12CommandExecutor: CreateRootSignature failed");
 	}
 
-	// Upload ring: one persistently mapped buffer, bumped per recorded command.
+	// Upload ring: one persistently mapped buffer with a disjoint slice per frame slot.
 	D3D12_HEAP_PROPERTIES uploadHeap = heapProperties(D3D12_HEAP_TYPE_UPLOAD);
-	D3D12_RESOURCE_DESC uploadDesc = bufferDescription(uploadRingSize);
+	D3D12_RESOURCE_DESC uploadDesc = bufferDescription(uploadRingSize * frames_.size());
 	result = device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &uploadDesc,
 						 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
 						 IID_PPV_ARGS(&uploadBuffer_));
@@ -367,6 +367,10 @@ void CommandExecutor::releaseAll() noexcept
 		release(entry.second.heap);
 	}
 	for (FrameSlot& frame : frames_) {
+		for (ID3D12Resource*& overflow : frame.overflowUploads) {
+			release(overflow);
+		}
+		frame.overflowUploads.clear();
 		release(frame.list);
 		release(frame.allocator);
 	}
@@ -557,6 +561,10 @@ Kld::HalStatus CommandExecutor::ensureRecording()
 	frame.list->SetDescriptorHeaps(2, heaps);
 	frame.list->SetGraphicsRootSignature(rootSignature_);
 	frame.list->SetComputeRootSignature(rootSignature_);
+	for (ID3D12Resource*& overflow : frame.overflowUploads) {
+		release(overflow);
+	}
+	frame.overflowUploads.clear();
 	frame.used = { 0, 0, 0, 0 };
 	frame.uploaded = 0;
 	tableHandles_ = {};
@@ -661,24 +669,57 @@ D3D12_CPU_DESCRIPTOR_HANDLE CommandExecutor::allocateDescriptor(std::uint32_t ki
 }
 
 Kld::HalStatus CommandExecutor::stageUpload(const void* data, std::uint64_t size,
-					    D3D12_GPU_VIRTUAL_ADDRESS& address)
+					    ID3D12Resource*& outResource,
+					    std::uint64_t& outOffset)
 {
-	address = 0;
+	outResource = nullptr;
+	outOffset = 0;
 	if (data == nullptr || size == 0) {
 		return Kld::HalOk;
 	}
+	// Ensure the current slot has finished and reset before touching its slice or overflow list.
+	const Kld::HalStatus recording = ensureRecording();
+	if (!recording.ok()) {
+		return recording;
+	}
 	FrameSlot& frame = slot();
-	const std::uint64_t aligned = (frame.uploaded + 255ull) & ~255ull;
-	if (aligned + size > uploadRingSize) {
+	// 512-byte alignment satisfies both D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT and 256-byte CBVs.
+	const std::uint64_t aligned = (frame.uploaded + 511ull) & ~511ull;
+	if (aligned + size <= uploadRingSize) {
+		if (uploadMapped_ == nullptr || uploadBuffer_ == nullptr) {
+			return fail(Kld::HalStatusCode::InitializationFailed,
+				    "the upload ring is not mapped");
+		}
+		const std::uint64_t sliceOffset =
+			static_cast<std::uint64_t>(frameSlot_) * uploadRingSize + aligned;
+		std::memcpy(uploadMapped_ + sliceOffset, data, static_cast<std::size_t>(size));
+		outResource = uploadBuffer_;
+		outOffset = sliceOffset;
+		frame.uploaded = aligned + size;
+		return Kld::HalOk;
+	}
+	// Overflow path: allocate a dedicated upload buffer kept alive until this frame slot retires.
+	const std::uint64_t allocSize = (size + 511ull) & ~511ull;
+	D3D12_HEAP_PROPERTIES uploadHeap = heapProperties(D3D12_HEAP_TYPE_UPLOAD);
+	D3D12_RESOURCE_DESC uploadDesc = bufferDescription(allocSize);
+	ID3D12Resource* overflow = nullptr;
+	if (FAILED(context_.device()->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE,
+							 &uploadDesc,
+							 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+							 IID_PPV_ARGS(&overflow)))) {
 		return fail(Kld::HalStatusCode::AllocationFailed,
-			    "the upload ring is full; the stream uploads more than 8 MiB in one submission");
+			    "CreateCommittedResource(overflow upload) failed");
 	}
-	if (uploadMapped_ == nullptr || uploadBuffer_ == nullptr) {
-		return fail(Kld::HalStatusCode::InitializationFailed, "the upload ring is not mapped");
+	void* mapped = nullptr;
+	if (FAILED(overflow->Map(0, nullptr, &mapped)) || mapped == nullptr) {
+		overflow->Release();
+		return fail(Kld::HalStatusCode::AllocationFailed, "overflow upload buffer Map failed");
 	}
-	std::memcpy(uploadMapped_ + aligned, data, static_cast<std::size_t>(size));
-	address = uploadBuffer_->GetGPUVirtualAddress() + aligned;
-	frame.uploaded = aligned + size;
+	std::memcpy(mapped, data, static_cast<std::size_t>(size));
+	overflow->Unmap(0, nullptr);
+	frame.overflowUploads.push_back(overflow);
+	outResource = overflow;
+	outOffset = 0;
 	return Kld::HalOk;
 }
 
