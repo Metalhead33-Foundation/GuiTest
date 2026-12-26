@@ -82,10 +82,13 @@ float4 cascadeSampleLevel(StructuredBuffer<float4> intervals, CascadeLevelInfo l
     return result;
 }
 
+// Matches `Lotte::Gfx::ForwardPassCascadeMaxLevels`.
+static const uint kCascadeMaxLevels = 8u;
+
 // `Gfx::mergeRadianceCascades` (volume): the levels in ladder order, near to far.
 float4 cascadeMerge(StructuredBuffer<float4> intervals, StructuredBuffer<CascadeLevelInfo> ladder,
                     float3 position, float3 direction) {
-    const uint levels = ladder[0].layout.x;
+    const uint levels = min(ladder[0].layout.x, kCascadeMaxLevels);
     float4 merged = float4(0.0, 0.0, 0.0, 1.0);
     for (uint level = 0u; level < levels; ++level) {
         const float4 sampled = cascadeSampleLevel(intervals, ladder[1u + level], position,

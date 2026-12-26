@@ -255,6 +255,34 @@ TEST_CASE("The GL combined-sampler map keeps per-binding sampler units",
 	CHECK(unitsFor(15) == std::vector<std::uint32_t> { 33 });
 }
 
+TEST_CASE("The forward shader keeps radiance-cascade SSBO slots clear of the morph buffer",
+		  "[shader][embedded][gl]")
+{
+	using namespace Lotte::Gfx;
+	GL::GlslOptions desktop;
+	desktop.version = 430;
+	desktop.es = false;
+
+	const std::string morphVert =
+		GL::spirvToGlsl(embeddedShader("lambert_morph.vert").descriptor(), desktop);
+	REQUIRE(morphVert.find("layout(binding = 6, std430)") != std::string::npos);
+	CHECK(morphVert.find("morphTexels") != std::string::npos);
+
+	const std::string frag =
+		GL::spirvToGlsl(embeddedShader("lambert.frag").descriptor(), desktop);
+	// Slot 6 belongs exclusively to the vertex-stage morph buffer; OpenGL shares SSBO binding
+	// points across stages, so reusing slot 6 in the fragment shader made float morph weights
+	// read as huge cascade level counts (Xid 109 GPU hang).
+	CHECK(frag.find("layout(binding = 6, std430)") == std::string::npos);
+	CHECK(frag.find("layout(binding = 7, std430) readonly buffer type_StructuredBuffer_CascadeLevelInfo")
+		!= std::string::npos);
+	CHECK(frag.find("cascadeLadder") != std::string::npos);
+	CHECK(frag.find("layout(binding = 8, std430) readonly buffer cascadeIntervals")
+		!= std::string::npos);
+	// Defensive upper-bound clamp matching ForwardPassCascadeMaxLevels (8).
+	CHECK(frag.find("min(cascadeLadder._m0[0u]._layout.x, 8u)") != std::string::npos);
+}
+
 TEST_CASE("The coverage probe writes the sample mask and GL gates it on sample shading",
 		  "[shader][embedded][gl][msaa]")
 {

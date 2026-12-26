@@ -123,12 +123,12 @@ float clusterSliceCoordinate(uint4 grid, float4 sliceDepth, float unitDepth) {
 // term (or the sky cube) is the fallback.
 [[vk::binding(5, 3)]] StructuredBuffer<float4> probeIrradiance : register(t9);
 // The radiance cascade (`Gfx::RadianceCascadePass` / `RadianceCascadeProducerPass`): the ladder
-// descriptor at slot 6 (entry 0 is the header, `layout.x` = level count; a zeroed fallback reads
-// as "no cascade") and the packed intervals at slot 7. Read through `radiance_cascade.hlsl`, the
+// descriptor at slot 7 (entry 0 is the header, `layout.x` = level count; a zeroed fallback reads
+// as "no cascade") and the packed intervals at slot 8. Read through `radiance_cascade.hlsl`, the
 // twin of `Gfx::sampleRadianceCascade` / `mergeRadianceCascades` / `CascadeIrradianceField`.
 // When a cascade is bound it answers the diffuse ambient term, ahead of the probe grid.
-[[vk::binding(6, 3)]] StructuredBuffer<CascadeLevelInfo> cascadeLadder : register(t10);
-[[vk::binding(7, 3)]] StructuredBuffer<float4> cascadeIntervals : register(t11);
+[[vk::binding(7, 3)]] StructuredBuffer<CascadeLevelInfo> cascadeLadder : register(t10);
+[[vk::binding(8, 3)]] StructuredBuffer<float4> cascadeIntervals : register(t11);
 // Material samplers: the forward pass declares 16 sampler bindings (the D3D11/12 per-stage
 // cap): 0 shadow, 6 environment/IBL/portal, and 14 material channels. The five core textures
 // own channels 1..5; extension companion textures share their feature family's channel (the
