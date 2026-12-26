@@ -364,6 +364,7 @@ failure this section exists to catch.
 | [`ElvNormDenorm.hpp`](../Lib/Elvavena/Util/Math/ElvNormDenorm.hpp) | `Rounding`, `_fnorm_fdenorm`, `_dnorm_ddenorm`, `fnormalize`/`fdenormalize`, `dnormalize`/`ddenormalize`, `normalizing_cast` | how does a value become a normalized float and back, and how is it rounded? |
 | [`ElvObserv.hpp`](../Lib/Elvavena/Util/Core/ElvObserv.hpp) | `Observer`, `Observable`, `Progress`, `NotifyPropertyChanged` | how do I notify dependents when a value changes? |
 | [`ElvPollingEventLoop.hpp`](../Lib/Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp) | `PollingEventLoop` | how do I run a loop over an `EventPoller` with a wakeup handle? |
+| [`ElvProfiler.hpp`](../Lib/Elvavena/Util/Runtime/ElvProfiler.hpp) | `Profiler`, `ProfileZone`, `ProfileSink`, `ProfileFrame`, `ProfileSample`, `ProfileCounter` | how do I profile scoped CPU zones, counters and frames and export Chrome `trace_event` JSON? |
 | [`ElvRay.hpp`](../Lib/Elvavena/Util/Math/ElvRay.hpp) | `Ray`, `RayHit`, `intersect`, `intersects` | how do I represent a ray and test it against an `Aabb` or `Sphere`? |
 | [`ElvSpatialHash.hpp`](../Lib/Elvavena/Util/Math/ElvSpatialHash.hpp) | `SpatialHash`, `SpatialCell`, `SpatialCellHash` | how do I get unique candidate indices for a query box without walking the whole scene? |
 | [`ElvRingBuffer.hpp`](../Lib/Elvavena/Util/Containers/ElvRingBuffer.hpp) | `RingBuffer` | how do I keep the last N samples cheaply? |

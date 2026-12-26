@@ -12,7 +12,7 @@ higher layers reuse instead of reimplementing.
 **Status: implemented, with the networking foundation through M4 + the M5 reference
 pipeline, the minimal HTTP core, the platform I/O seam, and the session security and
 NAT-traversal seams.** The library is usable today. It is a shared library with
-twenty-one compiled translation units; the rest of its surface is header-only.
+twenty-two compiled translation units; the rest of its surface is header-only.
 
 ## Build and consumption
 
@@ -30,7 +30,8 @@ Compiled units: `Io/ElvDataSerializationSchema.cpp`, `Io/ElvIoDeviceProxy.cpp`,
 `Util/Core/ElvRng.cpp`, `Util/Concurrency/ElvEventLoop.cpp`,
 `Util/Concurrency/ElvPollingEventLoop.cpp`, `Util/Concurrency/ElvThreadPool.cpp`,
 `Util/Math/ElvFrustum.cpp`, `Util/Runtime/ElvLogging.cpp`, `Util/Runtime/ElvLaunchOptions.cpp`,
-`Util/Runtime/ElvSettings.cpp`, `Util/Serialization/ElvUuid.cpp`, `Util/Serialization/r128.c`.
+`Util/Runtime/ElvProfiler.cpp`, `Util/Runtime/ElvSettings.cpp`, `Util/Serialization/ElvUuid.cpp`,
+`Util/Serialization/r128.c`.
 Everything else is inline/template code in headers.
 
 ## Implemented
@@ -106,7 +107,7 @@ token remains an anti-spoofing identity hint, not a security mechanism.
 | Algorithms / math | `ElvFixedPoint.hpp` (+ `ElvFixedPointStr.hpp`, the free-function spellings of its exact decimal conversion), `ElvFixedPointMath.hpp`, `r128.h` (the vendored 64.64 arithmetic the spin box can offer), `ElvInterpolation.hpp` (`lerp`/`blerp`/`tlerp`, the weight structs, and the clamped `bilinearSample`/`trilinearSample` grid samplers), `ElvFft.hpp` (`isPowerOfTwo`, `FftDirection`, `fft1D`/`fft2D`: the in-place radix-2 FFT over `glm::fvec2`, unnormalised both ways), `ElvMathUtil.hpp` (`div_ceil`, `clamp01`, `toUnorm8`/`fromUnorm8`, `smoothStep`, `exponentialSmooth`), `ElvLuminance.hpp` (`rec709Luminance`, the one Rec. 709 luma dot product), `ElvNormDenorm.hpp`, `ElvDither.hpp`, `ElvBlueNoise.hpp` (deterministic blue-noise-style threshold/dither), `ElvEdgeFunction.hpp`, `ElvFuzzy.hpp` (fuzzy logic), `ElvSpanHelpers.hpp`, `ElvIntegralIterator.hpp`, `ElvContinuousIterator.hpp`, `ElvEndianness.hpp`, `ElvChecksum.hpp` (CRC-32C and FNV-1a for stable wire checksums) |
 | Identity / random | `ElvRng.hpp` (`Rng` — the `MhRNG` recurrence, modelling the standard engine vocabulary — plus the `UniformRandomEngine`/`SeededRandomEngine` concepts every seeded API is templated on), `ElvUuid.hpp` (128-bit identifiers, text parsing, time+random layouts, streaming and hashing), `ElvSnowflake.hpp` (64-bit time-ordered identifiers with the epoch as a template parameter and `constexpr` field decoders) |
 | Strings | `ElvStringUtil.hpp` (`trim`/`trimLeft`/`trimRight`/`trimCopy`, `asciiLower`/`asciiUpper`/`asciiLowerChar`/`asciiUpperChar`, `equalsIgnoreCaseAscii`; the shared ASCII trim/case owner) |
-| Runtime / platform | `ElvDynamicLib.hpp` (`dlopen`/`LoadLibrary` wrapper), `ElvEventLoop.hpp` (single background command thread with `enqueue`/`enqueueAsync`/`enqueueSync`), `ElvPollingEventLoop.hpp` (command pump + `EventPoller`/wakeup reactor, function-pointer readiness handlers, per-handle one-shot/repeating timers and `std::stop_token` cancellation that wakes an in-flight poll wait), `ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp` (executor concept), `ElvSignal.hpp` (`Signal`/`Connection`/`ScopedConnection` — the in-tree replacement for the third-party `sigslot.h`), `ElvException.hpp`, `ElvUtilGlobals.hpp` (API visibility macros, `DEFINE_PTR`/`DEFINE_CLASS`/`DEFINE_STRUCT`) |
+| Runtime / platform | `ElvDynamicLib.hpp` (`dlopen`/`LoadLibrary` wrapper), `ElvEventLoop.hpp` (single background command thread with `enqueue`/`enqueueAsync`/`enqueueSync`), `ElvPollingEventLoop.hpp` (command pump + `EventPoller`/wakeup reactor, function-pointer readiness handlers, per-handle one-shot/repeating timers and `std::stop_token` cancellation that wakes an in-flight poll wait), `ElvProfiler.hpp` (`Profiler`/`ProfileZone`/`ProfileSink` CPU/frame zone profiler, counter bus and Chrome `trace_event` JSON exporter), `ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp` (executor concept), `ElvSignal.hpp` (`Signal`/`Connection`/`ScopedConnection` — the in-tree replacement for the third-party `sigslot.h`), `ElvException.hpp`, `ElvUtilGlobals.hpp` (API visibility macros, `DEFINE_PTR`/`DEFINE_CLASS`/`DEFINE_STRUCT`) |
 | RAII / scope cleanup | `ElvScopeGuard.hpp` (`ScopeGuard<Fn>`, `ScopeExitMode`, `makeScopeGuard`/`atScopeExit`, and the `ELV_SCOPE_EXIT` / `ELV_SCOPE_FAIL` / `ELV_SCOPE_SUCCESS` macros; failure/success modes use `std::uncaught_exceptions`), `ElvDeferStack.hpp` (`DeferStack`: fixed-capacity, non-allocating LIFO cleanup thunks in caller-owned storage; `defer`, LIFO `dismiss`, `runAll`) |
 | Third-party | `half.hpp` - vendored half-float implementation |
 
@@ -184,10 +185,11 @@ remaining limits of the current implementation:
       back into a rate, so loss recovery stays coarse.
 - [ ] Structured per-peer network telemetry (`Net/`): expose RTT, jitter, packet loss rate and
       per-channel/RPC/component byte rates to `LogBus` and `Console` (\ref doc_sdk_roadmap §3).
-- [ ] Lightweight CPU/frame zone profiler and telemetry bus (`Util/Runtime/`): scoped CPU zone
-      macros, hierarchical per-frame timing ring buffers, numeric counter/gauge sinks and a
-      Chrome `trace_event` JSON exporter (plus an optional external profiler hook) to correlate
-      CPU frame phases, streaming stalls and Kaldi GPU timestamps (\ref doc_sdk_roadmap §3).
+- [x] Lightweight CPU/frame zone profiler and telemetry bus (`Util/Runtime/`): `ElvProfiler.hpp`
+      provides scoped CPU zone macros (`ELV_PROFILE_ZONE`/`ELV_PROFILE_ZONE_CAT`), bounded
+      per-frame `RingBuffer` history, numeric counter/gauge tracking, `ProfileSink` listeners and
+      Chrome `trace_event` JSON export over `Elv::Io::Device` (`[elvavena][profiler]`;
+      \ref doc_sdk_roadmap §3).
 - [ ] DAG task / job graph (`Util/Concurrency/`): parent/child dependency counters and fences,
       `parallel_for` range batching with configurable grain size, and main/render-thread affinity
       pins over `ThreadPool` so per-frame culling, animation sampling, skin-palette evaluation and

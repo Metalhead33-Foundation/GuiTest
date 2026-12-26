@@ -17,6 +17,7 @@ SOURCES += \
     Net/ElvNetReplicationPolicy.cpp \
     Util/Runtime/ElvLogging.cpp \
     Util/Runtime/ElvLaunchOptions.cpp \
+    Util/Runtime/ElvProfiler.cpp \
     Util/Runtime/ElvSettings.cpp \
     Input/ElvInputMapping.cpp \
     Net/ElvNetSession.cpp \
@@ -67,6 +68,7 @@ HEADERS += \
     Net/ElvNetReplicationPolicy.hpp \
     Util/Runtime/ElvLogging.hpp \
     Util/Runtime/ElvLaunchOptions.hpp \
+    Util/Runtime/ElvProfiler.hpp \
     Util/Runtime/ElvSettings.hpp \
     Input/ElvInputMapping.hpp \
     Net/ElvNetSequence.hpp \
