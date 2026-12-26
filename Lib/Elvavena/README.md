@@ -170,12 +170,13 @@ Euphemy or the embedder, following the same seam pattern as `Elv::Io::Device`:
 The sources contain no explicit `TODO`/`FIXME` markers; the following are the actual
 remaining limits of the current implementation:
 
-- [ ] Broader WinSock/IPv6 socket-path coverage: the automated transport/HTTP coverage is a
-      Linux localhost smoke test (`[net][socket]`, `[http][socket]`), so the WinSock branch
-      and IPv6-specific paths are not exercised by CI yet. The readiness backends `kqueue`
-      and `WSAPoll` (plus `IOCP`) compile on other platforms but need platform CI to run;
-      `select(2)` is implemented as the fallback in Euphemy (`SelectPoller`) and covered on
-      Linux. `.github/workflows/platform-ci.yml` has not yet run on a Windows or BSD host.
+- [ ] **[Deferred]** Broader WinSock/IPv6 socket-path coverage: the automated transport/HTTP coverage
+      is a Linux localhost smoke test (`[net][socket]`, `[http][socket]`), so the WinSock branch and
+      IPv6-specific paths are not exercised by CI yet. The readiness backends `kqueue` and `WSAPoll`
+      (plus `IOCP`) compile on other platforms but remain **deferred** until non-Linux platform CI
+      runs (\ref doc_sdk_roadmap §8); `select(2)` is implemented as the fallback in Euphemy
+      (`SelectPoller`) and covered on Linux. `.github/workflows/platform-ci.yml` has not yet run on
+      a Windows or BSD host.
 - [x] Strict message ordering across fragmented reliable packets (`Net/ElvNetSession.cpp`):
       `ReliableOrdered` buffers reassembled fragmented messages by their starting sequence
       (`header.sequence - fragment.index`) and advances `nextExpected` by the message's

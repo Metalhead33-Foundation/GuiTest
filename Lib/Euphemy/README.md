@@ -275,17 +275,17 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
 - [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
       them into a concrete consumer (asset streaming payloads or per-frame scratch) before
       treating them as production code.
-- [ ] The platform wrappers are only *executed* on Linux: epoll, `select`, the polling loop,
-      io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
+- [ ] **[Deferred]** The platform wrappers are only *executed* on Linux: epoll, `select`, the polling
+      loop, io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
       chains, bundles, zero-copy sends, SQPOLL, futex/`waitid`/`msg_ring`) and the thread-pool
       fallback have tests; WSAPoll, IOCP and kqueue have not been run anywhere.
       `.github/workflows/platform-ci.yml` is the mechanism - it builds on Windows and FreeBSD and
-      runs the platform suite on macOS and FreeBSD - but **it has never run**, because no maintainer
-      has had a Windows or BSD host. Treat those backends as "compiles in principle" until a job
-      goes green.
-- [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
-      `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
-      behaviour are not exercised by CI yet.
+      runs the platform suite on macOS and FreeBSD - but **native Windows, macOS, iOS, Android, and
+      BSD validation remains deferred for the time being** (\ref doc_sdk_roadmap §8). Treat those
+      backends as "compiles in principle" until a job goes green.
+- [ ] **[Deferred]** The UDP transport's automated coverage is a Linux localhost smoke test
+      (`UnitTests` tag `[net][socket]`). The WinSock branch, IPv6-specific paths and platform
+      socket-option behaviour remain deferred until non-Linux CI runs (\ref doc_sdk_roadmap §8).
 - [ ] `EuphKTX2` decodes the container only: the BasisLZ/ETC1S/UASTC payloads are refused by name
       and no KTX2 or Basis encoder exists. Either a Basis Universal transcoder
       (`docs/ASSET_PIPELINE.md` §6) or platform-variant `.epak` resolution is needed so one cooked

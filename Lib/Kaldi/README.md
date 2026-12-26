@@ -242,11 +242,11 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [x] Define portable fallback values for `HalCapabilities` (default member initializers plus `halCapabilitiesNone()`) so backends that cannot probe a limit never report uninitialized data.
 - [ ] **Tile-local reuse for a tile-based GPU (input attachments) is the one render-pass piece still missing.** Load/store intent *is* acted on (`AttachmentLoadOp`/`AttachmentStoreOp` reach `VkExecutorResources`' `encodeLoadPolicy`/`encodeStorePolicy`, `RenderTarget` exposes store-policy toggles in `LteRenderTarget.hpp`), and the subpass/dependency vocabulary (`RenderPassSubpass`, `RenderPassDependency`, `OpNextSubpass`) is implemented. What no backend has is an *input attachment* / tile-local read of an attachment that stays on chip - the layered WBOIT emit and the multi-pass shadow reuse are where that cost would show first.
 - [ ] Shader-side atomics exist, but only 32-bit ones and no group-wide ballot or prefix operation. `InterlockedAdd` already compiles to SPIR-V and runs (`Lib/Lotte/Shaders/grass_compact.comp.hlsl`, `exposure_histogram.comp.hlsl`) over storage buffers and images; GLES 3.2 stops at 32-bit image atomics, and the portable subset has no `WaveActiveBallot`-style intrinsic (the grass compaction writes its prefix scan by hand in groupshared memory). Anything that needs an index and a count in one word has to pack them.
-- [ ] **Vulkan and Direct3D PSO / shader-binary disk caching (Direct3D pending).** Vulkan
-      `VkPipelineCache` persistence is implemented (`VkPipelineCache.hpp`, `[kaldi][vk][cache]`)
-      and wired through `kld_attach_shader_cache` (`<dir>/vk/<key>.bin`); extending the seam to
-      DXBC/DXIL bytecode and `ID3D12PipelineLibrary` PSOs on Direct3D 11/12 remains pending native
-      Windows validation (\ref doc_sdk_roadmap §6).
+- [ ] **[Deferred]** **Vulkan and Direct3D PSO / shader-binary disk caching (Direct3D deferred).**
+      Vulkan `VkPipelineCache` persistence is implemented (`VkPipelineCache.hpp`,
+      `[kaldi][vk][cache]`) and wired through `kld_attach_shader_cache` (`<dir>/vk/<key>.bin`);
+      extending the seam to DXBC/DXIL bytecode and `ID3D12PipelineLibrary` PSOs on Direct3D 11/12
+      remains **deferred** pending native Windows validation (\ref doc_sdk_roadmap §6, §8).
 - [x] **Present modes, frame pacing and swapchain resilience.** `PresentModeFlags` /
       `HalCapabilities::supportedPresentModes`, `MhRenderingDeviceCreationInfo::presentMode` and
       `maxFramesInFlight`, Vulkan surface present-mode selection and frame-slot clamping, and
@@ -260,9 +260,9 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [ ] **Device-lost diagnostics, async upload staging and native Windows validation (breadcrumbs landed).**
       `HalStatusCode::DeviceLost`, `VK_ERROR_DEVICE_LOST` mapping, and CPU debug-label/opcode
       breadcrumbs via `Device::lastDiagnosticBreadcrumb()` are implemented across `KaldiVK`,
-      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). Remaining: DXGI DRED /
-      `GetDeviceRemovedReason`, time-sliced/transfer-queue async staging uploads, and native
-      Windows SDK validation of `KaldiD3D11` and `KaldiD3D12` (\ref doc_sdk_roadmap §6).
+      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). Active on Linux: time-sliced /
+      transfer-queue async staging uploads. **Deferred**: DXGI DRED / `GetDeviceRemovedReason` and
+      native Windows SDK validation of `KaldiD3D11` and `KaldiD3D12` (\ref doc_sdk_roadmap §6, §8).
 
 ## Capability reporting, and what is deliberately not here
 

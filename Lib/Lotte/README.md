@@ -1011,7 +1011,9 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       eviction in `FontAtlas` for CJK-scale scripts; add movable/resizable inner window frames, a
       multi-line `TextArea` with selection and undo/redo, gamepad/d-pad spatial focus navigation
       alongside `FocusRouter`, and a declarative `.lgui` control-layout data format
-      (`docs/ASSET_PIPELINE.md` §4–§5, \ref doc_sdk_roadmap §7).
+      (`docs/ASSET_PIPELINE.md` §4–§5, \ref doc_sdk_roadmap §7). All active rendering, text, and GUI
+      batches target Linux + X11/XCB + Vulkan/OpenGL/GLES and headless tests; native Windows, macOS,
+      iOS, Android, BSD, and Wayland live validation remains **deferred** (\ref doc_sdk_roadmap §8).
 
 ## Build notes
 
