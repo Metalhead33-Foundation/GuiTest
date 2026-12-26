@@ -25,6 +25,7 @@ SOURCES += \
     Util/Core/ElvDynamicLib.cpp \
     Util/Concurrency/ElvEventLoop.cpp \
     Util/Math/ElvFrustum.cpp \
+    Util/Concurrency/ElvJobGraph.cpp \
     Util/Concurrency/ElvPollingEventLoop.cpp \
     Util/Core/ElvRng.cpp \
     Util/Concurrency/ElvThreadPool.cpp \
@@ -112,6 +113,7 @@ HEADERS += \
     Util/Containers/ElvIntegralIterator.hpp \
     Util/Math/ElvInterpolation.hpp \
     Util/Memory/ElvIntrusiveArray.hpp \
+    Util/Concurrency/ElvJobGraph.hpp \
     Util/Math/ElvLuminance.hpp \
     Util/Math/ElvMathUtil.hpp \
     Util/Math/ElvNormDenorm.hpp \

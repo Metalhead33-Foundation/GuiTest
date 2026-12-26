@@ -525,6 +525,7 @@ SOURCES += \
     tests/elvavena/ElvavenaUtilTests.cpp \
     tests/elvavena/ElvFftTests.cpp \
     tests/elvavena/FixedPointStringTests.cpp \
+    tests/elvavena/JobGraphTests.cpp \
     tests/elvavena/ProfilerTests.cpp \
     tests/elvavena/SpatialMathTests.cpp \
     tests/text/FontRoundTripTests.cpp \

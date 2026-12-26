@@ -359,6 +359,7 @@ failure this section exists to catch.
 | [`ElvIntegralIterator.hpp`](../Lib/Elvavena/Util/Containers/ElvIntegralIterator.hpp) | `IntegralIterator`, `IntegralIterable` | how do I `for` over a count without inventing an index type? |
 | [`ElvInterpolation.hpp`](../Lib/Elvavena/Util/Math/ElvInterpolation.hpp) | `Interpolation`, `BilinearWeights`, `TrilinearWeights`, `blerp`, `tlerp`, `bilinearSample`, `trilinearSample` | how do I interpolate values or sample an image with edge rules? |
 | [`ElvIntrusiveArray.hpp`](../Lib/Elvavena/Util/Memory/ElvIntrusiveArray.hpp) | `IntrusiveArray`, `roundUpAlignment` | how do I share one ref-counted array slab between handles? |
+| [`ElvJobGraph.hpp`](../Lib/Elvavena/Util/Concurrency/ElvJobGraph.hpp) | `JobGraph`, `JobCounter`, `JobId`, `JobAffinity`, `JobAffinityRunners`, `parallelFor` | how do I run a dependency DAG or parallel range over `ThreadPool` with affinity pins? |
 | [`ElvLuminance.hpp`](../Lib/Elvavena/Util/Math/ElvLuminance.hpp) | `rec709Luminance` | what is the linear-RGB Rec. 709 luminance of a colour? |
 | [`ElvMathUtil.hpp`](../Lib/Elvavena/Util/Math/ElvMathUtil.hpp) | `div_ceil`, `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `exponentialSmooth` | what are the small numeric helpers (and the unorm spellings that forward)? |
 | [`ElvNormDenorm.hpp`](../Lib/Elvavena/Util/Math/ElvNormDenorm.hpp) | `Rounding`, `_fnorm_fdenorm`, `_dnorm_ddenorm`, `fnormalize`/`fdenormalize`, `dnormalize`/`ddenormalize`, `normalizing_cast` | how does a value become a normalized float and back, and how is it rounded? |
