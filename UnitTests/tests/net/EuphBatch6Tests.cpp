@@ -6,15 +6,20 @@
 #include <Elvavena/Net/ElvLoopbackTransport.hpp>
 #include <Elvavena/Net/ElvNetSession.hpp>
 #include <Euphemy/Net/EuphNetSecurity.hpp>
+#include <Euphemy/Net/EuphStunNatTraversal.hpp>
 #include <Euphemy/Net/EuphUdpTransport.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
+#include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -322,4 +327,153 @@ TEST_CASE("makeAeadUdpSecurityPolicy secures UdpTransport over localhost", "[net
 	REQUIRE(received.has_value());
 	REQUIRE(toString(std::span<const std::byte>(buffer.data(), received->size))
 		== "authenticated-udp-pong");
+}
+
+// ---------------------------------------------------------------------------
+// Feature 6.2 — RFC 5389 STUN NatTraversal tests
+// ---------------------------------------------------------------------------
+
+TEST_CASE("RFC 5389 STUN wire codec round-trips IPv4 and IPv6 mapped addresses", "[net][stun][euphemy]") {
+	const StunTransactionId txId = generateStunTransactionId();
+	const auto reqBytes = encodeStunBindingRequest(txId);
+	REQUIRE(reqBytes.size() == StunHeaderBytes);
+	const auto decodedReq = decodeStunMessage(reqBytes);
+	REQUIRE(decodedReq.has_value());
+	REQUIRE(decodedReq->type == static_cast<std::uint16_t>(StunMessageType::BindingRequest));
+	REQUIRE(decodedReq->transactionId == txId);
+	REQUIRE_FALSE(decodedReq->reflexiveEndpoint().has_value());
+
+	const auto ipv4 = Euph::Io::Socket::resolveEndpoint(Euph::Io::AddressFamily::IPV4,
+		Euph::Io::SocketType::UDP, "198.51.100.42", "54321", false);
+	REQUIRE(ipv4.has_value());
+
+	for (const bool xored : { true, false }) {
+		const auto resp = encodeStunBindingResponse(txId, *ipv4, xored);
+		REQUIRE(resp.has_value());
+		const auto decoded = decodeStunMessage(*resp);
+		REQUIRE(decoded.has_value());
+		REQUIRE(decoded->transactionId == txId);
+		REQUIRE(decoded->xorMappedAddress.has_value() == xored);
+		REQUIRE(decoded->mappedAddress.has_value() == !xored);
+		REQUIRE(decoded->reflexiveEndpoint().has_value());
+		REQUIRE(*decoded->reflexiveEndpoint() == *ipv4);
+	}
+
+	// Verify IPv6 XOR-MAPPED-ADDRESS and MAPPED-ADDRESS round-trip.
+	const auto ipv6 = Euph::Io::Socket::resolveEndpoint(Euph::Io::AddressFamily::IPV6,
+		Euph::Io::SocketType::UDP, "2001:db8::1234", "40001", false);
+	if (ipv6.has_value()) {
+		for (const bool xored : { true, false }) {
+			const auto resp = encodeStunBindingResponse(txId, *ipv6, xored);
+			REQUIRE(resp.has_value());
+			const auto decoded = decodeStunMessage(*resp);
+			REQUIRE(decoded.has_value());
+			REQUIRE(decoded->reflexiveEndpoint().has_value());
+			REQUIRE(*decoded->reflexiveEndpoint() == *ipv6);
+		}
+	}
+
+	// Unknown padded attribute before XOR-MAPPED-ADDRESS is skipped cleanly.
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	Elv::Io::DataStream<Elv::Util::Endian::Big, Euph::Io::MemoryDevice> stream(dev);
+	const std::uint16_t type = static_cast<std::uint16_t>(StunMessageType::BindingSuccessResponse);
+	const std::uint16_t length = 12; // unknown attr: header(4) + 5 bytes + 3 padding
+	const std::uint16_t unknownType = 0x8022u; // SOFTWARE
+	const std::uint16_t unknownLen = 5;
+	const std::array<std::byte, 8> paddedValue {
+		std::byte { 'm' }, std::byte { 'h' }, std::byte { 'l' }, std::byte { 'i' },
+		std::byte { 'b' }, std::byte { 0 }, std::byte { 0 }, std::byte { 0 }
+	};
+	stream << type << length << StunMagicCookie << txId << unknownType << unknownLen << paddedValue;
+	const auto& custom = dev.getBuffer();
+	REQUIRE(decodeStunMessage(custom).has_value());
+}
+
+TEST_CASE("RFC 5389 STUN decoder rejects malformed messages", "[net][stun][euphemy]") {
+	const StunTransactionId txId {};
+	const auto valid = encodeStunBindingRequest(txId);
+	REQUIRE(decodeStunMessage(valid).has_value());
+
+	// Too short.
+	REQUIRE_FALSE(decodeStunMessage(std::span<const std::byte>(valid.data(), 19)).has_value());
+
+	// Bad magic cookie.
+	auto badCookie = valid;
+	badCookie[4] = static_cast<std::byte>(std::to_integer<unsigned char>(badCookie[4]) ^ 0xFFu);
+	REQUIRE_FALSE(decodeStunMessage(badCookie).has_value());
+
+	// Top two bits of message type non-zero.
+	auto badType = valid;
+	badType[0] = std::byte { 0x40 };
+	REQUIRE_FALSE(decodeStunMessage(badType).has_value());
+
+	// Length not multiple of 4.
+	auto unalignedLen = valid;
+	unalignedLen[3] = std::byte { 2 };
+	REQUIRE_FALSE(decodeStunMessage(unalignedLen).has_value());
+
+	// Length exceeds datagram size.
+	auto truncated = valid;
+	truncated[3] = std::byte { 16 };
+	REQUIRE_FALSE(decodeStunMessage(truncated).has_value());
+}
+
+TEST_CASE("StunNatTraversal discovers reflexive endpoint and probes peer candidates over loopback", "[net][stun][euphemy]") {
+	UdpTransport mockServer;
+	UdpTransport client;
+	UdpTransport peer;
+	REQUIRE(mockServer.bind("127.0.0.1", "0") == NetError::None);
+	REQUIRE(client.bind("127.0.0.1", "0") == NetError::None);
+	REQUIRE(peer.bind("127.0.0.1", "0") == NetError::None);
+
+	const auto serverEp = *mockServer.localEndpoint();
+	const auto clientEp = *client.localEndpoint();
+	const auto peerEp = *peer.localEndpoint();
+
+	std::atomic<bool> stopServer { false };
+	std::thread serverThread([&]() {
+		std::array<std::byte, 2048> buf {};
+		while (!stopServer.load(std::memory_order_acquire)) {
+			NetError status = NetError::None;
+			const auto rx = mockServer.receiveFrom(buf, &status);
+			if (!rx.has_value()) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				continue;
+			}
+			const auto req = decodeStunMessage(std::span<const std::byte>(buf.data(), rx->size));
+			if (req.has_value()
+				&& req->type == static_cast<std::uint16_t>(StunMessageType::BindingRequest)) {
+				const auto resp = encodeStunBindingResponse(req->transactionId, rx->source, true);
+				if (resp.has_value()) (void)mockServer.sendTo(rx->source, *resp);
+			}
+		}
+	});
+
+	StunNatTraversalConfig cfg;
+	cfg.retransmitInterval = std::chrono::milliseconds(25);
+	cfg.pollSleep = std::chrono::milliseconds(1);
+	cfg.maxRetransmits = 4;
+	StunNatTraversal stun(cfg);
+
+	const auto discovered = stun.discoverReflexive(client, serverEp, std::chrono::milliseconds(500));
+	stopServer.store(true, std::memory_order_release);
+	serverThread.join();
+
+	REQUIRE(discovered.has_value());
+	REQUIRE(*discovered == clientEp);
+	REQUIRE_FALSE(stun.allocateRelay(client, serverEp, std::chrono::milliseconds(50)).has_value());
+
+	// Hole-punching probe delivers a valid STUN Binding Request to the peer.
+	REQUIRE(stun.probeCandidate(client, peerEp) == NetError::None);
+	std::array<std::byte, 2048> peerBuf {};
+	std::optional<DatagramTransport::ReceivedDatagram> peerRx;
+	for (int i = 0; i < 40 && !peerRx.has_value(); ++i) {
+		NetError status = NetError::None;
+		peerRx = peer.receiveFrom(peerBuf, &status);
+		if (!peerRx.has_value()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	REQUIRE(peerRx.has_value());
+	const auto probeMsg = decodeStunMessage(std::span<const std::byte>(peerBuf.data(), peerRx->size));
+	REQUIRE(probeMsg.has_value());
+	REQUIRE(probeMsg->type == static_cast<std::uint16_t>(StunMessageType::BindingRequest));
 }

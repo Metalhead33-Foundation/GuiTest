@@ -489,6 +489,7 @@ failure this section exists to catch.
 | [`EuphHttpConnection.hpp`](../Lib/Euphemy/Net/EuphHttpConnection.hpp) | `HttpConnection` | how do I read/write an HTTP message over a socket? |
 | [`EuphHttpServer.hpp`](../Lib/Euphemy/Net/EuphHttpServer.hpp) | `HttpServer`, `HttpServerOptions`, `HttpRequestHandler`, `HttpServerHooks` | where is the small HTTP server scaffold? |
 | [`EuphNetSecurity.hpp`](../Lib/Euphemy/Net/EuphNetSecurity.hpp) | `AeadCipher`, `ReplayWindow`, `X25519KeyPair`, `AeadKeyMaterial`, `AeadDirectionalKeys`, `AeadSessionSecurity`, `makeAeadUdpSecurityPolicy` | how do I protect `Session` or `UdpTransport` datagrams with OpenSSL AEAD, X25519 and replay checks? |
+| [`EuphStunNatTraversal.hpp`](../Lib/Euphemy/Net/EuphStunNatTraversal.hpp) | `StunNatTraversal`, `StunNatTraversalConfig`, `StunMessage`, `encodeStunBindingRequest`, `encodeStunBindingResponse`, `decodeStunMessage` | how do I discover a reflexive endpoint via RFC 5389 STUN and send UDP hole-punch probes? |
 | [`EuphUdpTransport.hpp`](../Lib/Euphemy/Net/EuphUdpTransport.hpp) | `UdpTransport`, `UdpSecurityPolicy` | what implements `Elv::Net::DatagramTransport` over UDP? |
 | [`EuphEpollPoller.hpp`](../Lib/Euphemy/Platform/EuphEpollPoller.hpp) | `EpollPoller` | what is the Linux `EventPoller`? |
 | [`EuphEventLoopWakeup.hpp`](../Lib/Euphemy/Platform/EuphEventLoopWakeup.hpp) | `WakeupEvent` | what is the platform wakeup primitive? |

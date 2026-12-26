@@ -77,6 +77,7 @@ SOURCES += \
  Net/EuphHttpConnection.cpp \
  Net/EuphHttpServer.cpp \
  Net/EuphNetSecurity.cpp \
+ Net/EuphStunNatTraversal.cpp \
  Platform/EuphEpollPoller.cpp \
  Platform/EuphSelectPoller.cpp \
  Platform/EuphEventLoopWakeup.cpp \
@@ -149,6 +150,7 @@ HEADERS += \
  Net/EuphHttpConnection.hpp \
  Net/EuphHttpServer.hpp \
  Net/EuphNetSecurity.hpp \
+ Net/EuphStunNatTraversal.hpp \
  Net/EuphUdpTransport.hpp \
  Platform/EuphEpollPoller.hpp \
  Platform/EuphSelectPoller.hpp \
