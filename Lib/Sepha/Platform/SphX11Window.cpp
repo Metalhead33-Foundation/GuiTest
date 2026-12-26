@@ -169,6 +169,10 @@ struct X11Window::Impl {
 	int relativeX_ = 0;
 	/** @brief See @ref relativeX_. */
 	int relativeY_ = 0;
+	/** @brief Last observed XKB group index, to avoid redundant synchronous queries. */
+	int lastXkbGroup = -1;
+	/** @brief True when a deferred pointer re-center warp should run after draining @ref pump. */
+	bool pendingPointerWarp = false;
 	/** @brief Lazily creates and returns the 1x1 invisible cursor. */
 	Cursor ensureBlankCursor();
 	/** @brief Selects or deselects `XI_RawMotion` on the root window. */
@@ -177,6 +181,8 @@ struct X11Window::Impl {
 	void acquirePointerCapture();
 	/** @brief Releases pointer confinement and raw motion. */
 	void releasePointerCapture();
+	/** @brief Appends or coalesces a consecutive relative `MouseMove` event into @ref ready. */
+	void pushRelativeMouseMove(const Event& event);
 	/** @brief Server time of the last button press, for multi-click counting. */
 	Time lastClickTime = 0;
 	/** @brief Pointer position of the last button press. */
@@ -248,12 +254,42 @@ struct X11Window::Impl {
 	static void onPreeditDone(XIM im, XPointer clientData, XPointer callData);
 };
 
+void X11Window::Impl::pushRelativeMouseMove(const Event& event)
+{
+	if (!ready.empty() && ready.back().kind == EventKind::MouseMove
+	    && ready.back().mouseMove.raw == event.mouseMove.raw) {
+		MouseMoveEvent& tail = ready.back().mouseMove;
+		tail.x = event.mouseMove.x;
+		tail.y = event.mouseMove.y;
+		tail.dx += event.mouseMove.dx;
+		tail.dy += event.mouseMove.dy;
+		tail.rawDx += event.mouseMove.rawDx;
+		tail.rawDy += event.mouseMove.rawDy;
+		tail.modifiers = event.mouseMove.modifiers;
+		return;
+	}
+	if (ready.size() <= 1024) {
+		ready.push_back(event);
+	}
+}
+
 void X11Window::Impl::pump(WindowState& state)
 {
-	while (XPending(display) > 0) {
+	constexpr int kMaxEventsPerPump = 4096;
+	int processed = 0;
+	while (processed < kMaxEventsPerPump && XPending(display) > 0) {
+		++processed;
 		XEvent xevent {};
 		XNextEvent(display, &xevent); // cannot block: XPending said one is waiting
 		translate(xevent, state);
+	}
+	if (pendingPointerWarp && relativePointer_ && (focused || pointerGrabbed)) {
+		pendingPointerWarp = false;
+		lastPointerX = relativeX_;
+		lastPointerY = relativeY_;
+		hasPointer = true;
+		XWarpPointer(display, None, window, 0, 0, 0, 0, relativeX_, relativeY_);
+		XFlush(display);
 	}
 }
 
@@ -655,8 +691,7 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 					}
 				}
 				const RelativePointerAccumulator::Delta delta = rawAccumulator.push(rawDx, rawDy);
-				if ((delta.rawDx != 0.0f || delta.rawDy != 0.0f || delta.dx != 0 || delta.dy != 0)
-				    && ready.size() <= 1024) {
+				if (delta.rawDx != 0.0f || delta.rawDy != 0.0f || delta.dx != 0 || delta.dy != 0) {
 					Event event;
 					event.kind = EventKind::MouseMove;
 					event.mouseMove.x = relativeX_;
@@ -666,7 +701,7 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 					event.mouseMove.rawDx = delta.rawDx;
 					event.mouseMove.rawDy = delta.rawDy;
 					event.mouseMove.raw = true;
-					ready.push_back(event);
+					pushRelativeMouseMove(event);
 				}
 			}
 			XFreeEventData(display, &copy.xcookie);
@@ -676,7 +711,12 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 #endif
 	if (xkbEventBase >= 0 && xevent.type == xkbEventBase) {
 		const auto* xkbEv = reinterpret_cast<const XkbEvent*>(&xevent);
-		if (xkbEv->any.xkb_type == XkbStateNotify || xkbEv->any.xkb_type == XkbNamesNotify) {
+		if (xkbEv->any.xkb_type == XkbStateNotify) {
+			if ((xkbEv->state.changed & XkbGroupStateMask) != 0
+			    && static_cast<int>(xkbEv->state.group) != lastXkbGroup) {
+				refreshInputLanguage(state, true);
+			}
+		} else if (xkbEv->any.xkb_type == XkbNamesNotify) {
 			refreshInputLanguage(state, true);
 		}
 		return;
@@ -774,6 +814,10 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			const bool posChanged = (nextPos.x != state.position.x || nextPos.y != state.position.y);
 			state.size = nextSize;
 			state.position = nextPos;
+			if (state.size.width > 0 && state.size.height > 0) {
+				relativeX_ = state.size.width / 2;
+				relativeY_ = state.size.height / 2;
+			}
 			if (sizeChanged) {
 				Event event;
 				event.kind = EventKind::Window;
@@ -789,7 +833,9 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 				event.window.position = state.position;
 				ready.push_back(event);
 			}
-			refreshMonitorScale(state);
+			if (sizeChanged || posChanged) {
+				refreshMonitorScale(state);
+			}
 			break;
 		}
 		case PropertyNotify: {
@@ -856,6 +902,10 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			}
 			break;
 		case FocusIn: {
+			if (xevent.xfocus.mode == NotifyGrab || xevent.xfocus.mode == NotifyUngrab
+			    || xevent.xfocus.detail == NotifyPointer) {
+				break;
+			}
 			focused = true;
 			state.focused = true;
 			if (relativePointer_) {
@@ -873,6 +923,10 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			break;
 		}
 		case FocusOut: {
+			if (xevent.xfocus.mode == NotifyGrab || xevent.xfocus.mode == NotifyUngrab
+			    || xevent.xfocus.detail == NotifyPointer) {
+				break;
+			}
 			focused = false;
 			state.focused = false;
 			if (relativePointer_) {
@@ -915,16 +969,31 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 					hasPointer = true;
 					break;
 				}
-				x = relativeX_;
-				y = relativeY_;
-				XWarpPointer(display, None, window, 0, 0, 0, 0, relativeX_, relativeY_);
-				XFlush(display);
-				if (xiRawMotionSelected) {
-					lastPointerX = x;
-					lastPointerY = y;
+				if (xiRawMotionSelected && pointerGrabbed) {
+					const int marginX = std::max(32, state.size.width / 4);
+					const int marginY = std::max(32, state.size.height / 4);
+					if (std::abs(reportedX - relativeX_) > marginX
+					    || std::abs(reportedY - relativeY_) > marginY) {
+						pendingPointerWarp = true;
+					}
+					lastPointerX = reportedX;
+					lastPointerY = reportedY;
 					hasPointer = true;
 					break;
 				}
+				Event event;
+				event.kind = EventKind::MouseMove;
+				event.mouseMove.x = relativeX_;
+				event.mouseMove.y = relativeY_;
+				event.mouseMove.dx = hasPointer ? reportedX - lastPointerX : 0;
+				event.mouseMove.dy = hasPointer ? reportedY - lastPointerY : 0;
+				event.mouseMove.modifiers = x11::modifiersFromState(xevent.xmotion.state);
+				lastPointerX = reportedX;
+				lastPointerY = reportedY;
+				hasPointer = true;
+				pendingPointerWarp = true;
+				pushRelativeMouseMove(event);
+				break;
 			}
 			Event event;
 			event.kind = EventKind::MouseMove;
@@ -1011,9 +1080,10 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 		int xkbErr = 0;
 		if (XkbQueryExtension(impl_->display, &xkbOp, &impl_->xkbEventBase, &xkbErr,
 				      &xkbMajor, &xkbMinor) != 0) {
-			XkbSelectEvents(impl_->display, XkbUseCoreKbd,
-				XkbStateNotifyMask | XkbNamesNotifyMask,
-				XkbStateNotifyMask | XkbNamesNotifyMask);
+			XkbSelectEventDetails(impl_->display, XkbUseCoreKbd, XkbStateNotify,
+				XkbGroupStateMask, XkbGroupStateMask);
+			XkbSelectEventDetails(impl_->display, XkbUseCoreKbd, XkbNamesNotify,
+				XkbGroupNamesMask, XkbGroupNamesMask);
 			impl_->refreshInputLanguage(state_, false);
 		} else {
 			impl_->xkbEventBase = -1;
@@ -1257,6 +1327,7 @@ void X11Window::Impl::refreshInputLanguage(WindowState& state, bool emitEvent)
 	if (XkbGetState(display, XkbUseCoreKbd, &xkbState) != Success) {
 		return;
 	}
+	lastXkbGroup = static_cast<int>(xkbState.group);
 	XkbDescPtr desc = XkbGetKeyboard(display, XkbGroupNamesMask, XkbUseCoreKbd);
 	if (desc == nullptr || desc->names == nullptr) {
 		if (desc != nullptr) XkbFreeKeyboard(desc, 0, True);
@@ -1453,6 +1524,7 @@ void X11Window::Impl::acquirePointerCapture()
 		relativeX_ = attributes.width / 2;
 		relativeY_ = attributes.height / 2;
 	}
+	pendingPointerWarp = false;
 	hasPointer = false;
 	rawAccumulator.reset();
 	if (!pointerGrabbed) {
@@ -1469,6 +1541,7 @@ void X11Window::Impl::acquirePointerCapture()
 
 void X11Window::Impl::releasePointerCapture()
 {
+	pendingPointerWarp = false;
 	if (display == nullptr) {
 		return;
 	}
@@ -1592,6 +1665,7 @@ void X11Window::setRelativePointerMode(bool enabled)
 	}
 	impl_->relativePointer_ = enabled;
 	if (!enabled) {
+		impl_->pendingPointerWarp = false;
 		impl_->rawAccumulator.reset();
 		impl_->releasePointerCapture();
 		impl_->applyWindowCursor(state_);

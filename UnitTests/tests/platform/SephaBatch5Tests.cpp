@@ -357,3 +357,24 @@ TEST_CASE("Display modes, fullscreen policy, lifecycle events, and idle inhibiti
 	CHECK(out.window.kind == Sph::WindowEventKind::Occluded);
 	CHECK(out.window.occluded);
 }
+
+TEST_CASE("RelativePointerAccumulator coalesces high-rate sub-pixel deltas without drift",
+	"[sepha][input][relative]")
+{
+	Sph::RelativePointerAccumulator acc;
+	int totalDx = 0;
+	int totalDy = 0;
+	double totalRawDx = 0.0;
+	double totalRawDy = 0.0;
+	for (int i = 0; i < 2000; ++i) {
+		const auto delta = acc.push(0.25, -0.5);
+		totalDx += delta.dx;
+		totalDy += delta.dy;
+		totalRawDx += delta.rawDx;
+		totalRawDy += delta.rawDy;
+	}
+	CHECK(totalDx == 500);
+	CHECK(totalDy == -1000);
+	CHECK(totalRawDx == Catch::Approx(500.0).epsilon(0.0001));
+	CHECK(totalRawDy == Catch::Approx(-1000.0).epsilon(0.0001));
+}

@@ -168,6 +168,7 @@ struct XcbWindow::Impl {
 #if defined(MH_SEPHA_HAS_XCB_XKB)
 	bool xkbAvailable = false;
 	std::uint8_t xkbEventBase = 0;
+	std::uint8_t lastXkbGroup = 0xFFu;
 #endif
 	/** @brief Queries the active XKB group name and emits `InputLanguageChanged` when it changes. */
 	void refreshInputLanguage(WindowState& state, bool emitEvent);
@@ -235,14 +236,18 @@ struct XcbWindow::Impl {
 	int relativeX = 0;
 	/** @brief See @ref relativeX. */
 	int relativeY = 0;
+	/** @brief True when a deferred pointer re-center warp should run after draining @ref pump. */
+	bool pendingPointerWarp = false;
 	/** @brief Lazily creates and returns the 1x1 invisible cursor. */
 	xcb_cursor_t ensureBlankCursor();
 	/** @brief Selects or deselects `RAW_MOTION` on the root window. */
 	void selectRawMotion(bool enabled);
 	/** @brief Acquires pointer confinement and raw motion when relative mode is active. */
-	void acquirePointerCapture();
+	void acquirePointerCapture(const WindowState& state);
 	/** @brief Releases pointer confinement and raw motion. */
 	void releasePointerCapture();
+	/** @brief Appends or coalesces a consecutive relative `MouseMove` event into @ref ready. */
+	void pushRelativeMouseMove(const Event& event);
 	/** @brief Server time of the last button press, for multi-click counting. */
 	std::uint32_t lastClickTime = 0;
 	/** @brief Pointer position of the last button press. */
@@ -280,9 +285,35 @@ struct XcbWindow::Impl {
 	void translateButton(const xcb_button_press_event_t& event, bool pressed, WindowState& state);
 };
 
+void XcbWindow::Impl::pushRelativeMouseMove(const Event& event)
+{
+	if (!ready.empty() && ready.back().kind == EventKind::MouseMove
+	    && ready.back().mouseMove.raw == event.mouseMove.raw) {
+		MouseMoveEvent& tail = ready.back().mouseMove;
+		tail.x = event.mouseMove.x;
+		tail.y = event.mouseMove.y;
+		tail.dx += event.mouseMove.dx;
+		tail.dy += event.mouseMove.dy;
+		tail.rawDx += event.mouseMove.rawDx;
+		tail.rawDy += event.mouseMove.rawDy;
+		tail.modifiers = event.mouseMove.modifiers;
+		return;
+	}
+	if (ready.size() <= 1024) {
+		ready.push_back(event);
+	}
+}
+
 void XcbWindow::Impl::pump(WindowState& state)
 {
-	while (RawEvent raw { xcb_poll_for_event(connection) }) {
+	constexpr int kMaxEventsPerPump = 4096;
+	int processed = 0;
+	while (processed < kMaxEventsPerPump) {
+		RawEvent raw { xcb_poll_for_event(connection) };
+		if (!raw) {
+			break;
+		}
+		++processed;
 #if defined(MH_SEPHA_HAS_IMDKIT)
 		if (xim && xim->isValid()) {
 			// The input method sees every event first; a consumed event (a trigger key, an edit to
@@ -298,6 +329,14 @@ void XcbWindow::Impl::pump(WindowState& state)
 		}
 #endif
 		translate(*raw, state);
+	}
+	if (pendingPointerWarp && relativePointer && (focused || pointerGrabbed)) {
+		pendingPointerWarp = false;
+		lastPointerX = relativeX;
+		lastPointerY = relativeY;
+		hasPointer = true;
+		xcb_warp_pointer(connection, XCB_NONE, window, 0, 0, 0, 0, relativeX, relativeY);
+		xcb_flush(connection);
 	}
 }
 
@@ -607,12 +646,14 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 					xcb_input_raw_button_press_axisvalues_raw(
 						reinterpret_cast<const xcb_input_raw_button_press_event_t*>(rawEv));
 				const int maskBytes = rawEv->valuators_len * 4;
+				const int axisValueCount = xcb_input_raw_button_press_axisvalues_raw_length(
+					reinterpret_cast<const xcb_input_raw_button_press_event_t*>(rawEv));
 				double rawDx = 0.0;
 				double rawDy = 0.0;
-				if (maskPtr != nullptr && values != nullptr) {
+				if (maskPtr != nullptr && values != nullptr && axisValueCount > 0) {
 					const auto* maskBytesPtr = reinterpret_cast<const std::uint8_t*>(maskPtr);
 					int valIndex = 0;
-					for (int axis = 0; axis < maskBytes * 8; ++axis) {
+					for (int axis = 0; axis < maskBytes * 8 && valIndex < axisValueCount; ++axis) {
 						if ((maskBytesPtr[axis / 8] & (1u << (axis % 8))) == 0) {
 							continue;
 						}
@@ -627,8 +668,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 					}
 				}
 				const RelativePointerAccumulator::Delta delta = rawAccumulator.push(rawDx, rawDy);
-				if ((delta.rawDx != 0.0f || delta.rawDy != 0.0f || delta.dx != 0 || delta.dy != 0)
-				    && ready.size() <= 1024) {
+				if (delta.rawDx != 0.0f || delta.rawDy != 0.0f || delta.dx != 0 || delta.dy != 0) {
 					Event event;
 					event.kind = EventKind::MouseMove;
 					event.mouseMove.x = relativeX;
@@ -638,7 +678,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 					event.mouseMove.rawDx = delta.rawDx;
 					event.mouseMove.rawDy = delta.rawDy;
 					event.mouseMove.raw = true;
-					ready.push_back(event);
+					pushRelativeMouseMove(event);
 				}
 			}
 			return;
@@ -648,7 +688,13 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 #if defined(MH_SEPHA_HAS_XCB_XKB)
 	if (xkbAvailable && type == xkbEventBase) {
 		const std::uint8_t xkbType = raw.pad0;
-		if (xkbType == XCB_XKB_STATE_NOTIFY || xkbType == XCB_XKB_NAMES_NOTIFY) {
+		if (xkbType == XCB_XKB_STATE_NOTIFY) {
+			const auto& stateEv = reinterpret_cast<const xcb_xkb_state_notify_event_t&>(raw);
+			if ((stateEv.changed & XCB_XKB_STATE_PART_GROUP_STATE) != 0
+			    && stateEv.group != lastXkbGroup) {
+				refreshInputLanguage(state, true);
+			}
+		} else if (xkbType == XCB_XKB_NAMES_NOTIFY) {
 			refreshInputLanguage(state, true);
 		}
 		return;
@@ -746,6 +792,10 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			const bool posChanged = (nextPos.x != state.position.x || nextPos.y != state.position.y);
 			state.size = nextSize;
 			state.position = nextPos;
+			if (state.size.width > 0 && state.size.height > 0) {
+				relativeX = state.size.width / 2;
+				relativeY = state.size.height / 2;
+			}
 			if (sizeChanged) {
 				Event event;
 				event.kind = EventKind::Window;
@@ -761,7 +811,9 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 				event.window.position = state.position;
 				ready.push_back(event);
 			}
-			refreshMonitorScale(state);
+			if (sizeChanged || posChanged) {
+				refreshMonitorScale(state);
+			}
 			break;
 		}
 		case XCB_PROPERTY_NOTIFY: {
@@ -827,10 +879,15 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			break;
 		}
 		case XCB_FOCUS_IN: {
+			const auto& focus = reinterpret_cast<const xcb_focus_in_event_t&>(raw);
+			if (focus.mode == XCB_NOTIFY_MODE_GRAB || focus.mode == XCB_NOTIFY_MODE_UNGRAB
+			    || focus.detail == XCB_NOTIFY_DETAIL_POINTER) {
+				break;
+			}
 			focused = true;
 			state.focused = true;
 			if (relativePointer) {
-				acquirePointerCapture();
+				acquirePointerCapture(state);
 			}
 #if defined(MH_SEPHA_HAS_IMDKIT)
 			if (xim) {
@@ -844,6 +901,11 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			break;
 		}
 		case XCB_FOCUS_OUT: {
+			const auto& focus = reinterpret_cast<const xcb_focus_out_event_t&>(raw);
+			if (focus.mode == XCB_NOTIFY_MODE_GRAB || focus.mode == XCB_NOTIFY_MODE_UNGRAB
+			    || focus.detail == XCB_NOTIFY_DETAIL_POINTER) {
+				break;
+			}
 			focused = false;
 			state.focused = false;
 			if (relativePointer) {
@@ -888,16 +950,31 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 					hasPointer = true;
 					break;
 				}
-				x = relativeX;
-				y = relativeY;
-				xcb_warp_pointer(connection, XCB_NONE, window, 0, 0, 0, 0, relativeX, relativeY);
-				xcb_flush(connection);
-				if (xiRawMotionSelected) {
-					lastPointerX = x;
-					lastPointerY = y;
+				if (xiRawMotionSelected && pointerGrabbed) {
+					const int marginX = std::max(32, state.size.width / 4);
+					const int marginY = std::max(32, state.size.height / 4);
+					if (std::abs(reportedX - relativeX) > marginX
+					    || std::abs(reportedY - relativeY) > marginY) {
+						pendingPointerWarp = true;
+					}
+					lastPointerX = reportedX;
+					lastPointerY = reportedY;
 					hasPointer = true;
 					break;
 				}
+				Event event;
+				event.kind = EventKind::MouseMove;
+				event.mouseMove.x = relativeX;
+				event.mouseMove.y = relativeY;
+				event.mouseMove.dx = hasPointer ? reportedX - lastPointerX : 0;
+				event.mouseMove.dy = hasPointer ? reportedY - lastPointerY : 0;
+				event.mouseMove.modifiers = x11::modifiersFromState(motion.state);
+				lastPointerX = reportedX;
+				lastPointerY = reportedY;
+				hasPointer = true;
+				pendingPointerWarp = true;
+				pushRelativeMouseMove(event);
+				break;
 			}
 			Event event;
 			event.kind = EventKind::MouseMove;
@@ -997,8 +1074,13 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 			impl_->xkbAvailable = true;
 			impl_->xkbEventBase = xkbExt->first_event;
 			const std::uint16_t mask = XCB_XKB_EVENT_TYPE_STATE_NOTIFY | XCB_XKB_EVENT_TYPE_NAMES_NOTIFY;
-			xcb_xkb_select_events(impl_->connection, XCB_XKB_ID_USE_CORE_KBD,
-				mask, 0, mask, 0, 0, nullptr);
+			xcb_xkb_select_events_details_t details {};
+			details.affectState = XCB_XKB_STATE_PART_GROUP_STATE;
+			details.stateDetails = XCB_XKB_STATE_PART_GROUP_STATE;
+			details.affectNames = XCB_XKB_NAME_DETAIL_GROUP_NAMES;
+			details.namesDetails = XCB_XKB_NAME_DETAIL_GROUP_NAMES;
+			xcb_xkb_select_events_aux(impl_->connection, XCB_XKB_ID_USE_CORE_KBD,
+				mask, 0, 0, 0, 0, &details);
 			impl_->refreshInputLanguage(state_, false);
 		}
 		if (reply != nullptr) std::free(reply);
@@ -1269,6 +1351,7 @@ void XcbWindow::Impl::refreshInputLanguage(WindowState& state, bool emitEvent)
 	}
 	const std::uint8_t group = stateReply->group;
 	std::free(stateReply);
+	lastXkbGroup = group;
 
 	xcb_xkb_get_names_reply_t* namesReply = xcb_xkb_get_names_reply(
 		connection,
@@ -1475,17 +1558,23 @@ void XcbWindow::Impl::selectRawMotion(bool enabled)
 #endif
 }
 
-void XcbWindow::Impl::acquirePointerCapture()
+void XcbWindow::Impl::acquirePointerCapture(const WindowState& state)
 {
 	if (connection == nullptr || window == XCB_WINDOW_NONE) {
 		return;
 	}
-	auto* geometry = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, window), nullptr);
-	if (geometry != nullptr) {
-		relativeX = geometry->width / 2;
-		relativeY = geometry->height / 2;
-		std::free(geometry);
+	if (state.size.width > 0 && state.size.height > 0) {
+		relativeX = state.size.width / 2;
+		relativeY = state.size.height / 2;
+	} else {
+		auto* geometry = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, window), nullptr);
+		if (geometry != nullptr) {
+			relativeX = geometry->width / 2;
+			relativeY = geometry->height / 2;
+			std::free(geometry);
+		}
 	}
+	pendingPointerWarp = false;
 	hasPointer = false;
 	rawAccumulator.reset();
 	if (!pointerGrabbed) {
@@ -1509,6 +1598,7 @@ void XcbWindow::Impl::acquirePointerCapture()
 
 void XcbWindow::Impl::releasePointerCapture()
 {
+	pendingPointerWarp = false;
 	if (connection == nullptr) {
 		return;
 	}
@@ -1668,12 +1758,13 @@ void XcbWindow::setRelativePointerMode(bool enabled)
 	}
 	impl_->relativePointer = enabled;
 	if (!enabled) {
+		impl_->pendingPointerWarp = false;
 		impl_->rawAccumulator.reset();
 		impl_->releasePointerCapture();
 		impl_->applyWindowCursor(state_);
 		return;
 	}
-	impl_->acquirePointerCapture();
+	impl_->acquirePointerCapture(state_);
 }
 
 bool XcbWindow::isRelativePointerMode() const
