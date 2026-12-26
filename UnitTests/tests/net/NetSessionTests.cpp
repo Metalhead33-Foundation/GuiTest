@@ -459,3 +459,92 @@ TEST_CASE("Session security can reject a handshake and release peer state",
 	CHECK(client.state() == SessionState::Disconnected);
 }
 
+TEST_CASE("ReliableOrdered preserves FIFO order across interleaved fragmented and unfragmented messages",
+	"[net][session][fragment]")
+{
+	LoopbackNetwork::Config wire = makeWireConfig(5ms, 0.30);
+	wire.jitter = 15ms;
+	LoopbackNetwork network(wire, 0xCAFEBABEull);
+	LoopbackTransport serverTransport(network);
+	LoopbackTransport clientTransport(network);
+	SessionConfig config = makeSessionConfig();
+	config.mtu = 512;
+	config.maxPayload = 16 * 1024;
+	config.fragmentTimeout = 2000ms;
+	Session server(serverTransport, config);
+	Session client(clientTransport, config);
+	RecordingEvents serverEvents;
+	server.setEvents(&serverEvents);
+
+	TimePoint now {};
+	REQUIRE(client.connect(*serverTransport.localEndpoint(), now) == NetError::None);
+	pump(network, server, client, now, 5ms, 200);
+	REQUIRE(client.state() == SessionState::Connected);
+	REQUIRE(server.state() == SessionState::Connected);
+
+	const std::vector<std::byte> msgA = UnitTests::makePattern(3000, 0x11111111u);
+	const std::vector<std::byte> msgB = UnitTests::makePattern(32, 0x22222222u);
+	const std::vector<std::byte> msgC = UnitTests::makePattern(2500, 0x33333333u);
+
+	SendOptions options;
+	options.channel = 0; // ReliableOrdered
+	options.userTag = 1;
+	REQUIRE(client.send(1, msgA, options, now) == NetError::None);
+	options.userTag = 2;
+	REQUIRE(client.send(1, msgB, options, now) == NetError::None);
+	options.userTag = 3;
+	REQUIRE(client.send(1, msgC, options, now) == NetError::None);
+
+	pump(network, server, client, now, 5ms, 600);
+
+	REQUIRE(serverEvents.received.size() == 3);
+	CHECK(serverEvents.received[0] == msgA);
+	CHECK(serverEvents.received[1] == msgB);
+	CHECK(serverEvents.received[2] == msgC);
+}
+
+TEST_CASE("ReliableOrdered preserves FIFO order across back-to-back fragmented messages under loss and jitter",
+	"[net][session][fragment]")
+{
+	LoopbackNetwork::Config wire = makeWireConfig(5ms, 0.30);
+	wire.jitter = 15ms;
+	LoopbackNetwork network(wire, 0x51A7BEEFull);
+	LoopbackTransport serverTransport(network);
+	LoopbackTransport clientTransport(network);
+	SessionConfig config = makeSessionConfig();
+	config.mtu = 512;
+	config.maxPayload = 16 * 1024;
+	config.fragmentTimeout = 2000ms;
+	Session server(serverTransport, config);
+	Session client(clientTransport, config);
+	RecordingEvents serverEvents;
+	server.setEvents(&serverEvents);
+
+	TimePoint now {};
+	REQUIRE(client.connect(*serverTransport.localEndpoint(), now) == NetError::None);
+	pump(network, server, client, now, 5ms, 200);
+	REQUIRE(client.state() == SessionState::Connected);
+	REQUIRE(server.state() == SessionState::Connected);
+
+	const std::array<std::vector<std::byte>, 4> messages {
+		UnitTests::makePattern(1800, 0xA0000001u),
+		UnitTests::makePattern(2200, 0xA0000002u),
+		UnitTests::makePattern(1500, 0xA0000003u),
+		UnitTests::makePattern(2600, 0xA0000004u),
+	};
+
+	SendOptions options;
+	options.channel = 0; // ReliableOrdered
+	for (std::size_t i = 0; i < messages.size(); ++i) {
+		options.userTag = i + 10;
+		REQUIRE(client.send(1, messages[i], options, now) == NetError::None);
+	}
+
+	pump(network, server, client, now, 5ms, 800);
+
+	REQUIRE(serverEvents.received.size() == messages.size());
+	for (std::size_t i = 0; i < messages.size(); ++i) {
+		CHECK(serverEvents.received[i] == messages[i]);
+	}
+}
+

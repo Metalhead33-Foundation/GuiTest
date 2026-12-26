@@ -55,7 +55,9 @@ session.send(peer, payload, options, now);
   `SessionEvents::onPacketAcknowledged`/`onPacketLost`.
 - **Fragmentation.** Payloads larger than the MTU are split into indexed
   fragments and reassembled with a timeout. Reliable channels acknowledge each
-  fragment; unreliable fragmented messages are best-effort.
+  fragment and `ReliableOrdered` channels deliver reassembled messages in strict
+  FIFO order relative to both fragmented and unfragmented messages using each
+  message's starting sequence span; unreliable fragmented messages are best-effort.
 - **Handshake.** The client sends a versioned request with a nonce and optional
   schema hash; the server assigns a peer id and a connection token. The client
   retries the request while connecting, and the server re-sends the accept for a
@@ -108,9 +110,10 @@ and per-entity paths should not.
   (`ElvNetCongestion.hpp`), while `FixedRateCongestion` and `NullCongestion` stay available
   as simpler policies. `Session::peerTelemetry()` exposes per-peer RTT, jitter, loss rate,
   retransmits and per-channel packet/byte counts.
-- No strict ordering *across* fragmented messages. Fragments are reassembled
-  and delivered as a complete payload; ordering relative to other fragmented
-  messages is a later refinement.
+- Strict ordering across fragmented messages is enforced on `ReliableOrdered`
+  channels using each message's starting sequence (`header.sequence - fragment.index`)
+  and fragment count span; `ReliableUnordered` and unreliable channels still deliver
+  each message as soon as reassembly completes.
 
 ## Milestones
 

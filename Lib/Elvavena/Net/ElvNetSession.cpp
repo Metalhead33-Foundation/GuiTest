@@ -61,6 +61,12 @@ struct PendingPacket {
 
 /** @brief Per-peer, per-channel protocol state. */
 struct ChannelState {
+	/** @brief Buffered out-of-order message entry spanning one or more sequences. */
+	struct OrderedEntry {
+		std::vector<std::byte> payload; ///< Complete assembled message bytes.
+		std::uint16_t sequenceSpan = 1; ///< Consecutive sequences consumed (1 or fragment count).
+	};
+
 	ChannelReliability reliability = ChannelReliability::Unreliable; ///< Delivery policy.
 	NetSequence nextOutgoing = 0;         ///< Next sequence assigned to a send.
 	AckBitfield incoming;                 ///< Window of received sequences.
@@ -69,12 +75,13 @@ struct ChannelState {
 	NetSequence latestSequenced = 0;      ///< Newest unreliable-sequenced packet.
 	std::uint16_t nextFragmentId = 0;     ///< Next message identifier.
 	std::vector<PendingPacket> pending;   ///< Unacknowledged reliable datagrams.
-	std::map<NetSequence, std::vector<std::byte>> ordered; ///< Out-of-order reliable payloads.
+	std::map<NetSequence, OrderedEntry> ordered; ///< Out-of-order reliable payloads.
 };
 
 /** @brief One in-progress fragmented message. */
 struct FragmentState {
 	FragmentReassembler reassembler; ///< Slice storage.
+	NetSequence baseSequence = 0;    ///< Sequence number assigned to fragment index 0.
 	TimePoint deadline {};           ///< Reassembly timeout.
 };
 
@@ -499,9 +506,54 @@ struct Session::Impl {
 		for (;;) {
 			auto iterator = channel.ordered.find(channel.nextExpected);
 			if (iterator == channel.ordered.end()) break;
-			deliver(peer.id, channelId, iterator->second);
+			ChannelState::OrderedEntry entry = std::move(iterator->second);
 			channel.ordered.erase(iterator);
-			++channel.nextExpected;
+			channel.nextExpected = static_cast<NetSequence>(
+				channel.nextExpected + entry.sequenceSpan);
+			deliver(peer.id, channelId, entry.payload);
+		}
+	}
+
+	/**
+	 * @brief Delivers or buffers a complete message according to channel policy.
+	 * @param peer Sender.
+	 * @param channel Channel state.
+	 * @param channelId Channel index.
+	 * @param baseSequence Sequence number of the message (or fragment index 0).
+	 * @param sequenceSpan Consecutive sequence numbers occupied by the message.
+	 * @param payload Complete application payload bytes.
+	 */
+	void deliverByChannelPolicy(PeerState& peer, ChannelState& channel, ChannelId channelId,
+		NetSequence baseSequence, std::uint16_t sequenceSpan, std::span<const std::byte> payload) {
+		switch (channel.reliability) {
+		case ChannelReliability::Unreliable:
+			deliver(peer.id, channelId, payload);
+			break;
+		case ChannelReliability::UnreliableSequenced:
+			if (!channel.hasSequenced
+				|| sequenceGreaterThan(baseSequence, channel.latestSequenced)) {
+				channel.hasSequenced = true;
+				channel.latestSequenced = baseSequence;
+				deliver(peer.id, channelId, payload);
+			}
+			break;
+		case ChannelReliability::ReliableUnordered:
+			deliver(peer.id, channelId, payload);
+			break;
+		case ChannelReliability::ReliableOrdered:
+			if (baseSequence == channel.nextExpected) {
+				channel.nextExpected = static_cast<NetSequence>(
+					channel.nextExpected + sequenceSpan);
+				deliver(peer.id, channelId, payload);
+				drainOrdered(peer, channel, channelId);
+			} else if (sequenceGreaterThan(baseSequence, channel.nextExpected)) {
+				channel.ordered.emplace(baseSequence,
+					ChannelState::OrderedEntry {
+						std::vector<std::byte>(payload.begin(), payload.end()),
+						sequenceSpan
+					});
+			}
+			break;
 		}
 	}
 
@@ -524,32 +576,7 @@ struct Session::Impl {
 		}
 		if (!fresh) return;
 
-		switch (channel.reliability) {
-		case ChannelReliability::Unreliable:
-			deliver(peer.id, channelId, payload);
-			break;
-		case ChannelReliability::UnreliableSequenced:
-			if (!channel.hasSequenced
-				|| sequenceGreaterThan(header.sequence, channel.latestSequenced)) {
-				channel.hasSequenced = true;
-				channel.latestSequenced = header.sequence;
-				deliver(peer.id, channelId, payload);
-			}
-			break;
-		case ChannelReliability::ReliableUnordered:
-			deliver(peer.id, channelId, payload);
-			break;
-		case ChannelReliability::ReliableOrdered:
-			if (header.sequence == channel.nextExpected) {
-				deliver(peer.id, channelId, payload);
-				++channel.nextExpected;
-				drainOrdered(peer, channel, channelId);
-			} else if (sequenceGreaterThan(header.sequence, channel.nextExpected)) {
-				channel.ordered.emplace(header.sequence,
-					std::vector<std::byte>(payload.begin(), payload.end()));
-			}
-			break;
-		}
+		deliverByChannelPolicy(peer, channel, channelId, header.sequence, 1, payload);
 	}
 
 
@@ -584,6 +611,12 @@ struct Session::Impl {
 		}
 		if (!fresh) return;
 
+		if (fragment.count == 0 || fragment.index >= fragment.count) {
+			lastError = NetError::ProtocolError;
+			return;
+		}
+		const NetSequence baseSequence = static_cast<NetSequence>(header.sequence - fragment.index);
+
 		const auto key = std::make_tuple(peer.id, channelId, fragment.fragmentId);
 		auto iterator = fragments.find(key);
 		if (iterator == fragments.end()) {
@@ -592,9 +625,11 @@ struct Session::Impl {
 				lastError = NetError::ProtocolError;
 				return;
 			}
+			state.baseSequence = baseSequence;
 			state.deadline = now + config.fragmentTimeout;
 			iterator = fragments.emplace(key, std::move(state)).first;
-		} else if (iterator->second.reassembler.count() != fragment.count
+		} else if (iterator->second.baseSequence != baseSequence
+			|| iterator->second.reassembler.count() != fragment.count
 			|| iterator->second.reassembler.totalSize() != fragment.totalSize) {
 			fragments.erase(iterator);
 			lastError = NetError::ProtocolError;
@@ -616,7 +651,7 @@ struct Session::Impl {
 			lastError = NetError::ProtocolError;
 			return;
 		}
-		deliver(peer.id, channelId, assembled);
+		deliverByChannelPolicy(peer, channel, channelId, baseSequence, fragment.count, assembled);
 	}
 
 

@@ -176,9 +176,11 @@ remaining limits of the current implementation:
       and `WSAPoll` (plus `IOCP`) compile on other platforms but need platform CI to run;
       `select(2)` is implemented as the fallback in Euphemy (`SelectPoller`) and covered on
       Linux. `.github/workflows/platform-ci.yml` has not yet run on a Windows or BSD host.
-- [ ] Fragmented messages are delivered when reassembly completes, not in message-ordered
-      position relative to other fragmented messages. Strict ordering across fragmented
-      messages remains a refinement.
+- [x] Strict message ordering across fragmented reliable packets (`Net/ElvNetSession.cpp`):
+      `ReliableOrdered` buffers reassembled fragmented messages by their starting sequence
+      (`header.sequence - fragment.index`) and advances `nextExpected` by the message's
+      fragment span, keeping fragmented and unfragmented messages in strict FIFO order
+      (`[net][session][fragment]`).
 - [x] Adaptive congestion control: `AdaptiveCongestion` (`Net/ElvNetCongestion.hpp`,
       `AdaptiveCongestionConfig`) adds per-peer AIMD send-rate adaptation and RFC 6298 RTT/RTO
       estimation (`[net][congestion][telemetry]`), alongside `NullCongestion` and
