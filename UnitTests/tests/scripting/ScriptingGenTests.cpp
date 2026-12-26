@@ -4,6 +4,7 @@
 #include <EmitQuickJs.hpp>
 #include <EmitTypeScript.hpp>
 #include <EmitWasmJit.hpp>
+#include <JS/Wrappers/Io/IoHost.hpp>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
@@ -216,4 +217,49 @@ TEST_CASE("ScriptingGen validates real Sandbox mh.scripting/1 descriptors and po
 		const auto schema = nlohmann::ordered_json::parse(emitWasmJitSchemaJson(desc));
 		REQUIRE(schema.at("schema") == "wasmjit.binding/2");
 	}
+}
+
+namespace {
+
+class DummyNonPhysFsSystem final : public Elv::Io::System {
+public:
+	Elv::Io::Device* open(const char*, Elv::Io::Mode) override { return nullptr; }
+	Elv::Io::uDevice openUnique(const char*, Elv::Io::Mode, std::pmr::memory_resource*) override { return {}; }
+	Elv::Io::sDevice openShared(const char*, Elv::Io::Mode, std::pmr::memory_resource*) override { return {}; }
+	bool exists(const char*) override { return false; }
+	char separator() const override { return '/'; }
+	void enumerate(const char*, bool, FilenameCallback) override {}
+	void enumerate(const char*, FilesystemCallback) override {}
+	bool isDirectory(const char*) override { return false; }
+	bool isSymlink(const char*) override { return false; }
+	bool isFile(const char*) override { return false; }
+	bool mkdir(const char*) override { return false; }
+	bool remove(const char*) override { return false; }
+};
+
+} // namespace
+
+TEST_CASE("Sandboxed script IO enforces PhysFS-only backend and rejects path traversal", "[scripting][io][phase4]")
+{
+	REQUIRE_NOTHROW(Sandbox::JsIo::validateSandboxPath("localization/english/ui.yml"));
+	REQUIRE_NOTHROW(Sandbox::JsIo::validateSandboxPath("/gfx/button.png"));
+	REQUIRE_NOTHROW(Sandbox::JsIo::validateSandboxPath("a..b/file.txt"));
+	REQUIRE_THROWS_AS(Sandbox::JsIo::validateSandboxPath(""), std::invalid_argument);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::validateSandboxPath("../secret"), std::invalid_argument);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::validateSandboxPath("gfx/../../etc/passwd"), std::invalid_argument);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::validateSandboxPath("a\\b"), std::invalid_argument);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::validateSandboxPath("file:///etc/passwd"), std::invalid_argument);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::validateSandboxPath("C:/Windows/System32"), std::invalid_argument);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::validateSandboxPath(std::string_view("a\0b", 3)), std::invalid_argument);
+
+	DummyNonPhysFsSystem fakeIo;
+	Sandbox::ScriptHost host(fakeIo, nullptr);
+	Sandbox::JsIo::setHost(host);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::requirePhysFs(&host), std::runtime_error);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::exists("localization/english/ui.yml"), std::runtime_error);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::isFile("localization/english/ui.yml"), std::runtime_error);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::isDirectory("localization"), std::runtime_error);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::FileHandle("localization/english/ui.yml"), std::runtime_error);
+	REQUIRE_THROWS_AS(Sandbox::JsIo::requirePhysFs(nullptr), std::runtime_error);
+	Sandbox::JsIo::activeHost() = nullptr;
 }

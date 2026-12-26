@@ -1,4 +1,5 @@
 #include "JsGuiWidget.hpp"
+#include "GuiWidgetBridge.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Log.hpp>
@@ -63,6 +64,11 @@ public:
 			JS::RootedValue element(cx);
 			JS_GetElement(cx, array, index, &element);
 			if (!element.isObject()) continue;
+			if (Lotte::Gui::Widget* direct = Sandbox::JsGui::widgetFromJsValue(cx, element.raw())) {
+				direct->setParent(this);
+				childWidgets.push_back(direct);
+				continue;
+			}
 			JS::RootedObject child(cx, &element.toObject());
 			JS::RootedValue marker(cx);
 			if (!JS_GetProperty(cx, child, "__isWidget", &marker) ||

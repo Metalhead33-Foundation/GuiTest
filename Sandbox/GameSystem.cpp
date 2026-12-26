@@ -871,24 +871,25 @@ void GameSystem::startScript()
 		JS_DefineProperty(&ctx,obj, it->first.c_str(), section, JSPROP_READONLY | JSPROP_ENUMERATE);
 	}
 	});
-	jsCore->insertModule("System", [this](JSContext& ctx, JS::RootedObject& obj) {
-		JS::RegisterSystemClasses(&ctx, obj, *scriptHost);
+	jsCore->insertRawModule("System", [this](JSContext* ctx, JSValueConst obj) {
+		JS::RegisterSystemModule(ctx, obj, *scriptHost);
 	});
 	jsCore->insertRawModule("Audio", [this](JSContext* ctx, JSValueConst obj) {
 		Sandbox::JsAudio::setHost(*scriptHost);
 		Mh::Scripting::Generated::Audio::registerAudioQuickJsModule(ctx, obj);
 	});
 	jsCore->insertModule("GUI", [this](JSContext& ctx, JS::RootedObject& obj) {
+		const JSValue guiVal = JS_MKPTR(JS_TAG_OBJECT, obj.get());
 		JS::RegisterGuiClasses(&ctx, obj, *scriptHost);
 		JS::RegisterGuiSliderClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiDialClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiLabelClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiLayoutClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiDialClass(&ctx, guiVal, *scriptHost);
+		JS::RegisterGuiLabelClass(&ctx, guiVal, *scriptHost);
+		JS::RegisterGuiLayoutClass(&ctx, guiVal, *scriptHost);
 		// The first script-visible Lotte control: it exercises the widget renderer, the
 		// scene's TextPainter bridge and the window's key/text routing at once.
-		JS::RegisterGuiTextInputClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiCheckBoxClass(&ctx, obj, *scriptHost);
-		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiTextInputClass(&ctx, guiVal, *scriptHost);
+		JS::RegisterGuiCheckBoxClass(&ctx, guiVal, *scriptHost);
+		JS::RegisterGuiComboBoxClass(&ctx, guiVal, *scriptHost);
 		JS::RegisterGuiMenuBarClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiSplitterClass(&ctx, obj, *scriptHost);
 		// The delegation surface: models and composite widgets are implemented by the

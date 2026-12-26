@@ -173,7 +173,7 @@ bool js_gui_button_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		Lotte::Gui::GuiTextureBinding binding {};
 		JS::RootedValue textureValue(cx);
 		if (JS_GetProperty(cx, options, "texture", &textureValue) && textureValue.isObject()) {
-			if (auto texture = textureFromValue(cx, textureValue)) {
+			if (auto texture = textureFromJsValue(cx, textureValue.raw())) {
 				binding = texture->binding();
 			}
 		}

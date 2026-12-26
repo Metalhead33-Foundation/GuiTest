@@ -352,6 +352,9 @@ applications a batteries-included QuickJS + WasmJIT host.
    - Enables `MemoryAllocationPolicy::Reserved` for bounded memories that benefit from stable
      base pointers.
    - Connects `Euph::Platform::FileWatcher` for development-mode module/script hot-reload.
+   - Enforces **PhysFS-only sandboxed I/O** (§6 Decision #8): WasmJIT filesystem imports and
+     any host-provided WASI/file adapters must route strictly through `PhysFS::System` with
+     path-traversal validation, never direct OS file reads or writes.
 
 ## 6. Phase 0 settled architectural decisions
 
@@ -364,6 +367,7 @@ applications a batteries-included QuickJS + WasmJIT host.
 | 5 | **Value types by value; engine objects as handles** | Small POD structs (`glm::vec2/3/4`, `glm::quat`, `CanvasRect`, `Colour`, `Margins`) are declared `"kind": "value"` and marshalled by value (JS plain object/typed array; flat scalar/record fields in Wasm) — never heap-allocated as handles. Engine objects (`CheckBox`, `Sound`, `SceneNode`, `AudioPlayer`) use `"kind": "object"` with explicit ownership (`unique` \| `shared` \| `borrowed`). |
 | 6 | **Incremental vertical-slice `Sandbox` migration** | Migrate one slice at a time (`Localization`/`Util` → `Io` → `Audio` → `GUI` controls → `Models`/`Delegate`). Before deleting each legacy wrapper, diff headless `Sandbox` `state` JSON and `frame` PNG outputs against the baseline. |
 | 7 | **All WasmJIT embedder seams live in `Plugins/Scripting/Wasm/`** | `Plugins/Scripting/` owns every hook listed in §5 so MhLib games receive a cohesive QuickJS + WasmJIT runtime without each game re-implementing `HostBridge`, JSPI, multi-agent `ComponentExecutor`, `HostHandleTable` or `DiagnosticSink`. |
+| 8 | **PhysFS-only sandboxed I/O** | Neither JavaScript nor WasmJIT may ever expose direct OS file reads or writes (`std::filesystem`, `fopen`, raw `Euph::Io::File`/`Filesystem`). Every script- or guest-accessible filesystem import MUST be mediated by `PhysFS::System` (`Sandbox::JsIo::requirePhysFs()` on the JS side, equivalent PhysFS-backed virtual filesystem adapters on the WasmJIT side) and reject empty paths, NUL bytes, `\`, `:` prefixes and `..` traversal segments (`validateSandboxPath()`). |
 
 ## 7. Formal descriptor specification (`mh.scripting/1`)
 
@@ -591,9 +595,15 @@ JSON.
         migrated `Localization`, `IO`, and `Audio` (`Sound`, `Module`) to `mh.scripting/1`
         descriptors (`Sandbox/JS/Descriptors/`), and rewrote `random` directly on
         `JsBindingRuntime.hpp` (zero `JsCompat` in all four modules).
-  - [ ] **Slice 2 (GUI + `System`):** migrate `System`, `GUI` widgets (`CheckBox` → `Slider`
-        → `Dial` → `Label`/`Layout`/`TextInput`/`ComboBox`/`MenuBar`/`Splitter`/`Models`/`Delegate`),
-        replacing the legacy `__isWidget` slot-1 convention.
+  - [x] **Slice 2A (`System`, PhysFS-only I/O & 6 GUI controls):** hardened
+        `Sandbox/JS/Wrappers/Io/IoHost.hpp` to enforce `PhysFS::System` + path-traversal
+        rejection (§6 Decision #8), added `Sandbox/JS/Wrappers/GUI/GuiWidgetBridge.hpp`
+        (`JSClassID` widget registry replacing `__isWidget` slot-1 for migrated classes),
+        and migrated `System`, `CheckBox`, `ComboBox`, `TextInput`, `Layout`, `Label` and
+        `Dial` to direct QuickJS (zero `JsCompat`).
+  - [ ] **Slice 2B (remaining 6 GUI wrappers):** migrate `Button` (`JsGuiWrappers`),
+        `Slider`, `Splitter`, `MenuBar`, `Widget` and `Models`/`ListBox` to direct QuickJS
+        and switch `"GUI"` to `insertRawModule()`.
   - [ ] **Slice 3 (retire `JsCompat`):** verify headless `focus.json` / `settings.json`
         parity and delete `Plugins/Scripting/QuickJS/Compat/JsCompat.{hpp,cpp}`.
 - [ ] **Phase 5 — Implement all WasmJIT embedder seams (`Plugins/Scripting/Wasm/`):**

@@ -137,6 +137,7 @@ HEADERS += sandbox.hpp \
     ThemeJson.hpp \
     ScriptHost.hpp \
     JS/Wrappers/Audio/AudioHost.hpp \
+    JS/Wrappers/GUI/GuiWidgetBridge.hpp \
     JS/Wrappers/GUI/JsGuiCheckBox.hpp \
     JS/Wrappers/GUI/JsGuiComboBox.hpp \
     JS/Wrappers/GUI/JsGuiMenuBar.hpp \

@@ -5,13 +5,61 @@
  * @brief Native host bridge backing the generated `IO` QuickJS module.
  */
 #include <ScriptHost.hpp>
+#include <Euphemy/Io/PhysFS.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace Sandbox::JsIo {
+
+/// @brief Validates that a script-supplied virtual path cannot traverse outside PhysFS mounts.
+/// @param path Candidate virtual filesystem path.
+/// @throws std::invalid_argument When @p path is empty, contains NUL, `\`, `:`, or a `..` segment.
+inline void validateSandboxPath(std::string_view path)
+{
+	if (path.empty()) {
+		throw std::invalid_argument("IO: path must not be empty");
+	}
+	if (path.find('\0') != std::string_view::npos) {
+		throw std::invalid_argument("IO: path must not contain NUL bytes");
+	}
+	if (path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos) {
+		throw std::invalid_argument("IO: path must use virtual POSIX-style separators without drive or scheme prefixes");
+	}
+	std::size_t pos = 0;
+	while (pos <= path.size()) {
+		const std::size_t slash = path.find('/', pos);
+		const std::string_view segment = slash == std::string_view::npos
+			? path.substr(pos)
+			: path.substr(pos, slash - pos);
+		if (segment == "..") {
+			throw std::invalid_argument("IO: path traversal ('..') is forbidden");
+		}
+		if (slash == std::string_view::npos) {
+			break;
+		}
+		pos = slash + 1;
+	}
+}
+
+/// @brief Returns the active `PhysFS::System` or throws if non-PhysFS I/O is attached.
+/// @param host Active script host pointer.
+/// @return Non-null pointer to the sandboxed `PhysFS::System`.
+/// @throws std::runtime_error When @p host is null or its filesystem is not backed by PhysFS.
+inline PhysFS::System* requirePhysFs(Sandbox::ScriptHost* host)
+{
+	if (host == nullptr) {
+		throw std::runtime_error("IO: the filesystem is not available");
+	}
+	auto* physfs = dynamic_cast<PhysFS::System*>(&host->io);
+	if (physfs == nullptr) {
+		throw std::runtime_error("IO: only PhysFS-backed virtual filesystems are exposed to scripts");
+	}
+	return physfs;
+}
 
 /// @brief Returns or sets the active script host pointer for `IO`.
 inline Sandbox::ScriptHost*& activeHost() noexcept
@@ -54,8 +102,8 @@ inline Elv::Io::SeekOrigin parseOrigin(const std::string& origin) noexcept
 /// @return True when @p path exists.
 inline bool exists(std::string path)
 {
-	Sandbox::ScriptHost* host = activeHost();
-	return host != nullptr && host->io.exists(path.c_str());
+	validateSandboxPath(path);
+	return requirePhysFs(activeHost())->exists(path.c_str());
 }
 
 /// @brief Checks whether @p path is a file.
@@ -63,8 +111,8 @@ inline bool exists(std::string path)
 /// @return True when @p path is a file.
 inline bool isFile(std::string path)
 {
-	Sandbox::ScriptHost* host = activeHost();
-	return host != nullptr && host->io.isFile(path.c_str());
+	validateSandboxPath(path);
+	return requirePhysFs(activeHost())->isFile(path.c_str());
 }
 
 /// @brief Checks whether @p path is a directory.
@@ -72,8 +120,8 @@ inline bool isFile(std::string path)
 /// @return True when @p path is a directory.
 inline bool isDirectory(std::string path)
 {
-	Sandbox::ScriptHost* host = activeHost();
-	return host != nullptr && host->io.isDirectory(path.c_str());
+	validateSandboxPath(path);
+	return requirePhysFs(activeHost())->isDirectory(path.c_str());
 }
 
 /// @brief Native handle backing generated `IO.File` wrappers.
@@ -82,14 +130,13 @@ public:
 	/// @brief Opens @p path using the active script host filesystem.
 	/// @param path Virtual filesystem path.
 	/// @param mode Access mode spelling (default `"r"`).
-	/// @throws std::runtime_error When the filesystem is unavailable or opening fails.
+	/// @throws std::invalid_argument When @p path fails sandbox validation.
+	/// @throws std::runtime_error When PhysFS is unavailable or opening fails.
 	explicit FileHandle(std::string path, std::string mode = "r")
 	{
-		Sandbox::ScriptHost* host = activeHost();
-		if (host == nullptr) {
-			throw std::runtime_error("IO.File: the filesystem is not available");
-		}
-		device_ = host->io.openShared(path.c_str(), parseMode(mode));
+		validateSandboxPath(path);
+		PhysFS::System* physfs = requirePhysFs(activeHost());
+		device_ = physfs->openShared(path.c_str(), parseMode(mode), std::pmr::get_default_resource());
 		if (!device_ || !device_->isValid()) {
 			throw std::runtime_error("IO.File: could not open '" + path + "'");
 		}

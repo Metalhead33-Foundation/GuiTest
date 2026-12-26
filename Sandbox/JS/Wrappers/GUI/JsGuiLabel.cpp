@@ -1,63 +1,39 @@
 #include "JsGuiLabel.hpp"
-#include <ScriptHost.hpp>
+#include "GuiWidgetBridge.hpp"
 #include <GuiScene.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Text/LteMarkupColour.hpp>
-#include <Scripting/QuickJS/Compat/JsCompat.hpp>
-#include <cstring>
+#include <ScriptHost.hpp>
+#include <Scripting/QuickJS/JsBindingRuntime.hpp>
+#include <memory>
 #include <optional>
 #include <stdexcept>
-#include <utility>
+#include <string>
 
 namespace JS {
 
 namespace {
 
-/// @brief The host the registered functions talk to; see `JsSystem.cpp`.
-Sandbox::ScriptHost* gHost = nullptr;
-
-/// @brief The `GUI.Label` wrapper class.
-ClassCreator LabelClass;
-
-/// @brief Native half of one label: the widget plus the key it was resolved from.
 struct LabelHandle {
-	/** @brief The scene-owned label. */
 	std::shared_ptr<Sandbox::ScriptLabel> label;
-	/** @brief Localization key the text came from, empty for a literal. */
 	std::string key;
 };
 
-/// @brief Reads a numeric property, falling back when it is missing or not a number.
-double numberProperty(JSContext* cx, JS::HandleObject object, const char* name, double fallback)
+using LabelHolder = Mh::Scripting::Qjs::NativeHolder<
+	LabelHandle, Mh::Scripting::Qjs::NativeOwnership::Unique>;
+
+Sandbox::ScriptHost* gHost = nullptr;
+JSClassID gLabelClassId = 0;
+
+LabelHandle* labelFromThis(JSContext* cx, JSValueConst thisVal)
 {
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isNumber()) {
-		return fallback;
+	auto* handle = Mh::Scripting::Qjs::requireHolder<LabelHolder>(cx, gLabelClassId, thisVal)->raw();
+	if (!handle->label) {
+		throw std::runtime_error("GUI.Label: the label is not valid");
 	}
-	return value.toNumber();
+	return handle;
 }
 
-/// @brief Reads a boolean property, falling back when it is missing.
-bool boolProperty(JSContext* cx, JS::HandleObject object, const char* name, bool fallback)
-{
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || value.isUndefined()) {
-		return fallback;
-	}
-	return value.toBoolean();
-}
-
-/// @brief Reads a string property, falling back when it is missing.
-std::optional<std::string> stringProperty(JSContext* cx, JS::HandleObject object, const char* name)
-{
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isString()) {
-		return std::nullopt;
-	}
-	return JsToNativeString(cx, value.toString());
-}
-
-/// @brief Resolves the text the label should show.
 std::string resolveText(Sandbox::ScriptHost& host, const std::optional<std::string>& literal,
 						const std::optional<std::string>& key)
 {
@@ -68,75 +44,66 @@ std::string resolveText(Sandbox::ScriptHost& host, const std::optional<std::stri
 		return *literal;
 	}
 	if (key.has_value()) {
-		// No table loaded: show the key, which is what a missing translation does too.
 		return *key;
 	}
-	return std::string();
+	return {};
 }
 
-/**
- * @brief Builds the attributes a label draws with.
- *
- * Order of preference: an explicit `style` object (usually `System.textStyle()`'s
- * result), then a theme element's caption styling, then a semantic role, falling back
- * to the theme's label role. Nothing here hard-codes a font or a size.
- */
-Lotte::Text::TextAttributes resolveAttributes(JSContext* cx, JS::HandleObject options,
-											 Sandbox::ScriptHost& host)
+Lotte::Text::TextAttributes resolveAttributes(JSContext* cx, JSValueConst options,
+											  Sandbox::ScriptHost& host)
 {
 	Lotte::Text::TextAttributes attributes;
 	if (host.theme != nullptr) {
 		attributes = host.theme->textStyle(Lotte::Gui::ThemeTextRole::Label, 0u);
-		if (const std::optional<std::string> elementName = stringProperty(cx, options, "element")) {
+		if (const std::optional<std::string> elementName =
+				Sandbox::JsGui::optOptionalString(cx, options, "element")) {
 			Lotte::Gui::ThemeElement element = Lotte::Gui::ThemeElement::Count;
 			if (Lotte::Gui::parseThemeElement(*elementName, element)) {
 				if (const auto elementStyle = host.theme->elementTextStyle(element, 0u)) {
 					attributes = *elementStyle;
 				}
 			}
-		} else if (const std::optional<std::string> roleName = stringProperty(cx, options, "role")) {
+		} else if (const std::optional<std::string> roleName =
+					   Sandbox::JsGui::optOptionalString(cx, options, "role")) {
 			Lotte::Gui::ThemeTextRole role = Lotte::Gui::ThemeTextRole::Count;
 			if (Lotte::Gui::parseThemeTextRole(*roleName, role)) {
 				attributes = host.theme->textStyle(role, 0u);
 			}
 		}
 	}
-	JS::RootedValue styleValue(cx);
-	if (JS_GetProperty(cx, options, "style", &styleValue) && styleValue.isObject()) {
-		JS::RootedObject style(cx, &styleValue.toObject());
-		if (const std::optional<std::string> face = stringProperty(cx, style, "face")) {
-			attributes.familyName = *face;
-		}
-		attributes.size = static_cast<float>(numberProperty(cx, style, "size", attributes.size));
-		attributes.weight = static_cast<Lotte::Text::FontWeight>(static_cast<unsigned>(
-			numberProperty(cx, style, "weight",
-						   static_cast<double>(static_cast<unsigned>(attributes.weight)))));
-		attributes.italic = boolProperty(cx, style, "italic", attributes.italic);
-		attributes.underline = boolProperty(cx, style, "underline", attributes.underline);
-		if (const std::optional<std::string> colour = stringProperty(cx, style, "colour")) {
-			Lotte::Text::Colour parsed = attributes.colour;
-			if (Lotte::Text::parseMarkupColour(*colour, parsed)) {
-				attributes.colour = parsed;
+	if (JS_IsObject(options)) {
+		JSValue styleValue = JS_GetPropertyStr(cx, options, "style");
+		if (!JS_IsException(styleValue) && JS_IsObject(styleValue)) {
+			if (const std::optional<std::string> face =
+					Sandbox::JsGui::optOptionalString(cx, styleValue, "face")) {
+				attributes.familyName = *face;
 			}
+			attributes.size = static_cast<float>(
+				Sandbox::JsGui::optNumber(cx, styleValue, "size", attributes.size));
+			attributes.weight = static_cast<Lotte::Text::FontWeight>(static_cast<unsigned>(
+				Sandbox::JsGui::optNumber(cx, styleValue, "weight",
+										  static_cast<double>(static_cast<unsigned>(attributes.weight)))));
+			attributes.italic = Sandbox::JsGui::optBool(cx, styleValue, "italic", attributes.italic);
+			attributes.underline =
+				Sandbox::JsGui::optBool(cx, styleValue, "underline", attributes.underline);
+			if (const std::optional<std::string> colour =
+					Sandbox::JsGui::optOptionalString(cx, styleValue, "colour")) {
+				Lotte::Text::Colour parsed = attributes.colour;
+				if (Lotte::Text::parseMarkupColour(*colour, parsed)) {
+					attributes.colour = parsed;
+				}
+			}
+		} else if (JS_IsException(styleValue)) {
+			(void)JS_GetException(cx);
 		}
+		JS_FreeValue(cx, styleValue);
 	}
 	return attributes;
 }
 
-/// @brief The label behind `this`, never null.
-LabelHandle* labelFromThis(JS::CallArgs& args)
+Sandbox::LabelAlign readAlign(JSContext* cx, JSValueConst options)
 {
-	LabelHandle* handle = getNativePointer<LabelHandle>(args.thisv().toObjectOrNull());
-	if (handle == nullptr || !handle->label) {
-		throw std::runtime_error("GUI.Label: the label is not valid");
-	}
-	return handle;
-}
-
-/// @brief Reads an alignment name from the options object.
-Sandbox::LabelAlign readAlign(JSContext* cx, JS::HandleObject options)
-{
-	const std::optional<std::string> name = stringProperty(cx, options, "align");
+	const std::optional<std::string> name = Sandbox::JsGui::optOptionalString(cx, options, "align");
 	if (!name.has_value() || *name == "centre" || *name == "center") {
 		return Sandbox::LabelAlign::Centre;
 	}
@@ -149,221 +116,196 @@ Sandbox::LabelAlign readAlign(JSContext* cx, JS::HandleObject options)
 	throw std::runtime_error("GUI.Label: unknown align '" + *name + "'");
 }
 
-/// @brief `new GUI.Label(options)`.
-bool js_gui_label_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_constructor(JSContext* cx, JSValueConst newTarget, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.Label: graphics is not available");
 		}
-		JS::RootedObject options(cx, JS_NewPlainObject(cx));
-		if (argc >= 1 && args.get(0).isObject()) {
-			options = &args.get(0).toObject();
-		}
-		const std::optional<std::string> literal = stringProperty(cx, options, "text");
-		const std::optional<std::string> key = stringProperty(cx, options, "key");
+		const JSValueConst options = (argc >= 1 && JS_IsObject(argv[0])) ? argv[0] : JS_UNDEFINED;
+		const std::optional<std::string> literal = Sandbox::JsGui::optOptionalString(cx, options, "text");
+		const std::optional<std::string> key = Sandbox::JsGui::optOptionalString(cx, options, "key");
 		auto label = std::make_shared<Sandbox::ScriptLabel>(
 			resolveText(*host, literal, key), resolveAttributes(cx, options, *host));
 		label->setAlign(readAlign(cx, options));
-		label->setScale(static_cast<float>(numberProperty(cx, options, "scale", 1.0)));
-		// x/y/width/height are canvas units, exactly like `GUI.Button`'s: the scene derives
-		// the pixel box and the font scale from its viewport, so a layout is resolution-free.
-		Sandbox::CanvasRect rect;
-		rect.origin.x = static_cast<float>(numberProperty(cx, options, "x", 0.0));
-		rect.origin.y = static_cast<float>(numberProperty(cx, options, "y", 0.0));
-		rect.size.x = static_cast<float>(numberProperty(cx, options, "width", 240.0));
-		rect.size.y = static_cast<float>(numberProperty(cx, options, "height", 32.0));
+		label->setScale(static_cast<float>(Sandbox::JsGui::optNumber(cx, options, "scale", 1.0)));
+		const Sandbox::CanvasRect rect =
+			Sandbox::JsGui::optCanvasRect(cx, options, glm::fvec2(240.0f, 32.0f));
 		host->gui->setCanvasRect(*label, rect);
-		label->setHidden(boolProperty(cx, options, "hidden", false));
+		label->setHidden(Sandbox::JsGui::optBool(cx, options, "hidden", false));
 
-		JS::RootedObject object(cx,
-			JS_NewObjectWithGivenProto(cx, &LabelClass.protoClass, *LabelClass.prototype));
-		setNativePointer(object, new LabelHandle{ label, key.value_or(std::string()) });
+		JSValue obj = Sandbox::JsGui::newInstanceForTarget(cx, newTarget, gLabelClassId);
+		if (JS_IsException(obj)) {
+			return JS_EXCEPTION;
+		}
+		auto handle = std::make_unique<LabelHandle>(LabelHandle{ label, key.value_or(std::string()) });
+		JS_SetOpaque(obj, new LabelHolder(cx, std::move(handle)));
 		host->gui->addLabel(label);
-		args.rval().setObject(*object);
-		return true;
-	}, cx, argc, vp);
+		return obj;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief Finalizer of `GUI.Label`: drops the shared label.
-void js_gui_label_finalizer(JS::GCContext* gcx, JSObject* obj)
+JSValue js_label_get_valid(JSContext* cx, JSValueConst thisVal)
 {
-	finalizeNative<LabelHandle>(gcx, obj);
+	return Mh::Scripting::Qjs::qjsValidGetter<LabelHolder>(cx, gLabelClassId, thisVal);
 }
 
-} // namespace
-
-namespace {
-
-/// @brief `label.text`.
-bool js_label_get_text(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_dispose(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), labelFromThis(args)->label->text());
-		return true;
-	}, cx, argc, vp);
+	return Mh::Scripting::Qjs::qjsDisposeMethod<LabelHolder>(cx, gLabelClassId, thisVal);
 }
 
-/// @brief `label.text = value`: sets a literal and forgets the key it came from.
-bool js_label_set_text(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_get_text(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		LabelHandle* handle = labelFromThis(args);
+	try {
+		const std::string& text = labelFromThis(cx, thisVal)->label->text();
+		return JS_NewStringLen(cx, text.data(), text.size());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_label_set_text(JSContext* cx, JSValueConst thisVal, JSValueConst val)
+{
+	try {
+		LabelHandle* handle = labelFromThis(cx, thisVal);
 		handle->key.clear();
-		handle->label->setText(JsToNativeString(cx, args.get(0).toString()));
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+		handle->label->setText(Sandbox::JsGui::valueToUtf8(cx, val));
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `label.key`.
-bool js_label_get_key(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_get_key(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), labelFromThis(args)->key);
-		return true;
-	}, cx, argc, vp);
+	try {
+		const std::string& key = labelFromThis(cx, thisVal)->key;
+		return JS_NewStringLen(cx, key.data(), key.size());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `label.key = value`: re-resolves the caption from the localization table.
-bool js_label_set_key(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_set_key(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		LabelHandle* handle = labelFromThis(args);
-		handle->key = JsToNativeString(cx, args.get(0).toString());
+	try {
+		LabelHandle* handle = labelFromThis(cx, thisVal);
+		handle->key = Sandbox::JsGui::valueToUtf8(cx, val);
 		const Sandbox::ScriptHost* host = gHost;
 		handle->label->setText(host != nullptr && host->localization != nullptr
 			? std::string(host->localization->text(handle->key))
 			: handle->key);
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `label.hidden`.
-bool js_label_get_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_get_hidden(JSContext* cx, JSValueConst thisVal)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), labelFromThis(args)->label->hidden());
-		return true;
-	}, cx, argc, vp);
+	try {
+		return JS_NewBool(cx, labelFromThis(cx, thisVal)->label->hidden());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `label.hidden = value`.
-bool js_label_set_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_set_hidden(JSContext* cx, JSValueConst thisVal, JSValueConst val)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		labelFromThis(args)->label->setHidden(args.get(0).toBoolean());
-		args.rval().set(args.get(0));
-		return true;
-	}, cx, argc, vp);
+	try {
+		const int b = JS_ToBool(cx, val);
+		if (b < 0) return JS_EXCEPTION;
+		labelFromThis(cx, thisVal)->label->setHidden(b != 0);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `label.box(x, y, width, height)`: repositions the text block, in canvas units.
-bool js_label_set_box(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_set_box(JSContext* cx, JSValueConst thisVal, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		auto label = labelFromThis(args)->label;
+	try {
+		auto label = labelFromThis(cx, thisVal)->label;
 		if (gHost == nullptr || gHost->gui == nullptr) {
 			throw std::runtime_error("GUI.Label.box: graphics is not available");
 		}
+		double coords[4] = { 0.0, 0.0, 0.0, 0.0 };
+		for (int i = 0; i < 4 && i < argc; ++i) {
+			if (JS_ToFloat64(cx, &coords[i], argv[i]) < 0) return JS_EXCEPTION;
+		}
 		Sandbox::CanvasRect rect;
-		rect.origin.x = static_cast<float>(args.get(0).toNumber());
-		rect.origin.y = static_cast<float>(args.get(1).toNumber());
-		rect.size.x = static_cast<float>(args.get(2).toNumber());
-		rect.size.y = static_cast<float>(args.get(3).toNumber());
+		rect.origin.x = static_cast<float>(coords[0]);
+		rect.origin.y = static_cast<float>(coords[1]);
+		rect.size.x = static_cast<float>(coords[2]);
+		rect.size.y = static_cast<float>(coords[3]);
 		gHost->gui->setCanvasRect(*label, rect);
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `label.setRole(name)`: re-resolves the label's attributes from a theme text role.
-bool js_label_set_role(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_set_role(JSContext* cx, JSValueConst thisVal, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.Label.setRole: graphics is not available");
 		}
-		if (argc < 1 || !args.get(0).isString()) {
+		if (argc < 1 || !JS_IsString(argv[0])) {
 			throw std::runtime_error("GUI.Label.setRole: expected a role name");
 		}
-		const std::string name = JsToNativeString(cx, args.get(0).toString());
+		const std::string name = Sandbox::JsGui::valueToUtf8(cx, argv[0]);
 		Lotte::Gui::ThemeTextRole role = Lotte::Gui::ThemeTextRole::Count;
 		if (!Lotte::Gui::parseThemeTextRole(name, role)) {
 			throw std::runtime_error("GUI.Label.setRole: unknown role '" + name + "'");
 		}
-		Sandbox::ScriptLabel* label = labelFromThis(args)->label.get();
-		if (host->theme != nullptr)
+		Sandbox::ScriptLabel* label = labelFromThis(cx, thisVal)->label.get();
+		if (host->theme != nullptr) {
 			label->setAttributes(host->theme->textStyle(role, 0u));
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		}
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `label.remove()`: takes the label off the screen.
-bool js_label_remove(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_label_remove(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("GUI.Label.remove: graphics is not available");
 		}
-		host->gui->removeLabel(labelFromThis(args)->label.get());
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		host->gui->removeLabel(labelFromThis(cx, thisVal)->label.get());
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
 } // namespace
 
-void RegisterGuiLabelClass(JSContext* cx, const JS::HandleObject& global, Sandbox::ScriptHost& host)
+void RegisterGuiLabelClass(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host)
 {
 	gHost = &host;
-
-	std::memset(&LabelClass.protoClass, 0, sizeof(JSClass));
-	std::memset(&LabelClass.ops, 0, sizeof(JSClassOps));
-	LabelClass.name = "Label";
-	LabelClass.nargs = 1;
-	LabelClass.constructor = js_gui_label_constructor;
-	LabelClass.ops.construct = js_gui_label_constructor;
-	LabelClass.ops.finalize = js_gui_label_finalizer;
-	LabelClass.protoClass.cOps = &LabelClass.ops;
-	LabelClass.protoClass.name = "Label";
-	// Foreground finalization: the finalizer drops a widget the scene still owns.
-	LabelClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
-	LabelClass.prototype = std::make_unique<JS::RootedObject>(cx,
-		JS_NewObject(cx, &LabelClass.protoClass));
-	LabelClass.ps.push_back(JS_PSGS("text", js_label_get_text, js_label_set_text,
-		JSPROP_ENUMERATE));
-	LabelClass.ps.push_back(JS_PSGS("key", js_label_get_key, js_label_set_key,
-		JSPROP_ENUMERATE));
-	LabelClass.ps.push_back(JS_PSGS("hidden", js_label_get_hidden, js_label_set_hidden,
-		JSPROP_ENUMERATE));
-	LabelClass.ps.push_back(JS_PS_END);
-	LabelClass.static_ps.push_back(JS_PS_END);
-	LabelClass.fs.push_back(JS_FN("box", js_label_set_box, 4, 0));
-	LabelClass.fs.push_back(JS_FN("setRole", js_label_set_role, 1, 0));
-	LabelClass.fs.push_back(JS_FN("remove", js_label_remove, 0, 0));
-	LabelClass.fs.push_back(JS_FS_END);
-	LabelClass.static_fs.push_back(JS_FS_END);
-	LabelClass.registerToJS(cx, global, *LabelClass.prototype);
+	static const JSCFunctionListEntry kProto[] = {
+		JS_CGETSET_DEF("valid", js_label_get_valid, nullptr),
+		JS_CFUNC_DEF("dispose", 0, js_label_dispose),
+		JS_CGETSET_DEF("text", js_label_get_text, js_label_set_text),
+		JS_CGETSET_DEF("key", js_label_get_key, js_label_set_key),
+		JS_CGETSET_DEF("hidden", js_label_get_hidden, js_label_set_hidden),
+		JS_CFUNC_DEF("box", 4, js_label_set_box),
+		JS_CFUNC_DEF("setRole", 1, js_label_set_role),
+		JS_CFUNC_DEF("remove", 0, js_label_remove),
+	};
+	Sandbox::JsGui::registerDirectClass<LabelHolder>(
+		cx, moduleObj, gLabelClassId, "Label", js_label_constructor, 1,
+		kProto, static_cast<int>(sizeof(kProto) / sizeof(kProto[0])));
 }
 
 } // namespace JS

@@ -1,144 +1,30 @@
 #include "JsSystem.hpp"
-#include <ScriptHost.hpp>
 #include <GuiScene.hpp>
+#include <JS/Wrappers/GUI/GuiWidgetBridge.hpp>
+#include <JS/Wrappers/Io/IoHost.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
-#include <Scripting/QuickJS/Compat/JsCompat.hpp>
+#include <ScriptHost.hpp>
+#include <Scripting/QuickJS/JsBindingRuntime.hpp>
 #include <cstdio>
-#include <cstring>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace JS {
 
 namespace {
 
-/// @brief The host the registered functions talk to.
-///
-/// A file static, not a hidden parameter: the wrapper layer keeps one host
-/// pointer for the native function and `this` is the module object. The sandbox
-/// runs one script context at a time (`Core::CONTEXT_MAP` makes the same
-/// assumption), and the host outlives that context, so one pointer is enough.
+using TextureHolder = Mh::Scripting::Qjs::NativeHolder<
+	Sandbox::ScriptTexture, Mh::Scripting::Qjs::NativeOwnership::Shared>;
+
 Sandbox::ScriptHost* gHost = nullptr;
+JSClassID gTextureClassId = 0;
 
-/// @brief The `System.Texture` wrapper class.
-ClassCreator TextureClass;
-
-/// @brief Reads a numeric property, falling back when it is missing or not a number.
-double numberProperty(JSContext* cx, JS::HandleObject object, const char* name, double fallback)
+Sandbox::ScriptTexture* textureFromThis(JSContext* cx, JSValueConst thisVal)
 {
-	JS::RootedValue value(cx);
-	if (!JS_GetProperty(cx, object, name, &value) || !value.isNumber()) {
-		return fallback;
-	}
-	return value.toNumber();
-}
-
-/// @brief The shared texture a wrapper object holds.
-std::shared_ptr<Sandbox::ScriptTexture> textureFromThis(JS::CallArgs& args)
-{
-	auto holder = getNativePointer<std::shared_ptr<Sandbox::ScriptTexture>>(
-		args.thisv().toObjectOrNull());
-	if (!holder || !*holder) {
-		throw std::runtime_error("System.Texture: the texture is not valid");
-	}
-	return *holder;
-}
-
-/// @brief `new System.Texture(path)`.
-bool js_texture_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		Sandbox::ScriptHost* host = gHost;
-		if (host == nullptr || host->gui == nullptr) {
-			throw std::runtime_error("System.Texture: graphics is not available");
-		}
-		if (argc < 1) {
-			throw std::runtime_error("System.Texture: expected an image path");
-		}
-		const std::string path = JsToNativeString(cx, args.get(0).toString());
-		auto texture = host->gui->loadTexture(host->io, path);
-		JS::RootedObject object(cx,
-			JS_NewObjectWithGivenProto(cx, &TextureClass.protoClass, *TextureClass.prototype));
-		setNativePointer(object, new std::shared_ptr<Sandbox::ScriptTexture>(std::move(texture)));
-		args.rval().setObject(*object);
-		return true;
-	}, cx, argc, vp);
-}
-
-/// @brief Finalizer of `System.Texture`: drops the shared texture.
-void js_texture_finalizer(JS::GCContext* gcx, JSObject* obj)
-{
-	finalizeNative<std::shared_ptr<Sandbox::ScriptTexture>>(gcx, obj);
-}
-
-/// @brief `texture.path`.
-bool js_texture_get_path(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), textureFromThis(args)->path());
-		return true;
-	}, cx, argc, vp);
-}
-
-/// @brief `texture.width`.
-bool js_texture_get_width(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), textureFromThis(args)->width());
-		return true;
-	}, cx, argc, vp);
-}
-
-/// @brief `texture.height`.
-bool js_texture_get_height(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		(void)argc;
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		setReturnValue(cx, args.rval(), textureFromThis(args)->height());
-		return true;
-	}, cx, argc, vp);
-}
-
-/// @brief `System.loadTexture(path)`: the same object `new System.Texture(path)` builds.
-bool js_system_load_texture(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return js_texture_constructor(cx, argc, vp);
-}
-
-/// @brief `System.setRichText(mml, options)`: hands a layout request to the host.
-bool js_system_set_rich_text(JSContext* cx, unsigned argc, JS::Value* vp)
-{
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-		Sandbox::ScriptHost* host = gHost;
-		if (host == nullptr || !host->setRichText) {
-			throw std::runtime_error("System.setRichText: text is not available");
-		}
-		if (argc < 1) {
-			throw std::runtime_error("System.setRichText: expected an MML string");
-		}
-		Sandbox::RichTextRequest request;
-		request.mml = JsToNativeString(cx, args.get(0).toString());
-		if (argc >= 2 && args.get(1).isObject()) {
-			JS::RootedObject options(cx, &args.get(1).toObject());
-			request.origin.x = static_cast<float>(numberProperty(cx, options, "x", 0.0));
-			request.origin.y = static_cast<float>(numberProperty(cx, options, "y", 0.0));
-			request.spacing = static_cast<float>(numberProperty(cx, options, "spacing", 0.0));
-			request.wordSpacing =
-				static_cast<float>(numberProperty(cx, options, "wordSpacing", 0.0));
-			request.scale = static_cast<float>(numberProperty(cx, options, "scale", 1.0));
-		}
-		host->setRichText(request);
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+	return Mh::Scripting::Qjs::requireHolder<TextureHolder>(cx, gTextureClassId, thisVal)->raw();
 }
 
 /// @brief Formats a linear colour as `#RRGGBBAA`, the shape the GUI wrappers accept.
@@ -155,44 +41,131 @@ std::string colourToHex(const glm::fvec4& colour)
 }
 
 /// @brief Publishes text attributes as a plain JavaScript object.
-void defineTextStyle(JSContext* cx, JS::HandleObject target,
-					 const Lotte::Text::TextAttributes& attributes)
+void defineTextStyle(JSContext* cx, JSValue target, const Lotte::Text::TextAttributes& attributes)
 {
 	const std::string colour = colourToHex(attributes.colour);
-	JS::RootedString face(cx, JS_NewStringCopyUTF8N(cx,
-		JS::UTF8Chars(attributes.familyName.data(), attributes.familyName.size())));
-	JS::RootedString colourString(cx, JS_NewStringCopyUTF8N(cx,
-		JS::UTF8Chars(colour.data(), colour.size())));
-	JS_DefineProperty(cx, target, "face", face, JSPROP_ENUMERATE);
-	JS_DefineProperty(cx, target, "colour", colourString, JSPROP_ENUMERATE);
-	JS_DefineProperty(cx, target, "size", double(attributes.size), JSPROP_ENUMERATE);
-	JS_DefineProperty(cx, target, "weight",
-		double(static_cast<unsigned>(attributes.effectiveWeight())), JSPROP_ENUMERATE);
-	JS_DefineProperty(cx, target, "italic", attributes.italic, JSPROP_ENUMERATE);
-	JS_DefineProperty(cx, target, "underline", attributes.underline, JSPROP_ENUMERATE);
+	JS_SetPropertyStr(cx, target, "face",
+		JS_NewStringLen(cx, attributes.familyName.data(), attributes.familyName.size()));
+	JS_SetPropertyStr(cx, target, "colour",
+		JS_NewStringLen(cx, colour.data(), colour.size()));
+	JS_SetPropertyStr(cx, target, "size", JS_NewFloat64(cx, static_cast<double>(attributes.size)));
+	JS_SetPropertyStr(cx, target, "weight",
+		JS_NewFloat64(cx, static_cast<double>(static_cast<unsigned>(attributes.effectiveWeight()))));
+	JS_SetPropertyStr(cx, target, "italic", JS_NewBool(cx, attributes.italic));
+	JS_SetPropertyStr(cx, target, "underline", JS_NewBool(cx, attributes.underline));
 }
 
-/// @brief `System.textStyle(target)`: the theme's styling for a role or an element.
-bool js_system_text_style(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_texture_constructor(JSContext* cx, JSValueConst newTarget, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
+		Sandbox::ScriptHost* host = gHost;
+		if (host == nullptr || host->gui == nullptr) {
+			throw std::runtime_error("System.Texture: graphics is not available");
+		}
+		if (argc < 1) {
+			throw std::runtime_error("System.Texture: expected an image path");
+		}
+		const std::string path = Sandbox::JsGui::valueToUtf8(cx, argv[0]);
+		Sandbox::JsIo::validateSandboxPath(path);
+		PhysFS::System* physfs = Sandbox::JsIo::requirePhysFs(host);
+		auto texture = host->gui->loadTexture(*physfs, path);
+		JSValue obj = Sandbox::JsGui::newInstanceForTarget(cx, newTarget, gTextureClassId);
+		if (JS_IsException(obj)) {
+			return JS_EXCEPTION;
+		}
+		JS_SetOpaque(obj, new TextureHolder(cx, std::move(texture)));
+		return obj;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_texture_get_valid(JSContext* cx, JSValueConst thisVal)
+{
+	return Mh::Scripting::Qjs::qjsValidGetter<TextureHolder>(cx, gTextureClassId, thisVal);
+}
+
+JSValue js_texture_dispose(JSContext* cx, JSValueConst thisVal, int, JSValueConst*)
+{
+	return Mh::Scripting::Qjs::qjsDisposeMethod<TextureHolder>(cx, gTextureClassId, thisVal);
+}
+
+JSValue js_texture_get_path(JSContext* cx, JSValueConst thisVal)
+{
+	try {
+		const std::string& path = textureFromThis(cx, thisVal)->path();
+		return JS_NewStringLen(cx, path.data(), path.size());
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_texture_get_width(JSContext* cx, JSValueConst thisVal)
+{
+	try {
+		return JS_NewFloat64(cx, static_cast<double>(textureFromThis(cx, thisVal)->width()));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_texture_get_height(JSContext* cx, JSValueConst thisVal)
+{
+	try {
+		return JS_NewFloat64(cx, static_cast<double>(textureFromThis(cx, thisVal)->height()));
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_system_load_texture(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
+{
+	return js_texture_constructor(cx, JS_UNDEFINED, argc, argv);
+}
+
+JSValue js_system_set_rich_text(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
+{
+	try {
+		Sandbox::ScriptHost* host = gHost;
+		if (host == nullptr || !host->setRichText) {
+			throw std::runtime_error("System.setRichText: text is not available");
+		}
+		if (argc < 1) {
+			throw std::runtime_error("System.setRichText: expected an MML string");
+		}
+		Sandbox::RichTextRequest request;
+		request.mml = Sandbox::JsGui::valueToUtf8(cx, argv[0]);
+		if (argc >= 2 && JS_IsObject(argv[1])) {
+			request.origin.x = static_cast<float>(Sandbox::JsGui::optNumber(cx, argv[1], "x", 0.0));
+			request.origin.y = static_cast<float>(Sandbox::JsGui::optNumber(cx, argv[1], "y", 0.0));
+			request.spacing = static_cast<float>(Sandbox::JsGui::optNumber(cx, argv[1], "spacing", 0.0));
+			request.wordSpacing =
+				static_cast<float>(Sandbox::JsGui::optNumber(cx, argv[1], "wordSpacing", 0.0));
+			request.scale = static_cast<float>(Sandbox::JsGui::optNumber(cx, argv[1], "scale", 1.0));
+		}
+		host->setRichText(request);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
+}
+
+JSValue js_system_text_style(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
+{
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->theme == nullptr) {
 			throw std::runtime_error("System.textStyle: no theme is loaded");
 		}
-		if (argc < 1 || !args.get(0).isString()) {
+		if (argc < 1 || !JS_IsString(argv[0])) {
 			throw std::runtime_error("System.textStyle: expected a role or element name");
 		}
-		const std::string name = JsToNativeString(cx, args.get(0).toString());
+		const std::string name = Sandbox::JsGui::valueToUtf8(cx, argv[0]);
 		Lotte::Text::TextAttributes attributes;
 		Lotte::Gui::ThemeElement element = Lotte::Gui::ThemeElement::Count;
 		Lotte::Gui::ThemeTextRole role = Lotte::Gui::ThemeTextRole::Count;
-		std::optional<Lotte::Text::TextAttributes> elementStyle;
 		if (Lotte::Gui::parseThemeElement(name, element)) {
-			// An element's own `text` block wins; a theme that only styles roles still
-			// answers with the label role, which keeps a caption readable.
-			elementStyle = host->theme->elementTextStyle(element, 0u);
+			const auto elementStyle = host->theme->elementTextStyle(element, 0u);
 			attributes = elementStyle.has_value()
 				? *elementStyle
 				: host->theme->textStyle(Lotte::Gui::ThemeTextRole::Label, 0u);
@@ -201,119 +174,113 @@ bool js_system_text_style(JSContext* cx, unsigned argc, JS::Value* vp)
 		} else {
 			throw std::runtime_error("System.textStyle: unknown role or element '" + name + "'");
 		}
-		JS::RootedObject object(cx, JS_NewPlainObject(cx));
-		defineTextStyle(cx, object, attributes);
-		args.rval().setObject(*object);
-		return true;
-	}, cx, argc, vp);
+		JSValue obj = JS_NewObject(cx);
+		if (JS_IsException(obj)) {
+			return JS_EXCEPTION;
+		}
+		defineTextStyle(cx, obj, attributes);
+		return obj;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `System.quit()`: asks the application to leave its main loop.
-bool js_system_quit(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_system_quit(JSContext* cx, JSValueConst, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		if (gHost != nullptr && gHost->requestQuit) {
 			gHost->requestQuit();
 		}
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `System.newGame(scene?)`: asks the application to open a 3D scene.
-///
-/// The path, the loading screen and the frame belong to the application; the script's whole part is
-/// this one call plus the selected scene name (the first entry is the Sponza demo).
-bool js_system_new_game(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_system_new_game(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		std::string scene = "Sponza Demo";
-		if (argc >= 1 && args.get(0).isString())
-			scene = JsToNativeString(cx, args.get(0).toString());
+		if (argc >= 1 && JS_IsString(argv[0])) {
+			scene = Sandbox::JsGui::valueToUtf8(cx, argv[0]);
+		}
 		bool started = false;
-		if (gHost != nullptr && gHost->requestNewGame)
+		if (gHost != nullptr && gHost->requestNewGame) {
 			started = gHost->requestNewGame(scene);
-		setReturnValue(cx, args.rval(), started);
-		return true;
-	}, cx, argc, vp);
+		}
+		return JS_NewBool(cx, started);
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `System.continueGame()`: resumes the paused scene; true when one was resumed.
-bool js_system_continue_game(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_system_continue_game(JSContext* cx, JSValueConst, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		bool resumed = false;
-		if (gHost != nullptr && gHost->requestContinueGame)
+		if (gHost != nullptr && gHost->requestContinueGame) {
 			resumed = gHost->requestContinueGame();
-		setReturnValue(cx, args.rval(), resumed);
-		return true;
-	}, cx, argc, vp);
+		}
+		return JS_NewBool(cx, resumed);
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `System.scenes()`: the selectable scene names, Sponza first.
-bool js_system_scenes(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_system_scenes(JSContext* cx, JSValueConst, int, JSValueConst*)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		static const std::vector<std::string> empty;
 		const std::vector<std::string>* names =
 			gHost != nullptr && gHost->sceneNames != nullptr ? gHost->sceneNames : &empty;
-		ReturnValueWrapper<std::vector<std::string>>::setReturnValue(cx, args.rval(), *names);
-		return true;
-	}, cx, argc, vp);
+		return Mh::Scripting::Qjs::QjsValueCodec<std::vector<std::string>>::toJs(cx, *names);
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `System.setBackground(alias)`: tiles a theme atlas behind the menu; empty clears it.
-bool js_system_set_background(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_system_set_background(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
-		if (host == nullptr || host->gui == nullptr)
+		if (host == nullptr || host->gui == nullptr) {
 			throw std::runtime_error("System.setBackground: graphics is not available");
+		}
 		std::string alias;
-		if (argc >= 1 && args.get(0).isString())
-			alias = JsToNativeString(cx, args.get(0).toString());
+		if (argc >= 1 && JS_IsString(argv[0])) {
+			alias = Sandbox::JsGui::valueToUtf8(cx, argv[0]);
+		}
 		host->gui->setBackgroundAtlas(std::move(alias));
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `System.setConfig(section, key, value)`: writes one value into the ini model.
-///
-/// The type comes from the value: a number becomes a float (that is how the volume keys are
-/// declared, and `setFloat` replaces in place instead of adding a second entry with another type),
-/// a string becomes a string (the player's name). Booleans are the caller's business - `0` and `1`
-/// are what `getBool` reads back.
-bool js_system_set_config(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_system_set_config(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr || host->config == nullptr) {
 			throw std::runtime_error("System.setConfig: the configuration is not writable");
 		}
-		if (argc < 3 || !args.get(0).isString() || !args.get(1).isString()) {
+		if (argc < 3 || !JS_IsString(argv[0]) || !JS_IsString(argv[1])) {
 			throw std::runtime_error(
 				"System.setConfig: expected (section, key, number or string)");
 		}
-		const std::string section = JsToNativeString(cx, args.get(0).toString());
-		const std::string key = JsToNativeString(cx, args.get(1).toString());
+		const std::string section = Sandbox::JsGui::valueToUtf8(cx, argv[0]);
+		const std::string key = Sandbox::JsGui::valueToUtf8(cx, argv[1]);
 		auto& target = host->config->getSections()[section];
-		const auto value = args.get(2);
-		if (value.isString()) {
-			target.setString(key, JsToNativeString(cx, value.toString()));
-		} else if (value.isBoolean()) {
-			target.setBool(key, value.toBoolean() ? 1u : 0u);
-		} else if (value.isNumber()) {
-			// Keep the ini's key-prefix type: `uWidth`/`iTextureQuality` are integers and
-			// `b*` is a bool. Storing everything as float made the in-memory type differ from
-			// the type the parser recreates on the next launch.
-			const double number = value.toNumber();
+		const JSValueConst value = argv[2];
+		if (JS_IsString(value)) {
+			target.setString(key, Sandbox::JsGui::valueToUtf8(cx, value));
+		} else if (JS_IsBool(value)) {
+			target.setBool(key, JS_ToBool(cx, value) != 0 ? 1u : 0u);
+		} else if (JS_IsNumber(value)) {
+			double number = 0.0;
+			if (JS_ToFloat64(cx, &number, value) < 0) {
+				return JS_EXCEPTION;
+			}
 			const char prefix = key.empty() ? '\0' : key.front();
 			if (prefix == 'u' || prefix == 'U') {
 				target.setUint(key, static_cast<Euph::Conf::ConfUint>(number));
@@ -328,104 +295,96 @@ bool js_system_set_config(JSContext* cx, unsigned argc, JS::Value* vp)
 			throw std::runtime_error(
 				"System.setConfig: the value must be a number, boolean or string");
 		}
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
-/// @brief `System.setFullscreen(enabled)`: switches the window and stores the choice.
-bool js_system_set_fullscreen(JSContext* cx, unsigned argc, JS::Value* vp)
+JSValue js_system_set_fullscreen(JSContext* cx, JSValueConst, int argc, JSValueConst* argv)
 {
-	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
-		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+	try {
 		Sandbox::ScriptHost* host = gHost;
 		if (host == nullptr) {
 			throw std::runtime_error("System.setFullscreen: the host is not available");
 		}
-		const bool fullscreen = argc >= 1 && args.get(0).toBoolean();
+		bool fullscreen = false;
+		if (argc >= 1) {
+			const int b = JS_ToBool(cx, argv[0]);
+			if (b < 0) {
+				return JS_EXCEPTION;
+			}
+			fullscreen = (b != 0);
+		}
 		if (host->setFullscreen) {
 			host->setFullscreen(fullscreen);
 		}
-		// Stored either way: the choice has to survive the restart even when the window could not
-		// follow it right now.
 		if (host->config != nullptr) {
 			host->config->getSections()["Video"].setBool("bFullscreen", fullscreen ? 1u : 0u);
 		}
-		args.rval().setUndefined();
-		return true;
-	}, cx, argc, vp);
+		return JS_UNDEFINED;
+	} catch (...) {
+		return Mh::Scripting::Qjs::translateCurrentException(cx);
+	}
 }
 
 } // namespace
 
-const ClassCreator* SystemTextureClass()
+std::shared_ptr<Sandbox::ScriptTexture> textureFromJsValue(JSContext* cx, JSValueConst value)
 {
-	return TextureClass.prototype ? &TextureClass : nullptr;
-}
-
-std::shared_ptr<Sandbox::ScriptTexture> textureFromValue(JSContext* cx, JS::HandleValue value)
-{
-	if (!value.isObject() || !TextureClass.prototype) {
+	(void)cx;
+	if (!JS_IsObject(value) || gTextureClassId == 0 || JS_GetClassID(value) != gTextureClassId) {
 		return nullptr;
 	}
-	JS::RootedObject object(cx, &value.toObject());
-	if (!JS_InstanceOf(cx, object, &TextureClass.protoClass, nullptr)) {
-		// `JS_InstanceOf` reports a pending exception; the caller treats a missing
-		// texture as "no texture", so the report is cleared here instead of
-		// aborting the constructor.
-		JS_ClearPendingException(cx);
+	auto* holder = static_cast<TextureHolder*>(JS_GetOpaque(value, gTextureClassId));
+	if (holder == nullptr || holder->isDisposed()) {
 		return nullptr;
 	}
-	auto holder = getNativePointer<std::shared_ptr<Sandbox::ScriptTexture>>(object);
-	return holder != nullptr ? *holder : nullptr;
+	return holder->shared();
 }
 
-void RegisterSystemClasses(JSContext* cx, const JS::HandleObject& global, Sandbox::ScriptHost& host)
+void RegisterSystemModule(JSContext* cx, JSValueConst moduleObj, Sandbox::ScriptHost& host)
 {
 	gHost = &host;
 
-	std::memset(&TextureClass.protoClass, 0, sizeof(JSClass));
-	std::memset(&TextureClass.ops, 0, sizeof(JSClassOps));
-	TextureClass.name = "Texture";
-	TextureClass.nargs = 1;
-	TextureClass.constructor = js_texture_constructor;
-	TextureClass.ops.construct = js_texture_constructor;
-	TextureClass.ops.finalize = js_texture_finalizer;
-	TextureClass.protoClass.cOps = &TextureClass.ops;
-	TextureClass.protoClass.name = "Texture";
-	// No JSCLASS_BACKGROUND_FINALIZE: the finalizer releases a Kaldi-backed
-	// resource, which must happen on the thread that owns the resource factory.
-	TextureClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
-	TextureClass.prototype = std::make_unique<JS::RootedObject>(cx,
-		JS_NewObject(cx, &TextureClass.protoClass));
-	TextureClass.ps.push_back(JS_PSG("path", js_texture_get_path, JSPROP_ENUMERATE));
-	TextureClass.ps.push_back(JS_PSG("width", js_texture_get_width, JSPROP_ENUMERATE));
-	TextureClass.ps.push_back(JS_PSG("height", js_texture_get_height, JSPROP_ENUMERATE));
-	TextureClass.ps.push_back(JS_PS_END);
-	TextureClass.static_ps.push_back(JS_PS_END);
-	TextureClass.fs.push_back(JS_FS_END);
-	TextureClass.static_fs.push_back(JS_FS_END);
-	TextureClass.registerToJS(cx, global, *TextureClass.prototype);
+	static const JSCFunctionListEntry kTextureProto[] = {
+		JS_CGETSET_DEF("valid", js_texture_get_valid, nullptr),
+		JS_CFUNC_DEF("dispose", 0, js_texture_dispose),
+		JS_CGETSET_DEF("path", js_texture_get_path, nullptr),
+		JS_CGETSET_DEF("width", js_texture_get_width, nullptr),
+		JS_CGETSET_DEF("height", js_texture_get_height, nullptr),
+	};
+	Sandbox::JsGui::registerDirectClass<TextureHolder>(
+		cx, moduleObj, gTextureClassId, "Texture", js_texture_constructor, 1,
+		kTextureProto, static_cast<int>(sizeof(kTextureProto) / sizeof(kTextureProto[0])));
 
-	JS_DefineFunction(cx, global, "loadTexture", js_system_load_texture, 1, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "setRichText", js_system_set_rich_text, 2, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "textStyle", js_system_text_style, 1, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "newGame", js_system_new_game, 1, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "continueGame", js_system_continue_game, 0, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "scenes", js_system_scenes, 0, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "setBackground", js_system_set_background, 1,
-		JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "quit", js_system_quit, 0, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "setConfig", js_system_set_config, 3, JSPROP_ENUMERATE);
-	JS_DefineFunction(cx, global, "setFullscreen", js_system_set_fullscreen, 1,
-		JSPROP_ENUMERATE);
+	JS_SetPropertyStr(cx, moduleObj, "loadTexture",
+		JS_NewCFunction(cx, js_system_load_texture, "loadTexture", 1));
+	JS_SetPropertyStr(cx, moduleObj, "setRichText",
+		JS_NewCFunction(cx, js_system_set_rich_text, "setRichText", 2));
+	JS_SetPropertyStr(cx, moduleObj, "textStyle",
+		JS_NewCFunction(cx, js_system_text_style, "textStyle", 1));
+	JS_SetPropertyStr(cx, moduleObj, "newGame",
+		JS_NewCFunction(cx, js_system_new_game, "newGame", 1));
+	JS_SetPropertyStr(cx, moduleObj, "continueGame",
+		JS_NewCFunction(cx, js_system_continue_game, "continueGame", 0));
+	JS_SetPropertyStr(cx, moduleObj, "scenes",
+		JS_NewCFunction(cx, js_system_scenes, "scenes", 0));
+	JS_SetPropertyStr(cx, moduleObj, "setBackground",
+		JS_NewCFunction(cx, js_system_set_background, "setBackground", 1));
+	JS_SetPropertyStr(cx, moduleObj, "quit",
+		JS_NewCFunction(cx, js_system_quit, "quit", 0));
+	JS_SetPropertyStr(cx, moduleObj, "setConfig",
+		JS_NewCFunction(cx, js_system_set_config, "setConfig", 3));
+	JS_SetPropertyStr(cx, moduleObj, "setFullscreen",
+		JS_NewCFunction(cx, js_system_set_fullscreen, "setFullscreen", 1));
 
-	JS::RootedObject viewport(cx, JS_NewPlainObject(cx));
-	JS_DefineProperty(cx, viewport, "width", double(host.viewport.x),
-		JSPROP_READONLY | JSPROP_ENUMERATE);
-	JS_DefineProperty(cx, viewport, "height", double(host.viewport.y),
-		JSPROP_READONLY | JSPROP_ENUMERATE);
-	JS_DefineProperty(cx, global, "viewport", viewport, JSPROP_READONLY | JSPROP_ENUMERATE);
+	JSValue viewport = JS_NewObject(cx);
+	JS_DefinePropertyValueStr(cx, viewport, "width",
+		JS_NewFloat64(cx, static_cast<double>(host.viewport.x)), JS_PROP_ENUMERABLE);
+	JS_DefinePropertyValueStr(cx, viewport, "height",
+		JS_NewFloat64(cx, static_cast<double>(host.viewport.y)), JS_PROP_ENUMERABLE);
+	JS_DefinePropertyValueStr(cx, moduleObj, "viewport", viewport, JS_PROP_ENUMERABLE);
 }
 
 } // namespace JS
