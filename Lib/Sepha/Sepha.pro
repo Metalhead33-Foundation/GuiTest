@@ -194,6 +194,7 @@ SOURCES += \
     Access/SphAtSpi.cpp \
     Access/SphAtSpiDbus.cpp \
     Platform/SphClipboard.cpp \
+    Platform/SphGamepad.cpp \
     Platform/SphPlatformAdapters.cpp
 
 HEADERS += \
@@ -212,6 +213,7 @@ HEADERS += \
     Access/SphAtSpi.hpp \
     Access/SphAtSpiDbus.hpp \
     Platform/SphClipboard.hpp \
+    Platform/SphGamepad.hpp \
     Platform/SphPlatformAdapters.hpp
 
 DISTFILES += \

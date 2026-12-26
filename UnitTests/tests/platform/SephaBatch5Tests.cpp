@@ -6,12 +6,15 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Sepha/Platform/SphGamepad.hpp>
 #include <Sepha/Platform/SphNullWindow.hpp>
 #include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include <Sepha/SphInputScript.hpp>
 #include <array>
+#include <filesystem>
 #include <limits>
 #include <string_view>
+#include <vector>
 
 TEST_CASE("RelativePointerAccumulator preserves sub-pixel motion and sanitizes non-finite input",
 	"[sepha][input][relative]")
@@ -130,4 +133,129 @@ TEST_CASE("Cursor shape mappings, premultiplied ARGB32 conversion, and NullWindo
 	window.clearCustomCursor();
 	CHECK_FALSE(window.hasCustomCursor());
 	CHECK(window.cursorShape() == Sph::PointerCursorShape::Hand);
+}
+
+TEST_CASE("Gamepad deadzones, axis normalization, and evdev layout mapping",
+	"[sepha][gamepad]")
+{
+	// Radial deadzone zeroes inside radius, rescales remainder, and clamps unit circle.
+	const Sph::GamepadStick inside = Sph::applyRadialDeadzone(0.08f, 0.08f, 0.2f);
+	CHECK(inside.x == 0.0f);
+	CHECK(inside.y == 0.0f);
+
+	const Sph::GamepadStick mid = Sph::applyRadialDeadzone(0.6f, 0.0f, 0.2f);
+	CHECK(mid.x == Catch::Approx(0.5f).epsilon(0.001));
+	CHECK(mid.y == Catch::Approx(0.0f));
+
+	const Sph::GamepadStick diag = Sph::applyRadialDeadzone(1.0f, 1.0f, 0.2f);
+	CHECK(diag.x * diag.x + diag.y * diag.y == Catch::Approx(1.0f).epsilon(0.001));
+
+	const Sph::GamepadStick nanStick = Sph::applyRadialDeadzone(
+		std::numeric_limits<float>::quiet_NaN(), 0.5f, 0.2f);
+	CHECK(nanStick.x == 0.0f);
+
+	CHECK(Sph::applyTriggerDeadzone(0.04f, 0.1f) == 0.0f);
+	CHECK(Sph::applyTriggerDeadzone(0.55f, 0.1f) == Catch::Approx(0.5f).epsilon(0.001));
+	CHECK(Sph::applyTriggerDeadzone(2.0f, 0.1f) == Catch::Approx(1.0f));
+
+	const Sph::GamepadAbsRange stickRange { -32768, 32767, 0, 0 };
+	CHECK(Sph::normalizeEvdevAxis(-32768, stickRange, false) == Catch::Approx(-1.0f));
+	CHECK(Sph::normalizeEvdevAxis(32767, stickRange, false) == Catch::Approx(1.0f));
+	const Sph::GamepadAbsRange trigRange { 0, 255, 0, 0 };
+	CHECK(Sph::normalizeEvdevAxis(0, trigRange, true) == Catch::Approx(0.0f));
+	CHECK(Sph::normalizeEvdevAxis(255, trigRange, true) == Catch::Approx(1.0f));
+	CHECK(Sph::normalizeEvdevAxis(10, Sph::GamepadAbsRange { 5, 5, 0, 0 }, false) == 0.0f);
+
+	CHECK(Sph::mapEvdevButton(0x130) == Sph::GamepadButton::A);
+	CHECK(Sph::mapEvdevButton(0x131) == Sph::GamepadButton::B);
+	CHECK(Sph::mapEvdevButton(0x134) == Sph::GamepadButton::X);
+	CHECK(Sph::mapEvdevButton(0x133) == Sph::GamepadButton::Y);
+	CHECK(Sph::mapEvdevButton(0x136) == Sph::GamepadButton::LeftShoulder);
+	CHECK(Sph::mapEvdevButton(0x137) == Sph::GamepadButton::RightShoulder);
+	CHECK(Sph::mapEvdevButton(0x13a) == Sph::GamepadButton::Back);
+	CHECK(Sph::mapEvdevButton(0x13b) == Sph::GamepadButton::Start);
+	CHECK(Sph::mapEvdevButton(0x13c) == Sph::GamepadButton::Guide);
+	CHECK(Sph::mapEvdevButton(0x220) == Sph::GamepadButton::DpadUp);
+	CHECK(Sph::mapEvdevButton(0x223) == Sph::GamepadButton::DpadRight);
+	CHECK_FALSE(Sph::mapEvdevButton(0x001).has_value());
+
+	CHECK(Sph::mapEvdevAxis(0x00) == Sph::GamepadAxis::LeftX);
+	CHECK(Sph::mapEvdevAxis(0x01) == Sph::GamepadAxis::LeftY);
+	CHECK(Sph::mapEvdevAxis(0x02) == Sph::GamepadAxis::LeftTrigger);
+	CHECK(Sph::mapEvdevAxis(0x03) == Sph::GamepadAxis::RightX);
+	CHECK(Sph::mapEvdevAxis(0x04) == Sph::GamepadAxis::RightY);
+	CHECK(Sph::mapEvdevAxis(0x05) == Sph::GamepadAxis::RightTrigger);
+	CHECK_FALSE(Sph::mapEvdevAxis(0x10).has_value());
+}
+
+TEST_CASE("GamepadTranslator handles sticks, triggers, hat transitions, and GamepadManager handles empty dir",
+	"[sepha][gamepad]")
+{
+	Sph::GamepadTranslator translator;
+	translator.setDeadzone(Sph::GamepadDeadzoneConfig { 0.2f, 0.2f, 0.1f });
+	translator.setAxisRange(Sph::GamepadAxis::LeftX, Sph::GamepadAbsRange { -100, 100, 0, 0 });
+	translator.setAxisRange(Sph::GamepadAxis::LeftY, Sph::GamepadAbsRange { -100, 100, 0, 0 });
+	translator.setAxisRange(Sph::GamepadAxis::LeftTrigger, Sph::GamepadAbsRange { 0, 100, 0, 0 });
+
+	std::vector<Sph::Event> events;
+	translator.translate(1, Sph::EvdevRawEvent { 0x01, 0x130, 1 }, events);
+	translator.translate(1, Sph::EvdevRawEvent { 0x01, 0x130, 2 }, events); // repeat ignored
+	translator.translate(1, Sph::EvdevRawEvent { 0x01, 0x130, 0 }, events);
+	REQUIRE(events.size() == 2);
+	CHECK(events[0].kind == Sph::EventKind::GamepadButton);
+	CHECK(events[0].gamepadButton.pad == 1);
+	CHECK(events[0].gamepadButton.button == Sph::GamepadButton::A);
+	CHECK(events[0].gamepadButton.pressed);
+	CHECK_FALSE(events[1].gamepadButton.pressed);
+
+	events.clear();
+	translator.translate(0, Sph::EvdevRawEvent { 0x03, 0x10, -1 }, events); // hat left press
+	translator.translate(0, Sph::EvdevRawEvent { 0x03, 0x10, 1 }, events);  // left release + right press
+	translator.translate(0, Sph::EvdevRawEvent { 0x03, 0x10, 0 }, events);  // right release
+	REQUIRE(events.size() == 4);
+	CHECK(events[0].gamepadButton.button == Sph::GamepadButton::DpadLeft);
+	CHECK(events[0].gamepadButton.pressed);
+	CHECK(events[1].gamepadButton.button == Sph::GamepadButton::DpadLeft);
+	CHECK_FALSE(events[1].gamepadButton.pressed);
+	CHECK(events[2].gamepadButton.button == Sph::GamepadButton::DpadRight);
+	CHECK(events[2].gamepadButton.pressed);
+	CHECK(events[3].gamepadButton.button == Sph::GamepadButton::DpadRight);
+	CHECK_FALSE(events[3].gamepadButton.pressed);
+
+	events.clear();
+	translator.translate(0, Sph::EvdevRawEvent { 0x03, 0x00, 60 }, events); // 0.6 -> 0.5
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].kind == Sph::EventKind::GamepadAxis);
+	CHECK(events[0].gamepadAxis.axis == Sph::GamepadAxis::LeftX);
+	CHECK(events[0].gamepadAxis.value == Catch::Approx(0.5f).epsilon(0.001));
+
+	// Manager pointed at an empty temp directory must not touch /dev/input or fail.
+	const std::filesystem::path emptyDir =
+		std::filesystem::temp_directory_path() / "mhlib_sepha_empty_input_test";
+	std::error_code ec;
+	std::filesystem::create_directories(emptyDir, ec);
+	{
+		Sph::GamepadManager manager(emptyDir.string());
+		events.clear();
+		manager.scanDevices(events);
+		manager.poll(events);
+		CHECK(events.empty());
+		CHECK(manager.connectedPads().empty());
+		CHECK_FALSE(manager.setRumble(0, Sph::GamepadRumble { 0.5f, 0.5f, 100 }));
+	}
+	std::filesystem::remove_all(emptyDir, ec);
+
+	// InputScript connect / disconnect replay.
+	Sph::WindowDescriptor descriptor;
+	Sph::NullWindow window(descriptor);
+	Sph::InputScript::parse("gamepad connect 2\ngamepad disconnect 2\n").play(window);
+	Sph::Event ev;
+	REQUIRE(window.pollEvent(ev));
+	CHECK(ev.kind == Sph::EventKind::GamepadDevice);
+	CHECK(ev.gamepadDevice.pad == 2);
+	CHECK(ev.gamepadDevice.connected);
+	REQUIRE(window.pollEvent(ev));
+	CHECK(ev.kind == Sph::EventKind::GamepadDevice);
+	CHECK(ev.gamepadDevice.pad == 2);
+	CHECK_FALSE(ev.gamepadDevice.connected);
 }

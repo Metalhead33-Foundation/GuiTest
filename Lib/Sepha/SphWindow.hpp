@@ -707,6 +707,14 @@ struct GamepadAxisEvent {
 	float value = 0.0f;
 };
 
+/** @brief A gamepad connection or disconnection notification. */
+struct GamepadDeviceEvent {
+	/** @brief Zero-based pad identifier. */
+	std::uint32_t pad = 0;
+	/** @brief True when the pad became available, false when it disconnected. */
+	bool connected = false;
+};
+
 /** @brief High-level gesture kinds a platform recognizer can report. */
 enum class GestureKind : std::uint8_t {
 	Tap,        /**< Single tap. */
@@ -827,8 +835,9 @@ enum class EventKind : std::uint8_t {
 	MouseWheel,  /**< A @ref MouseWheelEvent. */
 	Touch,       /**< A @ref TouchEvent. */
 	GamepadButton, /**< A @ref GamepadButtonEvent. */
-	GamepadAxis, /**< A @ref GamepadAxisEvent. */
-	Gesture      /**< A @ref GestureEvent. */
+	GamepadAxis,   /**< A @ref GamepadAxisEvent. */
+	GamepadDevice, /**< A @ref GamepadDeviceEvent (hotplug connect/disconnect). */
+	Gesture        /**< A @ref GestureEvent. */
 };
 
 /**
@@ -869,6 +878,8 @@ struct Event {
 	GamepadButtonEvent gamepadButton;
 	/** @brief Gamepad axis, valid when @ref kind is @ref EventKind::GamepadAxis. */
 	GamepadAxisEvent gamepadAxis;
+	/** @brief Gamepad hotplug change, valid when @ref kind is @ref EventKind::GamepadDevice. */
+	GamepadDeviceEvent gamepadDevice;
 	/** @brief Gesture, valid when @ref kind is @ref EventKind::Gesture. */
 	GestureEvent gesture;
 };

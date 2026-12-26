@@ -516,9 +516,15 @@ InputScript InputScript::parse(std::string_view text)
 				step.event.touch.pressure = asFloat(tokens[5], lineNumber);
 			}
 		} else if (command == "gamepad") {
-			requireTokens(tokens, 4, lineNumber);
+			requireTokens(tokens, 3, lineNumber);
 			step.kind = InputStep::Kind::Event;
-			if (tokens[1].text == "button") {
+			if (tokens[1].text == "connect" || tokens[1].text == "disconnect") {
+				step.event.kind = EventKind::GamepadDevice;
+				step.event.gamepadDevice.connected = (tokens[1].text == "connect");
+				step.event.gamepadDevice.pad =
+					static_cast<std::uint32_t>(asInt(tokens[2], lineNumber));
+			} else if (tokens[1].text == "button") {
+				requireTokens(tokens, 4, lineNumber);
 				step.event.kind = EventKind::GamepadButton;
 				step.event.gamepadButton.button =
 					gamepadButtonFromName(tokens[2].text, lineNumber);
@@ -539,6 +545,7 @@ InputScript InputScript::parse(std::string_view text)
 							asInt(tokens[4], lineNumber));
 				}
 			} else if (tokens[1].text == "axis") {
+				requireTokens(tokens, 4, lineNumber);
 				step.event.kind = EventKind::GamepadAxis;
 				step.event.gamepadAxis.axis =
 					gamepadAxisFromName(tokens[2].text, lineNumber);
@@ -551,7 +558,7 @@ InputScript InputScript::parse(std::string_view text)
 			} else {
 				throw std::invalid_argument(
 					"input script line " + std::to_string(lineNumber)
-					+ ": expected `button` or `axis`, got `"
+					+ ": expected `button`, `axis`, `connect`, or `disconnect`, got `"
 					+ tokens[1].text + "`");
 			}
 		} else if (command == "gesture") {
