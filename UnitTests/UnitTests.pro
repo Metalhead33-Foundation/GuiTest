@@ -220,7 +220,7 @@ QMAKE_EXTRA_COMPILERS += wgsl_comp
 # ─────────────────────────────────────────────────────────────────────────────
 PROVENANCE_DIR = $$SHADER_BUILD_DIR/provenance
 PROVENANCE_SOURCE_DIR = $$PWD/shaders/provenance
-DEFINES += KALDI_TEST_PROVENANCE_DIR=\"$$PROVENANCE_DIR/\"
+DEFINES += KALDI_TEST_PROVENANCE_DIR=\\\"$$PROVENANCE_DIR/\\\"
 
 DXCPATH = dxc
 !isEmpty(DXC): DXCPATH = $$DXC
@@ -485,6 +485,7 @@ SOURCES += \
     tests/asset/AssimpMeshTests.cpp \
     tests/kaldi/BackendConfigTests.cpp \
     tests/elvavena/BitStreamTests.cpp \
+    tests/elvavena/CrashReportTests.cpp \
     tests/graphics/PingPongTests.cpp \
     tests/graphics/BlurTests.cpp \
     tests/graphics/ReflectionTests.cpp \
@@ -525,6 +526,9 @@ SOURCES += \
     tests/elvavena/ElvavenaUtilTests.cpp \
     tests/elvavena/ElvFftTests.cpp \
     tests/elvavena/FixedPointStringTests.cpp \
+    tests/elvavena/JobGraphTests.cpp \
+    tests/elvavena/ProfilerTests.cpp \
+    tests/elvavena/SpatialMathTests.cpp \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \
@@ -599,6 +603,7 @@ SOURCES += \
     tests/kaldi/KaldiDispatchTests.cpp \
     tests/kaldi/KaldiGuiRendererTests.cpp \
     tests/kaldi/KaldiHalTests.cpp \
+    tests/kaldi/VkPipelineCacheTests.cpp \
     tests/kaldi/KaldiParallelRecordingTests.cpp \
     tests/graphics/LightClusterTests.cpp \
     tests/euphemy/LocalizationTests.cpp \
@@ -608,16 +613,20 @@ SOURCES += \
     tests/graphics/mesh/MeshFormatTests.cpp \
     tests/graphics/mesh/MeshUploadTests.cpp \
     tests/platform/NativeWindowTests.cpp \
+    tests/platform/FileWatcherTests.cpp \
     tests/net/NetClockRpcTests.cpp \
     tests/net/NetPredictionInterpolationTests.cpp \
     tests/net/NetReplicationPipelineTests.cpp \
     tests/net/NetReplicationTests.cpp \
     tests/net/NetSessionTests.cpp \
     tests/net/NetSnapshotTests.cpp \
+    tests/net/NetTelemetryCongestionTests.cpp \
     tests/net/NetTransportTests.cpp \
     tests/euphemy/NeuronProgramTests.cpp \
     tests/euphemy/NoiseTests.cpp \
     tests/euphemy/PackageArchiveTests.cpp \
+    tests/euphemy/SaveStorageTests.cpp \
+    tests/euphemy/WaveMetadataTests.cpp \
     tests/graphics/OcclusionTests.cpp \
     tests/platform/PlatformWrappersTests.cpp \
     tests/graphics/procedural/ProceduralAtlasTests.cpp \

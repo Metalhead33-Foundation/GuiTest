@@ -11,7 +11,9 @@
 #include <Bsp/LteBspCull.hpp>
 #include <Bsp/LteBspMap.hpp>
 #include <Bsp/LteBspShader.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
+#include <Euphemy/Io/EuphBufferDevice.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstring>
 #include <string>
@@ -126,20 +128,14 @@ struct Archive {
 	}
 };
 
-/// @brief Writes a 32-bit word into a lump buffer.
-void putU32(std::vector<std::byte>& data, std::size_t at, std::uint32_t value)
+/// @brief Writes a little-endian scalar into a lump buffer via `Elv::Io::DataStream`.
+template <typename T>
+void writeAt(std::vector<std::byte>& data, std::size_t at, T value)
 {
-	std::memcpy(data.data() + at, &value, 4);
-}
-/// @brief Writes a signed 32-bit word into a lump buffer.
-void putI32(std::vector<std::byte>& data, std::size_t at, std::int32_t value)
-{
-	std::memcpy(data.data() + at, &value, 4);
-}
-/// @brief Writes a float into a lump buffer.
-void putF32(std::vector<std::byte>& data, std::size_t at, float value)
-{
-	std::memcpy(data.data() + at, &value, 4);
+	Euph::Io::StaticBufferWrapper dev(data.data(), data.size());
+	dev.seek(static_cast<long>(at), Elv::Io::SeekOrigin::SET);
+	Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::StaticBufferWrapper> stream(dev);
+	stream << value;
 }
 
 /// @brief The knobs the synthetic chamber is built from.
@@ -184,17 +180,17 @@ Archive makeChamber(const Chamber& options = {})
 		std::vector<std::byte> data(2 * kTextureBytes, std::byte { 0 });
 		std::memcpy(data.data(), "textures/test/front", 19);
 		// Neutral flags: `0x4` is SURF_SKY, which the culler refuses to draw.
-		putU32(data, 64, 0x40u);
+		writeAt(data, 64, 0x40u);
 		std::memcpy(data.data() + kTextureBytes, "textures/test/back", 18);
-		putU32(data, kTextureBytes + 64, options.backFlags);
+		writeAt(data, kTextureBytes + 64, options.backFlags);
 		archive.lump(Textures, data);
 	}
 	{
 		std::vector<std::byte> data(kPlaneBytes, std::byte { 0 });
-		putF32(data, 0, 0.0f);
-		putF32(data, 4, 0.0f);
-		putF32(data, 8, 1.0f);
-		putF32(data, 12, 0.0f);
+		writeAt(data, 0, 0.0f);
+		writeAt(data, 4, 0.0f);
+		writeAt(data, 8, 1.0f);
+		writeAt(data, 12, 0.0f);
 		archive.lump(Planes, data);
 	}
 	{
@@ -230,7 +226,7 @@ Archive makeChamber(const Chamber& options = {})
 		// 0..2 of the vertices its surface owns, and the culler adds `firstVertex` back.
 		std::vector<std::byte> data(6 * 4, std::byte { 0 });
 		for (std::size_t index = 0; index < 6; ++index)
-			putI32(data, index * 4, static_cast<std::int32_t>(index % 3));
+			writeAt(data, index * 4, static_cast<std::int32_t>(index % 3));
 		archive.lump(Indices, data);
 	}
 
@@ -249,32 +245,32 @@ Archive makeChamber(const Chamber& options = {})
 		std::vector<std::byte> data(surfaces.size() * kSurfaceBytes, std::byte { 0 });
 		for (std::size_t index = 0; index < surfaces.size(); ++index) {
 			const std::size_t at = index * kSurfaceBytes;
-			putU32(data, at + 0, surfaces[index].texture);
-			putI32(data, at + 4, surfaces[index].fog);
-			putU32(data, at + 8, surfaces[index].kind);
-			putU32(data, at + 12, surfaces[index].firstVertex);
-			putU32(data, at + 16, surfaces[index].vertexCount);
-			putU32(data, at + 20, surfaces[index].firstIndex);
-			putU32(data, at + 24, surfaces[index].indexCount);
-			putI32(data, at + 28, surfaces[index].lightmap);
+			writeAt(data, at + 0, surfaces[index].texture);
+			writeAt(data, at + 4, surfaces[index].fog);
+			writeAt(data, at + 8, surfaces[index].kind);
+			writeAt(data, at + 12, surfaces[index].firstVertex);
+			writeAt(data, at + 16, surfaces[index].vertexCount);
+			writeAt(data, at + 20, surfaces[index].firstIndex);
+			writeAt(data, at + 24, surfaces[index].indexCount);
+			writeAt(data, at + 28, surfaces[index].lightmap);
 		}
 		archive.lump(Surfaces, data);
 	}
 	{
 		std::vector<std::byte> data(kModelBytes, std::byte { 0 });
-		putU32(data, 24, 0);
-		putU32(data, 28, 2);
+		writeAt(data, 24, 0);
+		writeAt(data, 28, 2);
 		archive.lump(Models, data);
 	}
 	if (options.tree) {
 		{
 			std::vector<std::byte> data(kNodeBytes, std::byte { 0 });
-			putU32(data, 0, 0);
-			putI32(data, 4, -1);
-			putI32(data, 8, -2);
+			writeAt(data, 0, 0);
+			writeAt(data, 4, -1);
+			writeAt(data, 8, -2);
 			for (int axis = 0; axis < 3; ++axis) {
-				putI32(data, 12 + axis * 4, -128);
-				putI32(data, 24 + axis * 4, 128);
+				writeAt(data, 12 + axis * 4, -128);
+				writeAt(data, 24 + axis * 4, 128);
 			}
 			archive.lump(Nodes, data);
 		}
@@ -316,28 +312,28 @@ Archive makeChamber(const Chamber& options = {})
 			std::vector<std::byte> data(leafs.size() * kLeafBytes, std::byte { 0 });
 			for (std::size_t index = 0; index < leafs.size(); ++index) {
 				const std::size_t at = index * kLeafBytes;
-				putI32(data, at, leafs[index].cluster);
-				putI32(data, at + 4, leafs[index].area);
+				writeAt(data, at, leafs[index].cluster);
+				writeAt(data, at + 4, leafs[index].area);
 				for (int axis = 0; axis < 3; ++axis) {
-					putI32(data, at + 8 + axis * 4, leafs[index].mins[axis]);
-					putI32(data, at + 20 + axis * 4, leafs[index].maxs[axis]);
+					writeAt(data, at + 8 + axis * 4, leafs[index].mins[axis]);
+					writeAt(data, at + 20 + axis * 4, leafs[index].maxs[axis]);
 				}
-				putU32(data, at + 32, leafs[index].firstSurface);
-				putU32(data, at + 36, leafs[index].surfaceCount);
+				writeAt(data, at + 32, leafs[index].firstSurface);
+				writeAt(data, at + 36, leafs[index].surfaceCount);
 			}
 			archive.lump(Leafs, data);
 		}
 		{
 			std::vector<std::byte> data(2 * 4, std::byte { 0 });
-			putI32(data, 0, 0);
-			putI32(data, 4, 1);
+			writeAt(data, 0, 0);
+			writeAt(data, 4, 1);
 			archive.lump(LeafSurfaces, data);
 		}
 	}
 	if (options.visibility) {
 		std::vector<std::byte> data(8 + 2, std::byte { 0 });
-		putU32(data, 0, 2);
-		putU32(data, 4, 1);
+		writeAt(data, 0, 2);
+		writeAt(data, 4, 1);
 		data[8] = std::byte { options.firstVisRow }; // cluster 0 sees cluster 0 only
 		data[9] = std::byte { 0x02 }; // cluster 1 sees cluster 1 only
 		archive.lump(Visibility, data);
@@ -476,28 +472,28 @@ TEST_CASE("An index, a surface range and a leaf surface outside their tables are
 {
 	{
 		Archive archive = makeChamber();
-		putI32(archive.bytes, lumpStart(archive, Indices) + 5 * 4, 42);
+		writeAt(archive.bytes, lumpStart(archive, Indices) + 5 * 4, 42);
 		const BspMap map = BspMap::parse(archive.bytes);
 		CHECK_FALSE(map.isValid());
 		CHECK(map.error.find("outside the vertex array") != std::string::npos);
 	}
 	{
 		Archive archive = makeChamber();
-		putU32(archive.bytes, lumpStart(archive, Surfaces) + kSurfaceBytes + 16, 99u);
+		writeAt(archive.bytes, lumpStart(archive, Surfaces) + kSurfaceBytes + 16, 99u);
 		const BspMap map = BspMap::parse(archive.bytes);
 		CHECK_FALSE(map.isValid());
 		CHECK(map.error.find("names vertices") != std::string::npos);
 	}
 	{
 		Archive archive = makeChamber();
-		putU32(archive.bytes, lumpStart(archive, Surfaces) + kSurfaceBytes + 24, 99u);
+		writeAt(archive.bytes, lumpStart(archive, Surfaces) + kSurfaceBytes + 24, 99u);
 		const BspMap map = BspMap::parse(archive.bytes);
 		CHECK_FALSE(map.isValid());
 		CHECK(map.error.find("indexes past the end") != std::string::npos);
 	}
 	{
 		Archive archive = makeChamber();
-		putI32(archive.bytes, lumpStart(archive, LeafSurfaces) + 4, 7);
+		writeAt(archive.bytes, lumpStart(archive, LeafSurfaces) + 4, 7);
 		const BspMap map = BspMap::parse(archive.bytes);
 		CHECK_FALSE(map.isValid());
 		CHECK(map.error.find("outside the surface table") != std::string::npos);
@@ -724,7 +720,7 @@ TEST_CASE("A surface named by two leaves is drawn once", "[bsp]")
 {
 	Archive archive = makeChamber(Chamber { 46, false, true });
 	// Point both leaf lists at surface 0: the two leaves name the same triangle.
-	putI32(archive.bytes, lumpStart(archive, LeafSurfaces) + 4, 0);
+	writeAt(archive.bytes, lumpStart(archive, LeafSurfaces) + 4, 0);
 	const BspMap map = BspMap::parse(archive.bytes);
 	REQUIRE(map.isValid());
 	const BspCuller culler(map);
@@ -740,7 +736,7 @@ TEST_CASE("A surface kind the renderer cannot draw contributes no indices", "[bs
 {
 	Archive archive = makeChamber(Chamber { 47, false, true });
 	// Turn the back triangle into a foliage surface (revision 47's fifth kind).
-	putU32(archive.bytes, lumpStart(archive, Surfaces) + kSurfaceBytes + 8, 5u);
+	writeAt(archive.bytes, lumpStart(archive, Surfaces) + kSurfaceBytes + 8, 5u);
 	const BspMap map = BspMap::parse(archive.bytes);
 	REQUIRE(map.isValid());
 	CHECK(map.surfaces[1].kind == BspSurfaceKind::Foliage);
@@ -775,8 +771,8 @@ TEST_CASE("A tree that points back at its own node stops", "[bsp]")
 {
 	Archive archive = makeChamber();
 	// Both children of the root are the root: a malformed tree, not a hanging traversal.
-	putI32(archive.bytes, lumpStart(archive, Nodes) + 4, 0);
-	putI32(archive.bytes, lumpStart(archive, Nodes) + 8, 0);
+	writeAt(archive.bytes, lumpStart(archive, Nodes) + 4, 0);
+	writeAt(archive.bytes, lumpStart(archive, Nodes) + 8, 0);
 	const BspMap map = BspMap::parse(archive.bytes);
 	REQUIRE(map.isValid());
 	const BspCuller culler(map);
@@ -890,20 +886,20 @@ TEST_CASE("Quadratic Bezier patch surfaces are tessellated into extraVertices", 
 	}
 	{
 		std::vector<std::byte> data(kSurfaceBytes, std::byte { 0 });
-		putU32(data, 0, 0u);  // texture
-		putI32(data, 4, -1);  // fog
-		putU32(data, 8, 2u);  // BspSurfaceKind::Patch
-		putU32(data, 12, 0u); // firstVertex
-		putU32(data, 16, 9u); // vertexCount
-		putI32(data, 28, -1); // lightmap
-		putU32(data, 96, 3u); // patchWidth
-		putU32(data, 100, 3u); // patchHeight
+		writeAt(data, 0, 0u);  // texture
+		writeAt(data, 4, -1);  // fog
+		writeAt(data, 8, 2u);  // BspSurfaceKind::Patch
+		writeAt(data, 12, 0u); // firstVertex
+		writeAt(data, 16, 9u); // vertexCount
+		writeAt(data, 28, -1); // lightmap
+		writeAt(data, 96, 3u); // patchWidth
+		writeAt(data, 100, 3u); // patchHeight
 		archive.lump(Surfaces, data);
 	}
 	{
 		std::vector<std::byte> data(kModelBytes, std::byte { 0 });
-		putU32(data, 24, 0u);
-		putU32(data, 28, 1u);
+		writeAt(data, 24, 0u);
+		writeAt(data, 28, 1u);
 		archive.lump(Models, data);
 	}
 
@@ -955,7 +951,7 @@ TEST_CASE("Brush submodels are drawn with entity origins and trigger volumes are
 	}
 	{
 		std::vector<std::byte> data(kPlaneBytes, std::byte { 0 });
-		putF32(data, 8, 1.0f);
+		writeAt(data, 8, 1.0f);
 		archive.lump(Planes, data);
 	}
 	{
@@ -977,21 +973,21 @@ TEST_CASE("Brush submodels are drawn with entity origins and trigger volumes are
 	{
 		std::vector<std::byte> data(9 * 4, std::byte { 0 });
 		for (std::size_t i = 0; i < 9; ++i)
-			putI32(data, i * 4, static_cast<std::int32_t>(i % 3));
+			writeAt(data, i * 4, static_cast<std::int32_t>(i % 3));
 		archive.lump(Indices, data);
 	}
 	{
 		std::vector<std::byte> data(3 * kSurfaceBytes, std::byte { 0 });
 		for (std::uint32_t s = 0; s < 3u; ++s) {
 			const std::size_t at = s * kSurfaceBytes;
-			putU32(data, at + 0, 0u);
-			putI32(data, at + 4, -1);
-			putU32(data, at + 8, 1u); // Planar
-			putU32(data, at + 12, s * 3u);
-			putU32(data, at + 16, 3u);
-			putU32(data, at + 20, s * 3u);
-			putU32(data, at + 24, 3u);
-			putI32(data, at + 28, -1);
+			writeAt(data, at + 0, 0u);
+			writeAt(data, at + 4, -1);
+			writeAt(data, at + 8, 1u); // Planar
+			writeAt(data, at + 12, s * 3u);
+			writeAt(data, at + 16, 3u);
+			writeAt(data, at + 20, s * 3u);
+			writeAt(data, at + 24, 3u);
+			writeAt(data, at + 28, -1);
 		}
 		archive.lump(Surfaces, data);
 	}
@@ -1000,22 +996,22 @@ TEST_CASE("Brush submodels are drawn with entity origins and trigger volumes are
 		std::vector<std::byte> data(3 * kModelBytes, std::byte { 0 });
 		for (std::uint32_t m = 0; m < 3u; ++m) {
 			const std::size_t at = m * kModelBytes;
-			putF32(data, at + 12, 16.0f);
-			putF32(data, at + 16, 8.0f);
-			putF32(data, at + 20, 16.0f);
-			putU32(data, at + 24, m);
-			putU32(data, at + 28, 1u);
+			writeAt(data, at + 12, 16.0f);
+			writeAt(data, at + 16, 8.0f);
+			writeAt(data, at + 20, 16.0f);
+			writeAt(data, at + 24, m);
+			writeAt(data, at + 28, 1u);
 		}
 		archive.lump(Models, data);
 	}
 	{
 		std::vector<std::byte> data(kNodeBytes, std::byte { 0 });
-		putU32(data, 0, 0u);
-		putI32(data, 4, -1);
-		putI32(data, 8, -2);
+		writeAt(data, 0, 0u);
+		writeAt(data, 4, -1);
+		writeAt(data, 8, -2);
 		for (int axis = 0; axis < 3; ++axis) {
-			putI32(data, 12 + axis * 4, -64);
-			putI32(data, 24 + axis * 4, 64);
+			writeAt(data, 12 + axis * 4, -64);
+			writeAt(data, 24 + axis * 4, 64);
 		}
 		archive.lump(Nodes, data);
 	}
@@ -1032,19 +1028,19 @@ TEST_CASE("Brush submodels are drawn with entity origins and trigger volumes are
 		std::vector<std::byte> data(leafs.size() * kLeafBytes, std::byte { 0 });
 		for (std::size_t i = 0; i < leafs.size(); ++i) {
 			const std::size_t at = i * kLeafBytes;
-			putI32(data, at, leafs[i].cluster);
+			writeAt(data, at, leafs[i].cluster);
 			for (int axis = 0; axis < 3; ++axis) {
-				putI32(data, at + 8 + axis * 4, leafs[i].mins[axis]);
-				putI32(data, at + 20 + axis * 4, leafs[i].maxs[axis]);
+				writeAt(data, at + 8 + axis * 4, leafs[i].mins[axis]);
+				writeAt(data, at + 20 + axis * 4, leafs[i].maxs[axis]);
 			}
-			putU32(data, at + 32, leafs[i].firstSurface);
-			putU32(data, at + 36, leafs[i].surfaceCount);
+			writeAt(data, at + 32, leafs[i].firstSurface);
+			writeAt(data, at + 36, leafs[i].surfaceCount);
 		}
 		archive.lump(Leafs, data);
 	}
 	{
 		std::vector<std::byte> data(4, std::byte { 0 });
-		putI32(data, 0, 0);
+		writeAt(data, 0, 0);
 		archive.lump(LeafSurfaces, data);
 	}
 

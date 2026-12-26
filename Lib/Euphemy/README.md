@@ -34,6 +34,7 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphMemoryMapped.hpp` | File mapping primitive (`MemoryMapped` base class over a descriptor) |
 | `EuphNullDevice.hpp` | Sink/discard device |
 | `EuphRandomDevice.hpp` | Random-byte source device |
+| `EuphSaveStorage.hpp` / `.cpp` | `resolveUserDataDirectory` (XDG, macOS Library, Windows AppData, Android internal storage) and `SaveStorage`: atomic temp-file + `fsync` + rename save slots with `ESAV` CRC-32C envelope, quotas, slot enumeration, and `Elv::Io::VersionedArchive` helpers |
 | `EuphStdfileWrapper.hpp` | Adapts `FILE*` / standard streams to `Elv::Io::Device` |
 | `EuphTempFile.hpp` | Temporary-file creation (`mkstemp`, `O_TMPFILE`, ...) and RAII cleanup |
 | `EuphSocket.hpp` | Sockets as `Elv::Io::Device`: address families, TCP/UDP, connect/bind/listen/accept, opaque `Elv::Net::Endpoint` conversion, non-blocking datagram send/receive. Owns WinSock lifetime and frees `addrinfo` |
@@ -73,6 +74,7 @@ built-ins (`HttpBodyCodec`, `HttpServerHooks`, `HttpClientOptions::transport`,
 | `EuphWSAPollPoller.hpp` / `.cpp` | `WSAPollPoller` implements the same seam for Windows sockets; non-Windows builds provide an unavailable stub |
 | `EuphSelectPoller.hpp` / `.cpp` | `SelectPoller` is the portable `select(2)` fallback (level-triggered, `FD_SETSIZE` handle limit); `Auto` uses it when the preferred backend cannot be created |
 | `EuphEventLoopWakeup.hpp` / `.cpp` | `WakeupEvent` uses eventfd/pipe on POSIX and a loopback UDP pair on Windows; `createWakeupEvent()` returns null when unsupported |
+| `EuphFileWatcher.hpp` / `.cpp` | `FileWatcher` (`inotify` on Linux, `kqueue` snapshot diff on macOS/BSD, overlapped `ReadDirectoryChangesW` on Windows; exposes `Elv::Io::NativeHandle`) and `AssetHotReloader` mapping changed paths back to `Euph::Asset::AssetId` |
 | `EuphIoUring.hpp` / `.cpp` | `IoUring` RAII wrapper over liburing: NOP/read/write/accept/connect/poll/timeout, registered fixed buffers, batched completion wait and runtime availability probe. Compiled only against liburing when detected; otherwise stubbed with `-ENOSYS` |
 | `EuphIocp.hpp` / `.cpp` | `Iocp` RAII wrapper over Windows I/O completion ports: associate handles, post packets, batched wait. Overlapped accept/connect/send/receive are caller-submitted operations delivered through the port |
 
@@ -115,7 +117,8 @@ KTX 2.0's **container** is implemented (`EuphKTX2.hpp`); the Basis Universal **t
 |---|---|
 | `EuphAudioIterator.hpp` | `ChannelCount`, `FrameCount`, `FrameIndex`, `SampleCount`, `SampleRate` and frame/sample conversion helpers |
 | `EuphSoundClip.hpp` / `.cpp` | `SoundClip` - a whole sound file decoded into interleaved float frames, plus the one-shot conversions a mixer needs: `mapChannels()` (mono replicated, several channels averaged, otherwise a plain cyclic channel map, no pan law), `resample()` (libsamplerate in one pass) and `conformTo()` which does both. `SoundSource` throws on a format mismatch from the audio callback, so this is where a clip becomes playable |
-| `EuphSoundFile.hpp` / `.cpp` | `SoundFile` - libsndfile wrapper with typed `read`/`write`, `readf`/`writef`, seeking, format query and metadata setters, plus the large `SoundFormat` enum |
+| `EuphSoundFile.hpp` / `.cpp` | `SoundFile` - libsndfile wrapper with typed `read`/`write`, `readf`/`writef`, seeking, format query, metadata setters and `readWaveMetadata()`, plus the large `SoundFormat` enum |
+| `EuphWaveMetadata.hpp` / `.cpp` | `WaveMetadata`, `WaveSampleLoop`, `WaveCuePoint`, `parseWaveMetadata` — shared RIFF `smpl`, `cue ` and `LIST`/`adtl` (`labl`/`note`/`ltxt`) parser used by `SoundFile` and `Hrk::parseWaveLoopInfo` |
 | `EuphModuleRenderer.hpp` / `.cpp` | `ModuleRenderer` - libopenmpt-backed tracker/module rendering (MOD, S3M, XM, IT, ...); `isValid()` reports whether the stream parsed before playback calls |
 | `EuphResampler.hpp` / `.cpp` | libsamplerate wrappers: `SimpleResampler`, `FullResampler`, `CallbackResampler`/`CallbackInterface`, `ResampleType` |
 | `EuphConvolver.hpp` / `.cpp` | RAII wrappers over the vendored FFTConvolver: `AudioFFT`, `FFTConvolver`, `TwoStageFFTConvolver` |
@@ -272,21 +275,42 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
 - [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
       them into a concrete consumer (asset streaming payloads or per-frame scratch) before
       treating them as production code.
-- [ ] The platform wrappers are only *executed* on Linux: epoll, `select`, the polling loop,
-      io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
+- [ ] **[Deferred]** The platform wrappers are only *executed* on Linux: epoll, `select`, the polling
+      loop, io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
       chains, bundles, zero-copy sends, SQPOLL, futex/`waitid`/`msg_ring`) and the thread-pool
       fallback have tests; WSAPoll, IOCP and kqueue have not been run anywhere.
       `.github/workflows/platform-ci.yml` is the mechanism - it builds on Windows and FreeBSD and
-      runs the platform suite on macOS and FreeBSD - but **it has never run**, because no maintainer
-      has had a Windows or BSD host. Treat those backends as "compiles in principle" until a job
-      goes green.
-- [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
-      `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
-      behaviour are not exercised by CI yet.
+      runs the platform suite on macOS and FreeBSD - but **native Windows, macOS, iOS, Android, and
+      BSD validation remains deferred for the time being** (\ref doc_sdk_roadmap §8). Treat those
+      backends as "compiles in principle" until a job goes green.
+- [ ] **[Deferred]** The UDP transport's automated coverage is a Linux localhost smoke test
+      (`UnitTests` tag `[net][socket]`). The WinSock branch, IPv6-specific paths and platform
+      socket-option behaviour remain deferred until non-Linux CI runs (\ref doc_sdk_roadmap §8).
 - [ ] `EuphKTX2` decodes the container only: the BasisLZ/ETC1S/UASTC payloads are refused by name
-      and no KTX2 or Basis encoder exists. A Basis Universal transcoder is the one recorded
-      texture-container candidate (`docs/ASSET_PIPELINE.md` §6).
-- [ ] RIFF loop metadata: the `smpl` chunk is parsed on the Haruka side (`HrkWaveMetadata`), but
-      the Euphemy `SoundFile` wrapper carries no loop points and the `cue`/`LIST` chunks are
-      not read at all.
+      and no KTX2 or Basis encoder exists. Either a Basis Universal transcoder
+      (`docs/ASSET_PIPELINE.md` §6) or platform-variant `.epak` resolution is needed so one cooked
+      asset pipeline cleanly serves both desktop (`BC1`–`BC7` DDS) and GLES 3.2 (`ETC2`/`ASTC`)
+      (\ref doc_sdk_roadmap §4).
+- [x] RIFF loop metadata: `EuphWaveMetadata.hpp` (`parseWaveMetadata` over byte spans and
+      `Elv::Io::Device`) reads `smpl`, `cue `, and `LIST`/`adtl` (`labl`/`note`/`ltxt`) chunks,
+      `SoundFile::readWaveMetadata()` exposes them, and `Hrk::parseWaveLoopInfo` delegates to the
+      same implementation (`[euphemy][audio][riff]`, `[audio][wave]`).
+- [ ] Concrete netcode security, STUN and HTTPS/TLS over OpenSSL (`Net/`, `Io/`): implement
+      authenticated/encrypted UDP session protection (key agreement, AEAD datagram sealing,
+      anti-replay window) for `Elv::Net::SessionSecurity` and `UdpSecurityPolicy`; add an RFC 5389
+      STUN reflexive-endpoint discovery and UDP hole-punching helper for `Elv::Net::NatTraversal`;
+      and provide an OpenSSL-backed `TlsDevice` stream wrapper plus chunked/keep-alive
+      `HttpBodyCodec` so `EuphHttpClient` can talk to HTTPS endpoints (\ref doc_sdk_roadmap §4).
+- [x] Filesystem watcher for asset hot-reload (`Platform/`): `FileWatcher` (`inotify` on Linux,
+      `kqueue` on BSD/macOS, `ReadDirectoryChangesW` on Windows) and `AssetHotReloader`
+      (`EuphFileWatcher.hpp`, `[euphemy][platform][watcher]`) integrate with `EventPoller` and
+      map modified files back to `AssetCatalog` IDs (\ref doc_sdk_roadmap §4).
+- [ ] Royalty-free streaming video demux and decode (`Media/`): streaming container/codec path
+      (for example WebM VP9/AV1 + Opus, or a lightweight MPEG-1/QOI stream fallback) producing YUV
+      planes for Lotte surfaces/textures and synchronised PCM audio frames for Haruka streamers
+      (\ref doc_sdk_roadmap §4).
+- [x] Atomic user-data and save-slot persistence seam (`Io/`): `resolveUserDataDirectory` and
+      `SaveStorage` (`EuphSaveStorage.hpp`, `[euphemy][save]`) provide OS user/profile directory
+      resolution, atomic temp-file + `fsync` + rename commit, `ESAV` CRC-32C corruption checks,
+      slot/total quotas, and `Elv::Io::VersionedArchive` round-tripping (\ref doc_sdk_roadmap §4).
 

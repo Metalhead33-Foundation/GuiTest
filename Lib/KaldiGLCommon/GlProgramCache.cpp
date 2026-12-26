@@ -6,11 +6,14 @@
  * or holds nonsense must leave pipeline creation exactly as it would have been.
  */
 #include "GlProgramCache.hpp"
+#include <Elvavena/Io/ElvDataStream.hpp>
+#include <Elvavena/Util/Serialization/ElvEndianness.hpp>
 #if KALDIGL_IS_GLES
 #include <glad/gles2.h>
 #else
 #include <glad/gl.h>
 #endif
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -74,45 +77,17 @@ void appendHex16(std::string& out, std::uint64_t value)
 /** @brief Folds a length-prefixed string into a key hash. */
 void feedString(Elv::Util::Fnv1a128& hasher, std::string_view text)
 {
-	const std::uint32_t length = static_cast<std::uint32_t>(text.size());
-	const std::uint8_t header[4] {
-		static_cast<std::uint8_t>(length & 0xFFu),
-		static_cast<std::uint8_t>((length >> 8) & 0xFFu),
-		static_cast<std::uint8_t>((length >> 16) & 0xFFu),
-		static_cast<std::uint8_t>((length >> 24) & 0xFFu)
-	};
-	hasher.update(std::as_bytes(std::span<const std::uint8_t>(header, 4)));
+	std::uint32_t length = static_cast<std::uint32_t>(text.size());
+	Elv::Util::convert_endian<Elv::Util::Endian::Native, Elv::Util::Endian::Little>(length);
+	hasher.update(std::as_bytes(std::span<const std::uint32_t>(&length, 1)));
 	hasher.update(std::as_bytes(std::span<const char>(text.data(), text.size())));
 }
 
 /** @brief Folds one 32-bit word, little-endian, into a key hash. */
 void feedWord(Elv::Util::Fnv1a128& hasher, std::uint32_t word)
 {
-	const std::uint8_t bytes[4] {
-		static_cast<std::uint8_t>(word & 0xFFu),
-		static_cast<std::uint8_t>((word >> 8) & 0xFFu),
-		static_cast<std::uint8_t>((word >> 16) & 0xFFu),
-		static_cast<std::uint8_t>((word >> 24) & 0xFFu)
-	};
-	hasher.update(std::as_bytes(std::span<const std::uint8_t>(bytes, 4)));
-}
-
-/** @brief Reads a little-endian 32-bit word out of a byte buffer. */
-std::uint32_t readWord(const std::vector<std::byte>& bytes, std::size_t offset) noexcept
-{
-	return static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(bytes[offset]))
-		 | (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(bytes[offset + 1])) << 8)
-		 | (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(bytes[offset + 2])) << 16)
-		 | (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(bytes[offset + 3])) << 24);
-}
-
-/** @brief Writes a little-endian 32-bit word into a byte buffer. */
-void writeWord(std::vector<std::uint8_t>& bytes, std::size_t offset, std::uint32_t value) noexcept
-{
-	bytes[offset] = static_cast<std::uint8_t>(value & 0xFFu);
-	bytes[offset + 1] = static_cast<std::uint8_t>((value >> 8) & 0xFFu);
-	bytes[offset + 2] = static_cast<std::uint8_t>((value >> 16) & 0xFFu);
-	bytes[offset + 3] = static_cast<std::uint8_t>((value >> 24) & 0xFFu);
+	Elv::Util::convert_endian<Elv::Util::Endian::Native, Elv::Util::Endian::Little>(word);
+	hasher.update(std::as_bytes(std::span<const std::uint32_t>(&word, 1)));
 }
 
 /** @brief The dialect subdirectory this library writes into. */
@@ -298,21 +273,32 @@ bool ProgramCache::load(const GlProgramKey& key, std::uint32_t& binaryFormat,
 			++missCount;
 			return false;
 		}
-		std::vector<std::byte> raw;
-		device->readAllAsVector(raw);
-		if (raw.size() <= headerSize || std::memcmp(raw.data(), entryMagic, 4) != 0
-				|| readWord(raw, 4) != entryVersion) {
+		const std::size_t fileSize = device->size();
+		if (fileSize <= headerSize) {
 			++missCount;
 			return false;
 		}
-		const std::uint32_t declared = readWord(raw, 12);
-		if (declared == 0 || headerSize + declared != raw.size()) {
+		Elv::Io::DataStream<Elv::Util::Endian::Little> stream(*device);
+		std::array<char, 4> magic {};
+		std::uint32_t version = 0;
+		std::uint32_t format = 0;
+		std::uint32_t declared = 0;
+		stream >> magic >> version >> format >> declared;
+		if (device->tell() != static_cast<long>(headerSize)
+				|| std::memcmp(magic.data(), entryMagic, 4) != 0
+				|| version != entryVersion
+				|| declared == 0
+				|| headerSize + declared != fileSize) {
 			++missCount;
 			return false;
 		}
-		binaryFormat = readWord(raw, 8);
 		bytes.resize(declared);
-		std::memcpy(bytes.data(), raw.data() + headerSize, declared);
+		if (device->read(bytes.data(), 1, declared) != declared) {
+			bytes.clear();
+			++missCount;
+			return false;
+		}
+		binaryFormat = format;
 	} catch (const std::exception&) {
 		++missCount;
 		return false;
@@ -335,15 +321,15 @@ bool ProgramCache::store(const GlProgramKey& key, std::uint32_t binaryFormat,
 		if (ensureDirectory(*iosys, directory)) {
 			const Elv::Io::uDevice device = iosys->openUnique(path.c_str(), Elv::Io::Mode::WRITE);
 			if (device && device->isValid()) {
-				std::vector<std::uint8_t> blob(headerSize + bytes.size());
-				std::memcpy(blob.data(), entryMagic, 4);
-				writeWord(blob, 4, entryVersion);
-				writeWord(blob, 8, binaryFormat);
-				writeWord(blob, 12, static_cast<std::uint32_t>(bytes.size()));
-				std::memcpy(blob.data() + headerSize, bytes.data(), bytes.size());
-				const std::size_t done = device->write(blob.data(), 1, blob.size());
+				std::array<char, 4> magic {};
+				std::memcpy(magic.data(), entryMagic, 4);
+				Elv::Io::DataStream<Elv::Util::Endian::Little> stream(*device);
+				stream << magic << entryVersion << binaryFormat
+					   << static_cast<std::uint32_t>(bytes.size());
+				const bool headerOk = device->tell() == static_cast<long>(headerSize);
+				const std::size_t done = headerOk ? device->write(bytes.data(), 1, bytes.size()) : 0;
 				device->flush();
-				written = done == blob.size();
+				written = headerOk && done == bytes.size();
 			}
 		}
 	} catch (const std::exception&) {

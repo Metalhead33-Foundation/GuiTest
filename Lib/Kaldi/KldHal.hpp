@@ -74,6 +74,17 @@ inline constexpr HalVersion KaldiHalVersion1_3 { 1, 3, 0 };
 inline constexpr HalVersion KaldiHalVersion1_4 { 1, 4, 0 };
 
 /**
+ * @brief Version tag for the fifth additive extension of the HAL contract.
+ *
+ * 1.5 adds @ref HalCapabilities::timestampPeriodNs (nanoseconds per GPU
+ * timestamp tick for portable `QueryType::Timestamp` conversion), the
+ * @ref timestampTicksToNanoseconds helper, and the @ref GpuMemoryTelemetry
+ * snapshot returned by `Device::queryMemoryTelemetry()`. All additions are
+ * additive and zero-initialized.
+ */
+inline constexpr HalVersion KaldiHalVersion1_5 { 1, 5, 0 };
+
+/**
  * @brief Direction of the positive y axis in normalized device coordinates.
  *
  * `OpSetViewport` uses the OpenGL convention for the viewport *rectangle*: `y` is
@@ -111,6 +122,31 @@ inline constexpr bool supportsCompressedFormat(uint32_t compressedFamilies,
 					      CompressedFormat format) noexcept
 {
 	return (compressedFamilies & static_cast<uint32_t>(format)) != 0;
+}
+
+/** @brief Present modes supported by a backend surface, as bits in @ref HalCapabilities::supportedPresentModes. */
+enum PresentModeFlags : uint32_t {
+	PresentModeFlagNone = 0,
+	PresentModeFlagFifo = 1u << 0,      /**< Vertical-sync FIFO pacing. */
+	PresentModeFlagImmediate = 1u << 1, /**< Uncapped immediate presentation. */
+	PresentModeFlagMailbox = 1u << 2    /**< Low-latency triple-buffered mailbox. */
+};
+
+/**
+ * @brief True when @p mode is advertised in @p presentModeMask.
+ * @param presentModeMask @ref HalCapabilities::supportedPresentModes.
+ * @param mode Requested @ref PresentMode.
+ * @return True if the bit matching @p mode is set.
+ */
+inline constexpr bool supportsPresentMode(uint32_t presentModeMask, PresentMode mode) noexcept
+{
+	uint32_t bit = PresentModeFlagNone;
+	switch (mode) {
+		case PresentMode::Fifo: bit = PresentModeFlagFifo; break;
+		case PresentMode::Immediate: bit = PresentModeFlagImmediate; break;
+		case PresentMode::Mailbox: bit = PresentModeFlagMailbox; break;
+	}
+	return (presentModeMask & bit) != 0;
 }
 
 enum class ClipSpaceYAxis : uint8_t {
@@ -239,6 +275,53 @@ struct HalCapabilities {
 	 * that offers the format only as an attachment reports `false` here.
 	 */
 	bool supportsTenBitStorageImage = false;
+	/**
+	 * @brief Nanoseconds per GPU timestamp query tick (HAL 1.5).
+	 *
+	 * `0.0f` means the backend does not report a calibrated fixed timestamp
+	 * period (or timestamp queries are unavailable). On Vulkan this mirrors
+	 * `VkPhysicalDeviceLimits::timestampPeriod`; on OpenGL/GLES timer queries
+	 * report nanoseconds directly (`1.0f`).
+	 */
+	float timestampPeriodNs = 0.0f;
+	/**
+	 * @brief Supported presentation pacing modes as bits of @ref PresentModeFlags.
+	 *
+	 * Defaults to `0` (`PresentModeFlagNone`) on detached capability snapshots.
+	 */
+	uint32_t supportedPresentModes = 0;
+};
+
+/**
+ * @brief Converts a GPU timestamp tick delta to nanoseconds using @p timestampPeriodNs.
+ * @param deltaTicks Difference between two `QueryType::Timestamp` query results.
+ * @param timestampPeriodNs Nanoseconds per tick reported in @ref HalCapabilities::timestampPeriodNs.
+ * @return Elapsed duration in nanoseconds (0.0 when @p timestampPeriodNs is 0.0f).
+ */
+inline constexpr double timestampTicksToNanoseconds(
+	uint64_t deltaTicks,
+	float timestampPeriodNs) noexcept
+{
+	return static_cast<double>(deltaTicks) * static_cast<double>(timestampPeriodNs);
+}
+
+/**
+ * @brief Portable snapshot of live GPU memory budget and allocation usage (HAL 1.5).
+ *
+ * Returned by `Device::queryMemoryTelemetry()`. Backends without a live memory
+ * query return a zero-initialized struct with @ref budgetAvailable set to `false`.
+ */
+struct GpuMemoryTelemetry {
+	/** @brief Estimated device-local memory budget available to this process, in bytes. */
+	uint64_t budgetBytes = 0;
+	/** @brief Estimated device-local memory currently used by this process, in bytes. */
+	uint64_t usageBytes = 0;
+	/** @brief Bytes handed out to live device-local allocations (suballocator accounting). */
+	uint64_t deviceLocalAllocatedBytes = 0;
+	/** @brief Bytes committed to device-local memory blocks (suballocator accounting). */
+	uint64_t deviceLocalBlockBytes = 0;
+	/** @brief True when @ref budgetBytes reflects a real OS/driver budget report. */
+	bool budgetAvailable = false;
 };
 
 /**
@@ -297,6 +380,8 @@ enum class HalStatusCode : uint8_t {
 	ShaderCreationFailed,
 	/** @brief Backend graphics or compute pipeline creation failed. */
 	PipelineCreationFailed,
+	/** @brief The underlying GPU device was lost or removed (`VK_ERROR_DEVICE_LOST`, `DXGI_ERROR_DEVICE_REMOVED`). */
+	DeviceLost,
 	/** @brief Backend-specific failure that has no narrower portable code. */
 	BackendError
 };

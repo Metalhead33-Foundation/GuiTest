@@ -266,7 +266,10 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 	// the swap chain and its back-buffer format belong to the context, and this probe does not
 	// promise a ten-bit one; `presentationFormat` stays `INVALID` and `supportsTenBitStorageImage`
 	// false while `D3DUtil` translates `RGB10A2U` to `DXGI_FORMAT_R10G10B10A2_UNORM` already.
-	capabilities.version = Kld::KaldiHalVersion1_4;
+	// D3D12 timestamp frequency is queried from the command queue rather than the device,
+	// so `timestampPeriodNs` remains `0.0f` in the device-only capability probe.
+	capabilities.supportedPresentModes = Kld::PresentModeFlagFifo | Kld::PresentModeFlagImmediate;
+	capabilities.version = Kld::KaldiHalVersion1_5;
 	// BeginEvent/EndEvent are part of the command-list interface (PIX markers).
 	capabilities.supportsDebugLabels = true;
 	capabilities.supportsTextureCompression =

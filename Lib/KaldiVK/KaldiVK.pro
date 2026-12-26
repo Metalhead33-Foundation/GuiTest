@@ -30,6 +30,7 @@ SOURCES +=  \
     VkPlatform.cpp \
     VkContext.cpp \
     VkMemory.cpp \
+    VkPipelineCache.cpp \
     VkCapabilities.cpp \
     VkCommandExecutor.cpp \
     VkExecutorFrames.cpp \
@@ -43,6 +44,7 @@ HEADERS += \
     VkPlatform.hpp \
     VkContext.hpp \
     VkMemory.hpp \
+    VkPipelineCache.hpp \
     VkCapabilities.hpp \
     VkCommandExecutor.hpp \
     VkUtil.hpp \

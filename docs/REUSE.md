@@ -40,6 +40,7 @@ the author's head.
 
 | Shape you are about to write | Search for | Where it usually lives |
 |---|---|---|
+| binary/endian header parsing, serialization, or synthetic test payload bytes | `DataStream`, `MemoryDevice`, `ConstBufferDevice`, `StaticBufferWrapper`, `BitReader`/`BitWriter`, `convert_endian` | `ElvDataStream.hpp`, `EuphMemoryDevice.hpp`, `EuphConstBufferDevice.hpp`, `EuphBufferDevice.hpp`, `ElvBitStream.hpp`, `ElvEndianness.hpp` |
 | a container of texels, samples or bytes | `Image2D`, `DecodeTarget`, `Frame`, `Palette`, `WriteableTexture2D` | `Lib/Euphemy/Media/Image`, `Lib/Lotte/GFX` |
 | a pixel format, channel packing, byte↔float conversion | `PixelFormat`, `PixelRGBA`, `PixelGreyscale`, `fromKernel`, `toKernel`, `pixelByteSize` | `EuphPixelFormat.hpp`, `EuphImageType.hpp` |
 | a image/volume stride or dimension | `ImageDimensions`, `recalculateStride` | `EuphImage.hpp` |
@@ -213,6 +214,29 @@ dynamic policies, the mip/uv rules). It reuses the scoring and split arithmetic 
 functions `LteRectPacking.hpp` exports for that purpose, which is why "best area fit" has one
 implementation and not two.
 
+### 5.5 The hand-rolled endian readers and writers (fixed)
+
+Across `Lib/` (`ElvVersionedArchive.cpp`, `EuphSaveStorage.cpp`, `EuphSnappy.cpp`,
+`EuphWaveMetadata.cpp`, `GlProgramCache.cpp`, `VkPipelineCache.cpp`) and ten `UnitTests/` files
+(`BspTests.cpp`, `JklTests.cpp`, `RecordFormatTests.cpp`, `HarukaAdvancedAudioTests.cpp`,
+`SoundPlaybackTests.cpp`, `PackageArchiveTests.cpp`, `WaveMetadataTests.cpp`,
+`CompressedTextureTests.cpp`, `Ktx2Tests.cpp`, `FontRoundTripTests.cpp`), private helpers kept
+reappearing under names like `readLe32`, `writeLe32`, `appendU16`, `appendU32`, `putLE32`,
+`readWord` and `writeWord`.
+
+All sixteen files were refactored to use `Elv::Io::DataStream<Elv::Util::Endian::Little>` or
+`Elv::Io::DataStream<Elv::Util::Endian::Big>` over `Elv::Io::Device&`,
+`Euph::Io::MemoryDevice`, `Euph::Io::StaticBufferWrapper`, `Euph::Io::ConstBufferDevice` (or local
+`DeviceLike` adapters inside `Elvavena`, which sits below `Euphemy`), and `Elv::Util::convert_endian`
+where only an in-place word swap is needed.
+
+Why it kept happening: the old §7.1 line for `ElvDataStream.hpp` emphasized LEB128 varints,
+`AGENTS.md` did not name `DataStream` explicitly, and nothing rejected a new `readLe32` in CI.
+All three are now fixed, alongside a workspace skill
+(`.agents/skills/mhlib-reuse-and-binary-io/SKILL.md`) and an automated `[docs][reuse]` check in
+`UnitTests/tests/meta/DocumentationTests.cpp` that fails whenever a hand-rolled endian helper
+function or lambda is added under `Lib/`, `Plugins/`, `Sandbox/`, or `UnitTests/`.
+
 ## 6. What this rule is not
 
 It is not a ban on new abstractions, and it is not "always prefer the general type". A
@@ -239,7 +263,7 @@ so a reviewer can recognise it on sight.
 
 | Header | Use it when | What gets written instead |
 |---|---|---|
-| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | you need ULEB128/SLEB128 varints, or a stream over an `Io::Device` | a private `while (byte & 0x80)` loop, or `reinterpret_cast` through a byte cursor |
+| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | endian-aware binary serialization (`DataStream<Endian::Little>` / `DataStream<Endian::Big>`) for scalars, floats, raw `std::array`/`std::span`, length-prefixed strings/containers, and ULEB128/SLEB128 varints over any `Io::Device` or `DeviceLike` | `readLe32`/`writeLe32`/`appendU16`/`appendU32`/`putLE*`/`readWord`/`writeWord`, a private `while (byte & 0x80)` loop, or `reinterpret_cast` through a byte cursor |
 | [`ElvDither.hpp`](../Lib/Elvavena/Util/Math/ElvDither.hpp) | a value must be quantised with an ordered pattern, or alpha stippled | a new 4x4 Bayer matrix, or `if (alpha > 0.5)` |
 | [`ElvDynamicLib.hpp`](../Lib/Elvavena/Util/Core/ElvDynamicLib.hpp) | you load a plugin or a system library, or pin one that is already loaded so its teardown hooks cannot outlive its code (`retainLoadedModule`) | raw `dlopen`/`LoadLibrary` plus a hand-rolled handle guard |
 | [`ElvFft.hpp`](../Lib/Elvavena/Util/Math/ElvFft.hpp) | you need a radix-2 1D/2D complex FFT over `glm::fvec2` samples, or the power-of-two test | a private Cooley-Tukey loop, a direct DFT, or the audio `audiofft` library on renderer data |
@@ -278,7 +302,7 @@ failure this section exists to catch.
 | [`ElvAsyncCompletion.hpp`](../Lib/Elvavena/Io/ElvAsyncCompletion.hpp) | `AsyncCompletion` | how does one completion record look across io_uring and IOCP? |
 | [`ElvBitStream.hpp`](../Lib/Elvavena/Io/ElvBitStream.hpp) | `BitWriter`, `BitReader`, `BitStreamStatus` | how do I pack fields into bits and read them back? |
 | [`ElvDataSerializationSchema.hpp`](../Lib/Elvavena/Io/ElvDataSerializationSchema.hpp) | `DataType`, `TypeDefinition`, `ObjectDefinition`, `ObjectField`, `CompositeOps` | how does a generic codec know a struct's wire layout? |
-| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | `DataStream`, `ULEB128`, `SLEB128`, `readULEB128`/`writeULEB128`, `readSLEB128`/`writeSLEB128` | how do I write a variable-length integer over a device? |
+| [`ElvDataStream.hpp`](../Lib/Elvavena/Io/ElvDataStream.hpp) | `DataStream`, `ULEB128`, `SLEB128`, `readULEB128`/`writeULEB128`, `readSLEB128`/`writeSLEB128` | how do I read/write endian-encoded binary scalars, raw arrays/spans, containers, or varints over a device? |
 | [`ElvEventLoopWakeup.hpp`](../Lib/Elvavena/Io/ElvEventLoopWakeup.hpp) | `EventLoopWakeup` | how does another thread wake a polling loop? |
 | [`ElvEventPoller.hpp`](../Lib/Elvavena/Io/ElvEventPoller.hpp) | `EventPoller`, `EventMask`, `PollEvent`, `PollFlags`, `NativeHandle`, `EventDuration` | what is the readiness interface every backend implements? |
 | [`ElvIoAsync.hpp`](../Lib/Elvavena/Io/ElvIoAsync.hpp) | `Async`, `AsyncResult`, `AsyncOperationCanceled`, `ByteVector` | how do I read/write a `Device` asynchronously and cancel it? |
@@ -298,7 +322,7 @@ failure this section exists to catch.
 | [`ElvHttp.hpp`](../Lib/Elvavena/Net/ElvHttp.hpp) | `HttpParser`, `HttpRequest`, `HttpResponse`, `HttpLimits`, `HttpError`, `HttpBodyCodec` | how do I parse and serialise HTTP/1.1 without a library, and plug in a custom body codec? |
 | [`ElvLoopbackTransport.hpp`](../Lib/Elvavena/Net/ElvLoopbackTransport.hpp) | `LoopbackNetwork`, `LoopbackTransport` | how do I test networking deterministically, in-process? |
 | [`ElvNetClockSync.hpp`](../Lib/Elvavena/Net/ElvNetClockSync.hpp) | `ClockEstimator`, `TickClock`, `ClockSample` | how do I estimate RTT/offset and convert ticks to time? |
-| [`ElvNetCongestion.hpp`](../Lib/Elvavena/Net/ElvNetCongestion.hpp) | `CongestionController`, `NullCongestion`, `FixedRateCongestion` | how is the send rate and retransmission timer decided? |
+| [`ElvNetCongestion.hpp`](../Lib/Elvavena/Net/ElvNetCongestion.hpp) | `CongestionController`, `NullCongestion`, `FixedRateCongestion`, `AdaptiveCongestion`, `AdaptiveCongestionConfig` | how is the send rate and retransmission timer decided? |
 | [`ElvNetFieldDelta.hpp`](../Lib/Elvavena/Net/ElvNetFieldDelta.hpp) | `schemaFieldDeltaOps`, `schemaFieldChanged` | how is a schema-described field delta-encoded? |
 | [`ElvNetFragment.hpp`](../Lib/Elvavena/Net/ElvNetFragment.hpp) | `FragmentReassembler`, `FragmentStatus` | how do I reassemble one fragmented datagram sequence? |
 | [`ElvNetId.hpp`](../Lib/Elvavena/Net/ElvNetId.hpp) | `NetId`, `NetIdAllocator`, `NetIdHash` | how is an entity id generation-checked and recycled? |
@@ -315,7 +339,7 @@ failure this section exists to catch.
 | [`ElvNetRpc.hpp`](../Lib/Elvavena/Net/ElvNetRpc.hpp) | `RpcRegistry`, `RpcDispatcher`, `RpcEncoder`, `RpcCodec`, `RpcPolicy` | how do I send a typed call and dispatch it? |
 | [`ElvNetSecurity.hpp`](../Lib/Elvavena/Net/ElvNetSecurity.hpp) | `SessionSecurity` | how do I authenticate a handshake and seal/open session datagrams? |
 | [`ElvNetSequence.hpp`](../Lib/Elvavena/Net/ElvNetSequence.hpp) | `AckBitfield` | how do wrap-around sequence numbers compare, and how are acks packed? |
-| [`ElvNetSession.hpp`](../Lib/Elvavena/Net/ElvNetSession.hpp) | `Session`, `SessionConfig`, `SessionEvents`, `PeerInfo` | what is the poll-driven reliable datagram session? |
+| [`ElvNetSession.hpp`](../Lib/Elvavena/Net/ElvNetSession.hpp) | `Session`, `SessionConfig`, `SessionEvents`, `PeerInfo`, `PeerTelemetry`, `ChannelTelemetry` | what is the poll-driven reliable datagram session? |
 | [`ElvNetSnapshot.hpp`](../Lib/Elvavena/Net/ElvNetSnapshot.hpp) | `SnapshotWriter`, `SnapshotReader`, `SnapshotRecord`, `SnapshotComponentView` | how is a snapshot framed, delta-encoded and acked? |
 | [`ElvNetTypes.hpp`](../Lib/Elvavena/Net/ElvNetTypes.hpp) | `PeerId`, `ChannelId`, `Tick`, `NetClock`, `Endpoint`, `NetError`, `SendOptions` | what is the shared vocabulary of `Elv::Net`? |
 
@@ -329,13 +353,15 @@ failure this section exists to catch.
 | [`ElvBinaryTree.hpp`](../Lib/Elvavena/Util/Containers/ElvBinaryTree.hpp) | `BinaryTreeNode`, `BinaryTree` | where is the intrusive binary tree? |
 | [`ElvBitmapAllocator.hpp`](../Lib/Elvavena/Util/Memory/ElvBitmapAllocator.hpp) | `BitmapAllocator`, `StaticBitmapAllocator` | how do I allocate and free numbered slots over a bitmap? |
 | [`ElvBlueNoise.hpp`](../Lib/Elvavena/Util/Math/ElvBlueNoise.hpp) | `BlueNoiseDither` | how do I dither with a spatial blue-noise threshold? |
-| [`ElvBounds.hpp`](../Lib/Elvavena/Util/Math/ElvBounds.hpp) | `Aabb`, `Sphere`, `Plane`, `Visibility` | does this volume touch that one, and is it inside or partial? |
+| [`ElvBounds.hpp`](../Lib/Elvavena/Util/Math/ElvBounds.hpp) | `Aabb`, `Obb`, `Capsule`, `Sphere`, `Plane`, `Visibility` | does this volume touch that one, and is it inside or partial? |
+| [`ElvBvh.hpp`](../Lib/Elvavena/Util/Math/ElvBvh.hpp) | `Bvh` | how do I broad-phase mixed-scale AABBs with refit, frustum and ray queries? |
 | [`ElvChecksum.hpp`](../Lib/Elvavena/Util/Serialization/ElvChecksum.hpp) | `Crc32C`, `Hash128`, `Fnv1a128` | which checksum is stable on the wire? |
 | [`ElvChunkyArray.hpp`](../Lib/Elvavena/Util/Containers/ElvChunkyArray.hpp) | `UniqueChunkyArray`, `SharedChunkyArray` | how do I get deque-like storage whose elements never relocate? |
 | [`ElvCommandQueue.hpp`](../Lib/Elvavena/Util/Concurrency/ElvCommandQueue.hpp) | `CommandQueue` | how do I queue work to run later, in submission order? |
 | [`ElvContainerBasic.hpp`](../Lib/Elvavena/Util/Containers/ElvContainerBasic.hpp) | `ContainerCommon`, `VectorLike`, `MapLike`, `SequentialContainer` | how does a template state the container it needs? |
 | [`ElvContiguousRingBuffer.hpp`](../Lib/Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp) | `ContiguousRingBuffer` | how do I hand a kernel or a parser a contiguous span of a ring? |
 | [`ElvContinuousIterator.hpp`](../Lib/Elvavena/Util/Containers/ElvContinuousIterator.hpp) | `continuous_iterator` | how is a chunked container iterated as one contiguous range? |
+| [`ElvCrashReport.hpp`](../Lib/Elvavena/Util/Runtime/ElvCrashReport.hpp) | `CrashReporter`, `CrashContext`, `CrashCallback` | how do I capture stack traces, settings/manifest dumps, log tails and fatal signal handlers? |
 | [`ElvDeferStack.hpp`](../Lib/Elvavena/Util/Core/ElvDeferStack.hpp) | `DeferStack` | how do I collect cleanups and run them LIFO without allocating? |
 | [`ElvDither.hpp`](../Lib/Elvavena/Util/Math/ElvDither.hpp) | `OrderedDither`, `thresholdMatrix`, `stippleAlpha`, `LOOKUP` | how is a value dithered, or alpha stippled, on a 4x4 pattern? |
 | [`ElvDoubleBufferedVector.hpp`](../Lib/Elvavena/Util/Containers/ElvDoubleBufferedVector.hpp) | `DoubleBufferedVector` | how do I swap "this frame" and "last frame" without copying? |
@@ -358,11 +384,13 @@ failure this section exists to catch.
 | [`ElvIntegralIterator.hpp`](../Lib/Elvavena/Util/Containers/ElvIntegralIterator.hpp) | `IntegralIterator`, `IntegralIterable` | how do I `for` over a count without inventing an index type? |
 | [`ElvInterpolation.hpp`](../Lib/Elvavena/Util/Math/ElvInterpolation.hpp) | `Interpolation`, `BilinearWeights`, `TrilinearWeights`, `blerp`, `tlerp`, `bilinearSample`, `trilinearSample` | how do I interpolate values or sample an image with edge rules? |
 | [`ElvIntrusiveArray.hpp`](../Lib/Elvavena/Util/Memory/ElvIntrusiveArray.hpp) | `IntrusiveArray`, `roundUpAlignment` | how do I share one ref-counted array slab between handles? |
+| [`ElvJobGraph.hpp`](../Lib/Elvavena/Util/Concurrency/ElvJobGraph.hpp) | `JobGraph`, `JobCounter`, `JobId`, `JobAffinity`, `JobAffinityRunners`, `parallelFor` | how do I run a dependency DAG or parallel range over `ThreadPool` with affinity pins? |
 | [`ElvLuminance.hpp`](../Lib/Elvavena/Util/Math/ElvLuminance.hpp) | `rec709Luminance` | what is the linear-RGB Rec. 709 luminance of a colour? |
 | [`ElvMathUtil.hpp`](../Lib/Elvavena/Util/Math/ElvMathUtil.hpp) | `div_ceil`, `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `exponentialSmooth` | what are the small numeric helpers (and the unorm spellings that forward)? |
 | [`ElvNormDenorm.hpp`](../Lib/Elvavena/Util/Math/ElvNormDenorm.hpp) | `Rounding`, `_fnorm_fdenorm`, `_dnorm_ddenorm`, `fnormalize`/`fdenormalize`, `dnormalize`/`ddenormalize`, `normalizing_cast` | how does a value become a normalized float and back, and how is it rounded? |
 | [`ElvObserv.hpp`](../Lib/Elvavena/Util/Core/ElvObserv.hpp) | `Observer`, `Observable`, `Progress`, `NotifyPropertyChanged` | how do I notify dependents when a value changes? |
 | [`ElvPollingEventLoop.hpp`](../Lib/Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp) | `PollingEventLoop` | how do I run a loop over an `EventPoller` with a wakeup handle? |
+| [`ElvProfiler.hpp`](../Lib/Elvavena/Util/Runtime/ElvProfiler.hpp) | `Profiler`, `ProfileZone`, `ProfileSink`, `ProfileFrame`, `ProfileSample`, `ProfileCounter` | how do I profile scoped CPU zones, counters and frames and export Chrome `trace_event` JSON? |
 | [`ElvRay.hpp`](../Lib/Elvavena/Util/Math/ElvRay.hpp) | `Ray`, `RayHit`, `intersect`, `intersects` | how do I represent a ray and test it against an `Aabb` or `Sphere`? |
 | [`ElvSpatialHash.hpp`](../Lib/Elvavena/Util/Math/ElvSpatialHash.hpp) | `SpatialHash`, `SpatialCell`, `SpatialCellHash` | how do I get unique candidate indices for a query box without walking the whole scene? |
 | [`ElvRingBuffer.hpp`](../Lib/Elvavena/Util/Containers/ElvRingBuffer.hpp) | `RingBuffer` | how do I keep the last N samples cheaply? |
@@ -398,6 +426,7 @@ failure this section exists to catch.
 | [`EuphPlatformDependentFileBase.hpp`](../Lib/Euphemy/Io/EuphPlatformDependentFileBase.hpp) | `PlatformDependentFileBase`, `PlatformDependentFileHandleBase`, `TemporaryFileCreationMode` | where is the shared POSIX/Win32 file-handle plumbing? |
 | [`EuphPmrMemoryDevice.hpp`](../Lib/Euphemy/Io/EuphPmrMemoryDevice.hpp) | `PmrMemoryDevice` | how do I back a memory device with a `pmr` resource? |
 | [`EuphRandomDevice.hpp`](../Lib/Euphemy/Io/EuphRandomDevice.hpp) | `RandomDevice`, `RandomSource` | where do I read cryptographically random bytes? |
+| [`EuphSaveStorage.hpp`](../Lib/Euphemy/Io/EuphSaveStorage.hpp) | `SaveStorage`, `SaveStorageConfig`, `SaveStorageStatus`, `SaveSlotInfo`, `UserDataDirectoryKind`, `resolveUserDataDirectory` | how do I resolve OS user-data directories and atomically persist CRC-32C-checked save slots? |
 | [`EuphSnappy.hpp`](../Lib/Euphemy/Io/EuphSnappy.hpp) | `SnappyCompressor`, `SnappyDecompressor` | how do I wrap a stream in Snappy compression? |
 | [`EuphSocket.hpp`](../Lib/Euphemy/Io/EuphSocket.hpp) | `Socket`, `SocketHandle`, `SocketLength`, `SocketState`, `SocketSystemInitializer`, `AddressFamily`, `SocketType` | where is the portable socket wrapper? |
 | [`EuphStdfileWrapper.hpp`](../Lib/Euphemy/Io/EuphStdfileWrapper.hpp) | `StdfileWrapper` | how do I treat stdin/stdout/stderr as devices? |
@@ -437,6 +466,7 @@ failure this section exists to catch.
 | [`EuphResampler.hpp`](../Lib/Euphemy/Media/Audio/EuphResampler.hpp) | `SimpleResampler`, `FullResampler`, `CallbackResampler`, `ResampleType` | how do I resample audio, streaming or in one block? |
 | [`EuphSoundClip.hpp`](../Lib/Euphemy/Media/Audio/EuphSoundClip.hpp) | `SoundClip` | what is a decoded, mixer-ready block of PCM? |
 | [`EuphSoundFile.hpp`](../Lib/Euphemy/Media/Audio/EuphSoundFile.hpp) | `SoundFile`, `SoundFormat` | how do I decode an audio file into samples? |
+| [`EuphWaveMetadata.hpp`](../Lib/Euphemy/Media/Audio/EuphWaveMetadata.hpp) | `WaveMetadata`, `WaveSampleLoop`, `WaveCuePoint`, `WaveLoopType`, `parseWaveMetadata` | how do I parse RIFF `smpl`, `cue `, and `LIST`/`adtl` loop and marker chunks? |
 
 ### 7.8 Lib/Euphemy/Asset, Config, Memory and Localization
 
@@ -462,6 +492,7 @@ failure this section exists to catch.
 | [`EuphEpollPoller.hpp`](../Lib/Euphemy/Platform/EuphEpollPoller.hpp) | `EpollPoller` | what is the Linux `EventPoller`? |
 | [`EuphEventLoopWakeup.hpp`](../Lib/Euphemy/Platform/EuphEventLoopWakeup.hpp) | `WakeupEvent` | what is the platform wakeup primitive? |
 | [`EuphEventPollerFactory.hpp`](../Lib/Euphemy/Platform/EuphEventPollerFactory.hpp) | `PollerBackend`, `AsyncIoBackend`, `createEventPoller`, `selectAsyncIoBackend` | which poller and async backend should this platform use? |
+| [`EuphFileWatcher.hpp`](../Lib/Euphemy/Platform/EuphFileWatcher.hpp) | `FileWatcher`, `FileWatchEvent`, `FileWatchAction`, `AssetHotReloader` | how do I watch directories for changes and map modified files back to `AssetCatalog` IDs? |
 | [`EuphIoUring.hpp`](../Lib/Euphemy/Platform/EuphIoUring.hpp) | `IoUring`, `IoUringOptions`, `FutexDomain` | what wraps io_uring? (the module README and `docs/networking/PLATFORM.md` say what it covers) |
 | [`EuphIocp.hpp`](../Lib/Euphemy/Platform/EuphIocp.hpp) | `Iocp`, `IocpCompletion` | what wraps Windows I/O completion ports? |
 | [`EuphKqueuePoller.hpp`](../Lib/Euphemy/Platform/EuphKqueuePoller.hpp) | `KqueuePoller` | what is the BSD/macOS `EventPoller`? |

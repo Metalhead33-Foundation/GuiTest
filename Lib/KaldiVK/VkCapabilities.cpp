@@ -176,7 +176,34 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 			}
 		}
 	}
-	capabilities.version = Kld::KaldiHalVersion1_4;
+	if (vkGetPhysicalDeviceSurfacePresentModesKHR != nullptr && context.surface() != VK_NULL_HANDLE) {
+		std::uint32_t modeCount = 0;
+		if (vkGetPhysicalDeviceSurfacePresentModesKHR(context.physicalDevice(), context.surface(),
+				&modeCount, nullptr) == VK_SUCCESS && modeCount > 0) {
+			std::vector<VkPresentModeKHR> modes(modeCount);
+			if (vkGetPhysicalDeviceSurfacePresentModesKHR(context.physicalDevice(), context.surface(),
+					&modeCount, modes.data()) == VK_SUCCESS) {
+				uint32_t mask = Kld::PresentModeFlagNone;
+				for (std::uint32_t i = 0; i < modeCount; ++i) {
+					if (modes[i] == VK_PRESENT_MODE_FIFO_KHR) {
+						mask |= Kld::PresentModeFlagFifo;
+					} else if (modes[i] == VK_PRESENT_MODE_IMMEDIATE_KHR) {
+						mask |= Kld::PresentModeFlagImmediate;
+					} else if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR) {
+						mask |= Kld::PresentModeFlagMailbox;
+					}
+				}
+				capabilities.supportedPresentModes = mask != 0 ? mask : Kld::PresentModeFlagFifo;
+			}
+		}
+	}
+	if (capabilities.supportedPresentModes == 0) {
+		capabilities.supportedPresentModes = Kld::PresentModeFlagFifo;
+	}
+	// Vulkan reports nanoseconds per timestamp tick directly in device limits.
+	capabilities.timestampPeriodNs =
+		(limits.timestampPeriod > 0.0f) ? limits.timestampPeriod : 0.0f;
+	capabilities.version = Kld::KaldiHalVersion1_5;
 
 	return capabilities;
 }

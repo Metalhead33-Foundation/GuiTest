@@ -119,10 +119,33 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
       gestures. Drag/drop adapters (X11/XCB XDND, Win32 OLE/WM_DROPFILES, Cocoa NSDraggingSession,
       Wayland data-device) are implemented alongside them; a host can still feed events through
       `injectEvent()` on backends whose OS does not report a device.
-- [ ] **An Android integration example.** The backend takes a borrowed `ANativeWindow` and forwarded
-      input events, which is the only shape a library can have - the activity hookup
+- [ ] **[Deferred]** **An Android integration example.** The backend takes a borrowed `ANativeWindow`
+      and forwarded input events, which is the only shape a library can have - the activity hookup
       (`surfaceCreated`/`surfaceDestroyed`/`onInputEvent`) belongs to the host and is not written
-      down anywhere yet.
+      down anywhere yet. Live Android, iOS, macOS/Cocoa, Win32, and Wayland validation remains
+      **deferred for the time being** (\ref doc_sdk_roadmap §8).
+- [ ] **Relative mouse capture and pointer lock ("raw mouse look").** Active target: X11/XCB
+      XInput2 `XI_RawMotion` + pointer grab/warp and headless contract. **Deferred**
+      (\ref doc_sdk_roadmap §8): Wayland `zwp_pointer_constraints_v1` + `zwp_relative_pointer_v1`,
+      Win32 `WM_INPUT` + `ClipCursor`, Cocoa `CGAssociateMouseAndMouseCursorPosition`.
+- [ ] **OS hardware cursor shapes and custom bitmaps.** Active target: X11/XCB and headless
+      `Sph::Window` support for standard system cursor roles (matching
+      `Lotte::Gui::Widget::pointerCursor()`: arrow, I-beam, hand, resize arrows, not-allowed) and
+      custom RGBA hardware cursor bitmaps with hotspots. **Deferred**: Wayland/Win32/Cocoa/Android
+      live validation (\ref doc_sdk_roadmap §5, §8).
+- [ ] **Desktop gamepad backends, hotplug, layout mapping and haptics.** Active target: Linux
+      `evdev`/hidraw discovery, polling, hotplug connect/disconnect, standardized button/axis layout
+      mapping with deadzone helpers, and rumble/haptics output. **Deferred**: Win32
+      (XInput/GameInput) and Cocoa (`GCController`) backends (\ref doc_sdk_roadmap §5, §8).
+- [ ] **Display modes, window lifecycle events and idle inhibition.** Active target: Linux X11/XCB
+      and headless monitor video-mode/refresh-rate enumeration on `PlatformServices`,
+      borderless-fullscreen versus exclusive-fullscreen policy, explicit focus-gained/lost and
+      minimize/occlusion lifecycle events, and OS screensaver/idle-sleep inhibition. **Deferred**:
+      Wayland/Win32/Cocoa/Android live validation (\ref doc_sdk_roadmap §5, §8).
+- [ ] **IME candidate-window spot anchors and live input-language events.** Active target: XIM spot
+      location and live `InputLanguageChanged` notifications on X11/XCB. **Deferred**: Wayland
+      `set_cursor_rectangle` and Win32/Cocoa/Android live IME validation
+      (\ref doc_sdk_roadmap §5, §8).
 - [ ] Frame pacing and vsync hints belong to the graphics backend; a window that also promised them
       would have to know the API. Nothing to add here - this row exists so the absence is deliberate
       rather than forgotten.

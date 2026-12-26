@@ -429,6 +429,12 @@ public:
 	/** @brief Executes @p commands; see the file comment for the submission model. */
 	Kld::HalStatus process(std::span<const Kld::GfxOp> commands);
 
+	/** @brief Returns the VMA memory allocator backing this executor. */
+	const MemoryAllocator& memory() const noexcept { return memory_; }
+
+	/** @brief Returns the last debug-label/opcode breadcrumb captured on failure. */
+	const char* lastBreadcrumb() const noexcept { return lastBreadcrumb_.c_str(); }
+
 	/** @brief Releases every resource and swapchain object. Requires an idle device. */
 	void releaseAll() noexcept;
 
@@ -865,6 +871,8 @@ private:
 	static constexpr std::size_t kFramesInFlight = 3;
 
 	std::array<FrameSlot, kFramesInFlight> frames_ {};
+	/** @brief Active ring size clamped from `ContextConfig::maxFramesInFlight`. */
+	std::uint32_t activeFramesInFlight_ = static_cast<std::uint32_t>(kFramesInFlight);
 	std::size_t currentSlot_ = 0;
 
 	/** @brief Aliases of the current slot, so handler code needs no indirection. */
@@ -990,6 +998,8 @@ private:
 	VkTextureObject dummyTexture_;
 	VkBufferObject dummyBuffer_;
 	VkSampler defaultSampler_ = VK_NULL_HANDLE;
+	/** @brief Driver pipeline cache loaded from and saved to `PipelineCacheStore`. */
+	VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
 
 	/** @brief Feature gates captured once at construction. */
 	bool wideLines_ = false;
@@ -1016,6 +1026,16 @@ private:
 	bool debugLabels_ = false;
 	/** @brief Open label regions, so an unbalanced End cannot underflow. */
 	std::uint32_t debugLabelDepth_ = 0;
+	/** @brief Active debug-label stack retained for diagnostics even without `VK_EXT_debug_utils`. */
+	std::vector<std::string> debugBreadcrumbStack_;
+	/** @brief Most recent debug marker text inserted in the command stream. */
+	std::string lastMarker_;
+	/** @brief Formatted diagnostic breadcrumb captured inside fail(). */
+	std::string lastBreadcrumb_;
+	/** @brief Most recently dispatched opcode for failure diagnostics. */
+	Kld::Opcode lastOpcode_ = Kld::Opcode::CreateBufferObject;
+	/** @brief Formats the active label stack, marker, and opcode into a breadcrumb string. */
+	std::string formatBreadcrumb() const;
 };
 
 }

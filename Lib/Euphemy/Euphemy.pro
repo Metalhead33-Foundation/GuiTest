@@ -36,6 +36,7 @@ SOURCES += \
  Io/EuphPlatformDependentFileBase.cpp \
  Io/EuphPmrMemoryDevice.cpp \
  Io/EuphRandomDevice.cpp \
+ Io/EuphSaveStorage.cpp \
  Io/EuphSocket.cpp \
  Io/EuphSnappy.cpp \
  Io/EuphStdfileWrapper.cpp \
@@ -51,6 +52,7 @@ SOURCES += \
  Media/Audio/EuphResampler.cpp \
  Media/Audio/EuphSoundFile.cpp \
  Media/Audio/EuphSoundClip.cpp \
+ Media/Audio/EuphWaveMetadata.cpp \
  Media/Audio/FFTConvolver/AudioFFT.cpp \
  Media/Audio/FFTConvolver/FFTConvolver.cpp \
  Media/Audio/FFTConvolver/TwoStageFFTConvolver.cpp \
@@ -78,6 +80,7 @@ SOURCES += \
  Platform/EuphSelectPoller.cpp \
  Platform/EuphEventLoopWakeup.cpp \
  Platform/EuphEventPollerFactory.cpp \
+ Platform/EuphFileWatcher.cpp \
  Platform/EuphIocp.cpp \
  Platform/EuphIoUring.cpp \
  Platform/EuphKqueuePoller.cpp \
@@ -101,6 +104,7 @@ HEADERS += \
  Io/EuphPlatformDependentFileBase.hpp \
  Io/EuphPmrMemoryDevice.hpp \
  Io/EuphRandomDevice.hpp \
+ Io/EuphSaveStorage.hpp \
  Io/EuphSocket.hpp \
  Io/EuphSnappy.hpp \
  Io/EuphStdfileWrapper.hpp \
@@ -117,6 +121,7 @@ HEADERS += \
  Media/Audio/EuphResampler.hpp \
  Media/Audio/EuphSoundFile.hpp \
  Media/Audio/EuphSoundClip.hpp \
+ Media/Audio/EuphWaveMetadata.hpp \
  Media/Audio/FFTConvolver/AudioFFT.h \
  Media/Audio/FFTConvolver/FFTConvolver.h \
  Media/Audio/FFTConvolver/TwoStageFFTConvolver.h \
@@ -147,6 +152,7 @@ HEADERS += \
  Platform/EuphSelectPoller.hpp \
  Platform/EuphEventLoopWakeup.hpp \
  Platform/EuphEventPollerFactory.hpp \
+ Platform/EuphFileWatcher.hpp \
  Platform/EuphIocp.hpp \
  Platform/EuphIoUring.hpp \
  Platform/EuphKqueuePoller.hpp \

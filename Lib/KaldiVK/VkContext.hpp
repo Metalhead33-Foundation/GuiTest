@@ -23,6 +23,7 @@
  * A configuration file can override either field.
  */
 #include "VkPlatform.hpp"
+#include <Kaldi/KaldiOperation.hpp>
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -61,6 +62,10 @@ struct ContextConfig {
 	 * RGBA/BGRA pair otherwise.
 	 */
 	bool tenBitOutput = false;
+	/** @brief Requested presentation pacing policy for the default swapchain. */
+	Kld::PresentMode presentMode = Kld::PresentMode::Fifo;
+	/** @brief Optional cap on frames in flight (`0` uses the executor default of 3). */
+	std::uint32_t maxFramesInFlight = 0;
 };
 
 /**

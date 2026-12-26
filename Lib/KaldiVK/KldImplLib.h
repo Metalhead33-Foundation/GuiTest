@@ -37,6 +37,12 @@ MH_KALDI_IMPL_API const char* kld_get_version(void);
  * only before the first one.
  */
 MH_KALDI_IMPL_API const char* kld_get_last_error_message(void);
+/**
+ * @brief Attaches or detaches the host's backing store for Vulkan pipeline caches.
+ * @param binding Cache binding descriptor, or null to detach.
+ * @return 1 when attached, 0 when detached.
+ */
+MH_KALDI_IMPL_API int kld_attach_shader_cache(const MhShaderCacheBinding* binding);
 
 #ifdef __cplusplus
 }

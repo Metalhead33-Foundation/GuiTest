@@ -76,4 +76,49 @@ std::uint64_t MemoryAllocator::allocationBytes() const noexcept
 	return statistics.total.statistics.allocationBytes;
 }
 
+Kld::GpuMemoryTelemetry MemoryAllocator::queryMemoryTelemetry() const noexcept
+{
+	Kld::GpuMemoryTelemetry telemetry {};
+	if (allocator_ == VK_NULL_HANDLE) {
+		return telemetry;
+	}
+
+	VmaBudget budgets[VK_MAX_MEMORY_HEAPS] {};
+	vmaGetHeapBudgets(allocator_, budgets);
+
+	VkPhysicalDeviceMemoryProperties memProps {};
+	uint32_t heapCount = 0;
+	bool hasDeviceLocalHeap = false;
+	if (vkGetPhysicalDeviceMemoryProperties != nullptr) {
+		vkGetPhysicalDeviceMemoryProperties(context_.physicalDevice(), &memProps);
+		heapCount = memProps.memoryHeapCount;
+		for (uint32_t i = 0; i < heapCount; ++i) {
+			if ((memProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+				hasDeviceLocalHeap = true;
+				break;
+			}
+		}
+	}
+
+	for (uint32_t i = 0; i < heapCount && i < VK_MAX_MEMORY_HEAPS; ++i) {
+		const bool isDeviceLocal =
+			(memProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+		if (hasDeviceLocalHeap && !isDeviceLocal) {
+			continue;
+		}
+		telemetry.budgetBytes += budgets[i].budget;
+		telemetry.usageBytes += budgets[i].usage;
+		telemetry.deviceLocalAllocatedBytes += budgets[i].statistics.allocationBytes;
+		telemetry.deviceLocalBlockBytes += budgets[i].statistics.blockBytes;
+	}
+
+	if (heapCount == 0) {
+		telemetry.deviceLocalAllocatedBytes = allocationBytes();
+		telemetry.deviceLocalBlockBytes = blockBytes();
+	}
+
+	telemetry.budgetAvailable = telemetry.budgetBytes > 0;
+	return telemetry;
+}
+
 } // namespace Vk

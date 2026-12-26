@@ -214,7 +214,10 @@ Kld::HalCapabilities probeCapabilities(ID3D11Device* device) noexcept
 	// a flip-model chain this context does not create yet; `presentationFormat` therefore stays
 	// `INVALID` (8-bit) and `supportsTenBitStorageImage` stays false, while `D3DUtil` translates
 	// `RGB10A2U` to `DXGI_FORMAT_R10G10B10A2_UNORM` already.
-	capabilities.version = Kld::KaldiHalVersion1_4;
+	// D3D11 timestamp frequency is per-disjoint-query rather than a fixed device limit,
+	// so `timestampPeriodNs` remains `0.0f`.
+	capabilities.supportedPresentModes = Kld::PresentModeFlagFifo | Kld::PresentModeFlagImmediate;
+	capabilities.version = Kld::KaldiHalVersion1_5;
 	// Debug names through SetPrivateData are not label regions, and the D3D11
 	// annotation layer/PIX markers are not wired up yet, so markers are not
 	// consumed by this backend today.

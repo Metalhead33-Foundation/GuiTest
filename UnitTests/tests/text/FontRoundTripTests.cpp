@@ -10,6 +10,8 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
+#include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <harfbuzz/hb.h>
@@ -31,14 +33,13 @@
 
 namespace {
 
-/** @brief Reads a big-endian uint32 from a raw byte buffer. */
-std::uint32_t readU32(const std::vector<std::byte>& bytes, std::size_t offset)
+/** @brief Reads a big-endian uint32 from a raw byte buffer via `Elv::Io::DataStream`. */
+std::uint32_t streamWordAt(const std::vector<std::byte>& bytes, std::size_t offset)
 {
 	REQUIRE(offset + 4 <= bytes.size());
-	return (std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset])) << 24)
-		 | (std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset + 1])) << 16)
-		 | (std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset + 2])) << 8)
-		 | std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset + 3]));
+	Euph::Io::ConstBufferDevice dev(std::span<const std::byte>(bytes.data() + offset, 4));
+	Elv::Io::DataStream<Elv::Util::Endian::Big, Euph::Io::ConstBufferDevice> stream(dev);
+	return stream.read<std::uint32_t>();
 }
 
 /** @brief Fills a face with a value for every field the format stores. */
@@ -430,16 +431,16 @@ TEST_CASE("A version 3 font face has the documented byte layout", "[font][binary
 	CHECK(std::to_integer<int>(bytes[1]) == 'O');
 	CHECK(std::to_integer<int>(bytes[2]) == 'D');
 	CHECK(std::to_integer<int>(bytes[3]) == 'F');
-	CHECK(readU32(bytes, 4) == 3);
-	CHECK(readU32(bytes, 8) == 10);
+	CHECK(streamWordAt(bytes, 4) == 3);
+	CHECK(streamWordAt(bytes, 8) == 10);
 	CHECK(std::to_integer<int>(bytes[21]) == 0); // family-name NUL
 
 	// type, distType, bitmap_size, bitmap_logical_size, bitmap_padding, hasVert.
 	CHECK(std::to_integer<std::uint8_t>(bytes[22]) == 1); // MSDF
 	CHECK(std::to_integer<std::uint8_t>(bytes[23]) == 1); // Euclidean
-	CHECK(readU32(bytes, 24) == 32);
-	CHECK(readU32(bytes, 28) == 24);
-	CHECK(readU32(bytes, 32) == 2);
+	CHECK(streamWordAt(bytes, 24) == 32);
+	CHECK(streamWordAt(bytes, 28) == 24);
+	CHECK(streamWordAt(bytes, 32) == 2);
 	CHECK(std::to_integer<std::uint8_t>(bytes[36]) == 1);
 
 	// imageFormat is eight raw bytes, not a length-prefixed container.
@@ -450,24 +451,24 @@ TEST_CASE("A version 3 font face has the documented byte layout", "[font][binary
 		CHECK(std::to_integer<int>(bytes[i]) == 0);
 
 	// Version 2+ header fields.
-	CHECK(readU32(bytes, 65) == 0x40000000u); // distanceRangeX = 2.0f
-	CHECK(readU32(bytes, 69) == 0x40200000u); // distanceRangeY = 2.5f
-	CHECK(readU32(bytes, 73) == 0x9u);        // Inverted | MidpointAdjusted
-	CHECK(readU32(bytes, 77) == 0x40000000u); // midpointAdjustment = 2.0f
+	CHECK(streamWordAt(bytes, 65) == 0x40000000u); // distanceRangeX = 2.0f
+	CHECK(streamWordAt(bytes, 69) == 0x40200000u); // distanceRangeY = 2.5f
+	CHECK(streamWordAt(bytes, 73) == 0x9u);        // Inverted | MidpointAdjusted
+	CHECK(streamWordAt(bytes, 77) == 0x40000000u); // midpointAdjustment = 2.0f
 
-	CHECK(readU32(bytes, 81) == 1); // charCount
-	CHECK(readU32(bytes, 85) == 65); // TOC[0].codePoint
-	const std::uint32_t glyphOffset = readU32(bytes, 89);
+	CHECK(streamWordAt(bytes, 81) == 1); // charCount
+	CHECK(streamWordAt(bytes, 85) == 65); // TOC[0].codePoint
+	const std::uint32_t glyphOffset = streamWordAt(bytes, 89);
 
 	REQUIRE(glyphOffset + 61 + 3 <= bytes.size());
 	CHECK(std::to_integer<std::uint8_t>(bytes[glyphOffset]) == 1); // valid
-	CHECK(readU32(bytes, glyphOffset + 1) == 8);   // width
-	CHECK(readU32(bytes, glyphOffset + 5) == 9);   // height
-	CHECK(readU32(bytes, glyphOffset + 9) == 0xFFFFFFFFu); // bearingX = -1
-	CHECK(readU32(bytes, glyphOffset + 13) == 2);  // bearingY
-	CHECK(readU32(bytes, glyphOffset + 17) == 0x40E00000u); // advanceX = 7.0f
-	CHECK(readU32(bytes, glyphOffset + 21) == 0x41200000u); // advanceY = 10.0f
-	CHECK(readU32(bytes, glyphOffset + 57) == 3); // sdfLength
+	CHECK(streamWordAt(bytes, glyphOffset + 1) == 8);   // width
+	CHECK(streamWordAt(bytes, glyphOffset + 5) == 9);   // height
+	CHECK(streamWordAt(bytes, glyphOffset + 9) == 0xFFFFFFFFu); // bearingX = -1
+	CHECK(streamWordAt(bytes, glyphOffset + 13) == 2);  // bearingY
+	CHECK(streamWordAt(bytes, glyphOffset + 17) == 0x40E00000u); // advanceX = 7.0f
+	CHECK(streamWordAt(bytes, glyphOffset + 21) == 0x41200000u); // advanceY = 10.0f
+	CHECK(streamWordAt(bytes, glyphOffset + 57) == 3); // sdfLength
 	CHECK(std::to_integer<int>(bytes[glyphOffset + 61]) == 1);
 	CHECK(std::to_integer<int>(bytes[glyphOffset + 62]) == 2);
 	CHECK(std::to_integer<int>(bytes[glyphOffset + 63]) == 3);
@@ -491,7 +492,7 @@ TEST_CASE("Older font face versions keep their advance encoding", "[font][binary
 
 		const std::vector<std::byte>& bytes = device.getBuffer();
 		REQUIRE(bytes.size() >= 21);
-		CHECK(readU32(bytes, 17) == 464);
+		CHECK(streamWordAt(bytes, 17) == 464);
 
 		REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
 		StoredCharacter decoded;

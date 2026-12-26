@@ -294,7 +294,7 @@ int SoundFile::setCopyright(const char* str) const
 
 int SoundFile::setSoftware(const char* str) const
 {
-	return sf_set_string(sndfile.get() , SF_STR_COPYRIGHT, str );
+	return sf_set_string(sndfile.get() , SF_STR_SOFTWARE, str );
 }
 
 int SoundFile::setArtist(const char* str) const
@@ -330,6 +330,14 @@ int SoundFile::setLicense(const char* str) const
 int SoundFile::setGenre(const char* str) const
 {
 	return sf_set_string(sndfile.get() , SF_STR_GENRE, str );
+}
+
+WaveMetadata SoundFile::readWaveMetadata() const
+{
+	if (!fileDevice || !fileDevice->isValid()) {
+		return WaveMetadata{};
+	}
+	return parseWaveMetadata(*fileDevice);
 }
 
 }

@@ -32,6 +32,7 @@ namespace {
 #define KALDI_GL_HANDLER_PAYLOAD(Name, payload, handler) \
 	KLD_DISPATCH_ON(Name) \
 	{ \
+		lastOpcode_ = kldIp->opcode; \
 		kldStatus = handler(kldIp->opt.payload); \
 		if (kldStatus.ok()) { \
 			++executedCommands_; \
@@ -173,9 +174,41 @@ void CommandExecutor::releaseAll() noexcept
 	}
 }
 
+std::string CommandExecutor::formatBreadcrumb() const
+{
+	std::string result;
+	for (std::size_t i = 0; i < debugBreadcrumbStack_.size(); ++i) {
+		if (i > 0) {
+			result.push_back('/');
+		}
+		result += debugBreadcrumbStack_[i];
+	}
+	if (!lastMarker_.empty()) {
+		if (!result.empty()) {
+			result += " | ";
+		}
+		result += lastMarker_;
+	}
+	const char* opName = Kld::opcodeName(lastOpcode_);
+	if (opName != nullptr) {
+		if (!result.empty()) {
+			result += " | ";
+		}
+		result += "op=";
+		result += opName;
+	}
+	return result;
+}
+
 Kld::HalStatus CommandExecutor::fail(Kld::HalStatusCode code, std::string message)
 {
+	lastBreadcrumb_ = formatBreadcrumb();
 	message_ = std::move(message);
+	if (!lastBreadcrumb_.empty()) {
+		message_ += " [breadcrumb: ";
+		message_ += lastBreadcrumb_;
+		message_ += "]";
+	}
 	return Kld::HalStatus { code, message_.c_str() };
 }
 
@@ -699,6 +732,7 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 
 Kld::HalStatus CommandExecutor::debugLabelBegin(const Kld::OpDebugLabelBegin& op)
 {
+	debugBreadcrumbStack_.emplace_back(op.name != nullptr ? op.name : "");
 	if (!debugLabelsEnabled_) {
 		return Kld::HalOk;
 	}
@@ -710,6 +744,9 @@ Kld::HalStatus CommandExecutor::debugLabelBegin(const Kld::OpDebugLabelBegin& op
 
 Kld::HalStatus CommandExecutor::debugLabelEnd(const Kld::OpDebugLabelEnd&)
 {
+	if (!debugBreadcrumbStack_.empty()) {
+		debugBreadcrumbStack_.pop_back();
+	}
 	if (debugLabelsEnabled_ && debugLabelDepth_ > 0) {
 		glPopDebugGroup();
 		--debugLabelDepth_;
@@ -719,6 +756,7 @@ Kld::HalStatus CommandExecutor::debugLabelEnd(const Kld::OpDebugLabelEnd&)
 
 Kld::HalStatus CommandExecutor::debugMarker(const Kld::OpDebugMarker& op)
 {
+	lastMarker_ = op.name != nullptr ? op.name : "";
 	if (!debugLabelsEnabled_) {
 		return Kld::HalOk;
 	}
@@ -785,7 +823,7 @@ Kld::HalStatus CommandExecutor::createSwapchain(const Kld::OpCreateSwapchain& op
 		}
 	}
 	if (object.width == 0 || object.height == 0) {
-		return fail(Kld::HalStatusCode::InvalidCommand,
+		return fail(Kld::HalStatusCode::SwapchainLost,
 			    "the swapchain extent is zero and the current viewport does not define one");
 	}
 	object.presentMode = descriptor.presentMode;

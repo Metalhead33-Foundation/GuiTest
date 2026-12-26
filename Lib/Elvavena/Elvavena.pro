@@ -15,8 +15,10 @@ SOURCES += \
     Io/ElvPackageLinker.cpp \
     Net/ElvNetReplicationSchema.cpp \
     Net/ElvNetReplicationPolicy.cpp \
+    Util/Runtime/ElvCrashReport.cpp \
     Util/Runtime/ElvLogging.cpp \
     Util/Runtime/ElvLaunchOptions.cpp \
+    Util/Runtime/ElvProfiler.cpp \
     Util/Runtime/ElvSettings.cpp \
     Input/ElvInputMapping.cpp \
     Net/ElvNetSession.cpp \
@@ -24,6 +26,7 @@ SOURCES += \
     Util/Core/ElvDynamicLib.cpp \
     Util/Concurrency/ElvEventLoop.cpp \
     Util/Math/ElvFrustum.cpp \
+    Util/Concurrency/ElvJobGraph.cpp \
     Util/Concurrency/ElvPollingEventLoop.cpp \
     Util/Core/ElvRng.cpp \
     Util/Concurrency/ElvThreadPool.cpp \
@@ -65,8 +68,10 @@ HEADERS += \
     Net/ElvNetRpc.hpp \
     Net/ElvNetSecurity.hpp \
     Net/ElvNetReplicationPolicy.hpp \
+    Util/Runtime/ElvCrashReport.hpp \
     Util/Runtime/ElvLogging.hpp \
     Util/Runtime/ElvLaunchOptions.hpp \
+    Util/Runtime/ElvProfiler.hpp \
     Util/Runtime/ElvSettings.hpp \
     Input/ElvInputMapping.hpp \
     Net/ElvNetSequence.hpp \
@@ -99,6 +104,7 @@ HEADERS += \
     Util/Math/ElvFixedPointStr.hpp \
     Util/Math/ElvFixedPointMath.hpp \
     Util/Math/ElvBounds.hpp \
+    Util/Math/ElvBvh.hpp \
     Util/Math/ElvRay.hpp \
     Util/Containers/ElvFixedStack.hpp \
     Util/Math/ElvFrustum.hpp \
@@ -109,6 +115,7 @@ HEADERS += \
     Util/Containers/ElvIntegralIterator.hpp \
     Util/Math/ElvInterpolation.hpp \
     Util/Memory/ElvIntrusiveArray.hpp \
+    Util/Concurrency/ElvJobGraph.hpp \
     Util/Math/ElvLuminance.hpp \
     Util/Math/ElvMathUtil.hpp \
     Util/Math/ElvNormDenorm.hpp \

@@ -1,5 +1,6 @@
 #include "KaldiVulkanDevice.hpp"
 #include "VkCapabilities.hpp"
+#include "VkPipelineCache.hpp"
 #include <stdexcept>
 #include <string>
 
@@ -47,6 +48,22 @@ Kld::HalStatus Device::processCommandQueue(std::span<const Kld::GfxOp> commands)
 	return status;
 }
 
+Kld::GpuMemoryTelemetry Device::queryMemoryTelemetry() const noexcept
+{
+	if (executor_ == nullptr) {
+		return Kld::GpuMemoryTelemetry {};
+	}
+	return executor_->memory().queryMemoryTelemetry();
+}
+
+const char* Device::lastDiagnosticBreadcrumb() const noexcept
+{
+	if (executor_ == nullptr) {
+		return "";
+	}
+	return executor_->lastBreadcrumb();
+}
+
 const char* Device::apiName() const noexcept
 {
 	return context_ != nullptr ? "Vulkan" : "none";
@@ -64,7 +81,17 @@ MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo*
 		// The swapchain derives its extent from the surface; the one creation flag this backend
 		// reads is the 10-bit presentation opt-in (`ContextConfig::tenBitOutput`).
 		Vk::ContextConfig config;
-		config.tenBitOutput = creationInfo != nullptr && creationInfo->tenBitOutput;
+		if (creationInfo != nullptr) {
+			config.tenBitOutput = creationInfo->tenBitOutput;
+			if (creationInfo->presentMode == 1) {
+				config.presentMode = Kld::PresentMode::Immediate;
+			} else if (creationInfo->presentMode == 3) {
+				config.presentMode = Kld::PresentMode::Mailbox;
+			} else {
+				config.presentMode = Kld::PresentMode::Fifo;
+			}
+			config.maxFramesInFlight = creationInfo->maxFramesInFlight;
+		}
 		return reinterpret_cast<MhRenderingDeviceHandle>(new Vk::Device(*window_info, config));
 	} catch (const std::exception& error) {
 		vkLastError = error.what();
@@ -86,4 +113,17 @@ const char* kld_get_version(void)
 const char* kld_get_last_error_message(void)
 {
 	return vkLastError.empty() ? nullptr : vkLastError.c_str();
+}
+int kld_attach_shader_cache(const MhShaderCacheBinding* binding)
+{
+	if (binding == nullptr) {
+		Vk::PipelineCacheStore::detach();
+		return 0;
+	}
+	Vk::PipelineCacheStore::attach(
+		static_cast<Elv::Io::System*>(binding->ioSystem),
+		binding->directory != nullptr ? binding->directory : "",
+		binding->log,
+		binding->logUserData);
+	return Vk::PipelineCacheStore::attached() ? 1 : 0;
 }

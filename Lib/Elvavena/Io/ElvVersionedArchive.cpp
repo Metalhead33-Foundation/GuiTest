@@ -27,59 +27,84 @@ std::size_t remaining(Elv::Io::Device& device)
 	return total > done ? total - done : 0;
 }
 
-void putU32(std::vector<std::byte>& out, std::uint32_t value)
-{
-	for (int shift = 24; shift >= 0; shift -= 8)
-		out.push_back(static_cast<std::byte>((value >> shift) & 0xFFu));
-}
+struct ByteVectorSink {
+	std::vector<std::byte>& out;
 
-void putU64(std::vector<std::byte>& out, std::uint64_t value)
-{
-	for (int shift = 56; shift >= 0; shift -= 8)
-		out.push_back(static_cast<std::byte>((value >> shift) & 0xFFu));
-}
+	std::size_t read(void*, std::size_t, std::size_t) noexcept { return 0; }
+	std::size_t write(const void* buffer, std::size_t size, std::size_t count)
+	{
+		const std::size_t total = size * count;
+		if (total == 0)
+			return 0;
+		const auto* bytes = static_cast<const std::byte*>(buffer);
+		out.insert(out.end(), bytes, bytes + total);
+		return count;
+	}
+	int seek(long, SeekOrigin) noexcept { return -1; }
+	long tell() const noexcept { return static_cast<long>(out.size()); }
+	std::size_t size() const noexcept { return out.size(); }
+	bool eof() const noexcept { return true; }
+	bool flush() noexcept { return true; }
+	bool isValid() const noexcept { return true; }
+};
 
-bool getU32(std::span<const std::byte> bytes, std::size_t& offset, std::uint32_t& value) noexcept
-{
-	if (offset + 4 > bytes.size())
-		return false;
-	value = 0;
-	for (int index = 0; index < 4; ++index)
-		value = (value << 8) | std::to_integer<std::uint32_t>(bytes[offset + std::size_t(index)]);
-	offset += 4;
-	return true;
-}
+struct ByteSpanSource {
+	std::span<const std::byte> data;
+	std::size_t offset = 0;
 
-bool getU64(std::span<const std::byte> bytes, std::size_t& offset, std::uint64_t& value) noexcept
-{
-	if (offset + 8 > bytes.size())
-		return false;
-	value = 0;
-	for (int index = 0; index < 8; ++index)
-		value = (value << 8) | std::to_integer<std::uint64_t>(bytes[offset + std::size_t(index)]);
-	offset += 8;
-	return true;
-}
+	std::size_t read(void* buffer, std::size_t size, std::size_t count) noexcept
+	{
+		if (size == 0 || count == 0 || offset >= data.size())
+			return 0;
+		const std::size_t avail = data.size() - offset;
+		const std::size_t items = std::min(count, avail / size);
+		const std::size_t bytes = items * size;
+		if (bytes > 0) {
+			std::memcpy(buffer, data.data() + offset, bytes);
+			offset += bytes;
+		}
+		return items;
+	}
+	std::size_t write(const void*, std::size_t, std::size_t) noexcept { return 0; }
+	int seek(long pos, SeekOrigin origin) noexcept
+	{
+		long target = pos;
+		if (origin == SeekOrigin::CUR)
+			target = static_cast<long>(offset) + pos;
+		else if (origin == SeekOrigin::END)
+			target = static_cast<long>(data.size()) + pos;
+		if (target < 0 || static_cast<std::size_t>(target) > data.size())
+			return -1;
+		offset = static_cast<std::size_t>(target);
+		return 0;
+	}
+	long tell() const noexcept { return static_cast<long>(offset); }
+	std::size_t size() const noexcept { return data.size(); }
+	bool eof() const noexcept { return offset >= data.size(); }
+	bool flush() noexcept { return true; }
+	bool isValid() const noexcept { return true; }
+};
 
 std::vector<std::byte> encodeValue(const ArchiveValue& value)
 {
 	std::vector<std::byte> out;
+	ByteVectorSink sink { out };
+	DataStream<Util::Endian::Big, ByteVectorSink> stream(sink);
 	if (const auto* boolean = std::get_if<bool>(&value)) {
-		out.push_back(static_cast<std::byte>(*boolean ? 1 : 0));
+		stream << static_cast<std::uint8_t>(*boolean ? 1 : 0);
 	} else if (const auto* integer = std::get_if<std::int64_t>(&value)) {
-		putU64(out, static_cast<std::uint64_t>(*integer));
+		stream << static_cast<std::uint64_t>(*integer);
 	} else if (const auto* floating = std::get_if<double>(&value)) {
 		std::uint64_t bits = 0;
 		std::memcpy(&bits, floating, sizeof(bits));
-		putU64(out, bits);
+		stream << bits;
 	} else if (const auto* text = std::get_if<std::string>(&value)) {
-		putU32(out, static_cast<std::uint32_t>(text->size()));
-		for (const char character : *text)
-			out.push_back(static_cast<std::byte>(static_cast<unsigned char>(character)));
+		stream << static_cast<std::uint32_t>(text->size());
+		stream << std::as_bytes(std::span<const char>(text->data(), text->size()));
 	} else {
 		const auto& bytes = std::get<std::vector<std::byte>>(value);
-		putU32(out, static_cast<std::uint32_t>(bytes.size()));
-		out.insert(out.end(), bytes.begin(), bytes.end());
+		stream << static_cast<std::uint32_t>(bytes.size());
+		stream << std::span<const std::byte>(bytes.data(), bytes.size());
 	}
 	return out;
 }
@@ -99,45 +124,45 @@ std::uint8_t fieldTypeOf(const ArchiveValue& value) noexcept
 
 bool decodeValue(std::uint8_t type, std::span<const std::byte> payload, ArchiveValue& value)
 {
-	std::size_t offset = 0;
+	ByteSpanSource source { payload, 0 };
+	DataStream<Util::Endian::Big, ByteSpanSource> stream(source);
 	switch (type) {
 	case kTypeBool:
 		if (payload.size() != 1)
 			return false;
-		value = payload[0] != std::byte { 0 };
+		value = stream.read<std::uint8_t>() != 0;
 		return true;
 	case kTypeInt: {
-		std::uint64_t bits = 0;
-		if (!getU64(payload, offset, bits) || offset != payload.size())
+		if (payload.size() != sizeof(std::uint64_t))
 			return false;
-		value = static_cast<std::int64_t>(bits);
+		value = static_cast<std::int64_t>(stream.read<std::uint64_t>());
 		return true;
 	}
 	case kTypeFloat: {
-		std::uint64_t bits = 0;
-		if (!getU64(payload, offset, bits) || offset != payload.size())
+		if (payload.size() != sizeof(std::uint64_t))
 			return false;
+		const std::uint64_t bits = stream.read<std::uint64_t>();
 		double floating = 0.0;
 		std::memcpy(&floating, &bits, sizeof(floating));
 		value = floating;
 		return true;
 	}
 	case kTypeString: {
-		std::uint32_t length = 0;
-		if (!getU32(payload, offset, length) || length != payload.size() - offset)
+		if (payload.size() < sizeof(std::uint32_t))
 			return false;
-		std::string text;
-		text.reserve(length);
-		for (; offset < payload.size(); ++offset)
-			text.push_back(static_cast<char>(std::to_integer<unsigned char>(payload[offset])));
-		value = std::move(text);
+		const std::uint32_t length = stream.read<std::uint32_t>();
+		if (length != payload.size() - source.offset)
+			return false;
+		value = std::string(reinterpret_cast<const char*>(payload.data() + source.offset), length);
 		return true;
 	}
 	case kTypeBytes: {
-		std::uint32_t length = 0;
-		if (!getU32(payload, offset, length) || length != payload.size() - offset)
+		if (payload.size() < sizeof(std::uint32_t))
 			return false;
-		value = std::vector<std::byte>(payload.begin() + std::ptrdiff_t(offset), payload.end());
+		const std::uint32_t length = stream.read<std::uint32_t>();
+		if (length != payload.size() - source.offset)
+			return false;
+		value = std::vector<std::byte>(payload.begin() + std::ptrdiff_t(source.offset), payload.end());
 		return true;
 	}
 	default:

@@ -249,7 +249,10 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	// stays `INVALID` (8-bit) and `supportsTenBitStorageImage` stays false. The format itself
 	// translates (`GlUtil`: GL_RGB10_A2 with GL_UNSIGNED_INT_2_10_10_10_REV), so a caller can use
 	// an `RGB10A2U` render target; it just cannot present it as ten bits through this path.
-	capabilities.version = Kld::KaldiHalVersion1_4;
+	// OpenGL timer queries (GL_TIMESTAMP) already report results in nanoseconds.
+	capabilities.timestampPeriodNs = capabilities.supportsQueries ? 1.0f : 0.0f;
+	capabilities.supportedPresentModes = Kld::PresentModeFlagFifo | Kld::PresentModeFlagImmediate;
+	capabilities.version = Kld::KaldiHalVersion1_5;
 
 	return capabilities;
 }

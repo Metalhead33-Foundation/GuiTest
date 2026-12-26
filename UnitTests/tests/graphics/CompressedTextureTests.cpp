@@ -8,16 +8,21 @@
  * a buffer.
  */
 #include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Euphemy/Media/Image/EuphASTC.hpp>
 #include <Euphemy/Media/Image/EuphDDS.hpp>
 #include <Euphemy/Media/Image/EuphPKM.hpp>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace {
 
 using Euph::Media::Image::Format;
+using LeMemoryStream = Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::MemoryDevice>;
+using BeMemoryStream = Elv::Io::DataStream<Elv::Util::Endian::Big, Euph::Io::MemoryDevice>;
 
 void fillDevice(Euph::Io::MemoryDevice& device, const std::vector<std::uint8_t>& bytes)
 {
@@ -27,23 +32,13 @@ void fillDevice(Euph::Io::MemoryDevice& device, const std::vector<std::uint8_t>&
 	REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
 }
 
-void putLE16(std::vector<std::uint8_t>& out, std::uint16_t value)
+std::vector<std::uint8_t> toUint8Vec(const std::vector<std::byte>& bytes)
 {
-	out.push_back(static_cast<std::uint8_t>(value & 0xFF));
-	out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-}
-
-void putBE16(std::vector<std::uint8_t>& out, std::uint16_t value)
-{
-	out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-	out.push_back(static_cast<std::uint8_t>(value & 0xFF));
-}
-
-void putLE32(std::vector<std::uint8_t>& out, std::uint32_t value)
-{
-	for (int i = 0; i < 4; ++i) {
-		out.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFF));
+	std::vector<std::uint8_t> out(bytes.size());
+	if (!bytes.empty()) {
+		std::memcpy(out.data(), bytes.data(), bytes.size());
 	}
+	return out;
 }
 
 constexpr std::uint32_t fourCC(char a, char b, char c, char d)
@@ -82,38 +77,40 @@ struct DdsSpec {
 /** @brief Builds a DDS file from a spec plus a zero-filled payload of the given size. */
 std::vector<std::uint8_t> buildDds(const DdsSpec& spec, std::size_t payloadBytes)
 {
-	std::vector<std::uint8_t> bytes;
-	putLE32(bytes, 0x20534444); // 'DDS '
-	putLE32(bytes, 124);
-	putLE32(bytes, spec.flags);
-	putLE32(bytes, spec.height);
-	putLE32(bytes, spec.width);
-	putLE32(bytes, 0); // pitch / linear size
-	putLE32(bytes, spec.depth);
-	putLE32(bytes, spec.mipCount);
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	LeMemoryStream stream(dev);
+	stream << std::uint32_t{ 0x20534444 } // 'DDS '
+		   << std::uint32_t{ 124 }
+		   << spec.flags
+		   << spec.height
+		   << spec.width
+		   << std::uint32_t{ 0 } // pitch / linear size
+		   << spec.depth
+		   << spec.mipCount;
 	for (int i = 0; i < 11; ++i) {
-		putLE32(bytes, 0);
+		stream << std::uint32_t{ 0 };
 	}
-	putLE32(bytes, 32); // ddspf.dwSize
-	putLE32(bytes, 4);	// DDPF_FOURCC
-	putLE32(bytes, spec.fourCC);
-	putLE32(bytes, spec.rgbBits);
-	putLE32(bytes, spec.rMask);
-	putLE32(bytes, spec.gMask);
-	putLE32(bytes, spec.bMask);
-	putLE32(bytes, spec.aMask);
-	putLE32(bytes, 0x1000); // caps
-	putLE32(bytes, spec.caps2);
-	putLE32(bytes, 0);
-	putLE32(bytes, 0);
-	putLE32(bytes, 0);
+	stream << std::uint32_t{ 32 } // ddspf.dwSize
+		   << std::uint32_t{ 4 }  // DDPF_FOURCC
+		   << spec.fourCC
+		   << spec.rgbBits
+		   << spec.rMask
+		   << spec.gMask
+		   << spec.bMask
+		   << spec.aMask
+		   << std::uint32_t{ 0x1000 } // caps
+		   << spec.caps2
+		   << std::uint32_t{ 0 }
+		   << std::uint32_t{ 0 }
+		   << std::uint32_t{ 0 };
 	if (spec.fourCC == fourCC('D', 'X', '1', '0')) {
-		putLE32(bytes, spec.dxgiFormat);
-		putLE32(bytes, spec.dimension);
-		putLE32(bytes, spec.miscFlag);
-		putLE32(bytes, spec.arraySize);
-		putLE32(bytes, 0);
+		stream << spec.dxgiFormat
+			   << spec.dimension
+			   << spec.miscFlag
+			   << spec.arraySize
+			   << std::uint32_t{ 0 };
 	}
+	std::vector<std::uint8_t> bytes = toUint8Vec(dev.getBuffer());
 	bytes.resize(bytes.size() + payloadBytes, 0);
 	return bytes;
 }
@@ -122,10 +119,13 @@ std::vector<std::uint8_t> buildDds(const DdsSpec& spec, std::size_t payloadBytes
 std::vector<std::uint8_t> buildPkm(char major, unsigned codec, unsigned width, unsigned height,
 								   std::size_t payloadBytes)
 {
-	std::vector<std::uint8_t> bytes { 'P', 'K', 'M', ' ', static_cast<std::uint8_t>(major), '0' };
-	putBE16(bytes, static_cast<std::uint16_t>(codec));
-	putBE16(bytes, static_cast<std::uint16_t>(width));
-	putBE16(bytes, static_cast<std::uint16_t>(height));
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	BeMemoryStream stream(dev);
+	stream << std::array<char, 6>{ 'P', 'K', 'M', ' ', major, '0' }
+		   << static_cast<std::uint16_t>(codec)
+		   << static_cast<std::uint16_t>(width)
+		   << static_cast<std::uint16_t>(height);
+	std::vector<std::uint8_t> bytes = toUint8Vec(dev.getBuffer());
 	bytes.resize(bytes.size() + payloadBytes, 0);
 	return bytes;
 }
@@ -392,19 +392,19 @@ TEST_CASE("PKM version 2 walks its per-level table", "[pkm][block]")
 	using namespace Euph::Media::Image;
 
 	// Two levels of ETC2 RGB8 (8 bytes per block): 8x8 is 4 blocks, 4x4 is one.
-	std::vector<std::uint8_t> bytes { 'P', 'K', 'M', ' ', '2', '0' };
-	putBE16(bytes, 2); // ETC2 RGB
-	putBE16(bytes, 8); // base width
-	putBE16(bytes, 8); // base height
-	putBE16(bytes, 8); // level 0 width
-	putBE16(bytes, 8); // level 0 height
-	bytes.resize(bytes.size() + 32, 0);
-	putBE16(bytes, 4);
-	putBE16(bytes, 4);
-	bytes.resize(bytes.size() + 8, 0);
-
 	Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
-	fillDevice(device, bytes);
+	BeMemoryStream stream(device);
+	stream << std::array<char, 6>{ 'P', 'K', 'M', ' ', '2', '0' }
+		   << std::uint16_t{ 2 } // ETC2 RGB
+		   << std::uint16_t{ 8 } // base width
+		   << std::uint16_t{ 8 } // base height
+		   << std::uint16_t{ 8 } // level 0 width
+		   << std::uint16_t{ 8 } // level 0 height
+		   << std::array<std::uint8_t, 32>{}
+		   << std::uint16_t{ 4 }
+		   << std::uint16_t{ 4 }
+		   << std::array<std::uint8_t, 8>{};
+	REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
 
 	const PKM::ImageInfo info = PKM::inspect(device);
 	CHECK(info.format == Format::B_ETC2_RGB8);

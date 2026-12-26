@@ -8,6 +8,8 @@
  * `PHYSFS_Archiver` that mounts the thing.
  */
 #include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
+#include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Euphemy/Io/EuphPackageArchive.hpp>
 #include <Euphemy/Io/EuphPackageArchivePhysFs.hpp>
@@ -150,15 +152,6 @@ std::array<std::byte, PackageArchiveSaltBytes> saltOf(std::uint8_t value)
 	return salt;
 }
 
-/// @brief Big-endian u64 read for the footer fields a corruption test patches.
-std::uint64_t readU64(const std::vector<std::byte>& bytes, std::size_t offset)
-{
-	std::uint64_t value = 0;
-	for (std::size_t index = 0; index < 8; ++index)
-		value = (value << 8) | std::to_integer<std::uint64_t>(bytes[offset + index]);
-	return value;
-}
-
 /// @brief The status @p bytes reports when opened, with the message.
 PackageArchiveStatus statusOf(std::vector<std::byte> bytes)
 {
@@ -263,7 +256,10 @@ TEST_CASE("An epak reader refuses what it cannot trust", "[epak]")
 	CHECK(statusOf(magic) == PackageArchiveStatus::BadMagic);
 	// A chunk table word that understates the first chunk moves every later offset.
 	std::vector<std::byte> chunkTable = good;
-	const std::size_t tableOffset = static_cast<std::size_t>(readU64(good, good.size() - 52));
+	Euph::Io::ConstBufferDevice footerDevice(
+		std::span<const std::byte>(good.data() + good.size() - 52, 8));
+	Elv::Io::DataStream<Elv::Util::Endian::Big, Euph::Io::ConstBufferDevice> footerStream(footerDevice);
+	const std::size_t tableOffset = static_cast<std::size_t>(footerStream.read<std::uint64_t>());
 	chunkTable[tableOffset + 3] = std::byte { 1 };
 	{
 		MemoryDevice device(Elv::Io::Mode::READ, std::vector<std::byte>(chunkTable));

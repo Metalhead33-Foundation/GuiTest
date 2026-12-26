@@ -46,8 +46,12 @@ Kld::HalStatus CommandExecutor::createSwapchainObjects(VkSwapchainKHR oldSwapcha
 	if (extent.width == UINT32_MAX || extent.height == UINT32_MAX) {
 		extent.width = swapchainExtent_.width != 0 ? swapchainExtent_.width : 1280;
 		extent.height = swapchainExtent_.height != 0 ? swapchainExtent_.height : 720;
-		extent.width = std::clamp(extent.width, caps.minImageExtent.width, caps.maxImageExtent.width);
-		extent.height = std::clamp(extent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+	}
+	extent.width = std::clamp(extent.width, caps.minImageExtent.width, caps.maxImageExtent.width);
+	extent.height = std::clamp(extent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+	if (extent.width == 0 || extent.height == 0) {
+		return fail(Kld::HalStatusCode::SwapchainLost,
+			    "surface extent is zero (window minimized)");
 	}
 	swapchainExtent_ = extent;
 
@@ -84,6 +88,23 @@ Kld::HalStatus CommandExecutor::createSwapchainObjects(VkSwapchainKHR oldSwapcha
 	info.preTransform = caps.currentTransform;
 	info.compositeAlpha = composite;
 	info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+	if (context_.config().presentMode != Kld::PresentMode::Fifo
+		&& vkGetPhysicalDeviceSurfacePresentModesKHR != nullptr) {
+		const VkPresentModeKHR desired =
+			(context_.config().presentMode == Kld::PresentMode::Immediate)
+				? VK_PRESENT_MODE_IMMEDIATE_KHR
+				: VK_PRESENT_MODE_MAILBOX_KHR;
+		std::uint32_t modeCount = 0;
+		if (vkGetPhysicalDeviceSurfacePresentModesKHR(context_.physicalDevice(), surface,
+				&modeCount, nullptr) == VK_SUCCESS && modeCount > 0) {
+			std::vector<VkPresentModeKHR> modes(modeCount);
+			if (vkGetPhysicalDeviceSurfacePresentModesKHR(context_.physicalDevice(), surface,
+					&modeCount, modes.data()) == VK_SUCCESS
+				&& std::find(modes.begin(), modes.end(), desired) != modes.end()) {
+				info.presentMode = desired;
+			}
+		}
+	}
 	info.clipped = VK_TRUE;
 	// Hand the previous swapchain over as `oldSwapchain`: the driver retires it as
 	// part of the replacement, which is the only portable way to recreate on a
@@ -485,6 +506,9 @@ Kld::HalStatus CommandExecutor::present(const Kld::OpPresent& op)
 	if (result == VK_ERROR_OUT_OF_DATE_KHR) {
 		destroySwapchainObjects();
 		return fail(Kld::HalStatusCode::SwapchainLost, "vkQueuePresentKHR reported OUT_OF_DATE");
+	}
+	if (result == VK_ERROR_DEVICE_LOST) {
+		return fail(Kld::HalStatusCode::DeviceLost, "vkQueuePresentKHR reported VK_ERROR_DEVICE_LOST");
 	}
 	if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
 		return fail(Kld::HalStatusCode::BackendError, "vkQueuePresentKHR failed");

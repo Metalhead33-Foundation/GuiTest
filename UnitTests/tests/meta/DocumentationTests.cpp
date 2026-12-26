@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <set>
 #include <string>
 #include <vector>
@@ -796,5 +797,106 @@ TEST_CASE("Every Markdown table is well formed", "[docs][tables]")
 	}
 	// The tree really does contain tables; a reader that stopped finding them would pass vacuously.
 	REQUIRE(tables > 20);
+}
+
+TEST_CASE("No hand-rolled binary endian helpers duplicate Elv::Io::DataStream", "[docs][reuse]")
+{
+	// Low-level foundation files that legitimately implement endian/varint/bit-packing primitives.
+	const std::set<std::string> kExempt = {
+		"Lib/Elvavena/Io/ElvDataStream.hpp",
+		"Lib/Elvavena/Util/Serialization/ElvEndianness.hpp",
+		"Lib/Elvavena/Io/ElvBitStream.hpp",
+		"Lib/Elvavena/Util/Serialization/ElvChecksum.hpp",
+		"UnitTests/tests/meta/DocumentationTests.cpp",
+	};
+
+	const std::regex kFuncDef(
+		R"(^\s*(?:static\s+|inline\s+|constexpr\s+)*(?:void|bool|(?:std::)?u?int(?:16|32|64)_t|float|double)\s+(?:read|write|put|get|append|encode|decode)(?:Le|Be|LE|BE|Little|Big|U|I|S|F)?(?:16|32|64|Word)\s*\()");
+	const std::regex kLambdaDef(
+		R"(\b(?:const\s+)?auto\s+(?:read|write|put|get|append|encode|decode)(?:Le|Be|LE|BE|Little|Big|U|I|S|F)?(?:16|32|64|Word)\s*=)");
+
+	auto stripComments = [](const std::string& source) {
+		std::string out;
+		out.reserve(source.size());
+		bool inBlock = false;
+		bool inLine = false;
+		for (std::size_t i = 0; i < source.size(); ++i) {
+			const char c = source[i];
+			const char next = (i + 1 < source.size()) ? source[i + 1] : '\0';
+			if (inBlock) {
+				if (c == '*' && next == '/') {
+					inBlock = false;
+					++i;
+				} else if (c == '\n') {
+					out.push_back('\n');
+				}
+				continue;
+			}
+			if (inLine) {
+				if (c == '\n') {
+					inLine = false;
+					out.push_back('\n');
+				}
+				continue;
+			}
+			if (c == '/' && next == '*') {
+				inBlock = true;
+				++i;
+				continue;
+			}
+			if (c == '/' && next == '/') {
+				inLine = true;
+				++i;
+				continue;
+			}
+			out.push_back(c);
+		}
+		return out;
+	};
+
+	std::vector<std::string> violations;
+	std::size_t scannedFiles = 0;
+	for (const std::string& root : { "Lib", "Plugins", "Sandbox", "UnitTests" }) {
+		const fs::path dir = sourceRoot() / root;
+		if (!fs::is_directory(dir))
+			continue;
+		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir)) {
+			if (!entry.is_regular_file())
+				continue;
+			const fs::path ext = entry.path().extension();
+			if (ext != ".hpp" && ext != ".cpp" && ext != ".h")
+				continue;
+			const std::string relative = fs::relative(entry.path(), sourceRoot()).generic_string();
+			if (kExempt.count(relative))
+				continue;
+			++scannedFiles;
+
+			const std::string stripped = stripComments(readFile(entry.path()));
+			std::size_t lineNo = 1;
+			std::size_t lineStart = 0;
+			while (lineStart <= stripped.size()) {
+				const std::size_t lineEnd = stripped.find('\n', lineStart);
+				const std::string line = (lineEnd == std::string::npos)
+					? stripped.substr(lineStart)
+					: stripped.substr(lineStart, lineEnd - lineStart);
+				if (std::regex_search(line, kFuncDef) || std::regex_search(line, kLambdaDef)) {
+					violations.push_back(relative + ":" + std::to_string(lineNo) + ": " + line);
+				}
+				if (lineEnd == std::string::npos)
+					break;
+				lineStart = lineEnd + 1;
+				++lineNo;
+			}
+		}
+	}
+
+	REQUIRE(scannedFiles > 100);
+	INFO("Use Elv::Io::DataStream<Elv::Util::Endian::Little|Big> over Elv::Io::Device, "
+		 "Euph::Io::MemoryDevice, Euph::Io::StaticBufferWrapper, or Euph::Io::ConstBufferDevice "
+		 "(see docs/REUSE.md §5.5).");
+	for (const std::string& hit : violations) {
+		INFO("hand-rolled endian helper: " << hit);
+	}
+	REQUIRE(violations.empty());
 }
 

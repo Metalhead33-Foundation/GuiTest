@@ -9,11 +9,14 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphBufferDevice.hpp>
+#include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Euphemy/Media/Audio/EuphSoundClip.hpp>
 #include <Haruka/Core/HrkMixer.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Haruka/IO/HrkSoundBuffer.hpp>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -23,29 +26,6 @@
 namespace {
 
 using namespace Euph::Media::Audio;
-
-/** @brief Appends a little-endian 16-bit value. */
-void appendU16(std::vector<std::byte>& bytes, std::uint16_t value)
-{
-	bytes.push_back(static_cast<std::byte>(value & 0xFFu));
-	bytes.push_back(static_cast<std::byte>((value >> 8) & 0xFFu));
-}
-
-/** @brief Appends a little-endian 32-bit value. */
-void appendU32(std::vector<std::byte>& bytes, std::uint32_t value)
-{
-	for (int shift = 0; shift < 32; shift += 8) {
-		bytes.push_back(static_cast<std::byte>((value >> shift) & 0xFFu));
-	}
-}
-
-/** @brief Appends an ASCII chunk identifier. */
-void appendId(std::vector<std::byte>& bytes, const char* id)
-{
-	for (int index = 0; index < 4; ++index) {
-		bytes.push_back(static_cast<std::byte>(id[index]));
-	}
-}
 
 /**
  * @brief Builds a 16-bit PCM WAV in memory.
@@ -57,30 +37,29 @@ void appendId(std::vector<std::byte>& bytes, const char* id)
 std::vector<std::byte> makeWav(std::uint32_t sampleRate, std::uint16_t channels, std::size_t frames)
 {
 	const std::uint32_t dataBytes = std::uint32_t(frames * channels * 2u);
-	std::vector<std::byte> bytes;
-	bytes.reserve(44u + dataBytes);
-	appendId(bytes, "RIFF");
-	appendU32(bytes, 36u + dataBytes);
-	appendId(bytes, "WAVE");
-	appendId(bytes, "fmt ");
-	appendU32(bytes, 16u);
-	appendU16(bytes, 1u); // PCM
-	appendU16(bytes, channels);
-	appendU32(bytes, sampleRate);
-	appendU32(bytes, sampleRate * std::uint32_t(channels) * 2u);
-	appendU16(bytes, std::uint16_t(channels * 2u));
-	appendU16(bytes, 16u);
-	appendId(bytes, "data");
-	appendU32(bytes, dataBytes);
+	Euph::Io::MemoryDevice dev(Elv::Io::Mode::READ_WRITE);
+	Elv::Io::DataStream<Elv::Util::Endian::Little, Euph::Io::MemoryDevice> stream(dev);
+	stream << std::array<char, 4>{ 'R', 'I', 'F', 'F' }
+		   << std::uint32_t(36u + dataBytes)
+		   << std::array<char, 4>{ 'W', 'A', 'V', 'E' }
+		   << std::array<char, 4>{ 'f', 'm', 't', ' ' }
+		   << std::uint32_t(16u)
+		   << std::uint16_t(1u) // PCM
+		   << channels
+		   << sampleRate
+		   << std::uint32_t(sampleRate * std::uint32_t(channels) * 2u)
+		   << std::uint16_t(channels * 2u)
+		   << std::uint16_t(16u)
+		   << std::array<char, 4>{ 'd', 'a', 't', 'a' }
+		   << dataBytes;
 	for (std::size_t frame = 0; frame < frames; ++frame) {
 		const float phase = float(frame) / 32.0f;
-		const std::int16_t sample =
-			std::int16_t(std::sin(phase) * 12000.0f);
+		const std::int16_t sample = std::int16_t(std::sin(phase) * 12000.0f);
 		for (std::uint16_t channel = 0; channel < channels; ++channel) {
-			appendU16(bytes, std::uint16_t(sample));
+			stream << std::uint16_t(sample);
 		}
 	}
-	return bytes;
+	return dev.getBuffer();
 }
 
 /** @brief Wraps a byte image in a read-only device the clip loader can adopt. */

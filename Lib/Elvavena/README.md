@@ -12,7 +12,7 @@ higher layers reuse instead of reimplementing.
 **Status: implemented, with the networking foundation through M4 + the M5 reference
 pipeline, the minimal HTTP core, the platform I/O seam, and the session security and
 NAT-traversal seams.** The library is usable today. It is a shared library with
-twenty-one compiled translation units; the rest of its surface is header-only.
+twenty-four compiled translation units; the rest of its surface is header-only.
 
 ## Build and consumption
 
@@ -27,10 +27,11 @@ Compiled units: `Io/ElvDataSerializationSchema.cpp`, `Io/ElvIoDeviceProxy.cpp`,
 `Io/ElvVersionedArchive.cpp`, `Io/ElvPackageManifest.cpp`, `Io/ElvPackageLinker.cpp`,
 `Net/ElvNetReplicationSchema.cpp`, `Net/ElvNetReplicationPolicy.cpp`, `Net/ElvNetSession.cpp`,
 `Net/ElvHttp.cpp`, `Input/ElvInputMapping.cpp`, `Util/Core/ElvDynamicLib.cpp`,
-`Util/Core/ElvRng.cpp`, `Util/Concurrency/ElvEventLoop.cpp`,
+`Util/Core/ElvRng.cpp`, `Util/Concurrency/ElvEventLoop.cpp`, `Util/Concurrency/ElvJobGraph.cpp`,
 `Util/Concurrency/ElvPollingEventLoop.cpp`, `Util/Concurrency/ElvThreadPool.cpp`,
-`Util/Math/ElvFrustum.cpp`, `Util/Runtime/ElvLogging.cpp`, `Util/Runtime/ElvLaunchOptions.cpp`,
-`Util/Runtime/ElvSettings.cpp`, `Util/Serialization/ElvUuid.cpp`, `Util/Serialization/r128.c`.
+`Util/Math/ElvFrustum.cpp`, `Util/Runtime/ElvCrashReport.cpp`, `Util/Runtime/ElvLogging.cpp`, `Util/Runtime/ElvLaunchOptions.cpp`,
+`Util/Runtime/ElvProfiler.cpp`, `Util/Runtime/ElvSettings.cpp`, `Util/Serialization/ElvUuid.cpp`,
+`Util/Serialization/r128.c`.
 Everything else is inline/template code in headers.
 
 ## Implemented
@@ -66,8 +67,8 @@ protocol and the interfaces; the OS socket implementation lives in Euphemy.
 | `ElvLoopbackTransport.hpp` | Deterministic virtual wire with configurable latency, jitter, loss and duplication; seeded RNG for replayable tests |
 | `ElvNetProtocol.hpp` | Packet header, handshake and fragment layouts; magic/version validation; bit-level encoding helpers |
 | `ElvNetFragment.hpp` | Bounded reassembly of one fragmented message |
-| `ElvNetCongestion.hpp` | `CongestionController` seam, `NullCongestion`, and a per-peer `FixedRateCongestion` token bucket |
-| `ElvNetSession.hpp` / `.cpp` | Poll-driven session: handshake with retry, per-channel reliability, ack windows, fragmentation, heartbeat/timeout, ack/loss tags, event sink, and an optional `SessionSecurity*` seam for handshake authorization and datagram sealing. Owns no thread and no tick loop |
+| `ElvNetCongestion.hpp` | `CongestionController` seam, `NullCongestion`, per-peer `FixedRateCongestion` token bucket, and `AdaptiveCongestion` (`AdaptiveCongestionConfig`: AIMD rate control + RFC 6298 RTT/RTO estimation) |
+| `ElvNetSession.hpp` / `.cpp` | Poll-driven session: handshake with retry, per-channel reliability, ack windows, fragmentation, heartbeat/timeout, ack/loss tags, event sink, `PeerTelemetry`/`ChannelTelemetry` metrics (`peerTelemetry`, `resetTelemetry`), and an optional `SessionSecurity*` seam for handshake authorization and datagram sealing. Owns no thread and no tick loop |
 | `ElvNetSecurity.hpp` | Abstract `SessionSecurity` seam (`authenticate`, `seal`, `open`, `onPeerRemoved`) for per-peer encryption/authentication without changing the session; concrete ciphers/key agreement live in Euphemy or the embedder |
 | `ElvNetNatTraversal.hpp` | Abstract `NatTraversal` seam (`discoverReflexive`, `allocateRelay`, `probeCandidate`) plus `NullNatTraversal`; concrete STUN/TURN/ICE services belong to Euphemy or the application |
 | `ElvNetClockSync.hpp` | `ClockSample`, EWMA `ClockEstimator` (lowest-RTT sample wins) and `TickClock` time/tick conversion |
@@ -102,11 +103,11 @@ token remains an anti-spoofing identity hint, not a security mechanism.
 |---|---|
 | Allocators / memory | `ElvAlexandrescuResource.hpp` (alignment-correct PMR bridge over Alexandrescu allocators), `ElvAllocatorBasic.hpp` (allocator concept and smart-pointer adapters), `ElvBitmapAllocator.hpp`, `ElvFreelist.hpp` (`FixedFreeListAllocator`, `ContiguousFreeListAllocator`, `FreelistMemoryManager`), `ElvStackAllocator.hpp`, `ElvHeapArray.hpp`, `ElvChunkyArray.hpp`, `ElvIntrusiveArray.hpp`, `ElvIdPool.hpp` (thread-safe ID recycling) |
 | Containers | `ElvBinaryTree.hpp`, `ElvContainerBasic.hpp`, `ElvDoubleBufferedVector.hpp`, `ElvFixedStack.hpp` (fixed-capacity frame stack whose `push` returns the frame and whose `pushScope` pops it), `ElvRingBuffer.hpp` (fixed-capacity optional-slot history buffer), `ElvContiguousRingBuffer.hpp` (streaming contiguous read/write spans; the extracted Haruka streamer buffer), `ElvStringhashMap.hpp`, `ElvThreadsafeContainer.hpp`, `ElvThreadsafeQueue.hpp`, `ElvObserv.hpp` (observer pattern) |
-| Geometry / culling | `ElvBounds.hpp` (`Aabb`, `Sphere`, `Plane`, the three-state `Visibility` answer, and the box/sphere overlap helpers), `ElvRay.hpp` (`Ray`, `RayHit`, and the slab/quadratic intersection tests against `Aabb` and `Sphere` - the primitive picking needs, in `[ray]`), `ElvFrustum.hpp` (`Frustum` from a view-projection matrix for both clip-depth conventions, box/sphere classification, `clipBoxVisible` - the padded clip-space box vote the GPU culler transcribes, keeping behind-eye boxes conservatively - and `cullByFrustum` - a template over the candidate type that finds `classify` by ADL, so a project type needs no adapter), `ElvSpatialHash.hpp` (`SpatialHash`/`SpatialCell`: uniform-grid broad phase over `Aabb`s with deterministic, unique, ascending candidate queries) |
+| Geometry / culling | `ElvBounds.hpp` (`Aabb`, `Obb`, `Capsule`, `Sphere`, `Plane`, the three-state `Visibility` answer, and box/sphere/OBB/capsule overlap helpers), `ElvBvh.hpp` (`Bvh`: flat rebuildable/refittable binary BVH with box, frustum and nearest-child-first ray queries), `ElvRay.hpp` (`Ray`, `RayHit`, `TriangleRayHit`, Möller–Trumbore `intersectTriangle`, and slab/quadratic/OBB/capsule intersection tests), `ElvFrustum.hpp` (`Frustum` from a view-projection matrix for both clip-depth conventions, box/sphere classification, `clipBoxVisible` - the padded clip-space box vote the GPU culler transcribes, keeping behind-eye boxes conservatively - and `cullByFrustum` - a template over the candidate type that finds `classify` by ADL, so a project type needs no adapter), `ElvSpatialHash.hpp` (`SpatialHash`/`SpatialCell`: uniform-grid broad phase over `Aabb`s with deterministic, unique, ascending candidate queries) |
 | Algorithms / math | `ElvFixedPoint.hpp` (+ `ElvFixedPointStr.hpp`, the free-function spellings of its exact decimal conversion), `ElvFixedPointMath.hpp`, `r128.h` (the vendored 64.64 arithmetic the spin box can offer), `ElvInterpolation.hpp` (`lerp`/`blerp`/`tlerp`, the weight structs, and the clamped `bilinearSample`/`trilinearSample` grid samplers), `ElvFft.hpp` (`isPowerOfTwo`, `FftDirection`, `fft1D`/`fft2D`: the in-place radix-2 FFT over `glm::fvec2`, unnormalised both ways), `ElvMathUtil.hpp` (`div_ceil`, `clamp01`, `toUnorm8`/`fromUnorm8`, `smoothStep`, `exponentialSmooth`), `ElvLuminance.hpp` (`rec709Luminance`, the one Rec. 709 luma dot product), `ElvNormDenorm.hpp`, `ElvDither.hpp`, `ElvBlueNoise.hpp` (deterministic blue-noise-style threshold/dither), `ElvEdgeFunction.hpp`, `ElvFuzzy.hpp` (fuzzy logic), `ElvSpanHelpers.hpp`, `ElvIntegralIterator.hpp`, `ElvContinuousIterator.hpp`, `ElvEndianness.hpp`, `ElvChecksum.hpp` (CRC-32C and FNV-1a for stable wire checksums) |
 | Identity / random | `ElvRng.hpp` (`Rng` — the `MhRNG` recurrence, modelling the standard engine vocabulary — plus the `UniformRandomEngine`/`SeededRandomEngine` concepts every seeded API is templated on), `ElvUuid.hpp` (128-bit identifiers, text parsing, time+random layouts, streaming and hashing), `ElvSnowflake.hpp` (64-bit time-ordered identifiers with the epoch as a template parameter and `constexpr` field decoders) |
 | Strings | `ElvStringUtil.hpp` (`trim`/`trimLeft`/`trimRight`/`trimCopy`, `asciiLower`/`asciiUpper`/`asciiLowerChar`/`asciiUpperChar`, `equalsIgnoreCaseAscii`; the shared ASCII trim/case owner) |
-| Runtime / platform | `ElvDynamicLib.hpp` (`dlopen`/`LoadLibrary` wrapper), `ElvEventLoop.hpp` (single background command thread with `enqueue`/`enqueueAsync`/`enqueueSync`), `ElvPollingEventLoop.hpp` (command pump + `EventPoller`/wakeup reactor, function-pointer readiness handlers, per-handle one-shot/repeating timers and `std::stop_token` cancellation that wakes an in-flight poll wait), `ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp` (executor concept), `ElvSignal.hpp` (`Signal`/`Connection`/`ScopedConnection` — the in-tree replacement for the third-party `sigslot.h`), `ElvException.hpp`, `ElvUtilGlobals.hpp` (API visibility macros, `DEFINE_PTR`/`DEFINE_CLASS`/`DEFINE_STRUCT`) |
+| Runtime / platform | `ElvCrashReport.hpp` (`CrashReporter`/`CrashContext` stack-trace capture, `LogBus`/`RuntimeSettings`/`PackageManifest` dump, and POSIX/Win32 fatal signal handlers), `ElvDynamicLib.hpp` (`dlopen`/`LoadLibrary` wrapper), `ElvEventLoop.hpp` (single background command thread with `enqueue`/`enqueueAsync`/`enqueueSync`), `ElvJobGraph.hpp` (`JobGraph`/`JobCounter`/`parallelFor` DAG task graph with dependency fences and affinity pins over `ThreadPool`), `ElvPollingEventLoop.hpp` (command pump + `EventPoller`/wakeup reactor, function-pointer readiness handlers, per-handle one-shot/repeating timers and `std::stop_token` cancellation that wakes an in-flight poll wait), `ElvProfiler.hpp` (`Profiler`/`ProfileZone`/`ProfileSink` CPU/frame zone profiler, counter bus and Chrome `trace_event` JSON exporter), `ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp` (executor concept), `ElvSignal.hpp` (`Signal`/`Connection`/`ScopedConnection` — the in-tree replacement for the third-party `sigslot.h`), `ElvException.hpp`, `ElvUtilGlobals.hpp` (API visibility macros, `DEFINE_PTR`/`DEFINE_CLASS`/`DEFINE_STRUCT`) |
 | RAII / scope cleanup | `ElvScopeGuard.hpp` (`ScopeGuard<Fn>`, `ScopeExitMode`, `makeScopeGuard`/`atScopeExit`, and the `ELV_SCOPE_EXIT` / `ELV_SCOPE_FAIL` / `ELV_SCOPE_SUCCESS` macros; failure/success modes use `std::uncaught_exceptions`), `ElvDeferStack.hpp` (`DeferStack`: fixed-capacity, non-allocating LIFO cleanup thunks in caller-owned storage; `defer`, LIFO `dismiss`, `runAll`) |
 | Third-party | `half.hpp` - vendored half-float implementation |
 
@@ -169,16 +170,41 @@ Euphemy or the embedder, following the same seam pattern as `Elv::Io::Device`:
 The sources contain no explicit `TODO`/`FIXME` markers; the following are the actual
 remaining limits of the current implementation:
 
-- [ ] Broader WinSock/IPv6 socket-path coverage: the automated transport/HTTP coverage is a
-      Linux localhost smoke test (`[net][socket]`, `[http][socket]`), so the WinSock branch
-      and IPv6-specific paths are not exercised by CI yet. The readiness backends `kqueue`
-      and `WSAPoll` (plus `IOCP`) compile on other platforms but need platform CI to run;
-      `select(2)` is implemented as the fallback in Euphemy (`SelectPoller`) and covered on
-      Linux. `.github/workflows/platform-ci.yml` has not yet run on a Windows or BSD host.
-- [ ] Fragmented messages are delivered when reassembly completes, not in message-ordered
-      position relative to other fragmented messages. Strict ordering across fragmented
-      messages remains a refinement.
-- [ ] Congestion control is a fixed-rate token bucket: `CongestionController` has `NullCongestion`
-      and a per-peer `FixedRateCongestion` (`Net/ElvNetCongestion.hpp`). There is no
-      RTT- or window-driven controller and the `ClockEstimator`'s lowest-RTT sample is not fed
-      back into a rate, so loss recovery stays coarse.
+- [ ] **[Deferred]** Broader WinSock/IPv6 socket-path coverage: the automated transport/HTTP coverage
+      is a Linux localhost smoke test (`[net][socket]`, `[http][socket]`), so the WinSock branch and
+      IPv6-specific paths are not exercised by CI yet. The readiness backends `kqueue` and `WSAPoll`
+      (plus `IOCP`) compile on other platforms but remain **deferred** until non-Linux platform CI
+      runs (\ref doc_sdk_roadmap §8); `select(2)` is implemented as the fallback in Euphemy
+      (`SelectPoller`) and covered on Linux. `.github/workflows/platform-ci.yml` has not yet run on
+      a Windows or BSD host.
+- [x] Strict message ordering across fragmented reliable packets (`Net/ElvNetSession.cpp`):
+      `ReliableOrdered` buffers reassembled fragmented messages by their starting sequence
+      (`header.sequence - fragment.index`) and advances `nextExpected` by the message's
+      fragment span, keeping fragmented and unfragmented messages in strict FIFO order
+      (`[net][session][fragment]`).
+- [x] Adaptive congestion control: `AdaptiveCongestion` (`Net/ElvNetCongestion.hpp`,
+      `AdaptiveCongestionConfig`) adds per-peer AIMD send-rate adaptation and RFC 6298 RTT/RTO
+      estimation (`[net][congestion][telemetry]`), alongside `NullCongestion` and
+      `FixedRateCongestion`.
+- [x] Structured per-peer network telemetry (`Net/`): `Session::peerTelemetry()` and
+      `Session::resetTelemetry()` expose packets/bytes sent & received, per-channel breakdowns,
+      acks, retransmits, losses, Ping/Pong + Ack RTT/jitter and loss rate
+      (`[net][congestion][telemetry]`; \ref doc_sdk_roadmap §3).
+- [x] Lightweight CPU/frame zone profiler and telemetry bus (`Util/Runtime/`): `ElvProfiler.hpp`
+      provides scoped CPU zone macros (`ELV_PROFILE_ZONE`/`ELV_PROFILE_ZONE_CAT`), bounded
+      per-frame `RingBuffer` history, numeric counter/gauge tracking, `ProfileSink` listeners and
+      Chrome `trace_event` JSON export over `Elv::Io::Device` (`[elvavena][profiler]`;
+      \ref doc_sdk_roadmap §3).
+- [x] DAG task / job graph (`Util/Concurrency/`): `JobGraph`, `JobCounter`, `JobAffinityRunners`
+      and `parallelFor` (`ElvJobGraph.hpp`, `[elvavena][jobs]`) provide parent/child dependency
+      fences, cycle validation, range batching with configurable grain size, and
+      main/render-thread affinity pins over `ThreadPool` (\ref doc_sdk_roadmap §3).
+- [x] Crash and fatal-diagnostic seam (`Util/Runtime/`): `CrashReporter` and `CrashContext`
+      (`ElvCrashReport.hpp`, `[elvavena][crash]`) add POSIX signal and Win32 SEH handlers,
+      stack-trace capture, `LogBus` fatal posting + `MemoryLogSink` tail capture, and
+      `RuntimeSettings`/`PackageManifest`/metadata dumps formatted for `Elv::Io::Device`
+      (\ref doc_sdk_roadmap §3).
+- [x] Narrow-phase and dynamic spatial primitives (`Util/Math/`): `Obb` and `Capsule` alongside
+      `Aabb`/`Sphere` in `ElvBounds.hpp`, Möller–Trumbore `intersectTriangle` plus `Obb`/`Capsule`
+      ray tests in `ElvRay.hpp`, and a rebuildable/refittable `Bvh` in `ElvBvh.hpp` alongside
+      `ElvSpatialHash.hpp` (`[bounds][ray][bvh]`; \ref doc_sdk_roadmap §3).

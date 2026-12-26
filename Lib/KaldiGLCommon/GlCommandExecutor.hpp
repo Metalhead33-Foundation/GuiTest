@@ -335,6 +335,9 @@ public:
 	/** @brief Number of commands executed since construction (diagnostics). */
 	std::uint64_t executedCommands() const noexcept { return executedCommands_; }
 
+	/** @brief Returns the last debug-label/opcode breadcrumb captured on failure. */
+	const char* lastBreadcrumb() const noexcept { return lastBreadcrumb_.c_str(); }
+
 private:
 	// ── Dispatch handlers ────────────────────────────────────────────────
 	Kld::HalStatus createBuffer(const Kld::OpCreateBufferObject&);
@@ -569,6 +572,16 @@ private:
 	std::uint64_t frameIndex_ = 0;
 	std::uint64_t executedCommands_ = 0;
 	unsigned debugLabelDepth_ = 0;
+	/** @brief Active debug-label stack retained for diagnostics even when GL debug labels are disabled. */
+	std::vector<std::string> debugBreadcrumbStack_;
+	/** @brief Most recent debug marker inserted into the command stream. */
+	std::string lastMarker_;
+	/** @brief Formatted breadcrumb captured inside fail(). */
+	std::string lastBreadcrumb_;
+	/** @brief Most recently dispatched opcode for failure diagnostics. */
+	Kld::Opcode lastOpcode_ = Kld::Opcode::CreateBufferObject;
+	/** @brief Formats the active label stack, marker, and opcode into a breadcrumb string. */
+	std::string formatBreadcrumb() const;
 	bool debugLabelsEnabled_ = false;
 	bool anisotropyEnabled_ = false;
 	bool timestampQueriesEnabled_ = false;

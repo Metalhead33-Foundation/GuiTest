@@ -19,7 +19,7 @@ sockets live in Euphemy.
 | Wire primitives | `Lib/Elvavena/Io/ElvBitStream.hpp`, `Lib/Elvavena/Util/Serialization/ElvChecksum.hpp`, `Lib/Elvavena/Util/Containers/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
 | Packet protocol | `Lib/Elvavena/Net/ElvNetProtocol.hpp`, `ElvNetSequence.hpp`, `ElvNetFragment.hpp` | Header/handshake/fragment layouts, wrap-safe ack window, bounded reassembly |
 | Transport seam | `Lib/Elvavena/Net/ElvDatagramTransport.hpp` | Non-blocking datagram send/receive over opaque endpoints |
-| Session | `Lib/Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp`, `ElvNetSecurity.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, pacing seam, per-peer security seam |
+| Session | `Lib/Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp`, `ElvNetSecurity.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, fixed/adaptive pacing seam (`AdaptiveCongestion`), per-peer telemetry (`PeerTelemetry`/`ChannelTelemetry`), per-peer security seam |
 | Clock sync | `Lib/Elvavena/Net/ElvNetClockSync.hpp` | Lowest-RTT offset estimate, EWMA smoothing, tick/time conversion |
 | RPC | `Lib/Elvavena/Net/ElvNetRpc.hpp` | Typed argument codecs, registry, encoder, dispatcher, policy, target enum |
 | Replication core | `Lib/Elvavena/Net/ElvNetId.hpp`, `ElvNetReplicationSchema.*`, `ElvNetReplicationRegistry.hpp`, `ElvNetInterest.hpp` | Generation-checked ids, validated component/entity-kind descriptors, non-owning entity/component slots, batch interest hook |
@@ -55,7 +55,9 @@ session.send(peer, payload, options, now);
   `SessionEvents::onPacketAcknowledged`/`onPacketLost`.
 - **Fragmentation.** Payloads larger than the MTU are split into indexed
   fragments and reassembled with a timeout. Reliable channels acknowledge each
-  fragment; unreliable fragmented messages are best-effort.
+  fragment and `ReliableOrdered` channels deliver reassembled messages in strict
+  FIFO order relative to both fragmented and unfragmented messages using each
+  message's starting sequence span; unreliable fragmented messages are best-effort.
 - **Handshake.** The client sends a versioned request with a nonce and optional
   schema hash; the server assigns a peer id and a connection token. The client
   retries the request while connecting, and the server re-sends the accept for a
@@ -104,11 +106,14 @@ and per-entity paths should not.
   `Elv::Util::EventLoop` if a dedicated network thread is wanted.
 - No game-state ownership. The future replication registry stores non-owning
   component pointers; the game owns its ECS storage.
-- No RTT-driven congestion control yet. `FixedRateCongestion` is a simple token
-  bucket; the interface is the place for a better controller.
-- No strict ordering *across* fragmented messages. Fragments are reassembled
-  and delivered as a complete payload; ordering relative to other fragmented
-  messages is a later refinement.
+- `AdaptiveCongestion` provides AIMD pacing and RFC 6298 RTT/RTO estimation per peer
+  (`ElvNetCongestion.hpp`), while `FixedRateCongestion` and `NullCongestion` stay available
+  as simpler policies. `Session::peerTelemetry()` exposes per-peer RTT, jitter, loss rate,
+  retransmits and per-channel packet/byte counts.
+- Strict ordering across fragmented messages is enforced on `ReliableOrdered`
+  channels using each message's starting sequence (`header.sequence - fragment.index`)
+  and fragment count span; `ReliableUnordered` and unreliable channels still deliver
+  each message as soon as reassembly completes.
 
 ## Milestones
 

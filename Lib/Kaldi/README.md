@@ -143,6 +143,8 @@ Any renderer that builds clip-space positions itself - a 2D UI whose vertices ar
 
 HAL 1.4 (`KaldiHalVersion1_4`) adds the two facts a ten-bit output needs: `HalCapabilities::presentationFormat` (the default framebuffer's texel format - `INVALID` means "not reported", treat it as `RGBA8U`; `RGB10A2U` is ten bits per channel) and `HalCapabilities::supportsTenBitStorageImage` (whether `RGB10A2U` can be bound as a storage image, which the compute post chain needs). The request side is `DeviceConfig::tenBitOutput` / `MhRenderingDeviceCreationInfo::tenBitOutput`. Only the Vulkan backend selects a ten-bit swapchain (`Vk::chooseSurfaceFormat`: `VK_FORMAT_A2B10G10R10_UNORM_PACK32` with `SRGB_NONLINEAR`); the GL family and both Direct3D backends translate the format (`GlUtil`, `D3DUtil`) but report an 8-bit presentation, so the flag degrades cleanly.
 
+HAL 1.5 (`KaldiHalVersion1_5`) adds `HalCapabilities::timestampPeriodNs` (nanoseconds per GPU timestamp tick, with `Kld::timestampTicksToNanoseconds()`), plus `Kld::GpuMemoryTelemetry` returned by `Kld::Device::queryMemoryTelemetry()`. Vulkan reports `VkPhysicalDeviceLimits::timestampPeriod` and device-local VMA heap budgets; OpenGL/GLES report `1.0f` when timer queries are supported and read `GL_NVX_gpu_memory_info` when exposed.
+
 ## Facade model
 
 `KldCommandBuffer.hpp` provides a thin client-side object-oriented facade over the VM command interface. `Kld::CommandBuffer` owns command storage with `std::pmr::vector<GfxOp>`, allocates local monotonic `HandleId` values starting at `1`, and submits spans to `Kld::Device`. Resource proxy classes are move-only RAII wrappers; when an owning wrapper is destroyed, it appends the matching destroy operation to its command buffer.
@@ -240,6 +242,27 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [x] Define portable fallback values for `HalCapabilities` (default member initializers plus `halCapabilitiesNone()`) so backends that cannot probe a limit never report uninitialized data.
 - [ ] **Tile-local reuse for a tile-based GPU (input attachments) is the one render-pass piece still missing.** Load/store intent *is* acted on (`AttachmentLoadOp`/`AttachmentStoreOp` reach `VkExecutorResources`' `encodeLoadPolicy`/`encodeStorePolicy`, `RenderTarget` exposes store-policy toggles in `LteRenderTarget.hpp`), and the subpass/dependency vocabulary (`RenderPassSubpass`, `RenderPassDependency`, `OpNextSubpass`) is implemented. What no backend has is an *input attachment* / tile-local read of an attachment that stays on chip - the layered WBOIT emit and the multi-pass shadow reuse are where that cost would show first.
 - [ ] Shader-side atomics exist, but only 32-bit ones and no group-wide ballot or prefix operation. `InterlockedAdd` already compiles to SPIR-V and runs (`Lib/Lotte/Shaders/grass_compact.comp.hlsl`, `exposure_histogram.comp.hlsl`) over storage buffers and images; GLES 3.2 stops at 32-bit image atomics, and the portable subset has no `WaveActiveBallot`-style intrinsic (the grass compaction writes its prefix scan by hand in groupshared memory). Anything that needs an index and a count in one word has to pack them.
+- [ ] **[Deferred]** **Vulkan and Direct3D PSO / shader-binary disk caching (Direct3D deferred).**
+      Vulkan `VkPipelineCache` persistence is implemented (`VkPipelineCache.hpp`,
+      `[kaldi][vk][cache]`) and wired through `kld_attach_shader_cache` (`<dir>/vk/<key>.bin`);
+      extending the seam to DXBC/DXIL bytecode and `ID3D12PipelineLibrary` PSOs on Direct3D 11/12
+      remains **deferred** pending native Windows validation (\ref doc_sdk_roadmap §6, §8).
+- [x] **Present modes, frame pacing and swapchain resilience.** `PresentModeFlags` /
+      `HalCapabilities::supportedPresentModes`, `MhRenderingDeviceCreationInfo::presentMode` and
+      `maxFramesInFlight`, Vulkan surface present-mode selection and frame-slot clamping, and
+      zero-area minimized swapchain `SwapchainLost` handling across `KaldiVK` and `KaldiGL`/`GLES`
+      (`[kaldi][capabilities]`; \ref doc_sdk_roadmap §6).
+- [x] **GPU memory telemetry and calibrated timestamps (HAL 1.5).** `HalCapabilities::timestampPeriodNs`
+      (`timestampTicksToNanoseconds()`) and `Device::queryMemoryTelemetry()` (`GpuMemoryTelemetry`)
+      are wired across `KaldiVK` (VMA `vmaGetHeapBudgets` + `limits.timestampPeriod`), `KaldiGL` /
+      `KaldiGLES` (`GL_NVX_gpu_memory_info` + `1.0f` ns queries), and `KaldiD3D11`/`KaldiD3D12`
+      capabilities probes (`[kaldi][capabilities]`; \ref doc_sdk_roadmap §6).
+- [ ] **Device-lost diagnostics, async upload staging and native Windows validation (breadcrumbs landed).**
+      `HalStatusCode::DeviceLost`, `VK_ERROR_DEVICE_LOST` mapping, and CPU debug-label/opcode
+      breadcrumbs via `Device::lastDiagnosticBreadcrumb()` are implemented across `KaldiVK`,
+      `KaldiGL`, and `KaldiGLES` (`[kaldi][capabilities]`). Active on Linux: time-sliced /
+      transfer-queue async staging uploads. **Deferred**: DXGI DRED / `GetDeviceRemovedReason` and
+      native Windows SDK validation of `KaldiD3D11` and `KaldiD3D12` (\ref doc_sdk_roadmap §6, §8).
 
 ## Capability reporting, and what is deliberately not here
 

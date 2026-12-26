@@ -81,6 +81,36 @@ Kld::HalStatus Device::processCommandQueue(std::span<const Kld::GfxOp> commands)
 	return status;
 }
 
+Kld::GpuMemoryTelemetry Device::queryMemoryTelemetry() const noexcept
+{
+	Kld::GpuMemoryTelemetry telemetry {};
+	if (context_ == nullptr || glGetIntegerv == nullptr) {
+		return telemetry;
+	}
+	if (hasGlExtension("GL_NVX_gpu_memory_info")) {
+		constexpr GLenum kTotalVidmemNvx = 0x9048u;
+		constexpr GLenum kCurrentAvailVidmemNvx = 0x9049u;
+		GLint totalKb = 0;
+		GLint availKb = 0;
+		glGetIntegerv(kTotalVidmemNvx, &totalKb);
+		glGetIntegerv(kCurrentAvailVidmemNvx, &availKb);
+		if (totalKb > 0 && availKb >= 0 && availKb <= totalKb) {
+			telemetry.budgetBytes = static_cast<std::uint64_t>(totalKb) * 1024ull;
+			telemetry.usageBytes = static_cast<std::uint64_t>(totalKb - availKb) * 1024ull;
+			telemetry.budgetAvailable = true;
+		}
+	}
+	return telemetry;
+}
+
+const char* Device::lastDiagnosticBreadcrumb() const noexcept
+{
+	if (executor_ == nullptr) {
+		return "";
+	}
+	return executor_->lastBreadcrumb();
+}
+
 const char* Device::apiName() const noexcept
 {
 	return context_ != nullptr ? context_->apiName().data() : "none";
