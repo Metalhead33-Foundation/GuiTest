@@ -29,7 +29,7 @@ and what is still a TODO**.
 
 | Path | What it is |
 |---|---|
-| `Lib/` | The engine libraries: every library module below plus `Lib/glad/` (the generated GL/Vulkan loader) is a subdirectory of this folder; `Project.pro` lists them by path |
+| `Lib/` | The engine libraries: every library module below plus `Lib/glad/` (the generated GL/Vulkan loader) is a subdirectory of this folder; `Lib/CMakeLists.txt` lists them by path |
 | `Tools/` | The offline tools (`ShaderGen`, `AssetConverter`, `AssetPacker`, `VoiceAnalyser`, `ScriptingGen`); they are console programs, not libraries, and nothing the engine ships links them |
 | `Lib/Elvavena/` | The foundational utility library: device abstraction, containers/allocators, serialization, scope guards, event loop, job graph, profiler, crash reporter, spatial math, networking protocol foundation |
 | `Lib/Euphemy/` | The media and platform layer: concrete devices and sockets, `.epak` archives/variants, save storage, image/audio/WebM-video codecs, TLS/AEAD/STUN, compression and crypto proxies, config, optional PMR arenas, CPU asset runtime |
@@ -46,7 +46,7 @@ and what is still a TODO**.
 | `UnitTests/` | The Catch2 suite — the automated gate, including the documentation-tree checks |
 | `Sandbox/` | The manual playground; hardcoded paths and experiments are allowed here and it gates nothing |
 | `docs/` | The note tree (`docs/index.md` is its root) |
-| `extern/` | Submodules (doxygen-awesome-css theme, directx-headers, dxvk, vkd3d-proton, sljit, WasmTestsuite, component-model, SheenBidi, FontPacker, …); never documented by this project. `extern/netsurf/` holds the CSS engine (libcss + libparserutils + libwapcaplet) and is built by its own buildsystem into `build/`, so the engine is the pinned checkout rather than the host copy. `extern/SheenBidi` is vendored into `libLotte`; `extern/FontPacker` is **tooling only** and is not built or linked by `Project.pro` |
+| `extern/` | Submodules (doxygen-awesome-css theme, directx-headers, dxvk, vkd3d-proton, sljit, WasmTestsuite, component-model, SheenBidi, FontPacker, …); never documented by this project. `extern/netsurf/` holds the CSS engine (libcss + libparserutils + libwapcaplet) and is built by its own buildsystem into `build/`, so the engine is the pinned checkout rather than the host copy. `extern/SheenBidi` is vendored into `libLotte`; `extern/FontPacker` is **tooling only** and is not built or linked by `CMakeLists.txt` |
 | `build/` | Shadow build output — **every** generated artefact goes here, never into the source tree |
 
 ### Module status
@@ -85,57 +85,55 @@ list, and the headers are the API reference.
 
 ### Building
 
-This is a qmake project. Makefiles are generated artifacts; keep every build product
-inside `build/`.
+The core libraries (`Lib/`), `WasmJIT/`, `Plugins/`, `Tools/`, and `UnitTests/` use
+**CMake + Ninja** (`CMakePresets.json`); keep every build product inside `build/`.
+`Sandbox/` remains an independent standalone **QMake** project (`Sandbox/Sandbox.pro`)
+consuming `build/cmake-debug/mhlib-consumer.pri`.
 
 ```sh
-cd build/Desktop-Debug
-/usr/bin/qmake6 ../../Project.pro
-env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:Lib/Haruka:Lib/Sepha ./Sandbox/Sandbox
+# 1. Configure and build core, WasmJIT, plugins, tools, and UnitTests
+cmake --preset debug
+cmake --build build/cmake-debug -j16
+
+# 2. Build standalone QMake Sandbox against the CMake build tree
+mkdir -p build/Sandbox && cd build/Sandbox
+/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR=/home/legacy/programok/System/GuiTest/build/cmake-debug
+env MAKE=/usr/bin/make /usr/bin/make -j16
+
+# 3. Run directly (BUILD_RPATH / QMAKE_RPATHDIR resolves every .so — no LD_LIBRARY_PATH needed)
+./Sandbox
 ```
 
-The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_PATH`
-prefix is required when running the binaries from the shadow build tree - including all
-eight plugin directories (`Plugins/*`) and `WasmJIT/WasmBase` (for `Plugins/Scripting`)
-([docs/PLUGINS.md](docs/PLUGINS.md)).
-`UnitTests` also carries `KaldiVK`, because it links the Vulkan backend's translation
-layer (`VkUtil`) without creating a device.
-`UnitTests` exits non-zero on a failed check; `Sandbox` is a manual playground and is
-expected to be edited and run by hand.
+On the standalone QMake `Sandbox` step, use the absolute `make`/`qmake6` paths: a terminal may
+rewrite `argv[0]`, causing recursive `make` to derive a wrong `MAKE` variable. See `AGENTS.md`.
 
-Use the absolute `make`/`qmake6` paths: a terminal may rewrite `argv[0]`, and GNU make
-then derives a wrong `MAKE` variable and spawns new IDE windows instead of recursive
-builds. See `AGENTS.md` for the full rule.
-
-`WasmJIT` is part of the same root build and lands under `build/<config>/WasmJIT/`. It
+`WasmJIT` is part of the same root CMake build and lands under `build/cmake-debug/WasmJIT/`. It
 additionally expects GNU LibJIT, AsmJit, `libffi`, Highway, `nlohmann_json` and Catch2 3.x;
-its own test target also needs `wasm-tools` and Node.js. See
-[`WasmJIT/README.md`](WasmJIT/README.md) for its module-specific build notes.
+its own test target also needs `wasm-tools` and Node.js (optional for AssemblyScript fixtures).
+See [`WasmJIT/README.md`](WasmJIT/README.md) for its module-specific build notes.
 
 The build also needs the **shader compilers the offline pipeline drives**, and vendors
 none of them:
 
 | Tool | Needed for | Where |
 |---|---|---|
-| `dxc` | HLSL → Vulkan SPIR-V (Lotte's own modules, the Sandbox smoke asset) | `ShaderGen`, `Sandbox.pro` |
-| `naga` | WGSL → Vulkan SPIR-V (optional; only a `wgsl` manifest entry needs it) | `ShaderGen`, `UnitTests.pro` |
+| `dxc` | HLSL → Vulkan SPIR-V (Lotte's own modules, the Sandbox smoke asset) | `ShaderGen`, `Sandbox/Sandbox.pro` |
+| `naga` | WGSL → Vulkan SPIR-V (optional; only a `wgsl` manifest entry needs it) | `ShaderGen`, `UnitTests/CMakeLists.txt` |
 | SPIRV-Tools library | validation (`Validate()`) and optimization (`RegisterPerformancePasses()`) of every module | `ShaderGen`, linked in |
 | `glslang` | GLSL → **OpenGL** SPIR-V, for precaching on `GL_ARB_gl_spirv` (documented option, not wired up) | none yet |
 
 They are looked up on `PATH` and every build rule has an override
-(`qmake <project>.pro DXC=… NAGA=…`). Nothing in the tree is Rust any more. The reason the
-compilers are host tools rather than dependencies is in
+(`-DMHLIB_DXC=... -DMHLIB_NAGA=...` in CMake, `DXC=...` in `Sandbox.pro`). Nothing in the tree
+is Rust any more. The reason the compilers are host tools rather than dependencies is in
 [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md).
 
 ### Testing
 
 ```sh
-cd build/Desktop-Debug
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests            # everything
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[net]"    # one tag
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:Lib/Haruka:Lib/Sepha:Lib/KaldiVK ./UnitTests/UnitTests "[docs]"   # the note tree
+ctest --test-dir build/cmake-debug --output-on-failure    # focused CTest suites
+./build/cmake-debug/UnitTests/UnitTests "[net]"           # one Catch2 tag
+./build/cmake-debug/UnitTests/UnitTests "[docs]"          # the note tree
+./build/cmake-debug/WasmJIT/Test/WasmJit "[layering]"     # WasmJIT harness
 ```
 
 The suite and its tags are described in [`UnitTests/README.md`](UnitTests/README.md).

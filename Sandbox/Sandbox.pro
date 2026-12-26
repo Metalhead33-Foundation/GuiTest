@@ -6,28 +6,11 @@ CONFIG -= qt
 
 TARGET = Sandbox
 
-# Link to our local libraries
-LIBS += -L$$OUT_PWD/../Lib/Elvavena -lElvavena
-LIBS += -L$$OUT_PWD/../Lib/Euphemy -lEuphemy
-LIBS += -L$$OUT_PWD/../Lib/Lotte -lLotte
-LIBS += -L$$OUT_PWD/../Lib/Haruka -lHaruka
-# The window layer: one abstract class, one backend per windowing system, and a factory that
-# picks between them at build time. `.pri` adds the include path and `-lSepha`.
-include($$PWD/../Lib/Sepha/Sepha.pri)
-# The plugins (`docs/PLUGINS.md`). The sandbox loads glTF scenes at run time, which is the
-# glTF plugin; the Assimp bridges and the procedural-material recipe library are linked for
-# the views that preview procedural materials and for parity with the converter. Each `.pri`
-# puts `Plugins/` on the include path so `<Gltf/...>` resolves and adds `-lLotte<Plugin>`.
-include($$PWD/../Plugins/Gltf/Gltf.pri)
-include($$PWD/../Plugins/Assimp/Assimp.pri)
-include($$PWD/../Plugins/Procedural/Procedural.pri)
-# The BSP plugin: the sandbox lists the `.bsp` levels a mounted archive carries and draws one
-# through the per-frame index list its culler writes.
-include($$PWD/../Plugins/Bsp/Bsp.pri)
-include($$PWD/../Plugins/Jkl/Jkl.pri)
-include($$PWD/../Plugins/Build/Build.pri)
-include($$PWD/../Plugins/Daggerfall/Daggerfall.pri)
-include($$PWD/../Plugins/Scripting/Scripting.pri)
+# Standalone QMake consumer of the CMake-built MhLib libraries, plugins, WasmJIT core,
+# and host tools (`cmake --preset debug && cmake --build build/cmake-debug`).
+isEmpty(MHLIB_BUILD_DIR): MHLIB_BUILD_DIR = $$clean_path($$PWD/../build/cmake-debug)
+!exists($$MHLIB_BUILD_DIR/mhlib-consumer.pri): error("Cannot find $$MHLIB_BUILD_DIR/mhlib-consumer.pri — configure and build MhLib with CMake first.")
+include($$MHLIB_BUILD_DIR/mhlib-consumer.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -54,7 +37,7 @@ INCLUDEPATH += $$PWD/..
 # ─────────────────────────────────────────────────────────────────────────────
 # mh.scripting/1 -> direct-QuickJS bindings (`Tools/ScriptingGen`)
 # ─────────────────────────────────────────────────────────────────────────────
-SCRIPTING_GEN_CLI = $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
+isEmpty(SCRIPTING_GEN_CLI): SCRIPTING_GEN_CLI = $$MHLIB_BUILD_DIR/Tools/ScriptingGen/ScriptingGen
 SCRIPTING_GEN_DIR = $$OUT_PWD/generated
 SCRIPTING_DESCRIPTORS = $$files($$PWD/JS/Descriptors/*.json)
 INCLUDEPATH += $$SCRIPTING_GEN_DIR
@@ -253,26 +236,4 @@ DISTFILES += \
     shaders/offline_smoke.hlsl
 
 
-# --- relink when a shared library changes ------------------------------------------------
-#
-# `LIBS += -lLotte` tells the linker where to look; it does not make `libLotte.so` a prerequisite
-# of the binary. A rebuilt library therefore left this executable untouched, and the result was not
-# a failed build but a silently mixed one: an old binary ran against a new library whose widget
-# layouts had changed, and the volume sliders stopped responding because their calls landed on
-# members that had moved. These prerequisites are the missing edge.
-unix: PRE_TARGETDEPS += \
-    $$OUT_PWD/../Lib/Elvavena/libElvavena.so \
-    $$OUT_PWD/../Lib/Euphemy/libEuphemy.so \
-    $$OUT_PWD/../Lib/Lotte/libLotte.so \
-    $$OUT_PWD/../Lib/Haruka/libHaruka.so \
-    $$OUT_PWD/../Lib/Sepha/libSepha.so \
-    $$OUT_PWD/../Plugins/Gltf/libLotteGltf.so \
-    $$OUT_PWD/../Plugins/Assimp/libLotteAssimp.so \
-    $$OUT_PWD/../Plugins/Procedural/libLotteProcedural.so \
-    $$OUT_PWD/../Plugins/Bsp/libLotteBsp.so \
-    $$OUT_PWD/../Plugins/Jkl/libLotteJkl.so \
-    $$OUT_PWD/../Plugins/Build/libLotteBuild.so \
-    $$OUT_PWD/../Plugins/Daggerfall/libLotteDaggerfall.so \
-    $$OUT_PWD/../Plugins/Scripting/libMhScripting.so \
-    $$OUT_PWD/../WasmJIT/WasmBase/libWasmBase.so \
-    $$OUT_PWD/../Tools/ScriptingGen/ScriptingGen
+# Library and ScriptingGen PRE_TARGETDEPS are provided by mhlib-consumer.pri.

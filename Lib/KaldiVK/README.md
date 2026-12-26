@@ -172,10 +172,10 @@ the words straight out of `Kld::ShaderBinaryDescriptor`.
 
 | Item | Value |
 |---|---|
-| qmake target | `KaldiVK` (`TEMPLATE = lib`, shared, C++20, no Qt) |
+| CMake target | `KaldiVK` (`MhLib::KaldiVK`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
 | Files | `KaldiVulkanDevice.hpp` / `KaldiVulkanDevice.cpp` / `VkPlatform.hpp` / `VkContext.hpp` / `VkMemory.hpp` / `VkPipelineCache.hpp` / `VkCapabilities.hpp` / `VkUtil.hpp` (+ `.cpp`) / `KldImplLib.h`; the executor is split across `VkCommandExecutor.hpp` / `VkCommandExecutor.cpp`, `VkExecutorFrames.cpp`, `VkExecutorSwapchains.cpp`, `VkExecutorResources.cpp`, `VkExecutorPipelines.cpp` and `VkExecutorTransfer.cpp` |
-| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; the glad Vulkan 1.0 loader from `../glad/src/vulkan.c`; the VulkanMemoryAllocator header `vk_mem_alloc.h` (expected in the compiler's default include path, normally `/usr/local/include`); `libEuphemy`/`libElvavena` at link time, because `CreateTexture2DFromDecodeTarget` consumes a Euphemy `DecodeTarget` |
+| Depends on | `MhLib::Kaldi` headers; the glad Vulkan 1.0 loader from `../glad/src/vulkan.c`; the VulkanMemoryAllocator header `vk_mem_alloc.h` (expected in the compiler's default include path, normally `/usr/local/include`); `MhLib::Euphemy`/`MhLib::Elvavena` at link time, because `CreateTexture2DFromDecodeTarget` consumes a Euphemy `DecodeTarget` |
 
 ## Implemented
 

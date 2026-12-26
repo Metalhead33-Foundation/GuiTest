@@ -17,9 +17,9 @@ and compiled translation units. The gaps are listed at the end of this file.
 
 | Item | Value |
 |---|---|
-| qmake target | `Euphemy` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
+| CMake target | `Euphemy` (`MhLib::Euphemy`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_EUPH_EXPORT` while building, `MH_EUPH_API` for consumers |
-| Consumer hook | `include(Lib/Euphemy/Euphemy.pri)` adds the include path and `-lEuphemy` |
+| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Euphemy)` |
 | Internal dependency | Elvavena (`-lElvavena`) |
 | External libraries | libsndfile, libsamplerate, libopenmpt, libpng16, gif, turbojpeg, libwebp (+decoder/demux/mux), zstd, zlib, snappy, PhysFS, OpenSSL (`ssl`, `crypto`), OpenMP, `dl`; optional `liburing`, `libvpx` + `libopus` (`pkg-config vpx opus`, `MH_EUPH_HAS_WEBM_CODECS`) |
 

@@ -35,10 +35,10 @@ compiled without Position-Independent Code (`-fPIC`)
 
 | Item | Value |
 |---|---|
-| qmake target | `KaldiD3D11` (`TEMPLATE = lib`, shared, C++20, no Qt) |
+| CMake target | `KaldiD3D11` (`MhLib::KaldiD3D11`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
 | Files | `KaldiD3D11Device.*`, `KldImplLib.h`, `D3D11Context.*`, `D3D11Util.*`, `D3D11Capabilities.*`, `D3D11CommandExecutor.*`, `D3D11ExecutorResources.cpp`, `D3D11ExecutorPipelines.cpp` (win32; also the Linux DXVK Native build), plus the shared sources from `KaldiD3DCommon` |
-| Depends on | Kaldi headers via `include(../Kaldi/Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
+| Depends on | `MhLib::Kaldi` headers; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
 | Platform | Windows (Direct3D 11); the portable `.so` stub target is still generated on other hosts |
 
 ## Implemented

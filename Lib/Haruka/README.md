@@ -20,9 +20,9 @@ with runtime device re-selection are in place.
 
 | Item | Value |
 |---|---|
-| qmake target | `Haruka` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
+| CMake target | `Haruka` (`MhLib::Haruka`, `SHARED`, C++20, no Qt) |
 | Export macro | `MH_HARUKA_EXPORT` while building, `MH_HARUKA_API` for consumers |
-| Consumer hook | `include(Lib/Haruka/Haruka.pri)` adds the include path and `-lHaruka` |
+| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Haruka)` |
 | Public umbrella | `Lib/Haruka/Haruka.hpp` includes every public header; `HarukaLib.hpp` remains the export-macro-only header that individual headers include |
 | Dependency | Elvavena (includes), Euphemy (codec types, resampler, FFT convolution), GLM (vectors), libsndfile, libsamplerate, libopenmpt; PortAudio is **optional** - `Haruka.pro` links it and defines `MH_HAS_PORTAUDIO` when `pkg-config --exists portaudio-2.0` succeeds, and without it `IO/HrkPortAudioDevice.cpp` compiles to an unavailable device instead |
 

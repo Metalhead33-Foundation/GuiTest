@@ -13,16 +13,23 @@ module gates a change.
 
 ## Build and run
 
+`Sandbox` stays a standalone QMake project (`Sandbox/Sandbox.pro`) consuming the CMake build
+output through `build/cmake-debug/mhlib-consumer.pri`:
+
 ```sh
-cd build/Desktop-Debug
-/usr/bin/qmake6 ../../Project.pro
-env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Lib/Elvavena:Lib/Euphemy:Lib/Lotte:Plugins/Gltf:Plugins/Assimp:Plugins/Procedural:Plugins/Bsp:Plugins/Jkl:Plugins/Build:Plugins/Daggerfall:Plugins/Scripting:WasmJIT/WasmBase:Lib/Haruka:Lib/Sepha:Lib/KaldiVK:Lib/KaldiGL:Lib/KaldiGLES:Lib/Kaldi ./Sandbox/Sandbox
+# 1. Build MhLib with CMake first
+cmake --preset debug
+cmake --build build/cmake-debug -j16
+
+# 2. Configure and build standalone QMake Sandbox
+mkdir -p build/Sandbox && cd build/Sandbox
+/usr/bin/qmake6 ../../Sandbox/Sandbox.pro MHLIB_BUILD_DIR=/home/legacy/programok/System/GuiTest/build/cmake-debug
+env MAKE=/usr/bin/make /usr/bin/make -j16
+./Sandbox
 ```
 
-The sibling shared libraries are not resolved via rpath, so `LD_LIBRARY_PATH` must include the
-libraries, all eight `Plugins/*` modules, `WasmJIT/WasmBase`, `Lib/Sepha`, and the Kaldi backends
-(`KaldiVK`, `KaldiGL`, `KaldiGLES`, `Kaldi`).
+`QMAKE_RPATHDIR` (provided by `mhlib-consumer.pri`) resolves every core library, plugin,
+`WasmBase`, and Kaldi backend directly from `build/cmake-debug/` — no `LD_LIBRARY_PATH` is needed.
 
 Shaders are **not** compiled at run time. `ShaderGen` compiles `Lib/Lotte/Shaders/` offline with
 `dxc`/`naga` and embeds the SPIR-V modules into `libLotte`; `Sandbox.pro` also compiles

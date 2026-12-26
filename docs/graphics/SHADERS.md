@@ -295,8 +295,7 @@ qmake. Per-backend shader variants and a D3D program-binary cache (once
   the lookup the renderers use.
 - \ref mod_shadergen — the offline compiler and the tooling contract (`dxc` and
   `naga` are host tools; the tree vendors neither).
-- [`../../UnitTests/UnitTests.pro`](../../UnitTests/UnitTests.pro) — the build-time
-  `naga` rule and the `NAGA=` override.
+- `UnitTests/CMakeLists.txt` — the build-time `naga` rule and the `MHLIB_NAGA` override.
 - [`../../UnitTests/shaders`](../../UnitTests/shaders) and
   [`../../Sandbox/shaders`](../../Sandbox/shaders) — the assets the CLI compiles.
 - \ref mod_lotte — the module that owns the embedded table and the pipelines.

@@ -1,7 +1,7 @@
-prefix=$${WASMJIT_PREFIX}
-exec_prefix=$${WASMJIT_PREFIX}
-libdir=$${WASMJIT_PREFIX}/lib
-includedir=$${WASMJIT_PREFIX}/include
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
 
 Name: wasmjit
 Description: Embeddable WebAssembly runtime with a pluggable code generator
