@@ -36,6 +36,7 @@ SOURCES += \
  Io/EuphPlatformDependentFileBase.cpp \
  Io/EuphPmrMemoryDevice.cpp \
  Io/EuphRandomDevice.cpp \
+ Io/EuphSaveStorage.cpp \
  Io/EuphSocket.cpp \
  Io/EuphSnappy.cpp \
  Io/EuphStdfileWrapper.cpp \
@@ -101,6 +102,7 @@ HEADERS += \
  Io/EuphPlatformDependentFileBase.hpp \
  Io/EuphPmrMemoryDevice.hpp \
  Io/EuphRandomDevice.hpp \
+ Io/EuphSaveStorage.hpp \
  Io/EuphSocket.hpp \
  Io/EuphSnappy.hpp \
  Io/EuphStdfileWrapper.hpp \

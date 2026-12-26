@@ -34,6 +34,7 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphMemoryMapped.hpp` | File mapping primitive (`MemoryMapped` base class over a descriptor) |
 | `EuphNullDevice.hpp` | Sink/discard device |
 | `EuphRandomDevice.hpp` | Random-byte source device |
+| `EuphSaveStorage.hpp` / `.cpp` | `resolveUserDataDirectory` (XDG, macOS Library, Windows AppData, Android internal storage) and `SaveStorage`: atomic temp-file + `fsync` + rename save slots with `ESAV` CRC-32C envelope, quotas, slot enumeration, and `Elv::Io::VersionedArchive` helpers |
 | `EuphStdfileWrapper.hpp` | Adapts `FILE*` / standard streams to `Elv::Io::Device` |
 | `EuphTempFile.hpp` | Temporary-file creation (`mkstemp`, `O_TMPFILE`, ...) and RAII cleanup |
 | `EuphSocket.hpp` | Sockets as `Elv::Io::Device`: address families, TCP/UDP, connect/bind/listen/accept, opaque `Elv::Net::Endpoint` conversion, non-blocking datagram send/receive. Owns WinSock lifetime and frees `addrinfo` |
@@ -306,9 +307,8 @@ rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletio
       (for example WebM VP9/AV1 + Opus, or a lightweight MPEG-1/QOI stream fallback) producing YUV
       planes for Lotte surfaces/textures and synchronised PCM audio frames for Haruka streamers
       (\ref doc_sdk_roadmap §4).
-- [ ] Atomic user-data and save-slot persistence seam (`Io/`): platform-standard writable
-      user/profile directory resolution (XDG base directories, Windows KnownFolders, macOS
-      Application Support, Android internal storage), atomic temp-file write + `fsync` + rename
-      commit, and corruption/quota status helpers over `ElvVersionedArchive`, keeping save-game
-      schemas themselves game-owned (\ref doc_sdk_roadmap §4).
+- [x] Atomic user-data and save-slot persistence seam (`Io/`): `resolveUserDataDirectory` and
+      `SaveStorage` (`EuphSaveStorage.hpp`, `[euphemy][save]`) provide OS user/profile directory
+      resolution, atomic temp-file + `fsync` + rename commit, `ESAV` CRC-32C corruption checks,
+      slot/total quotas, and `Elv::Io::VersionedArchive` round-tripping (\ref doc_sdk_roadmap §4).
 

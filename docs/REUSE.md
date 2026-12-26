@@ -402,6 +402,7 @@ failure this section exists to catch.
 | [`EuphPlatformDependentFileBase.hpp`](../Lib/Euphemy/Io/EuphPlatformDependentFileBase.hpp) | `PlatformDependentFileBase`, `PlatformDependentFileHandleBase`, `TemporaryFileCreationMode` | where is the shared POSIX/Win32 file-handle plumbing? |
 | [`EuphPmrMemoryDevice.hpp`](../Lib/Euphemy/Io/EuphPmrMemoryDevice.hpp) | `PmrMemoryDevice` | how do I back a memory device with a `pmr` resource? |
 | [`EuphRandomDevice.hpp`](../Lib/Euphemy/Io/EuphRandomDevice.hpp) | `RandomDevice`, `RandomSource` | where do I read cryptographically random bytes? |
+| [`EuphSaveStorage.hpp`](../Lib/Euphemy/Io/EuphSaveStorage.hpp) | `SaveStorage`, `SaveStorageConfig`, `SaveStorageStatus`, `SaveSlotInfo`, `UserDataDirectoryKind`, `resolveUserDataDirectory` | how do I resolve OS user-data directories and atomically persist CRC-32C-checked save slots? |
 | [`EuphSnappy.hpp`](../Lib/Euphemy/Io/EuphSnappy.hpp) | `SnappyCompressor`, `SnappyDecompressor` | how do I wrap a stream in Snappy compression? |
 | [`EuphSocket.hpp`](../Lib/Euphemy/Io/EuphSocket.hpp) | `Socket`, `SocketHandle`, `SocketLength`, `SocketState`, `SocketSystemInitializer`, `AddressFamily`, `SocketType` | where is the portable socket wrapper? |
 | [`EuphStdfileWrapper.hpp`](../Lib/Euphemy/Io/EuphStdfileWrapper.hpp) | `StdfileWrapper` | how do I treat stdin/stdout/stderr as devices? |
