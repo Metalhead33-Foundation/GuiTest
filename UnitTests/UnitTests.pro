@@ -97,6 +97,7 @@ INCLUDEPATH += $$PWD/../Lib/KaldiGLCommon
 PKGCONFIG += nlohmann_json yaml-0.1
 INCLUDEPATH += $$PWD/../Sandbox
 SOURCES += ../Sandbox/ThemeJson.cpp
+SOURCES += ../Sandbox/ThemeHotReloader.cpp
 SOURCES += ../Sandbox/GuiAtlasJson.cpp
 SOURCES += ../Sandbox/CursorJson.cpp
 # The localization loader is the one YAML consumer in the tree, and it lives in the
@@ -700,6 +701,7 @@ SOURCES += \
     tests/gui/theming/ThemeDefinitionTests.cpp \
     tests/gui/theming/ThemeAppearanceTests.cpp \
     tests/gui/theming/GuiAtlasJsonTests.cpp \
+    tests/gui/theming/GuiTier5Tests.cpp \
     tests/gui/theming/ThemedWidgetTests.cpp \
     tests/net/UdpTransportTests.cpp \
     tests/graphics/mesh/VertexFormatTests.cpp \

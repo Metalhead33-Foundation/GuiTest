@@ -248,23 +248,32 @@ Reusable, game-agnostic widgets built directly on Tiers 0–3.
 callback seams that keep game rules outside `Lib/Lotte`, and keyboard + mouse + gamepad
 interaction tests.
 
-### Tier 5 — Composable theming, style classes and authoring ergonomics
+### Tier 5 — Composable theming, style classes and authoring ergonomics *(implemented)*
 
 Proves Lotte's UI system is genuinely skinnable rather than hard-wired to one blue-stone
 atlas.
 
-- **Per-widget style classes / variants:** wire `GuiControlSpec::styleClass` (already
-  present in `Lib/Lotte/Gui/Core/LteGuiLayoutFormat.hpp`) into `Theme` lookup so a theme
-  styles `Button.primary`, `Button.close`, `Button.icon`, `Panel.parchment`, and
-  `Panel.holo` distinctly instead of forcing every widget through a single
-  `ThemeElement::Button`.
-- **Multi-layer composable skins:** allow a skin definition (`LteThemeDefinition.hpp`) to
-  stack ordered layers — tiled base fill, 9-slice frame, corner ornaments, state glow/sheen,
-  and per-layer blend mode — instead of one flat 9-slice quad.
-- **Live hot-reload and contrasting proof themes:** wire `Euph::Platform::FileWatcher` in
-  `Sandbox` to reload theme JSON and `.lgui` layouts on save. Ship at least three
-  contrasting procedural theme recipes alongside `CrpgStone` (for example `Parchment`,
-  `TacticalMilitary`, and `SciFiHolo` or `MinimalDark`) to prove zero theme lock-in.
+- **Per-widget style classes / variants:** *(done)* `Widget::styleClass()` /
+  `setStyleClass()` (`LteWidget.hpp`) is populated by `instantiateGuiLayout()` from
+  `.lgui` `style` attributes (`LteGuiLayoutFormat.cpp`). `Theme`, `DefinitionTheme`,
+  `AppearanceTheme`, and `resolveThemeCssInPlace()` support `(ThemeElement, styleClass)`
+  lookup for skins, element text styles, and metrics with automatic fallback to the base
+  element. `Button` and `WindowFrame` query their style class, and `Sandbox/ThemeJson.cpp`
+  parses dot-qualified names such as `"button.primary"` and `"panel.holo"`.
+- **Multi-layer composable skins:** *(done)* `ThemeSkinLayerKind` (`NineSlice`,
+  `TiledFill`, `CornerOrnaments`, `TintFill`), `ThemeSkinLayer`, and
+  `ThemeSkinLayerDefinition` (`LteTheme.hpp`, `LteThemeDefinition.hpp`) add ordered layer
+  stacks with per-layer `GuiBlendMode`, insets, and corner-ornament mirroring rendered by
+  `drawSkin()` (`LteSkinDraw.cpp`). `Sandbox/ThemeJson.cpp` parses `"blend"` and
+  `"layers"` arrays, and `validate()` verifies layer atlas/rect invariants.
+- **Live hot-reload and contrasting proof themes:** *(done)* `ThemeHotReloader`
+  (`Sandbox/ThemeHotReloader.{hpp,cpp}`) wraps `Euph::Platform::FileWatcher` to watch
+  theme JSON and `.lgui` layout files and is wired into `Sandbox/GameSystem.{hpp,cpp}`.
+  `ThemeAtlasRecipe` and `GuiAtlasStylePreset` add three contrasting procedural presets
+  alongside `CrpgStone` — `Parchment`, `TacticalMilitary`, and `SciFiHolo` — with
+  `guiThemeRecipeFor()` and `makePresetThemeDefinition()` (`LteThemeRecipe.{hpp,cpp}`)
+  supplying distinct palettes, text roles, style-class variants, multi-layer glow/ornament
+  skins, and sound cues while leaving `CrpgStone` byte-identical.
 
 *Exit criteria:* switching theme files transforms layout chrome, text styling, blend modes,
 and sound roles at runtime with zero widget code changes.

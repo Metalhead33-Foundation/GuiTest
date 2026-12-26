@@ -85,9 +85,21 @@ enum class ThemeAtlasSource : std::uint8_t {
 
 /** @brief Procedural generators the atlas builder knows. */
 enum class ThemeAtlasRecipe : std::uint8_t {
-	CrpgStone, /**< The chiselled stone and gilded trim look of `buildGuiAtlas`. */
-	Count      /**< Number of recipes; not a valid recipe. */
+	CrpgStone,        /**< The chiselled stone and gilded trim look of `buildGuiAtlas`. */
+	Parchment,        /**< Warm vellum/parchment fantasy theme recipe. */
+	TacticalMilitary, /**< Matte olive/slate tactical military theme recipe. */
+	SciFiHolo,        /**< Deep cyan-navy holographic sci-fi theme recipe. */
+	Count             /**< Number of recipes; not a valid recipe. */
 };
+
+/** @brief Stable file/JSON name of a skin layer kind. */
+MH_LOTTE_API const char* themeSkinLayerKindName(ThemeSkinLayerKind kind) noexcept;
+/** @brief Resolves a skin layer kind from its stable name. */
+MH_LOTTE_API bool parseThemeSkinLayerKind(std::string_view name, ThemeSkinLayerKind& kind) noexcept;
+/** @brief Stable file/JSON name of a GUI blend mode. */
+MH_LOTTE_API const char* guiBlendModeName(GuiBlendMode mode) noexcept;
+/** @brief Resolves a GUI blend mode from its stable name. */
+MH_LOTTE_API bool parseGuiBlendMode(std::string_view name, GuiBlendMode& mode) noexcept;
 
 /** @brief Stable file/JSON name of an atlas source. */
 MH_LOTTE_API const char* themeAtlasSourceName(ThemeAtlasSource source) noexcept;
@@ -152,10 +164,40 @@ struct ThemeAtlasDefinition {
 	std::string cachePath;
 };
 
+/** @brief Data definition of one composable layer inside a @ref Lotte::Gui::ThemeSkinDefinition. */
+struct ThemeSkinLayerDefinition {
+	/** @brief Drawing mode of this layer. */
+	ThemeSkinLayerKind kind = ThemeSkinLayerKind::NineSlice;
+	/** @brief Blend mode applied while rendering this layer. */
+	GuiBlendMode blendMode = GuiBlendMode::Alpha;
+	/** @brief Atlas alias; ignored for @ref ThemeSkinLayerKind::TintFill. */
+	std::string atlas;
+	/** @brief Source rectangle in atlas pixels; ignored when @ref part is set. */
+	ThemeRect rect;
+	/** @brief Optional generated atlas part resolved through the manifest. */
+	std::optional<Procedural::GuiAtlasPart> part;
+	/** @brief Tint or solid fill colour multiplied into the draw tint. */
+	glm::fvec4 tint = glm::fvec4(1.0f);
+	/** @brief Nine-slice margins for @ref ThemeSkinLayerKind::NineSlice. */
+	ThemeSlice slice {};
+	/** @brief Destination inset `(left, top, right, bottom)` in pixels. */
+	glm::fvec4 inset = glm::fvec4(0.0f);
+	/** @brief Optional corner ornament size in pixels for @ref ThemeSkinLayerKind::CornerOrnaments. */
+	glm::fvec2 ornamentSize = glm::fvec2(0.0f);
+	/** @brief Repeat horizontally instead of stretching. */
+	bool tileHorizontal = false;
+	/** @brief Repeat vertically instead of stretching. */
+	bool tileVertical = false;
+};
+
 /**
  * @brief A skin reference: which atlas, which rectangle, which tint and margins.
  */
 struct ThemeSkinDefinition {
+	/** @brief Blend mode applied to the base skin quad(s). */
+	GuiBlendMode blendMode = GuiBlendMode::Alpha;
+	/** @brief Optional ordered layers composed on top of (or instead of) the base skin. */
+	std::vector<ThemeSkinLayerDefinition> layers;
 	/** @brief Alias of the atlas the rectangle lives in. */
 	std::string atlas;
 	/** @brief Source rectangle in atlas pixels; ignored when @ref part is set. */
@@ -226,6 +268,16 @@ struct ThemeElementDefinition {
 	std::optional<ThemeTextStyleDefinition> textStyle;
 };
 
+/** @brief Style-class override bound to one `(ThemeElement, styleClass)` pair. */
+struct ThemeStyleClassEntry {
+	/** @brief Base element type overridden by this class. */
+	ThemeElement element = ThemeElement::Panel;
+	/** @brief Variant identifier (e.g. `"primary"`, `"close"`, `"holo"`). */
+	std::string styleClass;
+	/** @brief Override element skins, metrics, and optional text style. */
+	ThemeElementDefinition definition;
+};
+
 /** @brief A whole theme as data: its atlases, its elements and its text roles. */
 struct ThemeDefinition {
 /** @brief Display name, for logs and for the generated page. */
@@ -238,6 +290,8 @@ std::array<std::optional<ThemeElementDefinition>, ThemeElementCount> elements;
 	std::array<std::optional<ThemeTextStyleDefinition>, ThemeTextRoleCount> roles;
 /** @brief Per-role sound cue identifiers (empty string means silent/unset). */
 	std::array<std::string, ThemeSoundRoleCount> sounds;
+/** @brief Per-widget style-class overrides (e.g. `Button.primary`, `Panel.holo`). */
+	std::vector<ThemeStyleClassEntry> styleClasses;
 
 	/**
 	 * @brief Finds an atlas by alias.
@@ -251,6 +305,11 @@ std::array<std::optional<ThemeElementDefinition>, ThemeElementCount> elements;
 	 * @return The definition, or null when the theme has no opinion about it.
 	 */
 	const ThemeElementDefinition* findElement(ThemeElement element) const noexcept;
+	/**
+	 * @brief Accesses a style-class override for `(element, styleClass)`, or null when absent.
+	 */
+	const ThemeElementDefinition* findElement(ThemeElement element,
+											  std::string_view styleClass) const noexcept;
 	/**
 	 * @brief Accesses one text role.
 	 * @param role Role to look up.
@@ -335,6 +394,8 @@ DefinitionTheme(ThemeDefinition definition, ThemeTextureResolver resolver = {});
 	 * @return The most specific matching variant, or `std::nullopt`.
 	 */
 	std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override;
+	std::optional<ThemeSkin> skin(ThemeElement element, std::string_view styleClass,
+								  WidgetState state) const override;
 	/**
 	 * @brief Resolves the text styling of one role.
 	 * @param role Text role.
@@ -349,11 +410,15 @@ DefinitionTheme(ThemeDefinition definition, ThemeTextureResolver resolver = {});
 	 */
 	std::optional<Text::TextAttributes> elementTextStyle(ThemeElement element,
 														 WidgetState state) const override;
+	std::optional<Text::TextAttributes> elementTextStyle(ThemeElement element,
+														 std::string_view styleClass,
+														 WidgetState state) const override;
 	/**
 	 * @brief Resolves the metrics of one element.
 	 * @param element Part whose metrics are requested.
 	 */
 	ThemeMetrics metrics(ThemeElement element) const override;
+	ThemeMetrics metrics(ThemeElement element, std::string_view styleClass) const override;
 	/**
 	 * @brief Resolves the sound cue identifier for @p role.
 	 */

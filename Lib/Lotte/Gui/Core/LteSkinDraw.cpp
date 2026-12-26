@@ -187,12 +187,124 @@ void drawSliced(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& 
 	cell(1, 1);
 }
 
+void drawSkinLayers(GuiRenderer& renderer, const ThemeSkin& skin,
+					const glm::fvec2& minimum, const glm::fvec2& maximum,
+					const glm::fvec4& tint)
+{
+	for (const ThemeSkinLayer& layer : skin.layers) {
+		const glm::fvec2 lMin = minimum + glm::fvec2(layer.inset.x, layer.inset.y);
+		const glm::fvec2 lMax = maximum - glm::fvec2(layer.inset.z, layer.inset.w);
+		const glm::fvec2 lSize = lMax - lMin;
+		if (lSize.x <= 0.0f || lSize.y <= 0.0f) {
+			continue;
+		}
+		const bool pushBlend = (layer.blendMode != GuiBlendMode::Alpha);
+		if (pushBlend) {
+			renderer.pushBlendMode(layer.blendMode);
+		}
+		switch (layer.kind) {
+		case ThemeSkinLayerKind::TintFill: {
+			ColouredQuad fill;
+			fill.topLeft = lMin;
+			fill.bottomRight = lMax;
+			fill.colour = layer.tint * tint;
+			renderer.render(fill);
+			break;
+		}
+		case ThemeSkinLayerKind::TiledFill: {
+			if (layer.binding.texture != 0u) {
+				const glm::fvec2 uvMin(glm::min(layer.uv[0].x, layer.uv[1].x),
+									   glm::min(layer.uv[0].y, layer.uv[1].y));
+				const glm::fvec2 uvMax(glm::max(layer.uv[0].x, layer.uv[1].x),
+									   glm::max(layer.uv[0].y, layer.uv[1].y));
+				const glm::fvec2 uvSpan = uvMax - uvMin;
+				const float tileW = std::max(layer.sourceSize.x, 1.0f);
+				const float tileH = std::max(layer.sourceSize.y, 1.0f);
+				const int cols = std::max(1, static_cast<int>(std::ceil(lSize.x / tileW)));
+				const int rows = std::max(1, static_cast<int>(std::ceil(lSize.y / tileH)));
+				for (int row = 0; row < rows; ++row) {
+					const float y0 = lMin.y + static_cast<float>(row) * tileH;
+					const float y1 = std::min(lMax.y, y0 + tileH);
+					if (y1 <= y0) continue;
+					const float fracY = std::min(1.0f, (y1 - y0) / tileH);
+					for (int col = 0; col < cols; ++col) {
+						const float x0 = lMin.x + static_cast<float>(col) * tileW;
+						const float x1 = std::min(lMax.x, x0 + tileW);
+						if (x1 <= x0) continue;
+						const float fracX = std::min(1.0f, (x1 - x0) / tileW);
+						ColouredTexturedQuad q;
+						q.topLeft = glm::fvec2(x0, y0);
+						q.bottomRight = glm::fvec2(x1, y1);
+						q.uv[0] = uvMin;
+						q.uv[1] = glm::fvec2(uvMin.x + uvSpan.x * fracX,
+											 uvMin.y + uvSpan.y * fracY);
+						if (layer.flipHorizontal) std::swap(q.uv[0].x, q.uv[1].x);
+						if (layer.flipVertical) std::swap(q.uv[0].y, q.uv[1].y);
+						q.binding = layer.binding;
+						q.colour = layer.tint * tint;
+						renderer.render(q);
+					}
+				}
+			}
+			break;
+		}
+		case ThemeSkinLayerKind::CornerOrnaments: {
+			if (layer.binding.texture != 0u) {
+				const glm::fvec2 baseSize = (layer.ornamentSize.x > 0.0f && layer.ornamentSize.y > 0.0f)
+					? layer.ornamentSize : layer.sourceSize;
+				const float ow = std::min(std::max(1.0f, baseSize.x), lSize.x * 0.5f);
+				const float oh = std::min(std::max(1.0f, baseSize.y), lSize.y * 0.5f);
+				const auto stamp = [&](glm::fvec2 p0, glm::fvec2 p1, bool flipU, bool flipV) {
+					ColouredTexturedQuad q;
+					q.topLeft = p0;
+					q.bottomRight = p1;
+					q.uv[0] = layer.uv[0];
+					q.uv[1] = layer.uv[1];
+					if (flipU) std::swap(q.uv[0].x, q.uv[1].x);
+					if (flipV) std::swap(q.uv[0].y, q.uv[1].y);
+					q.binding = layer.binding;
+					q.colour = layer.tint * tint;
+					renderer.render(q);
+				};
+				stamp(lMin, lMin + glm::fvec2(ow, oh), false, false);
+				stamp(glm::fvec2(lMax.x - ow, lMin.y), glm::fvec2(lMax.x, lMin.y + oh), true, false);
+				stamp(glm::fvec2(lMin.x, lMax.y - oh), glm::fvec2(lMin.x + ow, lMax.y), false, true);
+				stamp(lMax - glm::fvec2(ow, oh), lMax, true, true);
+			}
+			break;
+		}
+		case ThemeSkinLayerKind::NineSlice: {
+			if (layer.binding.texture != 0u) {
+				ThemeSkin sub;
+				sub.binding = layer.binding;
+				sub.uv[0] = layer.uv[0];
+				sub.uv[1] = layer.uv[1];
+				sub.tint = layer.tint;
+				sub.slice = layer.slice;
+				sub.sourceSize = layer.sourceSize;
+				sub.flipHorizontal = layer.flipHorizontal;
+				sub.flipVertical = layer.flipVertical;
+				sub.tileHorizontal = layer.tileHorizontal;
+				sub.tileVertical = layer.tileVertical;
+				sub.sliceMirrorHorizontal = layer.sliceMirrorHorizontal;
+				sub.sliceMirrorVertical = layer.sliceMirrorVertical;
+				drawSliced(renderer, sub, lMin, lMax, clampedBorders(sub, lSize), tint);
+			}
+			break;
+		}
+		}
+		if (pushBlend) {
+			renderer.popBlendMode();
+		}
+	}
+}
+
 } // namespace
 
 void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& topLeft,
 			  const glm::fvec2& bottomRight, const glm::fvec4& tint)
 {
-	if (skin.binding.texture == 0u) {
+	if (skin.binding.texture == 0u && skin.layers.empty()) {
 		return;
 	}
 	const glm::fvec2 minimum = glm::min(topLeft, bottomRight);
@@ -201,13 +313,19 @@ void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& to
 	if (destination.x <= 0.0f || destination.y <= 0.0f) {
 		return;
 	}
-	drawSliced(renderer, skin, minimum, maximum, clampedBorders(skin, destination), tint);
+	if (skin.binding.texture != 0u) {
+		const bool pushBlend = (skin.blendMode != GuiBlendMode::Alpha);
+		if (pushBlend) renderer.pushBlendMode(skin.blendMode);
+		drawSliced(renderer, skin, minimum, maximum, clampedBorders(skin, destination), tint);
+		if (pushBlend) renderer.popBlendMode();
+	}
+	drawSkinLayers(renderer, skin, minimum, maximum, tint);
 }
 
 void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& topLeft,
 			  const glm::fvec2& bottomRight, const glm::fvec4& tint, const glm::fvec4& borders)
 {
-	if (skin.binding.texture == 0u) {
+	if (skin.binding.texture == 0u && skin.layers.empty()) {
 		return;
 	}
 	const glm::fvec2 minimum = glm::min(topLeft, bottomRight);
@@ -216,13 +334,19 @@ void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& to
 	if (destination.x <= 0.0f || destination.y <= 0.0f) {
 		return;
 	}
-	// The caller's bands are trusted, but never beyond the destination: a widget that hands in
-	// nonsense still must not draw an inverted quad.
-	const float halfX = destination.x * 0.5f;
-	const float halfY = destination.y * 0.5f;
-	const glm::fvec4 border(std::clamp(borders.x, 0.0f, halfX), std::clamp(borders.y, 0.0f, halfY),
-							std::clamp(borders.z, 0.0f, halfX), std::clamp(borders.w, 0.0f, halfY));
-	drawSliced(renderer, skin, minimum, maximum, border, tint);
+	if (skin.binding.texture != 0u) {
+		// The caller's bands are trusted, but never beyond the destination: a widget that hands in
+		// nonsense still must not draw an inverted quad.
+		const float halfX = destination.x * 0.5f;
+		const float halfY = destination.y * 0.5f;
+		const glm::fvec4 border(std::clamp(borders.x, 0.0f, halfX), std::clamp(borders.y, 0.0f, halfY),
+								std::clamp(borders.z, 0.0f, halfX), std::clamp(borders.w, 0.0f, halfY));
+		const bool pushBlend = (skin.blendMode != GuiBlendMode::Alpha);
+		if (pushBlend) renderer.pushBlendMode(skin.blendMode);
+		drawSliced(renderer, skin, minimum, maximum, border, tint);
+		if (pushBlend) renderer.popBlendMode();
+	}
+	drawSkinLayers(renderer, skin, minimum, maximum, tint);
 }
 
 } // namespace Gui

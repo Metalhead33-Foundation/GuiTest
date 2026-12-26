@@ -53,6 +53,74 @@ Lotte::Gui::ThemeSlice readSlice(const json& value)
 	return slice;
 }
 
+/// @brief Reads a four-component float vector stored as `[x, y, z, w]`.
+glm::fvec4 readVector4(const json& value, glm::fvec4 fallback)
+{
+	if (!value.is_array() || value.size() < 4) return fallback;
+	for (int i = 0; i < 4; ++i) {
+		if (!value[i].is_number()) return fallback;
+	}
+	return glm::fvec4(value[0].get<float>(), value[1].get<float>(),
+					  value[2].get<float>(), value[3].get<float>());
+}
+
+/// @brief Parses a single composable skin layer object.
+bool readSkinLayer(const json& layerValue, const std::string& ownerName,
+				   Lotte::Gui::ThemeSkinLayerDefinition& layer,
+				   std::vector<std::string>& problems)
+{
+	if (!layerValue.is_object()) {
+		problems.push_back("theme: '" + ownerName + "' has a non-object skin layer");
+		return false;
+	}
+	if (layerValue.contains("kind")) {
+		if (!layerValue["kind"].is_string()
+			|| !Lotte::Gui::parseThemeSkinLayerKind(layerValue["kind"].get<std::string>(), layer.kind)) {
+			problems.push_back("theme: '" + ownerName + "' names an unknown layer kind");
+			return false;
+		}
+	}
+	if (layerValue.contains("blend")) {
+		if (!layerValue["blend"].is_string()
+			|| !Lotte::Gui::parseGuiBlendMode(layerValue["blend"].get<std::string>(), layer.blendMode)) {
+			problems.push_back("theme: '" + ownerName + "' names an unknown layer blend mode");
+			return false;
+		}
+	}
+	if (layerValue.contains("atlas") && layerValue["atlas"].is_string()) {
+		layer.atlas = layerValue["atlas"].get<std::string>();
+	}
+	if (layerValue.contains("rect")) {
+		layer.rect = readRect(layerValue["rect"]);
+	}
+	if (layerValue.contains("part") && layerValue["part"].is_string()) {
+		const std::string partName = layerValue["part"].get<std::string>();
+		Lotte::Procedural::GuiAtlasPart part = Lotte::Procedural::GuiAtlasPart::Count;
+		if (Lotte::Procedural::parseGuiAtlasPart(partName, part)) {
+			layer.part = part;
+		} else {
+			problems.push_back("theme: '" + ownerName + "' layer names unknown part '" + partName + "'");
+			return false;
+		}
+	}
+	if (layerValue.contains("tint")) {
+		const Lotte::Text::Colour colour = readColour(layerValue["tint"], Lotte::Text::Colour(1.0f, 1.0f, 1.0f, 1.0f));
+		layer.tint = glm::fvec4(colour.r, colour.g, colour.b, colour.a);
+	}
+	if (layerValue.contains("slice")) layer.slice = readSlice(layerValue["slice"]);
+	if (layerValue.contains("inset")) layer.inset = readVector4(layerValue["inset"], layer.inset);
+	if (layerValue.contains("ornamentSize")) {
+		layer.ornamentSize = readVector2(layerValue["ornamentSize"], layer.ornamentSize);
+	}
+	if (layerValue.contains("tileHorizontal") && layerValue["tileHorizontal"].is_boolean()) {
+		layer.tileHorizontal = layerValue["tileHorizontal"].get<bool>();
+	}
+	if (layerValue.contains("tileVertical") && layerValue["tileVertical"].is_boolean()) {
+		layer.tileVertical = layerValue["tileVertical"].get<bool>();
+	}
+	return true;
+}
+
 /// @brief Maps a state name to its widget-state bits.
 bool stateBitsFromName(std::string_view name, Lotte::Gui::WidgetState& bits)
 {
@@ -249,13 +317,24 @@ if (!anySkins && !document["elements"].empty()) recipeDocument = true;
 }
 if (document.contains("elements") && document["elements"].is_object()) {
 for (const auto& [name, value] : document["elements"].items()) {
+std::string_view baseName = name;
+std::string styleClassName;
+const std::size_t dot = name.find('.');
+if (dot != std::string::npos) {
+baseName = std::string_view(name).substr(0, dot);
+styleClassName = name.substr(dot + 1);
+if (styleClassName.empty()) {
+result.problems.push_back("theme: element '" + name + "' has an empty style class");
+continue;
+}
+}
 Lotte::Gui::ThemeElement element = Lotte::Gui::ThemeElement::Panel;
-if (!Lotte::Gui::parseThemeElement(name, element)) {
+if (!Lotte::Gui::parseThemeElement(baseName, element)) {
 result.problems.push_back("theme: unknown element '" + name + "'");
 continue;
 }
 const std::size_t index = static_cast<std::size_t>(element);
-const bool usesRecipe = recipeDocument;
+const bool usesRecipe = recipeDocument && styleClassName.empty();
 if (usesRecipe && !value.contains("skins")) {
 if (Lotte::Gui::guiThemeElementIsRecipeExcluded(element)) {
 result.problems.push_back("theme: '" + name
@@ -340,6 +419,24 @@ else result.problems.push_back("theme: '" + name + "' names unknown part '" + pa
 }
 if (skinValue.contains("tint")) variant.skin.tint = readColour(skinValue["tint"], variant.skin.tint);
 if (skinValue.contains("slice")) variant.skin.slice = readSlice(skinValue["slice"]);
+if (skinValue.contains("blend")) {
+if (!skinValue["blend"].is_string()
+|| !Lotte::Gui::parseGuiBlendMode(skinValue["blend"].get<std::string>(), variant.skin.blendMode)) {
+result.problems.push_back("theme: '" + name + "' names an unknown blend mode");
+}
+}
+if (skinValue.contains("layers")) {
+if (!skinValue["layers"].is_array()) {
+result.problems.push_back("theme: '" + name + "' 'layers' must be an array");
+} else {
+for (const json& layerValue : skinValue["layers"]) {
+Lotte::Gui::ThemeSkinLayerDefinition layer;
+if (readSkinLayer(layerValue, name, layer, result.problems)) {
+variant.skin.layers.push_back(std::move(layer));
+}
+}
+}
+}
 definition.skins.push_back(std::move(variant));
 }
 }
@@ -347,7 +444,15 @@ if (value.contains("metrics") && value["metrics"].is_object())
 definition.metrics = readMetrics(value["metrics"]);
 if (value.contains("text") && value["text"].is_object())
 definition.textStyle = readTextStyle(value["text"]);
+if (styleClassName.empty()) {
 result.definition.elements[index] = std::move(definition);
+} else {
+Lotte::Gui::ThemeStyleClassEntry entry;
+entry.element = element;
+entry.styleClass = std::move(styleClassName);
+entry.definition = std::move(definition);
+result.definition.styleClasses.push_back(std::move(entry));
+}
 }
 }
 
@@ -405,6 +510,7 @@ const bool hasRecipeElements = std::any_of(parsedRecipe.elements.begin(), parsed
 [](const auto& entry) { return entry.has_value(); });
 if (hasRecipeElements) {
 const auto preservedSounds = result.definition.sounds;
+const auto preservedStyleClasses = result.definition.styleClasses;
 parsedRecipe.name = result.definition.name;
 result.recipe = Lotte::Gui::mergeGuiThemeRecipes(defaults, parsedRecipe);
 result.hasRecipe = true;
@@ -412,6 +518,7 @@ std::vector<std::string> materialProblems;
 result.definition = Lotte::Gui::materializeGuiThemeRecipe(result.recipe,
 result.definition.atlases, &materialProblems);
 result.definition.sounds = preservedSounds;
+result.definition.styleClasses = preservedStyleClasses;
 result.problems.insert(result.problems.end(), materialProblems.begin(), materialProblems.end());
 }
 

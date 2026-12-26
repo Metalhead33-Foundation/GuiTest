@@ -35,6 +35,21 @@ Lotte::Procedural::GuiAtlasSettings atlasSettingsFor(const Lotte::Gui::ThemeAtla
 {
 	Lotte::Procedural::GuiAtlasSettings settings;
 	settings.seed = atlas.proceduralSeed;
+	switch (atlas.recipe) {
+	case Lotte::Gui::ThemeAtlasRecipe::Parchment:
+		settings.stylePreset = Lotte::Procedural::GuiAtlasStylePreset::Parchment;
+		break;
+	case Lotte::Gui::ThemeAtlasRecipe::TacticalMilitary:
+		settings.stylePreset = Lotte::Procedural::GuiAtlasStylePreset::TacticalMilitary;
+		break;
+	case Lotte::Gui::ThemeAtlasRecipe::SciFiHolo:
+		settings.stylePreset = Lotte::Procedural::GuiAtlasStylePreset::SciFiHolo;
+		break;
+	case Lotte::Gui::ThemeAtlasRecipe::CrpgStone:
+	case Lotte::Gui::ThemeAtlasRecipe::Count:
+		settings.stylePreset = Lotte::Procedural::GuiAtlasStylePreset::CrpgStone;
+		break;
+	}
 	const std::uint32_t scale = atlas.proceduralScalePercent == 0 ? 100u : atlas.proceduralScalePercent;
 	settings.atlasWidth = 1024u * scale / 100u;
 	settings.panelWidth = 256u * scale / 100u;

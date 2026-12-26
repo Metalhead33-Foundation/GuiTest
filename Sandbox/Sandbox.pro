@@ -97,6 +97,7 @@ SOURCES += main.cpp sandbox.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
+    ThemeHotReloader.cpp \
     JS/Wrappers/GUI/JsGuiCheckBox.cpp \
     JS/Wrappers/GUI/JsGuiComboBox.cpp \
     JS/Wrappers/GUI/JsGuiMenuBar.cpp \
@@ -135,6 +136,7 @@ HEADERS += sandbox.hpp \
     LocalizationYaml.hpp \
     ThemeDemo.hpp \
     ThemeJson.hpp \
+    ThemeHotReloader.hpp \
     ScriptHost.hpp \
     JS/Wrappers/Audio/AudioHost.hpp \
     JS/Wrappers/GUI/GuiWidgetBridge.hpp \

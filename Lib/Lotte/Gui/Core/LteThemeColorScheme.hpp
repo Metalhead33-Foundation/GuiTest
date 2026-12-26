@@ -201,13 +201,18 @@ public:
 	std::string_view name() const override;
 	/** @brief Delegates to the base theme; appearance does not change skins. */
 	std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override;
+	std::optional<ThemeSkin> skin(ThemeElement element, std::string_view styleClass,
+		WidgetState state) const override;
 	/** @brief The base role style, repaired against its assumed surface when it fails. */
 	Text::TextAttributes textStyle(ThemeTextRole role, WidgetState state) const override;
 	/** @brief The base caption style, repaired against the scheme surface when it fails. */
 	std::optional<Text::TextAttributes> elementTextStyle(ThemeElement element,
 		WidgetState state) const override;
+	std::optional<Text::TextAttributes> elementTextStyle(ThemeElement element,
+		std::string_view styleClass, WidgetState state) const override;
 	/** @brief The base metrics, with the border raised to the high-contrast token if needed. */
 	ThemeMetrics metrics(ThemeElement element) const override;
+	ThemeMetrics metrics(ThemeElement element, std::string_view styleClass) const override;
 	/** @brief Delegates sound cue lookup to the base theme. */
 	std::string_view soundCue(ThemeSoundRole role) const override;
 	///@}

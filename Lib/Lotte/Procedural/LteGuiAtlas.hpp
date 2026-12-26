@@ -89,8 +89,18 @@ struct GuiAtlas {
 	const GuiAtlasRect* find(GuiAtlasPart part) const noexcept;
 };
 
+/** @brief Visual style preset applied by @ref Lotte::Procedural::buildGuiAtlas(). */
+enum class GuiAtlasStylePreset : std::uint8_t {
+	CrpgStone,        /**< Original blue chiselled stone and gilded trim (byte-identical default). */
+	Parchment,        /**< Warm cream vellum and sepia/gold tones. */
+	TacticalMilitary, /**< Matte olive-drab and charcoal tactical look. */
+	SciFiHolo         /**< Cool obsidian-cyan holographic sci-fi aesthetic. */
+};
+
 /** @brief Everything the atlas builder needs to know. */
 struct GuiAtlasSettings {
+	/** @brief Procedural palette/bevel preset; default keeps historical `CrpgStone` output. */
+	GuiAtlasStylePreset stylePreset = GuiAtlasStylePreset::CrpgStone;
 	/** @brief Seed of every material and every placement. */
 	std::uint32_t seed = 1337;
 	/** @brief Transparent margin around every element, in pixels (room for shadows). */

@@ -805,6 +805,21 @@ void GameSystem::startTheme()
 		guiScene->focus().ringDash = metrics.focusDash;
 	}
 	Sandbox::log("Theme '%s': %zu atlas(es) uploaded", std::string(theme->name()).c_str(), uploaded);
+	if (!themeHotReloader) {
+		themeHotReloader = std::make_unique<Sandbox::ThemeHotReloader>();
+		themeHotReloader->onThemeChanged = [this](const std::filesystem::path& path) {
+			Sandbox::log("Theme hot-reload triggered by %s", path.c_str());
+			startTheme();
+			if (scriptHost) {
+				scriptHost->theme = theme.get();
+			}
+		};
+	}
+	const std::filesystem::path themeFile("gfx/theme_000.json");
+	std::error_code themeEc;
+	if (std::filesystem::exists(themeFile, themeEc)) {
+		themeHotReloader->watchThemeFile(themeFile);
+	}
 }
 
 void GameSystem::startScript()
@@ -1034,6 +1049,9 @@ void GameSystem::updateLogic(float deltaSeconds)
 	// machine that renders at 30 Hz blinks at the same speed as one that renders at 300.
 	if (guiScene) {
 		guiScene->update(deltaSeconds);
+	}
+	if (themeHotReloader) {
+		(void)themeHotReloader->poll();
 	}
 	// One line, one second in: the callback count is the only honest answer to "is this
 	// machine actually being fed?". A stream that opened and started but is never pulled is

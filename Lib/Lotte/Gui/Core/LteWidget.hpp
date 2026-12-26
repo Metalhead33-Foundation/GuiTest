@@ -427,6 +427,10 @@ public:
 	const HitTestMask& hitTestMask() const noexcept { return hitTestMask_; }
 	/** @brief Installs a non-rectangular hit-test mask consulted by @ref contains(). */
 	void setHitTestMask(HitTestMask mask) { hitTestMask_ = std::move(mask); }
+	/** @brief Optional theme style-class variant (e.g. `"primary"`, `"close"`, `"holo"`). */
+	const std::string& styleClass() const noexcept { return styleClass_; }
+	/** @brief Sets the optional theme style-class variant queried on @ref Lotte::Gui::Theme. */
+	void setStyleClass(std::string value) { styleClass_ = std::move(value); }
 	///@}
 	/** @brief The pointer shape the host should show over this widget. */
 	virtual PointerCursor pointerCursor() const noexcept { return PointerCursor::Arrow; }
@@ -692,6 +696,8 @@ private:
 	GuiTransform2D transform_ {};
 	/** @brief Optional non-rectangular hit-test shape. */
 	HitTestMask hitTestMask_ {};
+	/** @brief Optional theme style-class variant identifier (e.g. `"primary"`, `"close"`). */
+	std::string styleClass_;
 };
 
 } // namespace Gui

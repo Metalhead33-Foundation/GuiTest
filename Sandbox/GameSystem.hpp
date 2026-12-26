@@ -22,6 +22,7 @@
 #include "RenderSurfaceView.hpp"
 #include "SceneView.hpp"
 #include "GltfSceneView.hpp"
+#include "ThemeHotReloader.hpp"
 #include <Lotte/Gui/Controls/LteGroupBox.hpp>
 #include <Lotte/Gui/Controls/LteLoadingScreen.hpp>
 
@@ -132,6 +133,8 @@ private:
 	 * destroyed before @ref definitionTheme, which it references.
 	 */
 	std::unique_ptr<Lotte::Gui::Theme> theme;
+	/** @brief Watches theme JSON and layout files on disk for live reloads. */
+	std::unique_ptr<Sandbox::ThemeHotReloader> themeHotReloader;
 	/**
 	 * @brief Widgets and textures the script created, or null without graphics.
 	 *

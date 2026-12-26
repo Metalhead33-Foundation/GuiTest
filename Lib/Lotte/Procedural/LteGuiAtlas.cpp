@@ -933,10 +933,60 @@ seen.push_back(rectangle.part);
 return problems;
 }
 
-GuiAtlas buildGuiAtlas(const GuiAtlasSettings& settings)
+namespace {
+
+void applyStylePresetGrade(Gfx::Rgba8Image& image, GuiAtlasStylePreset preset) noexcept
+{
+	if (preset == GuiAtlasStylePreset::CrpgStone) {
+		return;
+	}
+	const std::span<Euph::Media::Image::PixelRGBA_U8> pixels = image.getPixels();
+	for (Euph::Media::Image::PixelRGBA_U8& p : pixels) {
+		if (p.a == 0) continue;
+		const float r = float(p.r) / 255.0f;
+		const float g = float(p.g) / 255.0f;
+		const float b = float(p.b) / 255.0f;
+		const float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+		float nr = r;
+		float ng = g;
+		float nb = b;
+		if (preset == GuiAtlasStylePreset::Parchment) {
+			nr = std::clamp(0.28f + lum * 0.72f + r * 0.14f, 0.0f, 1.0f);
+			ng = std::clamp(0.22f + lum * 0.64f + g * 0.10f, 0.0f, 1.0f);
+			nb = std::clamp(0.10f + lum * 0.44f, 0.0f, 1.0f);
+		} else if (preset == GuiAtlasStylePreset::TacticalMilitary) {
+			nr = std::clamp(lum * 0.62f + r * 0.12f, 0.0f, 1.0f);
+			ng = std::clamp(lum * 0.74f + g * 0.16f + 0.03f, 0.0f, 1.0f);
+			nb = std::clamp(lum * 0.50f + b * 0.06f, 0.0f, 1.0f);
+		} else if (preset == GuiAtlasStylePreset::SciFiHolo) {
+			nr = std::clamp(lum * 0.24f + r * 0.10f, 0.0f, 1.0f);
+			ng = std::clamp(lum * 0.78f + g * 0.22f + 0.04f, 0.0f, 1.0f);
+			nb = std::clamp(lum * 0.96f + b * 0.30f + 0.08f, 0.0f, 1.0f);
+		}
+		p.r = static_cast<std::uint8_t>(std::round(nr * 255.0f));
+		p.g = static_cast<std::uint8_t>(std::round(ng * 255.0f));
+		p.b = static_cast<std::uint8_t>(std::round(nb * 255.0f));
+	}
+}
+
+} // namespace
+
+GuiAtlas buildGuiAtlas(const GuiAtlasSettings& rawSettings)
 {
 GuiAtlas atlas;
-if (settings.atlasWidth == 0) return atlas;
+if (rawSettings.atlasWidth == 0) return atlas;
+
+GuiAtlasSettings settings = rawSettings;
+if (settings.stylePreset == GuiAtlasStylePreset::Parchment) {
+	if (settings.bevelWidth <= 0.0f) settings.bevelWidth = 1.8f;
+	if (settings.faceTint == glm::fvec3(1.0f)) settings.faceTint = glm::fvec3(1.42f, 1.30f, 0.96f);
+} else if (settings.stylePreset == GuiAtlasStylePreset::TacticalMilitary) {
+	if (settings.bevelWidth <= 0.0f) settings.bevelWidth = 1.5f;
+	if (settings.faceTint == glm::fvec3(1.0f)) settings.faceTint = glm::fvec3(0.80f, 0.94f, 0.72f);
+} else if (settings.stylePreset == GuiAtlasStylePreset::SciFiHolo) {
+	if (settings.bevelWidth <= 0.0f) settings.bevelWidth = 1.2f;
+	if (settings.faceTint == glm::fvec3(1.0f)) settings.faceTint = glm::fvec3(0.46f, 1.16f, 1.48f);
+}
 
 std::vector<PendingElement> elements;
 elements.reserve(GuiAtlasPartCount);
@@ -1076,6 +1126,9 @@ add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,
 	atlas.image = Gfx::Rgba8Image(sheetWidth, atlasHeight);
 	for (const std::size_t index : packedElements) {
 		blitImage(atlas.image, elements[index].image, rectangles[index].x, rectangles[index].y);
+	}
+	if (settings.stylePreset != GuiAtlasStylePreset::CrpgStone) {
+		applyStylePresetGrade(atlas.image, settings.stylePreset);
 	}
 	atlas.parts = std::move(rectangles);
 	return atlas;

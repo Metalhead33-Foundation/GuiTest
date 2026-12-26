@@ -571,7 +571,7 @@ void WindowFrame::render(GuiRenderer& renderer)
 
 	if (!collapsed_) {
 		if (themedTheme_ != nullptr) {
-			if (const std::optional<ThemeSkin> bg = themedTheme_->skin(ThemeElement::WindowBackground, state())) {
+			if (const std::optional<ThemeSkin> bg = themedTheme_->skin(ThemeElement::WindowBackground, styleClass(), state())) {
 				drawSkin(renderer, *bg, tl, br);
 			} else {
 				drawSolidRect(renderer, tl, br, style_.background);
@@ -585,7 +585,7 @@ void WindowFrame::render(GuiRenderer& renderer)
 	const glm::fvec2 barTl(bar.x, bar.y);
 	const glm::fvec2 barBr(bar.right(), bar.bottom());
 	if (themedTheme_ != nullptr) {
-		if (const std::optional<ThemeSkin> barSkin = themedTheme_->skin(ThemeElement::WindowTitleBar, state())) {
+		if (const std::optional<ThemeSkin> barSkin = themedTheme_->skin(ThemeElement::WindowTitleBar, styleClass(), state())) {
 			drawSkin(renderer, *barSkin, barTl, barBr);
 		} else {
 			drawSolidRect(renderer, barTl, barBr, active_ ? style_.titleBarActive : style_.titleBar);

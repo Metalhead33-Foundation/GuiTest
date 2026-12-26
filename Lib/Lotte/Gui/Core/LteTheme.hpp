@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -148,8 +149,54 @@ struct ThemePartTransform {
 	bool sliceMirrorVertical = false;
 };
 
+/** @brief Composition role of one layer inside a multi-layer @ref Lotte::Gui::ThemeSkin. */
+enum class ThemeSkinLayerKind : std::uint8_t {
+	NineSlice,       /**< Nine-sliced textured frame or fill. */
+	TiledFill,       /**< Repeating tiled texture fill at native source size. */
+	CornerOrnaments, /**< Single corner sprite stamped/mirrored at all four corners. */
+	TintFill         /**< Solid coloured overlay (e.g. additive sheen or hover glow). */
+};
+
+/** @brief One ordered draw layer inside a composable @ref Lotte::Gui::ThemeSkin. */
+struct ThemeSkinLayer {
+	/** @brief How this layer draws its geometry. */
+	ThemeSkinLayerKind kind = ThemeSkinLayerKind::NineSlice;
+	/** @brief Blend mode applied while rendering this layer. */
+	GuiBlendMode blendMode = GuiBlendMode::Alpha;
+	/** @brief Texture and sampler for textured layer kinds. */
+	GuiTextureBinding binding {};
+	/** @brief Top-left and bottom-right UV of the source region. */
+	glm::fvec2 uv[2] = { glm::fvec2(0.0f), glm::fvec2(1.0f) };
+	/** @brief Tint or solid fill colour multiplied into the draw tint. */
+	glm::fvec4 tint = glm::fvec4(1.0f);
+	/** @brief Nine-slice source margins for @ref ThemeSkinLayerKind::NineSlice. */
+	ThemeSlice slice {};
+	/** @brief Full source-region size in pixels. */
+	glm::fvec2 sourceSize = glm::fvec2(0.0f);
+	/** @brief Destination inset `(left, top, right, bottom)` in pixels; negative expands outward. */
+	glm::fvec4 inset = glm::fvec4(0.0f);
+	/** @brief Optional ornament pixel size for @ref ThemeSkinLayerKind::CornerOrnaments. */
+	glm::fvec2 ornamentSize = glm::fvec2(0.0f);
+	/** @brief Mirror the sampled source horizontally. */
+	bool flipHorizontal = false;
+	/** @brief Mirror the sampled source vertically. */
+	bool flipVertical = false;
+	/** @brief Repeat edges/middle along X instead of stretching them. */
+	bool tileHorizontal = false;
+	/** @brief Repeat edges/middle along Y instead of stretching them. */
+	bool tileVertical = false;
+	/** @brief Source is horizontally compact: right band mirrors left. */
+	bool sliceMirrorHorizontal = false;
+	/** @brief Source is vertically compact: bottom band mirrors top. */
+	bool sliceMirrorVertical = false;
+};
+
 /** @brief One texture region a widget can draw, optionally nine-sliced. */
 struct ThemeSkin {
+	/** @brief Blend mode applied while drawing the base skin quad(s). */
+	GuiBlendMode blendMode = GuiBlendMode::Alpha;
+	/** @brief Optional ordered layers composed on top of (or instead of) the base skin. */
+	std::vector<ThemeSkinLayer> layers;
 	/** @brief Texture and sampler containing the region. */
 	GuiTextureBinding binding {};
 	/** @brief Top-left and bottom-right UV of the source region. */
@@ -265,6 +312,19 @@ public:
 	virtual std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const = 0;
 
 	/**
+	 * @brief Returns the skin for an element with an optional style-class variant.
+	 * @param element Part to draw.
+	 * @param styleClass Optional variant name (e.g. `"primary"`, `"holo"`).
+	 * @param state Widget-state bitmask.
+	 */
+	virtual std::optional<ThemeSkin> skin(ThemeElement element, std::string_view styleClass,
+										  WidgetState state) const
+	{
+		(void)styleClass;
+		return skin(element, state);
+	}
+
+	/**
 	 * @brief Returns the text styling for one semantic role/state combination.
 	 * @param role Text role.
 	 * @param state Widget-state bitmask.
@@ -292,10 +352,30 @@ public:
 	}
 
 	/**
+	 * @brief Returns element caption styling with an optional style-class variant.
+	 */
+	virtual std::optional<Text::TextAttributes> elementTextStyle(ThemeElement element,
+																std::string_view styleClass,
+																WidgetState state) const
+	{
+		(void)styleClass;
+		return elementTextStyle(element, state);
+	}
+
+	/**
 	 * @brief Returns spacing/size hints for one element.
 	 * @param element Part whose metrics are requested.
 	 */
 	virtual ThemeMetrics metrics(ThemeElement element) const = 0;
+
+	/**
+	 * @brief Returns spacing/size hints with an optional style-class variant.
+	 */
+	virtual ThemeMetrics metrics(ThemeElement element, std::string_view styleClass) const
+	{
+		(void)styleClass;
+		return metrics(element);
+	}
 
 	/**
 	 * @brief Returns the authored sound cue identifier for @p role, or empty when unset.
