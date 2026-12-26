@@ -877,10 +877,12 @@ private:
 	SkinPaletteBinding paletteBinding_ = SkinPaletteBinding::StorageBuffer;
 	bool instanced_ = false;
 	Buffer paletteFallback_;
-	Buffer batchUniformBuffer_;
-	std::uint32_t batchUniformCapacity_ = 0u;
-	Buffer batchMorphUniformBuffer_;
-	std::uint32_t batchMorphUniformCapacity_ = 0u;
+	static constexpr std::size_t kBatchRingSize = 3u;
+	std::array<Buffer, kBatchRingSize> batchUniformBuffers_ {};
+	std::array<std::uint32_t, kBatchRingSize> batchUniformCapacities_ {};
+	std::array<Buffer, kBatchRingSize> batchMorphUniformBuffers_ {};
+	std::array<std::uint32_t, kBatchRingSize> batchMorphUniformCapacities_ {};
+	std::size_t batchRingSlot_ = 0u;
 };
 
 } // namespace Gfx

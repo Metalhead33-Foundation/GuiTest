@@ -598,47 +598,75 @@ FragmentOutput main(VsOutput input) {
                           saturate(surface.surfaceParameters.y), 0.0);
     }
 
-    // Named material surface slots: each map is sampled directly with its channel contract.
-    const float clearcoatFactor = saturate(materialSurface.clearcoat.x *
-        clearcoatTexture.Sample(clearcoatSampler, uvFor(6u, input.uv, input.uv1)).r);
-    const float clearcoatRoughness = saturate(materialSurface.clearcoat.y *
-        clearcoatRoughnessTexture.Sample(clearcoatSampler,
-            uvFor(7u, input.uv, input.uv1)).g);
-    const float3 clearcoatNormalEncoded =
-        clearcoatNormalTexture.Sample(clearcoatSampler, uvFor(8u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
-    const float3 clearcoatNormalSample =
-        dot(clearcoatNormalEncoded, clearcoatNormalEncoded) < 1e-8
-        ? float3(0.0, 0.0, 1.0) : clearcoatNormalEncoded;
-    const float3 sheenColour = srgbToLinear(
-        sheenColourTexture.Sample(sheenSampler, uvFor(9u, input.uv, input.uv1)).rgb)
-        * materialSurface.sheen.rgb;
-    const float sheenRoughness = saturate(materialSurface.sheen.a *
-        sheenRoughnessTexture.Sample(sheenSampler, uvFor(10u, input.uv, input.uv1)).a);
-    const float transmissionFactor = saturate(materialSurface.transmission.x *
-        transmissionTexture.Sample(transmissionSampler, uvFor(11u, input.uv, input.uv1)).r);
-    const float volumeThickness = max(materialSurface.transmission.y *
-        thicknessTexture.Sample(transmissionSampler, uvFor(12u, input.uv, input.uv1)).g, 0.0);
-    const float iridescenceFactor = saturate(materialSurface.transmission.w *
-        iridescenceTexture.Sample(iridescenceSampler, uvFor(13u, input.uv, input.uv1)).r);
-    const float iridescenceThickness = lerp(materialSurface.iridescence.y, materialSurface.iridescence.z,
-        saturate(iridescenceThicknessTexture.Sample(iridescenceSampler,
-            uvFor(14u, input.uv, input.uv1)).g));
-    const float anisotropyStrength = saturate(materialSurface.anisotropy.x *
-        anisotropyTexture.Sample(anisotropySampler, uvFor(15u, input.uv, input.uv1)).b);
-    const float2 anisotropyDirection =
-        anisotropyTexture.Sample(anisotropySampler, uvFor(15u, input.uv, input.uv1)).rg * 2.0 - 1.0;
-    const float anisotropyRotation = materialSurface.anisotropy.y +
-        (dot(anisotropyDirection, anisotropyDirection) > 1e-8
-        ? atan2(anisotropyDirection.y, anisotropyDirection.x) : 0.0);
+    // Named material surface slots: each extension map is guarded by its uniform factor so
+    // materials without that lobe skip the texture fetch and trig math completely (coherent
+    // warp-wide branch over `materialSurface`).
+    float clearcoatFactor = 0.0;
+    float clearcoatRoughness = 0.0;
+    float3 clearcoatNormalSample = float3(0.0, 0.0, 1.0);
+    if (materialSurface.clearcoat.x > 0.0) {
+        clearcoatFactor = saturate(materialSurface.clearcoat.x *
+            clearcoatTexture.Sample(clearcoatSampler, uvFor(6u, input.uv, input.uv1)).r);
+        clearcoatRoughness = saturate(materialSurface.clearcoat.y *
+            clearcoatRoughnessTexture.Sample(clearcoatSampler,
+                uvFor(7u, input.uv, input.uv1)).g);
+        const float3 clearcoatNormalEncoded =
+            clearcoatNormalTexture.Sample(clearcoatSampler, uvFor(8u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
+        clearcoatNormalSample =
+            dot(clearcoatNormalEncoded, clearcoatNormalEncoded) < 1e-8
+            ? float3(0.0, 0.0, 1.0) : clearcoatNormalEncoded;
+    }
+    float3 sheenColour = float3(0.0, 0.0, 0.0);
+    float sheenRoughness = 0.0;
+    if (any(materialSurface.sheen.rgb > 0.0)) {
+        sheenColour = srgbToLinear(
+            sheenColourTexture.Sample(sheenSampler, uvFor(9u, input.uv, input.uv1)).rgb)
+            * materialSurface.sheen.rgb;
+        sheenRoughness = saturate(materialSurface.sheen.a *
+            sheenRoughnessTexture.Sample(sheenSampler, uvFor(10u, input.uv, input.uv1)).a);
+    }
+    float transmissionFactor = 0.0;
+    if (materialSurface.transmission.x > 0.0) {
+        transmissionFactor = saturate(materialSurface.transmission.x *
+            transmissionTexture.Sample(transmissionSampler, uvFor(11u, input.uv, input.uv1)).r);
+    }
+    float volumeThickness = 0.0;
+    if (materialSurface.transmission.y > 0.0) {
+        volumeThickness = max(materialSurface.transmission.y *
+            thicknessTexture.Sample(transmissionSampler, uvFor(12u, input.uv, input.uv1)).g, 0.0);
+    }
+    float iridescenceFactor = 0.0;
+    float iridescenceThickness = materialSurface.iridescence.y;
+    if (materialSurface.transmission.w > 0.0) {
+        iridescenceFactor = saturate(materialSurface.transmission.w *
+            iridescenceTexture.Sample(iridescenceSampler, uvFor(13u, input.uv, input.uv1)).r);
+        iridescenceThickness = lerp(materialSurface.iridescence.y, materialSurface.iridescence.z,
+            saturate(iridescenceThicknessTexture.Sample(iridescenceSampler,
+                uvFor(14u, input.uv, input.uv1)).g));
+    }
+    float anisotropyStrength = 0.0;
+    float anisotropyRotation = materialSurface.anisotropy.y;
+    if (materialSurface.anisotropy.x > 0.0) {
+        const float3 anisoSample = anisotropyTexture.Sample(anisotropySampler,
+            uvFor(15u, input.uv, input.uv1)).rgb;
+        anisotropyStrength = saturate(materialSurface.anisotropy.x * anisoSample.b);
+        const float2 anisotropyDirection = anisoSample.rg * 2.0 - 1.0;
+        anisotropyRotation +=
+            (dot(anisotropyDirection, anisotropyDirection) > 1e-8
+            ? atan2(anisotropyDirection.y, anisotropyDirection.x) : 0.0);
+    }
     const float specularFactor = saturate(materialSurface.specular.x *
         specularTexture.Sample(specularSampler, uvFor(16u, input.uv, input.uv1)).a);
     const float3 specularColour = srgbToLinear(
         specularColourTexture.Sample(specularSampler, uvFor(17u, input.uv, input.uv1)).rgb) *
         float3(materialSurface.specular.y, materialSurface.specular.z, materialSurface.specular.w);
-    const float3 multiscatterColour = srgbToLinear(
-        multiscatterColourTexture.Sample(anisotropySampler, uvFor(18u, input.uv, input.uv1)).rgb) *
-        materialSurface.scatter.rgb;
     const float scatterStrength = saturate(materialSurface.scatter.a);
+    float3 multiscatterColour = float3(0.0, 0.0, 0.0);
+    if (scatterStrength > 0.0 && transmissionFactor > 0.0) {
+        multiscatterColour = srgbToLinear(
+            multiscatterColourTexture.Sample(anisotropySampler, uvFor(18u, input.uv, input.uv1)).rgb) *
+            materialSurface.scatter.rgb;
+    }
     albedo *= (1.0 - transmissionFactor);
 
     // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent
@@ -681,24 +709,31 @@ FragmentOutput main(VsOutput input) {
     const float3 baseF0 = lerp(specularDielectric, albedo, metallic);
     // Thin-film interference tints the final F0, including a conductor's. The dielectric floor
     // keeps a black metal from swallowing the film tint entirely.
-    const float3 thinFilm = lerp(float3(1.0, 1.0, 1.0),
-        thinFilmTint(iridescenceThickness, materialSurface.iridescence.x), iridescenceFactor);
-    const float3 filmFloor = lerp(float3(baseDielectricF0, baseDielectricF0, baseDielectricF0),
-        float3(0.35, 0.35, 0.35), saturate(metallic));
-    const float3 iridescentF0 = min(max(baseF0, filmFloor) * thinFilm,
-        float3(1.0, 1.0, 1.0));
-    const float3 f0 = lerp(baseF0, iridescentF0, iridescenceFactor);
+    float3 f0 = baseF0;
+    if (iridescenceFactor > 0.0) {
+        const float3 thinFilm = lerp(float3(1.0, 1.0, 1.0),
+            thinFilmTint(iridescenceThickness, materialSurface.iridescence.x), iridescenceFactor);
+        const float3 filmFloor = lerp(float3(baseDielectricF0, baseDielectricF0, baseDielectricF0),
+            float3(0.35, 0.35, 0.35), saturate(metallic));
+        const float3 iridescentF0 = min(max(baseF0, filmFloor) * thinFilm,
+            float3(1.0, 1.0, 1.0));
+        f0 = lerp(baseF0, iridescentF0, iridescenceFactor);
+    }
 
     // KHR_materials_anisotropy: the anisotropy direction is the direction of increased roughness.
     // at = mix(materialAlphaRoughness, 1, strength^2), ab = materialAlphaRoughness; the
     // bitangent is rebuilt as cross(N, T) after the tangent-space direction rotation.
-    const float anisoRotation = anisotropyRotation;
-    const float anisoCosine = cos(anisoRotation);
-    const float anisoSine = sin(anisoRotation);
-    const float3 anisoT = normalize(tangent * anisoCosine + bitangent * anisoSine);
-    const float3 anisoB = normalize(cross(n, anisoT));
-    const float alphaT = max(lerp(alpha, 1.0, anisotropyStrength * anisotropyStrength), 1e-4);
+    float3 anisoT = tangent;
+    float3 anisoB = bitangent;
+    float alphaT = max(alpha, 1e-4);
     const float alphaB = max(alpha, 1e-4);
+    if (anisotropyStrength > 0.0) {
+        const float anisoCosine = cos(anisotropyRotation);
+        const float anisoSine = sin(anisotropyRotation);
+        anisoT = normalize(tangent * anisoCosine + bitangent * anisoSine);
+        anisoB = normalize(cross(n, anisoT));
+        alphaT = max(lerp(alpha, 1.0, anisotropyStrength * anisotropyStrength), 1e-4);
+    }
     // The direct term's visibility (step 4). The main-light shadow map can also attenuate the
     // ambient/IBL term by `ambient.a` (kept at zero by default so the CPU reference and the
     // `[shading]` parity rows are unchanged); a scene with a roof uses it to keep recessed walls

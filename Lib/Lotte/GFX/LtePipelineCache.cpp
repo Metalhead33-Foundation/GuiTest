@@ -44,11 +44,7 @@ PipelineKey pipelineKeyFor(const Pipeline& pipeline, const Kld::PipelineBindingL
 	key.patchControlPoints = patchControlPoints;
 	key.skinned = skinned;
 	for (const ShaderBinary& binary : pipeline.shaderBinaries()) {
-		key.shaderHash = mix(key.shaderHash, static_cast<std::uint64_t>(binary.stage()));
-		key.shaderHash = mix(key.shaderHash, binary.words().size());
-		for (const std::uint32_t word : binary.words()) {
-			key.shaderHash = mix(key.shaderHash, word);
-		}
+		key.shaderHash = mix(key.shaderHash, binary.contentHash());
 	}
 	const Kld::VertexDescriptor vertex = pipeline.vertexInput();
 	key.vertexHash = mix(key.vertexHash, vertex.stride);
@@ -331,8 +327,19 @@ Kld::HandleId MaterialPipelineCache::acquireFixed(ResourceFactory& factory, cons
 						  const Kld::PipelineBindingLayout* binding,
 						  std::uint32_t patchControlPoints, bool skinned)
 {
+	return acquireFixedWithKey(factory, name, pipeline,
+				   pipelineKeyFor(pipeline, binding, patchControlPoints, skinned),
+				   fixed, binding);
+}
+
+Kld::HandleId MaterialPipelineCache::acquireFixedWithKey(ResourceFactory& factory, const char* name,
+							 const Pipeline& pipeline,
+							 const PipelineKey& pipelineKey,
+							 const Kld::GraphicsPipelineState& fixed,
+							 const Kld::PipelineBindingLayout* binding)
+{
 	MaterialPipelineKey key;
-	key.pipeline = pipelineKeyFor(pipeline, binding, patchControlPoints, skinned);
+	key.pipeline = pipelineKey;
 	key.stateHash = pipelineStateHash(fixed);
 	const auto found = entries_.find(key);
 	if (found != entries_.end()) return found->second->handle.id();

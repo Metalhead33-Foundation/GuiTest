@@ -124,6 +124,7 @@
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
@@ -1321,12 +1322,16 @@ private:
 	Buffer batchLightsBuffer_;
 	bool hasBatchLights_ = false;
 	PunctualLightBlock lastBatchLights_ {};
-	Buffer batchSurfaceBuffer_;
-	std::uint32_t batchSurfaceCapacity_ = 0u;
-	Buffer batchMaterialSurfaceBuffer_;
-	std::uint32_t batchMaterialSurfaceCapacity_ = 0u;
-	Buffer batchMorphUniformBuffer_;
-	std::uint32_t batchMorphUniformCapacity_ = 0u;
+	static constexpr std::size_t kBatchRingSize = 3u;
+	std::array<Buffer, kBatchRingSize> batchSurfaceBuffers_ {};
+	std::array<std::uint32_t, kBatchRingSize> batchSurfaceCapacities_ {};
+	std::array<Buffer, kBatchRingSize> batchMaterialSurfaceBuffers_ {};
+	std::array<std::uint32_t, kBatchRingSize> batchMaterialSurfaceCapacities_ {};
+	std::array<Buffer, kBatchRingSize> batchMorphUniformBuffers_ {};
+	std::array<std::uint32_t, kBatchRingSize> batchMorphUniformCapacities_ {};
+	std::size_t batchRingSlot_ = 0u;
+	PipelineKey batchPipelineKey_ {};
+	bool hasBatchPipelineKey_ = false;
 };
 
 } // namespace Gfx

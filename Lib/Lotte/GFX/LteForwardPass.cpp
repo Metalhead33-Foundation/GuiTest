@@ -1400,6 +1400,20 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 	if (morphing_) {
 		uniqueMorphs.reserve(16u);
 	}
+	// Advance the 3-slot uniform slab ring so back-to-back batches never overwrite in-flight reads.
+	const std::size_t ringSlot = batchRingSlot_;
+	batchRingSlot_ = (batchRingSlot_ + 1u) % kBatchRingSize;
+	Buffer& batchSurfaceBuffer = batchSurfaceBuffers_[ringSlot];
+	std::uint32_t& batchSurfaceCapacity = batchSurfaceCapacities_[ringSlot];
+	Buffer& batchMaterialSurfaceBuffer = batchMaterialSurfaceBuffers_[ringSlot];
+	std::uint32_t& batchMaterialSurfaceCapacity = batchMaterialSurfaceCapacities_[ringSlot];
+	Buffer& batchMorphUniformBuffer = batchMorphUniformBuffers_[ringSlot];
+	std::uint32_t& batchMorphUniformCapacity = batchMorphUniformCapacities_[ringSlot];
+	if (!hasBatchPipelineKey_) {
+		batchPipelineKey_ = pipelineKeyFor(pipeline_, &layout_->binding, 0, skinning_);
+		hasBatchPipelineKey_ = true;
+	}
+
 	const Kld::HandleId defaultPipeline = borrowedPipeline_ != 0 ? borrowedPipeline_ : pipelineHandle_.id();
 	const float invW = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
 	const float invH = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
@@ -1415,8 +1429,10 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 		ResolvedDraw r;
 		r.sourceIndex = idx;
 		r.pipelineId = draw.pipelineCache != nullptr
-			? draw.pipelineCache->acquire(*factory_, "LotteForwardPass", pipeline_,
-										  draw.state, draw.frontFace, &layout_->binding, 0, skinning_)
+			? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
+													  batchPipelineKey_,
+													  pipelineStateFor(draw.state, draw.frontFace),
+													  &layout_->binding)
 			: defaultPipeline;
 
 		if (!uniqueSurfaces.empty() && sameSurface(uniqueSurfaces.back(), draw.surface)) {
@@ -1473,17 +1489,17 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 			std::memcpy(payload->data() + i * kSurfaceStride, &uniqueSurfaces[i],
 						sizeof(Material::SurfaceConstants));
 		}
-		if (batchSurfaceBuffer_.id() == 0u || batchSurfaceCapacity_ < bytes) {
-			std::uint32_t newCap = std::max<std::uint32_t>(batchSurfaceCapacity_ * 2u, kSurfaceStride * 64u);
+		if (batchSurfaceBuffer.id() == 0u || batchSurfaceCapacity < bytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchSurfaceCapacity * 2u, kSurfaceStride * 64u);
 			while (newCap < bytes) {
 				newCap *= 2u;
 			}
-			batchSurfaceBuffer_ = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
-			batchSurfaceCapacity_ = newCap;
+			batchSurfaceBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchSurfaceCapacity = newCap;
 		}
 		factory_->retain(payload);
 		commands.push({ Kld::Opcode::UpdateBufferObject,
-			{ .opUpdateBufferObject = { batchSurfaceBuffer_.id(), 0u, bytes, payload->data() } } });
+			{ .opUpdateBufferObject = { batchSurfaceBuffer.id(), 0u, bytes, payload->data() } } });
 	}
 	{
 		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueMatSurfaces.size()) * kMatSurfaceStride;
@@ -1492,17 +1508,17 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 			std::memcpy(payload->data() + i * kMatSurfaceStride, &uniqueMatSurfaces[i],
 						sizeof(MaterialSurfaceUniforms));
 		}
-		if (batchMaterialSurfaceBuffer_.id() == 0u || batchMaterialSurfaceCapacity_ < bytes) {
-			std::uint32_t newCap = std::max<std::uint32_t>(batchMaterialSurfaceCapacity_ * 2u, kMatSurfaceStride * 64u);
+		if (batchMaterialSurfaceBuffer.id() == 0u || batchMaterialSurfaceCapacity < bytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchMaterialSurfaceCapacity * 2u, kMatSurfaceStride * 64u);
 			while (newCap < bytes) {
 				newCap *= 2u;
 			}
-			batchMaterialSurfaceBuffer_ = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
-			batchMaterialSurfaceCapacity_ = newCap;
+			batchMaterialSurfaceBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchMaterialSurfaceCapacity = newCap;
 		}
 		factory_->retain(payload);
 		commands.push({ Kld::Opcode::UpdateBufferObject,
-			{ .opUpdateBufferObject = { batchMaterialSurfaceBuffer_.id(), 0u, bytes, payload->data() } } });
+			{ .opUpdateBufferObject = { batchMaterialSurfaceBuffer.id(), 0u, bytes, payload->data() } } });
 	}
 	if (morphing_) {
 		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueMorphs.size()) * kMorphStride;
@@ -1510,17 +1526,17 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 		for (std::size_t i = 0u; i < uniqueMorphs.size(); ++i) {
 			std::memcpy(payload->data() + i * kMorphStride, &uniqueMorphs[i], sizeof(MorphUniforms));
 		}
-		if (batchMorphUniformBuffer_.id() == 0u || batchMorphUniformCapacity_ < bytes) {
-			std::uint32_t newCap = std::max<std::uint32_t>(batchMorphUniformCapacity_ * 2u, kMorphStride * 16u);
+		if (batchMorphUniformBuffer.id() == 0u || batchMorphUniformCapacity < bytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchMorphUniformCapacity * 2u, kMorphStride * 16u);
 			while (newCap < bytes) {
 				newCap *= 2u;
 			}
-			batchMorphUniformBuffer_ = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
-			batchMorphUniformCapacity_ = newCap;
+			batchMorphUniformBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchMorphUniformCapacity = newCap;
 		}
 		factory_->retain(payload);
 		commands.push({ Kld::Opcode::UpdateBufferObject,
-			{ .opUpdateBufferObject = { batchMorphUniformBuffer_.id(), 0u, bytes, payload->data() } } });
+			{ .opUpdateBufferObject = { batchMorphUniformBuffer.id(), 0u, bytes, payload->data() } } });
 	}
 
 	// Open ONE render pass for the whole batch.
@@ -1660,13 +1676,13 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 		}
 		if (r.surfaceOffset != lastSurfaceOffset) {
 			commands.push({ Kld::Opcode::BindUniformBuffer,
-							{ .opBindUniformBuffer = { 1u, batchSurfaceBuffer_.id(), r.surfaceOffset,
+							{ .opBindUniformBuffer = { 1u, batchSurfaceBuffer.id(), r.surfaceOffset,
 													   static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)) } } });
 			lastSurfaceOffset = r.surfaceOffset;
 		}
 		if (r.matSurfaceOffset != lastMatSurfaceOffset) {
 			commands.push({ Kld::Opcode::BindUniformBuffer,
-							{ .opBindUniformBuffer = { 3u, batchMaterialSurfaceBuffer_.id(), r.matSurfaceOffset,
+							{ .opBindUniformBuffer = { 3u, batchMaterialSurfaceBuffer.id(), r.matSurfaceOffset,
 													   static_cast<std::uint32_t>(sizeof(MaterialSurfaceUniforms)) } } });
 			lastMatSurfaceOffset = r.matSurfaceOffset;
 		}
@@ -1719,7 +1735,7 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 		if (morphing_) {
 			if (r.morphOffset != lastMorphOffset) {
 				commands.push({ Kld::Opcode::BindUniformBuffer,
-								{ .opBindUniformBuffer = { 5u, batchMorphUniformBuffer_.id(), r.morphOffset,
+								{ .opBindUniformBuffer = { 5u, batchMorphUniformBuffer.id(), r.morphOffset,
 														   static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
 				lastMorphOffset = r.morphOffset;
 			}

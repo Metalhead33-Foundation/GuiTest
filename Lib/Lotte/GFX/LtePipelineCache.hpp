@@ -176,6 +176,16 @@ public:
 						 const Kld::PipelineBindingLayout* binding = nullptr,
 						 std::uint32_t patchControlPoints = 0,
 						 bool skinned = false);
+	/**
+	 * @brief Returns the cached or newly created pipeline for a precomputed @p pipelineKey and @p fixed state.
+	 *
+	 * Avoids calling @ref pipelineKeyFor when the caller already computed the shader/layout/binding key.
+	 */
+	[[nodiscard]] Kld::HandleId acquireFixedWithKey(ResourceFactory& factory, const char* name,
+							const Pipeline& pipeline,
+							const PipelineKey& pipelineKey,
+							const Kld::GraphicsPipelineState& fixed,
+							const Kld::PipelineBindingLayout* binding = nullptr);
 	/** @brief Number of distinct cached pipelines. */
 	[[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
 	/** @brief Drops every cached handle, destroying them through their RAII owners. */

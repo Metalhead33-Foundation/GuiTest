@@ -977,6 +977,14 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 		uploadObject(ObjectUniforms {});
 	}
 
+	// Advance the 3-slot uniform slab ring so back-to-back batches never overwrite in-flight reads.
+	const std::size_t ringSlot = batchRingSlot_;
+	batchRingSlot_ = (batchRingSlot_ + 1u) % kBatchRingSize;
+	Buffer& batchUniformBuffer = batchUniformBuffers_[ringSlot];
+	std::uint32_t& batchUniformCapacity = batchUniformCapacities_[ringSlot];
+	Buffer& batchMorphUniformBuffer = batchMorphUniformBuffers_[ringSlot];
+	std::uint32_t& batchMorphUniformCapacity = batchMorphUniformCapacities_[ringSlot];
+
 	// 256-byte stride satisfies D3D12 / Vulkan minUniformBufferOffsetAlignment across GPUs.
 	constexpr std::uint32_t kUniformStride = 256u;
 	const std::uint32_t tileBufferBytes = static_cast<std::uint32_t>(tiles.size()) * kUniformStride;
@@ -987,17 +995,17 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 		u.worldOrigin = glm::fvec4(worldOrigin_, 0.0f);
 		std::memcpy(tileData->data() + i * kUniformStride, &u, sizeof(u));
 	}
-	if (batchUniformBuffer_.id() == 0u || batchUniformCapacity_ < tileBufferBytes) {
-		std::uint32_t newCap = std::max<std::uint32_t>(batchUniformCapacity_ * 2u, kUniformStride * 8u);
+	if (batchUniformBuffer.id() == 0u || batchUniformCapacity < tileBufferBytes) {
+		std::uint32_t newCap = std::max<std::uint32_t>(batchUniformCapacity * 2u, kUniformStride * 8u);
 		while (newCap < tileBufferBytes) {
 			newCap *= 2u;
 		}
-		batchUniformBuffer_ = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
-		batchUniformCapacity_ = newCap;
+		batchUniformBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+		batchUniformCapacity = newCap;
 	}
 	factory_->retain(tileData);
 	commands.push({ Kld::Opcode::UpdateBufferObject,
-		{ .opUpdateBufferObject = { batchUniformBuffer_.id(), 0u, tileBufferBytes,
+		{ .opUpdateBufferObject = { batchUniformBuffer.id(), 0u, tileBufferBytes,
 									tileData->data() } } });
 
 	// Pre-pack morph uniforms and update morph weight buffers before opening the pass.
@@ -1037,17 +1045,17 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 		for (std::size_t i = 0u; i < uniqueMorphs.size(); ++i) {
 			std::memcpy(morphData->data() + i * kUniformStride, &uniqueMorphs[i], sizeof(MorphUniforms));
 		}
-		if (batchMorphUniformBuffer_.id() == 0u || batchMorphUniformCapacity_ < morphBytes) {
-			std::uint32_t newCap = std::max<std::uint32_t>(batchMorphUniformCapacity_ * 2u, kUniformStride * 16u);
+		if (batchMorphUniformBuffer.id() == 0u || batchMorphUniformCapacity < morphBytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchMorphUniformCapacity * 2u, kUniformStride * 16u);
 			while (newCap < morphBytes) {
 				newCap *= 2u;
 			}
-			batchMorphUniformBuffer_ = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
-			batchMorphUniformCapacity_ = newCap;
+			batchMorphUniformBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchMorphUniformCapacity = newCap;
 		}
 		factory_->retain(morphData);
 		commands.push({ Kld::Opcode::UpdateBufferObject,
-			{ .opUpdateBufferObject = { batchMorphUniformBuffer_.id(), 0u, morphBytes,
+			{ .opUpdateBufferObject = { batchMorphUniformBuffer.id(), 0u, morphBytes,
 										morphData->data() } } });
 	}
 
@@ -1093,7 +1101,7 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 										 static_cast<std::uint32_t>(std::lround(viewport.width)),
 										 static_cast<std::uint32_t>(std::lround(viewport.height)));
 				commands.push({ Kld::Opcode::BindUniformBuffer,
-								{ .opBindUniformBuffer = { 0u, batchUniformBuffer_.id(),
+								{ .opBindUniformBuffer = { 0u, batchUniformBuffer.id(),
 														   static_cast<std::uint32_t>(tileIndex) * kUniformStride,
 														   static_cast<std::uint32_t>(sizeof(ShadowUniforms)) } } });
 				tileConfigured = true;
@@ -1129,7 +1137,7 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 				const std::uint32_t mOffset = drawMorphOffsets[morphCursor++];
 				if (mOffset != lastMorphOffset) {
 					commands.push({ Kld::Opcode::BindUniformBuffer,
-									{ .opBindUniformBuffer = { 5u, batchMorphUniformBuffer_.id(),
+									{ .opBindUniformBuffer = { 5u, batchMorphUniformBuffer.id(),
 															   mOffset,
 															   static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
 					lastMorphOffset = mOffset;

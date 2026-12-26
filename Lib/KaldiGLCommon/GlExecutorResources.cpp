@@ -134,7 +134,13 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 	}
 	const GLenum target = bufferMutationTarget(object->target);
 	glBindBuffer(target, object->name);
-	glBufferSubData(target, op.offset, op.size, op.data);
+	if (op.offset == 0 && op.size == object->size) {
+		// Orphan full-buffer overwrites so the driver allocates fresh storage instead of
+		// stalling until previous frames finish reading the old backing memory.
+		glBufferData(target, object->size, op.data, GL_STREAM_DRAW);
+	} else {
+		glBufferSubData(target, op.offset, op.size, op.data);
+	}
 	glBindBuffer(target, 0);
 	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
