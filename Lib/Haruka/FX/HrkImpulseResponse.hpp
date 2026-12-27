@@ -29,6 +29,7 @@
 #include <memory_resource>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace Hrk {
 

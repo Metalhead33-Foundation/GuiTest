@@ -530,138 +530,162 @@ bool Socket::getDebug() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,IPPROTO_TCP,SO_DEBUG,&retval,&len) == -1) return false;
+	if(getsockopt(sockfd_,IPPROTO_TCP,SO_DEBUG,reinterpret_cast<char*>(&retval),&len) == -1) return false;
 	else return bool(retval.integer);
 }
 void Socket::setDebug(bool nval)
 {
 	int setto = nval;
-	setsockopt(sockfd_,SOL_SOCKET,SO_DEBUG,&setto,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_DEBUG,reinterpret_cast<const char*>(&setto),sizeof(int));
 }
 bool Socket::getBroadcast() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_BROADCAST,&retval,&len) == -1) return false;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_BROADCAST,reinterpret_cast<char*>(&retval),&len) == -1) return false;
 	else return bool(retval.integer);
 }
 void Socket::setBroadcast(bool nval)
 {
 	int setto = nval;
-	setsockopt(sockfd_,SOL_SOCKET,SO_BROADCAST,&setto,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_BROADCAST,reinterpret_cast<const char*>(&setto),sizeof(int));
 }
 bool Socket::getReuseAddr() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_REUSEADDR,&retval,&len) == -1) return false;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_REUSEADDR,reinterpret_cast<char*>(&retval),&len) == -1) return false;
 	else return bool(retval.integer);
 }
 void Socket::setReuseAddr(bool nval)
 {
 	int setto = nval;
-	setsockopt(sockfd_,SOL_SOCKET,SO_REUSEADDR,&setto,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_REUSEADDR,reinterpret_cast<const char*>(&setto),sizeof(int));
 }
 bool Socket::getKeepAlive() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_KEEPALIVE,&retval,&len) == -1) return false;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_KEEPALIVE,reinterpret_cast<char*>(&retval),&len) == -1) return false;
 	else return bool(retval.integer);
 }
 void Socket::setKeepAlive(bool nval)
 {
 	int setto = nval;
-	setsockopt(sockfd_,SOL_SOCKET,SO_KEEPALIVE,&setto,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_KEEPALIVE,reinterpret_cast<const char*>(&setto),sizeof(int));
 }
 int Socket::getOobinline() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_OOBINLINE,&retval,&len) == -1) return -1;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_OOBINLINE,reinterpret_cast<char*>(&retval),&len) == -1) return -1;
 	else return retval.integer;
 }
 void Socket::setOobinline(int nval)
 {
-	setsockopt(sockfd_,SOL_SOCKET,SO_OOBINLINE,&nval,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_OOBINLINE,reinterpret_cast<const char*>(&nval),sizeof(int));
 }
 int Socket::getSndBuffSize() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_SNDBUF,&retval,&len) == -1) return -1;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_SNDBUF,reinterpret_cast<char*>(&retval),&len) == -1) return -1;
 	else return retval.integer;
 }
 void Socket::setSndBuffSize(int nval)
 {
-	setsockopt(sockfd_,SOL_SOCKET,SO_SNDBUF,&nval,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_SNDBUF,reinterpret_cast<const char*>(&nval),sizeof(int));
 }
 int Socket::getRcvBuffSize() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_RCVBUF,&retval,&len) == -1) return -1;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_RCVBUF,reinterpret_cast<char*>(&retval),&len) == -1) return -1;
 	else return retval.integer;
 }
 void Socket::setRcvBuffSize(int nval)
 {
-	setsockopt(sockfd_,SOL_SOCKET,SO_RCVBUF,&nval,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_RCVBUF,reinterpret_cast<const char*>(&nval),sizeof(int));
 }
 bool Socket::getDontRoute() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_DONTROUTE,&retval,&len) == -1) return false;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_DONTROUTE,reinterpret_cast<char*>(&retval),&len) == -1) return false;
 	else return bool(retval.integer);
 }
 void Socket::setDontRoute(bool nval)
 {
 	int setto = nval;
-	setsockopt(sockfd_,SOL_SOCKET,SO_DONTROUTE,&setto,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_DONTROUTE,reinterpret_cast<const char*>(&setto),sizeof(int));
 }
 int Socket::getRclLoWat() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_RCVLOWAT,&retval,&len) == -1) return -1;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_RCVLOWAT,reinterpret_cast<char*>(&retval),&len) == -1) return -1;
 	else return retval.integer;
 }
 void Socket::setRclLoWat(int nval)
 {
-	setsockopt(sockfd_,SOL_SOCKET,SO_RCVLOWAT,&nval,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_RCVLOWAT,reinterpret_cast<const char*>(&nval),sizeof(int));
 }
 timeval Socket::getRcvTimeout() const
 {
+#ifdef _WIN32
+	DWORD ms = 0;
+	SocketLength len = sizeof(ms);
+	if (getsockopt(sockfd_, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&ms), &len) == -1) return timeval();
+	return timeval{ static_cast<long>(ms / 1000u), static_cast<long>((ms % 1000u) * 1000u) };
+#else
 	ReceiptClass retval;
 	SocketLength len=sizeof(timeval);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_RCVTIMEO,&retval,&len) == -1) return timeval();
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_RCVTIMEO,reinterpret_cast<char*>(&retval),&len) == -1) return timeval();
 	else return retval.tim;
+#endif
 }
 void Socket::setRcvTimeout(timeval nval)
 {
-	setsockopt(sockfd_,SOL_SOCKET,SO_RCVTIMEO,&nval,sizeof(timeval));
+#ifdef _WIN32
+	const DWORD ms = static_cast<DWORD>(nval.tv_sec * 1000L + nval.tv_usec / 1000L);
+	setsockopt(sockfd_, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ms), sizeof(ms));
+#else
+	setsockopt(sockfd_,SOL_SOCKET,SO_RCVTIMEO,reinterpret_cast<const char*>(&nval),sizeof(timeval));
+#endif
 }
 int Socket::getSndLoWat() const
 {
 	ReceiptClass retval;
 	SocketLength len=sizeof(int);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_SNDLOWAT,&retval,&len) == -1) return -1;
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_SNDLOWAT,reinterpret_cast<char*>(&retval),&len) == -1) return -1;
 	else return retval.integer;
 }
 void Socket::setSndLoWat(int nval)
 {
-	setsockopt(sockfd_,SOL_SOCKET,SO_SNDLOWAT,&nval,sizeof(int));
+	setsockopt(sockfd_,SOL_SOCKET,SO_SNDLOWAT,reinterpret_cast<const char*>(&nval),sizeof(int));
 }
 timeval Socket::getSndTimeout() const
 {
+#ifdef _WIN32
+	DWORD ms = 0;
+	SocketLength len = sizeof(ms);
+	if (getsockopt(sockfd_, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char*>(&ms), &len) == -1) return timeval();
+	return timeval{ static_cast<long>(ms / 1000u), static_cast<long>((ms % 1000u) * 1000u) };
+#else
 	ReceiptClass retval;
 	SocketLength len=sizeof(timeval);
-	if(getsockopt(sockfd_,SOL_SOCKET,SO_SNDTIMEO,&retval,&len) == -1) return timeval();
+	if(getsockopt(sockfd_,SOL_SOCKET,SO_SNDTIMEO,reinterpret_cast<char*>(&retval),&len) == -1) return timeval();
 	else return retval.tim;
+#endif
 }
 void Socket::setSndTimeout(timeval nval)
 {
-	setsockopt(sockfd_,SOL_SOCKET,SO_SNDTIMEO,&nval,sizeof(timeval));
+#ifdef _WIN32
+	const DWORD ms = static_cast<DWORD>(nval.tv_sec * 1000L + nval.tv_usec / 1000L);
+	setsockopt(sockfd_, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&ms), sizeof(ms));
+#else
+	setsockopt(sockfd_,SOL_SOCKET,SO_SNDTIMEO,reinterpret_cast<const char*>(&nval),sizeof(timeval));
+#endif
 }
 
 }

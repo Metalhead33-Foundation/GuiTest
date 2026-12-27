@@ -28,6 +28,7 @@
 #include <utility>
 #include <variant>
 #include <optional>
+#include <vector>
 
 namespace Euph {
 namespace Media {

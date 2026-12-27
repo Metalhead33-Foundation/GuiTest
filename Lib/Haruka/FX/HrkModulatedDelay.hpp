@@ -14,6 +14,7 @@
 #include <Haruka/Core/HrkAudioPacket.hpp>
 #include <cstddef>
 #include <memory_resource>
+#include <vector>
 
 namespace Hrk {
 namespace FX {

@@ -348,7 +348,16 @@ enum class Scancode : std::uint16_t {
 	Space = 57,        /**< Space. */
 	CapsLock = 58,     /**< Caps Lock. */
 	// Function keys and the system row.
-	F1 = 59,        /**< Function key 1; F2..F10 follow consecutively. */
+	F1 = 59,        /**< Function key 1. */
+	F2 = 60,        /**< Function key 2. */
+	F3 = 61,        /**< Function key 3. */
+	F4 = 62,        /**< Function key 4. */
+	F5 = 63,        /**< Function key 5. */
+	F6 = 64,        /**< Function key 6. */
+	F7 = 65,        /**< Function key 7. */
+	F8 = 66,        /**< Function key 8. */
+	F9 = 67,        /**< Function key 9. */
+	F10 = 68,       /**< Function key 10. */
 	NumLock = 69,   /**< Num Lock. */
 	ScrollLock = 70,/**< Scroll Lock. */
 	F11 = 87,       /**< Function key 11. */

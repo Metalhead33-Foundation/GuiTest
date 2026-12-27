@@ -13,6 +13,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 #include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <Elvavena/Util/Concurrency/ElvAsyncExecutor.hpp>
 

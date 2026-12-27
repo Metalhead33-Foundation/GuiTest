@@ -33,6 +33,12 @@
 #define EUPH_URING_BUNDLE 1
 #endif
 
+// Incremental provided-buffer rings arrived in kernel 6.12 / liburing 2.7 alongside
+// `IORING_CQE_F_BUF_MORE` (a `#define`; `IOU_PBUF_RING_INC` is an enum constant in the same release).
+#if defined(IORING_CQE_F_BUF_MORE)
+#define EUPH_URING_INCREMENTAL_BUF 1
+#endif
+
 // Futex operations and fixed-descriptor installation need liburing 2.6; a 2.3-2.5 header still
 // builds the rest and answers false for these.
 #if IO_URING_VERSION_MAJOR > 2 \
@@ -101,7 +107,9 @@ void fillCompletion(const io_uring_cqe* cqe, Elv::Io::AsyncCompletion& completio
 #if defined(EUPH_URING_MULTISHOT_AND_ZC)
 	completion.notification = (cqe->flags & IORING_CQE_F_NOTIF) != 0;
 	completion.socketNotEmpty = (cqe->flags & IORING_CQE_F_SOCK_NONEMPTY) != 0;
+#if defined(EUPH_URING_INCREMENTAL_BUF)
 	completion.bufferMore = (cqe->flags & IORING_CQE_F_BUF_MORE) != 0;
+#endif
 #endif
 }
 
@@ -749,6 +757,13 @@ bool IoUring::registerProvidedBufferRing(unsigned entries, unsigned bufferSize,
 		return false;
 	}
 
+#if !defined(EUPH_URING_INCREMENTAL_BUF)
+	if (incremental) {
+		impl->error = -ENOSYS;
+		return false;
+	}
+#endif
+
 	const std::size_t metadataBytes = std::size_t(entries) * sizeof(io_uring_buf);
 	void* metadata = ::operator new(metadataBytes, std::align_val_t(providedRingAlignment));
 	std::memset(metadata, 0, metadataBytes);
@@ -767,8 +782,12 @@ bool IoUring::registerProvidedBufferRing(unsigned entries, unsigned bufferSize,
 	registration.ring_addr = reinterpret_cast<std::uint64_t>(metadata);
 	registration.ring_entries = entries;
 	registration.bgid = bgid;
-	const int result = io_uring_register_buf_ring(&impl->ring, &registration,
-		incremental ? IOU_PBUF_RING_INC : 0);
+#if defined(EUPH_URING_INCREMENTAL_BUF)
+	const unsigned regFlags = incremental ? IOU_PBUF_RING_INC : 0;
+#else
+	const unsigned regFlags = 0;
+#endif
+	const int result = io_uring_register_buf_ring(&impl->ring, &registration, regFlags);
 	if (result < 0) {
 		::operator delete(metadata, std::align_val_t(providedRingAlignment));
 		impl->error = result;
@@ -1169,7 +1188,7 @@ bool IoUring::submitFutexWaitv(const void* waits, unsigned count, std::uint64_t 
 
 bool IoUring::submitWaitid(int idType, int id, void* info, int options,
 	std::uint64_t userData) {
-#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+#if defined(EUPH_URING_EXTENDED)
 	if (!isValid() || info == nullptr) return false;
 	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
 	if (sqe == nullptr) {

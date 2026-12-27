@@ -428,6 +428,10 @@ struct CocoaWindow::Impl {
 	static void onInputPreedit(void* owner, const char* utf8, std::int32_t caret);
 	/** @brief Commit sink for @ref inputView. */
 	static void onInputCommit(void* owner, const char* utf8, std::int32_t caret);
+	/** @brief Close-request sink for @ref delegate. */
+	static void deliverCloseRequest(void* owner);
+	/** @brief Backing-scale-change sink for @ref delegate. */
+	static void deliverScaleChange(void* owner);
 	/** @brief Queues a `TextEditing` event for @p text and @p caret (empty cancels the composition). */
 	void queuePreedit(std::string_view text, std::int32_t caret);
 	/** @brief Queues one `Text` event per UTF-8 code point of @p utf8. */
@@ -461,12 +465,10 @@ struct CocoaWindow::Impl {
 	void translateButton(NSEvent* event, MouseButton button, bool pressed);
 };
 
-namespace {
-
 /** @brief The delegate's C callback: pushes one Quit and nothing else. */
-void deliverCloseRequest(void* owner)
+void CocoaWindow::Impl::deliverCloseRequest(void* owner)
 {
-	auto* impl = static_cast<CocoaWindow::Impl*>(owner);
+	auto* impl = static_cast<Impl*>(owner);
 	if (impl == nullptr || impl->state == nullptr) {
 		return;
 	}
@@ -477,9 +479,9 @@ void deliverCloseRequest(void* owner)
 }
 
 /** @brief The delegate's C callback for a backing-scale change: updates the state and queues it. */
-void deliverScaleChange(void* owner)
+void CocoaWindow::Impl::deliverScaleChange(void* owner)
 {
-	auto* impl = static_cast<CocoaWindow::Impl*>(owner);
+	auto* impl = static_cast<Impl*>(owner);
 	if (impl == nullptr || impl->state == nullptr || impl->window == nil) {
 		return;
 	}
@@ -494,8 +496,6 @@ void deliverScaleChange(void* owner)
 	event.window.kind = WindowEventKind::ScaleChanged;
 	event.window.scale = next;
 	impl->ready.push_back(event);
-}
-
 }
 
 }
@@ -860,8 +860,8 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 
 	impl_->delegate = [[SephaWindowDelegate alloc] init];
 	impl_->delegate.owner = impl_.get();
-	impl_->delegate.onClose = &deliverCloseRequest;
-	impl_->delegate.onScaleChange = &deliverScaleChange;
+	impl_->delegate.onClose = &CocoaWindow::Impl::deliverCloseRequest;
+	impl_->delegate.onScaleChange = &CocoaWindow::Impl::deliverScaleChange;
 	[impl_->window setDelegate:impl_->delegate];
 
 	// The `NSTextInputClient` view: a transparent subview over the content view that receives
@@ -1238,7 +1238,9 @@ bool CocoaWindow::supportsTextComposition() const
 
 void CocoaWindow::injectEvent(const Event& event)
 {
-	impl->ready.push_back(event);
+	if (impl_ != nullptr) {
+		impl_->ready.push_back(event);
+	}
 }
 
 bool CocoaWindow::pollEvent(Event& event)
