@@ -1133,4 +1133,32 @@ TEST_CASE("Automatic LOD clustering collapses close vertices", "[lod][mesh][simp
 	CHECK(simplifyMeshByClustering(mesh, 0.0f).vertexCount() == mesh.vertexCount());
 }
 
+TEST_CASE("Intermediate HDR passes keep native row order on y-down backends", "[postchain]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	const Lotte::Gfx::ClipSpaceConventions yDown =
+		Lotte::Gfx::ClipSpaceConventions::fromYAxis(Kld::ClipSpaceYAxis::Down);
+
+	const auto readFlipV = [](const std::vector<Kld::GfxOp>& ops, std::uint32_t expectedBytes) {
+		for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
+			if (it->opcode == Kld::Opcode::CreateBufferObject
+				&& it->opt.opCreateBufferObject.size == expectedBytes
+				&& it->opt.opCreateBufferObject.data != nullptr) {
+				return *static_cast<const float*>(it->opt.opCreateBufferObject.data);
+			}
+		}
+		return -1.0f;
+	};
+
+	Lotte::Gfx::OutlinePass outline = Lotte::Gfx::OutlinePass::create(factory, 16, 16, yDown);
+	CHECK(readFlipV(writeOps(commands), 32u) == Catch::Approx(1.0f));
+	outline.record(4321u, Lotte::Gfx::OutlineSettings {});
+	CHECK(readFlipV(writeOps(commands), 32u) == Catch::Approx(1.0f));
+
+	Lotte::Gfx::WboitPass wboit = Lotte::Gfx::WboitPass::create(factory, 16, 16, yDown);
+	CHECK(readFlipV(writeOps(commands), 16u) == Catch::Approx(1.0f));
+	(void)wboit;
+}
+
 

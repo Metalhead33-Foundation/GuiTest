@@ -124,9 +124,12 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	case SsaoVariant::DepthDifference:
 		break;
 	}
-	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
-		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
+	factory_->retain(uniformData_);
 	CommandBuffer& commands = factory_->commands();
+	commands.push({ Kld::Opcode::UpdateBufferObject,
+		{ .opUpdateBufferObject = { uniforms_.id(), 0u,
+									static_cast<std::uint32_t>(sizeof(Uniforms)),
+									uniformData_.get() } } });
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,

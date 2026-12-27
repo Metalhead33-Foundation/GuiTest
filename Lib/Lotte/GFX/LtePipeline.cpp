@@ -30,6 +30,25 @@ ShaderBinary::ShaderBinary(Kld::ShaderStage stage, std::vector<uint32_t> words)
 {
 }
 
+std::uint64_t ShaderBinary::contentHash() const noexcept
+{
+	if (!hashValid_) {
+		auto mixHash = [](std::uint64_t hash, std::uint64_t value) noexcept {
+			hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
+			return hash;
+		};
+		std::uint64_t hash = 0u;
+		hash = mixHash(hash, static_cast<std::uint64_t>(stage_));
+		hash = mixHash(hash, words_.size());
+		for (const std::uint32_t word : words_) {
+			hash = mixHash(hash, word);
+		}
+		cachedHash_ = hash;
+		hashValid_ = true;
+	}
+	return cachedHash_;
+}
+
 Kld::ShaderBinaryDescriptor ShaderBinary::descriptor() const noexcept
 {
 	Kld::ShaderBinaryDescriptor descriptor{};

@@ -163,8 +163,9 @@ Kld::HalStatus CommandExecutor::createBuffer(const Kld::OpCreateBufferObject& op
 	if (op.data != nullptr) {
 		// The initial state is COPY_DEST, so the staging copy below is the only barrier needed and
 		// the executor tracks the result.
-		D3D12_GPU_VIRTUAL_ADDRESS address = 0;
-		const Kld::HalStatus staged = stageUpload(op.data, op.size, address);
+		ID3D12Resource* uploadResource = nullptr;
+		std::uint64_t uploadOffset = 0;
+		const Kld::HalStatus staged = stageUpload(op.data, op.size, uploadResource, uploadOffset);
 		if (!staged.ok()) {
 			return staged;
 		}
@@ -173,8 +174,7 @@ Kld::HalStatus CommandExecutor::createBuffer(const Kld::OpCreateBufferObject& op
 			return recording;
 		}
 		BufferObject& stored = buffers_[op.id];
-		slot().list->CopyBufferRegion(stored.resource, 0, uploadBuffer_,
-					      address - uploadBuffer_->GetGPUVirtualAddress(), op.size);
+		slot().list->CopyBufferRegion(stored.resource, 0, uploadResource, uploadOffset, op.size);
 	}
 	return Kld::HalOk;
 }
@@ -235,8 +235,9 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 	if (op.data == nullptr || op.offset > object->size || op.size > object->size - op.offset) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "buffer update range is outside the buffer");
 	}
-	D3D12_GPU_VIRTUAL_ADDRESS address = 0;
-	Kld::HalStatus status = stageUpload(op.data, op.size, address);
+	ID3D12Resource* uploadResource = nullptr;
+	std::uint64_t uploadOffset = 0;
+	Kld::HalStatus status = stageUpload(op.data, op.size, uploadResource, uploadOffset);
 	if (!status.ok()) {
 		return status;
 	}
@@ -244,8 +245,7 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 	if (!status.ok()) {
 		return status;
 	}
-	slot().list->CopyBufferRegion(object->resource, op.offset, uploadBuffer_,
-				      address - uploadBuffer_->GetGPUVirtualAddress(), op.size);
+	slot().list->CopyBufferRegion(object->resource, op.offset, uploadResource, uploadOffset, op.size);
 	return Kld::HalOk;
 }
 
@@ -330,8 +330,9 @@ Kld::HalStatus CommandExecutor::uploadTextureRegion(TextureObject& texture, cons
 			    static_cast<const std::uint8_t*>(pixels) + static_cast<std::size_t>(row) * bytesPerRow,
 			    copyBytes);
 	}
-	D3D12_GPU_VIRTUAL_ADDRESS address = 0;
-	Kld::HalStatus status = stageUpload(staged.data(), staged.size(), address);
+	ID3D12Resource* uploadResource = nullptr;
+	std::uint64_t uploadOffset = 0;
+	Kld::HalStatus status = stageUpload(staged.data(), staged.size(), uploadResource, uploadOffset);
 	if (!status.ok()) {
 		return status;
 	}
@@ -344,9 +345,9 @@ Kld::HalStatus CommandExecutor::uploadTextureRegion(TextureObject& texture, cons
 	destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 	destination.SubresourceIndex = subresource;
 	D3D12_TEXTURE_COPY_LOCATION source {};
-	source.pResource = uploadBuffer_;
+	source.pResource = uploadResource;
 	source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-	source.PlacedFootprint.Offset = address - uploadBuffer_->GetGPUVirtualAddress();
+	source.PlacedFootprint.Offset = uploadOffset;
 	source.PlacedFootprint.Footprint = footprint.layout.Footprint;
 	const D3D12_BOX box { x, y, 0, static_cast<UINT>(x + width), static_cast<UINT>(y + height), 1 };
 	slot().list->CopyTextureRegion(&destination, x, y, 0, &source, &box);

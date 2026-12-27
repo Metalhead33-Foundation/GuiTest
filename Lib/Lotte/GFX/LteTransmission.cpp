@@ -109,9 +109,12 @@ void TransmissionPass::record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDep
 	// The Hi-Z chain is opt-in per record call: no handle (or no levels) keeps the bounded march.
 	uniformData_->hierarchyInfo = glm::fvec4(float(hierarchyLevels),
 		hierarchy != 0u && hierarchyLevels > 0u ? 1.0f : 0.0f, 0.0f, 0.0f);
-	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
-		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
+	factory_->retain(uniformData_);
 	CommandBuffer& commands = factory_->commands();
+	commands.push({ Kld::Opcode::UpdateBufferObject,
+		{ .opUpdateBufferObject = { uniforms_.id(), 0u,
+									static_cast<std::uint32_t>(sizeof(Uniforms)),
+									uniformData_.get() } } });
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,

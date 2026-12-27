@@ -340,6 +340,7 @@ add_executable(UnitTests
     tests/graphics/GodRaysTests.cpp
     tests/graphics/TransmissionTests.cpp
     tests/graphics/RendererEffectsTests.cpp
+    tests/graphics/ScreenSpaceDisplacementTests.cpp
     tests/graphics/RendererWorldTests.cpp
     tests/graphics/RenderTargetTests.cpp
     tests/graphics/ShadowMapTests.cpp

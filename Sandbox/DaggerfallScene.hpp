@@ -114,6 +114,17 @@ public:
 	{
 		return Lotte::Gfx::ExposureState {};
 	}
+	void setScreenSpaceDisplacement(
+		const Lotte::Gfx::ScreenSpaceDisplacementSettings& settings) override
+	{
+		if (hdr_) hdr_->setScreenSpaceDisplacement(settings);
+	}
+	[[nodiscard]] Lotte::Gfx::ScreenSpaceDisplacementSettings screenSpaceDisplacement()
+		const noexcept override
+	{
+		return hdr_ ? hdr_->screenSpaceDisplacement()
+			: Lotte::Gfx::ScreenSpaceDisplacementSettings {};
+	}
 	/** @brief The scene graph populated with the sun light and streamed terrain cell nodes. */
 	[[nodiscard]] const Lotte::Scene::SceneGraph& sceneGraph() const noexcept { return sceneGraph_; }
 

@@ -873,3 +873,90 @@ TEST_CASE("Shadow stability measures coverage and edge flicker over time", "[sha
 	CHECK(measureShadowStability(truncated, width, height).frameCount == 0);
 }
 
+TEST_CASE("ShadowPass::recordBatch packs multiple tiles into one render pass",
+	"[shadow][batch]")
+{
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = Lotte::Gfx::VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.build();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("shadow.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("shadow.frag");
+	const Pipeline pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+		ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		layout.attributes(), layout.stride());
+	ShadowPass pass = ShadowPass::create(factory, pipeline);
+	REQUIRE(pass.isValid());
+
+	MeshData mesh(layout);
+	mesh.openSubmesh();
+	const float verts[3][3] { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } };
+	const float nrm[3] { 0.0f, 0.0f, 1.0f };
+	const float tan[4] { 1.0f, 0.0f, 0.0f, 1.0f };
+	const float col[4] { 1.0f, 1.0f, 1.0f, 1.0f };
+	const float uv[2] { 0.0f, 0.0f };
+	for (int i = 0; i < 3; ++i) {
+		const std::uint32_t v = mesh.pushVertex();
+		mesh.setVertexChannel(v, VertexChannel::Position, verts[i]);
+		mesh.setVertexChannel(v, VertexChannel::Normal, nrm);
+		mesh.setVertexChannel(v, VertexChannel::Tangent, tan);
+		mesh.setVertexChannel(v, VertexChannel::Colour0, col);
+		mesh.setVertexChannel(v, VertexChannel::TexCoord0, uv);
+		mesh.pushIndex(v);
+	}
+	mesh.closeSubmesh();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE_FALSE(ranges.empty());
+
+	RenderTargetDescription desc;
+	desc.width = 128;
+	desc.height = 64;
+	desc.colorFormat = Kld::TextureFormat::RGBA8U;
+	desc.depth = true;
+	desc.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	const RenderTarget target = RenderTarget::create(factory, desc);
+	REQUIRE(target.isValid());
+
+	ShadowPass::BatchDraw d0 {};
+	d0.mesh = uploaded.view(mesh);
+	d0.range = ranges.front();
+	d0.cullMode = Kld::CullMode::Back;
+	ShadowPass::BatchDraw d1 = d0;
+	d1.cullMode = Kld::CullMode::NoCulling;
+	const std::array<ShadowPass::BatchDraw, 2> draws { d0, d1 };
+	const std::array<ShadowPass::BatchTile, 2> tiles { {
+		{ PixelRect { 0.0f, 0.0f, 64.0f, 64.0f }, glm::mat4(1.0f), draws },
+		{ PixelRect { 64.0f, 0.0f, 64.0f, 64.0f }, glm::mat4(2.0f), draws },
+	} };
+
+	const std::size_t before = writeOps(commands).size();
+	RenderPassOptions opts;
+	opts.clearColor = true;
+	opts.clearDepth = true;
+	pass.recordBatch(target, tiles, opts);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	std::size_t begins = 0, ends = 0, viewports = 0, scissors = 0, drawCalls = 0, rasters = 0;
+	for (std::size_t i = before; i < ops.size(); ++i) {
+		const Kld::GfxOp& op = ops[i];
+		if (op.opcode == Kld::Opcode::BeginRenderPass) ++begins;
+		if (op.opcode == Kld::Opcode::EndRenderPass) ++ends;
+		if (op.opcode == Kld::Opcode::SetViewport) ++viewports;
+		if (op.opcode == Kld::Opcode::SetScissor) ++scissors;
+		if (op.opcode == Kld::Opcode::DrawIndexedTriangles) ++drawCalls;
+		if (op.opcode == Kld::Opcode::SetRasterizerState) ++rasters;
+	}
+	CHECK(begins == 1u);
+	CHECK(ends == 1u);
+	// RenderTarget::beginPass emits one default viewport/scissor before the tile loops set theirs.
+	CHECK(viewports >= 2u);
+	CHECK(scissors >= 2u);
+	CHECK(drawCalls == 4u);
+	CHECK(rasters == 4u);
+}
+

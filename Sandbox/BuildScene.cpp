@@ -269,6 +269,8 @@ void BuildScene::createHdrChain(std::uint16_t width, std::uint16_t height)
 	hdrDescription.ao.worldRadius = 1.5f;
 	hdrDescription.ao.bias = 0.015f;
 	hdrDescription.ao.sampleCount = 24;
+	if (hdr_)
+		hdrDescription.screenSpaceDisplacement = hdr_->screenSpaceDisplacement();
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(*factory_, hdrDescription));
 }

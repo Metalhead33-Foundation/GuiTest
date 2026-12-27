@@ -238,6 +238,7 @@ Settings are read on startup and saved on exit (`writeConfiguration()`). All ass
 | `Graphics` | `bInstanced` | `true` | `EXT_mesh_gpu_instancing` (forward + shadow instanced draws) |
 | `Graphics` | `bGrass` | `false` | 64x64 chunked procedural grass field with shadow pass |
 | `Graphics` | `bWater` | `false` | FFT ocean + Hi-Z SSR water surface (forced on in `Water Viewer`) |
+| `Graphics` | `bScreenSpaceDisplacement`, `fScreenSpaceDisplacementScale` | `false`, `0.015` | Screen Space Displacement (SSD) pass displacing colour, depth, normal, and ambient on heightmapped or normal/bumpmapped materials (`--ssd`, `--ssd-scale`, live `F5` toggle) |
 
 ## Terminal and headless modes
 

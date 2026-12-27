@@ -11,8 +11,20 @@ namespace Vk {
 
 Kld::HalStatus CommandExecutor::ensureSwapchain()
 {
-	if (swapchain_ != VK_NULL_HANDLE) {
+	if (swapchain_ != VK_NULL_HANDLE && !swapchainOutOfDate_) {
 		return Kld::HalOk;
+	}
+	if (swapchain_ != VK_NULL_HANDLE && swapchainOutOfDate_) {
+		Kld::HalStatus status = submitAndWait();
+		if (!status.ok()) {
+			return status;
+		}
+		const VkSwapchainKHR previous = swapchain_;
+		releaseSwapchainObjects();
+		swapchain_ = VK_NULL_HANDLE;
+		status = createSwapchainObjects(previous);
+		retireSwapchainHandle(previous);
+		return status;
 	}
 	return createSwapchainObjects();
 }
@@ -109,9 +121,15 @@ Kld::HalStatus CommandExecutor::createSwapchainObjects(VkSwapchainKHR oldSwapcha
 	// Hand the previous swapchain over as `oldSwapchain`: the driver retires it as
 	// part of the replacement, which is the only portable way to recreate on a
 	// native window that can back a single swapchain.
+	if (oldSwapchain == VK_NULL_HANDLE && !retiredSwapchains_.empty()) {
+		flushRetiredSwapchainsBlocking();
+	}
 	info.oldSwapchain = oldSwapchain;
-	if (vkCreateSwapchainKHR(context_.device(), &info, nullptr, &swapchain_) != VK_SUCCESS) {
-		return fail(Kld::HalStatusCode::SwapchainLost, "vkCreateSwapchainKHR failed");
+	const VkResult createResult = vkCreateSwapchainKHR(context_.device(), &info, nullptr, &swapchain_);
+	if (createResult != VK_SUCCESS) {
+		swapchain_ = VK_NULL_HANDLE;
+		return fail(Kld::HalStatusCode::SwapchainLost,
+			    std::string("vkCreateSwapchainKHR failed: ") + resultName(createResult));
 	}
 	imageCount = 0;
 	vkGetSwapchainImagesKHR(context_.device(), swapchain_, &imageCount, nullptr);
@@ -185,6 +203,7 @@ Kld::HalStatus CommandExecutor::createSwapchainObjects(VkSwapchainKHR oldSwapcha
 			return fail(Kld::HalStatusCode::BackendError, "vkCreateFramebuffer failed for the swapchain");
 		}
 	}
+	swapchainOutOfDate_ = false;
 	return Kld::HalOk;
 }
 
@@ -236,6 +255,7 @@ void CommandExecutor::destroySwapchainObjects() noexcept
 		retireSwapchainHandle(swapchain_);
 		swapchain_ = VK_NULL_HANDLE;
 	}
+	swapchainOutOfDate_ = false;
 }
 
 Kld::HalStatus CommandExecutor::acquireDefaultImage()
@@ -504,7 +524,9 @@ Kld::HalStatus CommandExecutor::present(const Kld::OpPresent& op)
 	imageAcquired_ = false;
 	frameActive_ = false;
 	if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-		destroySwapchainObjects();
+		// Keep `swapchain_` alive so the upcoming resize/ensureSwapchain can hand it
+		// over as `oldSwapchain` instead of racing a retired handle on the window.
+		swapchainOutOfDate_ = true;
 		return fail(Kld::HalStatusCode::SwapchainLost, "vkQueuePresentKHR reported OUT_OF_DATE");
 	}
 	if (result == VK_ERROR_DEVICE_LOST) {

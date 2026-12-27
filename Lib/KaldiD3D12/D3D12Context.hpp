@@ -109,7 +109,7 @@ public:
 	bool isValid() const noexcept
 	{
 		return device_ != nullptr && commandQueue_ != nullptr
-			&& (config_.offscreen || swapChain_ != nullptr);
+			&& (config_.offscreen || swapChain_ != nullptr || !backBuffers_.empty());
 	}
 	/** @brief True when the context was created without a swap chain. */
 	bool isOffscreen() const noexcept { return config_.offscreen; }
@@ -131,6 +131,14 @@ private:
 	bool createBackBuffers();
 	/** @brief Releases the back buffers and their views. */
 	void releaseBackBuffers() noexcept;
+#if defined(MH_KALDI_D3D_NATIVE)
+	/** @brief Creates the D3D12 render target and readback buffer for XCB software present. */
+	bool createSoftwareBackBuffer();
+	/** @brief Releases the software-present render target and readback buffer. */
+	void releaseSoftwareBackBuffer() noexcept;
+	/** @brief Copies the software back buffer to RAM and blits it to the XCB window. */
+	bool presentSoftwareXcb();
+#endif
 
 	ContextConfig config_;
 	HWND window_ = nullptr;
@@ -146,6 +154,28 @@ private:
 	uint64_t fenceValue_ = 0;
 	unsigned width_ = 0;
 	unsigned height_ = 0;
+#if defined(MH_KALDI_D3D_NATIVE)
+	/** @brief Non-owning `xcb_connection_t*` for software XCB presentation. */
+	void* xcbConnection_ = nullptr;
+	/** @brief Target `xcb_window_t` for `xcb_put_image`. */
+	uint32_t xcbWindow_ = 0;
+	/** @brief Graphics context owned for `xcb_put_image`. */
+	uint32_t xcbGc_ = 0;
+	/** @brief Queried X11 window depth (typically 24). */
+	uint8_t xcbDepth_ = 24;
+	/** @brief Private allocator for the readback copy command list. */
+	ID3D12CommandAllocator* presentAllocator_ = nullptr;
+	/** @brief Private command list copying the software back buffer to @ref readbackBuffer_. */
+	ID3D12GraphicsCommandList* presentList_ = nullptr;
+	/** @brief Persistently mapped readback buffer matching @ref readbackFootprint_. */
+	ID3D12Resource* readbackBuffer_ = nullptr;
+	/** @brief Host mapping of @ref readbackBuffer_. */
+	uint8_t* readbackMapped_ = nullptr;
+	/** @brief Copyable footprint of the software back buffer. */
+	D3D12_PLACED_SUBRESOURCE_FOOTPRINT readbackFootprint_ {};
+	/** @brief Tightly packed staging rows used when `RowPitch != width * 4`. */
+	std::vector<uint8_t> presentScratch_;
+#endif
 };
 
 }

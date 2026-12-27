@@ -102,6 +102,7 @@
 #include <Kaldi/KaldiOperation.hpp>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <span>
 #include <string>
@@ -546,6 +547,35 @@ private:
 		std::map<VkDescriptorType, std::uint32_t> remaining;
 	};
 
+	struct DescriptorSetKey {
+		static constexpr std::size_t kMaxWords = 48u;
+		VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+		std::uint32_t kind = 0u;
+		std::uint32_t wordCount = 0u;
+		std::array<std::uint64_t, kMaxWords> words {};
+		bool operator==(const DescriptorSetKey& other) const noexcept
+		{
+			return layout == other.layout && kind == other.kind
+				&& wordCount == other.wordCount
+				&& (wordCount == 0u
+				    || std::memcmp(words.data(), other.words.data(),
+						   wordCount * sizeof(std::uint64_t))
+					       == 0);
+		}
+	};
+	struct DescriptorSetKeyHash {
+		std::size_t operator()(const DescriptorSetKey& key) const noexcept
+		{
+			std::size_t h = std::hash<std::uint64_t>{}(reinterpret_cast<std::uint64_t>(key.layout));
+			h ^= std::hash<std::uint32_t>{}(key.kind) + 0x9e3779b9u + (h << 6) + (h >> 2);
+			h ^= std::hash<std::uint32_t>{}(key.wordCount) + 0x9e3779b9u + (h << 6) + (h >> 2);
+			for (std::uint32_t i = 0u; i < key.wordCount; ++i) {
+				h ^= std::hash<std::uint64_t>{}(key.words[i]) + 0x9e3779b9u + (h << 6) + (h >> 2);
+			}
+			return h;
+		}
+	};
+
 	struct FrameSlot {
 		VkCommandPool pool = VK_NULL_HANDLE;
 		VkCommandBuffer commands = VK_NULL_HANDLE;
@@ -553,6 +583,7 @@ private:
 		/** @brief True between `vkQueueSubmit` and the fence wait. */
 		bool pending = false;
 		std::vector<DescriptorPoolSlot> descriptorPools;
+		std::unordered_map<DescriptorSetKey, VkDescriptorSet, DescriptorSetKeyHash> descriptorSetCache;
 		std::vector<DeferredDestroy> deferred;
 		/** @brief Upload ring whose slices live as long as this slot's work. */
 		StagingRing staging;
@@ -768,6 +799,12 @@ private:
 					      const std::map<VkDescriptorType, std::uint32_t>& need,
 					      const std::vector<VkDescriptorPoolSize>& sizes,
 					      VkResult* failure = nullptr);
+	/** @brief Fast single-type overload avoiding per-set `std::map` allocation. */
+	VkDescriptorSet allocateDescriptorSet(VkDescriptorSetLayout layout,
+					      VkDescriptorType kindType,
+					      std::uint32_t descriptorCount,
+					      const std::vector<VkDescriptorPoolSize>& sizes,
+					      VkResult* failure = nullptr);
 	Kld::HalStatus prepareDraw(VkPipelineObject*& object, bool lines, bool patches = false);
 	VkStencilOpState toStencilState(const Kld::StencilFaceState& state) const;
 	VkPipelineState currentPipelineState(bool lines) const;
@@ -806,6 +843,14 @@ private:
 	 * @param timeoutNanoseconds Upper bound for the drain attempt.
 	 */
 	void flushRetiredSwapchains(std::uint64_t timeoutNanoseconds) noexcept;
+	/**
+	 * @brief Waits for pending presents and destroys all retired swapchains.
+	 *
+	 * Used only before recreating a swapchain with `oldSwapchain == VK_NULL_HANDLE`,
+	 * where a retired handle still parked in `retiredSwapchains_` can otherwise
+	 * block creation with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`.
+	 */
+	void flushRetiredSwapchainsBlocking() noexcept;
 	/**
 	 * @brief Hands a swapchain handle to the deferred-destruction list.
 	 *
@@ -969,6 +1014,12 @@ private:
 	Kld::HandleId boundPipelineId_ = 0;
 	Kld::HandleId boundComputePipelineId_ = 0;
 	bool computeBound_ = false;
+	VkPipeline boundGraphicsVariant_ = VK_NULL_HANDLE;
+	VkPipelineLayout boundGraphicsLayout_ = VK_NULL_HANDLE;
+	std::array<VkDescriptorSet, 6> boundGraphicsSets_ {};
+	VkPipelineLayout boundComputeLayout_ = VK_NULL_HANDLE;
+	std::array<VkDescriptorSet, 6> boundComputeSets_ {};
+	bool vertexBuffersDirty_ = true;
 	Kld::HandleId boundFramebuffer_ = Kld::DefaultFramebuffer;
 	VkPipelineState state_;
 	VkViewport viewport_ {};
@@ -1003,6 +1054,7 @@ private:
 	std::vector<VkSwapchainKHR> retiredSwapchains_;
 	std::uint32_t currentImageIndex_ = 0;
 	bool imageAcquired_ = false;
+	bool swapchainOutOfDate_ = false;
 	bool frameActive_ = false;
 
 	VkRenderPass activePass_ = VK_NULL_HANDLE;

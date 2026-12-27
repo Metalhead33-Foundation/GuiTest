@@ -128,6 +128,17 @@ public:
 	ScenePickResult select(glm::fvec2 pixel, glm::fvec2 viewport) override;
 	void clearSelection() noexcept override;
 	[[nodiscard]] bool hasSelection() const noexcept override { return false; }
+	void setScreenSpaceDisplacement(
+		const Lotte::Gfx::ScreenSpaceDisplacementSettings& settings) override
+	{
+		if (hdr_) hdr_->setScreenSpaceDisplacement(settings);
+	}
+	[[nodiscard]] Lotte::Gfx::ScreenSpaceDisplacementSettings screenSpaceDisplacement()
+		const noexcept override
+	{
+		return hdr_ ? hdr_->screenSpaceDisplacement()
+			: Lotte::Gfx::ScreenSpaceDisplacementSettings {};
+	}
 	[[nodiscard]] Lotte::Gfx::ExposureState exposureState() const noexcept override
 	{
 		return Lotte::Gfx::ExposureState {};

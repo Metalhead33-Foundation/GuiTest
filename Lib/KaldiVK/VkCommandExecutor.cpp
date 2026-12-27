@@ -360,6 +360,7 @@ Kld::HalStatus CommandExecutor::ensureRecording()
 		return fail(Kld::HalStatusCode::BackendError, "vkResetCommandPool failed");
 	}
 	slot.staging.cursor = 0;
+	slot.descriptorSetCache.clear();
 	for (DescriptorPoolSlot& pooled : slot.descriptorPools) {
 		if (pooled.pool == VK_NULL_HANDLE) {
 			continue;
@@ -369,6 +370,12 @@ Kld::HalStatus CommandExecutor::ensureRecording()
 		pooled.setsRemaining = pooled.maxSets;
 		pooled.remaining = pooled.capacity;
 	}
+	boundGraphicsVariant_ = VK_NULL_HANDLE;
+	boundGraphicsLayout_ = VK_NULL_HANDLE;
+	boundGraphicsSets_.fill(VK_NULL_HANDLE);
+	boundComputeLayout_ = VK_NULL_HANDLE;
+	boundComputeSets_.fill(VK_NULL_HANDLE);
+	vertexBuffersDirty_ = true;
 	commandPool_ = slot.pool;
 	commandBuffer_ = slot.commands;
 	VkCommandBufferBeginInfo beginInfo {};
@@ -575,6 +582,27 @@ void CommandExecutor::flushRetiredSwapchains(std::uint64_t timeoutNanoseconds) n
 	retiredSwapchains_.clear();
 }
 
+void CommandExecutor::flushRetiredSwapchainsBlocking() noexcept
+{
+	if (retiredSwapchains_.empty() || vkDestroySwapchainKHR == nullptr) {
+		return;
+	}
+	flushRetiredSwapchains(kPresentDrainTimeout);
+	if (retiredSwapchains_.empty()) {
+		return;
+	}
+	if (vkQueueWaitIdle != nullptr && context_.presentQueue() != VK_NULL_HANDLE) {
+		(void)vkQueueWaitIdle(context_.presentQueue());
+	}
+	presentPending_ = false;
+	presentMarkerArmed_ = false;
+	presentMarkerStale_ = false;
+	for (VkSwapchainKHR swapchain : retiredSwapchains_) {
+		vkDestroySwapchainKHR(context_.device(), swapchain, nullptr);
+	}
+	retiredSwapchains_.clear();
+}
+
 void CommandExecutor::releaseAll() noexcept
 {
 	if (vkDeviceWaitIdle == nullptr || context_.device() == VK_NULL_HANDLE) {
@@ -727,6 +755,7 @@ void CommandExecutor::releaseFrameSlot(FrameSlot& slot) noexcept
 		}
 	}
 	slot.descriptorPools.clear();
+	slot.descriptorSetCache.clear();
 	if (slot.fence != VK_NULL_HANDLE) {
 		vkDestroyFence(device, slot.fence, nullptr);
 		slot.fence = VK_NULL_HANDLE;
@@ -1199,6 +1228,10 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 {
 	VkTextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// Array and 3D storage textures live in textures_, not images_.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	Kld::HalStatus status = ensureRecording();
@@ -1207,9 +1240,11 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 	}
 	VkImageMemoryBarrier barrier {};
 	barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	barrier.srcAccessMask = toVkAccessFlags(op.sourceAccess);
+	barrier.srcAccessMask = object->layout == VK_IMAGE_LAYOUT_UNDEFINED
+		? VkAccessFlags(0)
+		: toVkAccessFlags(op.sourceAccess);
 	barrier.dstAccessMask = toVkAccessFlags(op.destinationAccess);
-	barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+	barrier.oldLayout = object->layout;
 	barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
 	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1224,6 +1259,7 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 	vkCmdPipelineBarrier(commandBuffer_, toVkPipelineStageFlags(op.sourceStages),
 			     toVkPipelineStageFlags(op.destinationStages), 0, 0, nullptr, 0, nullptr,
 			     1, &barrier);
+	object->layout = VK_IMAGE_LAYOUT_GENERAL;
 	return Kld::HalOk;
 }
 

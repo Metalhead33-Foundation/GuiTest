@@ -71,6 +71,7 @@ add_library(Lotte SHARED
     GFX/LteLightClusters.cpp
     GFX/LteClusterPass.cpp
     GFX/LteSsao.cpp
+    GFX/LteScreenSpaceDisplacement.cpp
     GFX/LteSkybox.cpp
     GFX/LteIblPrefilter.cpp
     GFX/LteTransmission.cpp

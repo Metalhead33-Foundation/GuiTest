@@ -25,6 +25,12 @@ bool contains(const Map& map, Kld::HandleId id) noexcept
 	return map.find(id) != map.end();
 }
 
+/** @brief Avoids mutating VAO state when creating, resizing, updating, or mapping an index buffer. */
+GLenum bufferMutationTarget(GLenum target) noexcept
+{
+	return target == GL_ELEMENT_ARRAY_BUFFER ? GL_COPY_WRITE_BUFFER : target;
+}
+
 } // namespace
 
 Kld::HalStatus CommandExecutor::createBuffer(const Kld::OpCreateBufferObject& op)
@@ -36,13 +42,14 @@ Kld::HalStatus CommandExecutor::createBuffer(const Kld::OpCreateBufferObject& op
 	object.size = op.size;
 	object.policy = op.policy;
 	object.target = detail::bufferTarget(op.policy);
+	const GLenum target = bufferMutationTarget(object.target);
 	glGenBuffers(1, &object.name);
 	if (object.name == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenBuffers returned no name");
 	}
-	glBindBuffer(object.target, object.name);
-	glBufferData(object.target, op.size, op.data, GL_DYNAMIC_DRAW);
-	glBindBuffer(object.target, 0);
+	glBindBuffer(target, object.name);
+	glBufferData(target, op.size, op.data, GL_DYNAMIC_DRAW);
+	glBindBuffer(target, 0);
 	buffers_.emplace(op.id, object);
 	return Kld::HalOk;
 }
@@ -64,7 +71,20 @@ Kld::HalStatus CommandExecutor::destroyBuffer(const Kld::OpDestroy& op)
 	}
 	if (indexBinding_.buffer == op.id) {
 		indexBinding_ = IndexBindingState {};
+		boundIndexBufferVao_ = 0;
+		boundIndexBufferName_ = 0;
 	}
+	for (CachedBufferRange& entry : boundUbos_) {
+		if (entry.name == found->second.name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	for (CachedBufferRange& entry : boundSsbos_) {
+		if (entry.name == found->second.name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	pendingBarrierMask_ = 0;
 	glDeleteBuffers(1, &found->second.name);
 	buffers_.erase(found);
 	return Kld::HalOk;
@@ -76,11 +96,23 @@ Kld::HalStatus CommandExecutor::resizeBuffer(const Kld::OpResizeBufferObject& op
 	if (object == nullptr) {
 		return failInvalidHandle("buffer", op.id);
 	}
-	glBindBuffer(object->target, object->name);
+	const GLenum target = bufferMutationTarget(object->target);
+	glBindBuffer(target, object->name);
 	// GL has no "resize with preservation"; the HAL allows backend-defined contents
 	// after a resize, so a fresh allocation is sufficient.
-	glBufferData(object->target, op.size, nullptr, GL_DYNAMIC_DRAW);
-	glBindBuffer(object->target, 0);
+	glBufferData(target, op.size, nullptr, GL_DYNAMIC_DRAW);
+	glBindBuffer(target, 0);
+	for (CachedBufferRange& entry : boundUbos_) {
+		if (entry.name == object->name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	for (CachedBufferRange& entry : boundSsbos_) {
+		if (entry.name == object->name) {
+			entry = CachedBufferRange {};
+		}
+	}
+	pendingBarrierMask_ = 0;
 	object->size = op.size;
 	return Kld::HalOk;
 }
@@ -100,9 +132,17 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 			std::span<const std::byte>(bytes, op.size));
 		return Kld::HalOk;
 	}
-	glBindBuffer(object->target, object->name);
-	glBufferSubData(object->target, op.offset, op.size, op.data);
-	glBindBuffer(object->target, 0);
+	const GLenum target = bufferMutationTarget(object->target);
+	glBindBuffer(target, object->name);
+	if (op.offset == 0 && op.size == object->size) {
+		// Orphan full-buffer overwrites so the driver allocates fresh storage instead of
+		// stalling until previous frames finish reading the old backing memory.
+		glBufferData(target, object->size, op.data, GL_STREAM_DRAW);
+	} else {
+		glBufferSubData(target, op.offset, op.size, op.data);
+	}
+	glBindBuffer(target, 0);
+	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
 
@@ -116,20 +156,22 @@ Kld::HalStatus CommandExecutor::mapBuffer(const Kld::OpMapBufferObject& op)
 	if (op.offset > object->size || size > object->size - op.offset || op.callback == nullptr) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "buffer map range or callback is invalid");
 	}
-	glBindBuffer(object->target, object->name);
+	const GLenum target = bufferMutationTarget(object->target);
+	glBindBuffer(target, object->name);
 	const GLbitfield bits = toGlMapBits(op.access, op.offset == 0 && size == object->size);
-	void* mapped = glMapBufferRange(object->target, 0, object->size, bits);
+	void* mapped = glMapBufferRange(target, 0, object->size, bits);
 	if (mapped == nullptr) {
-		glBindBuffer(object->target, 0);
+		glBindBuffer(target, 0);
 		return fail(Kld::HalStatusCode::BackendError, "glMapBufferRange failed");
 	}
 	auto* bytes = static_cast<std::uint8_t*>(mapped) + op.offset;
 	op.callback(bytes, size, op.userData);
 	if (op.access != Kld::BufferMapAccess::ReadOnly) {
-		glFlushMappedBufferRange(object->target, op.offset, size);
+		glFlushMappedBufferRange(target, op.offset, size);
 	}
-	glUnmapBuffer(object->target);
-	glBindBuffer(object->target, 0);
+	glUnmapBuffer(target);
+	glBindBuffer(target, 0);
+	pendingBarrierMask_ = 0;
 	return Kld::HalOk;
 }
 
@@ -160,9 +202,12 @@ Kld::HalStatus CommandExecutor::createVertexArray(const Kld::OpCreateVertexArray
 	return Kld::HalOk;
 }
 
-void CommandExecutor::applyDefaultTextureParameters(GlTextureObject& object) const
+void CommandExecutor::applyDefaultTextureParameters(GlTextureObject& object)
 {
+	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(object.target, object.name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glTexParameteri(object.target, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(object.target, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(object.target, GL_TEXTURE_WRAP_R, GL_REPEAT);
@@ -428,12 +473,25 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	}
 	applyDefaultTextureParameters(object);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	for (std::uint8_t level = 0; level < object.levels; ++level) {
-		glTexImage3D(GL_TEXTURE_3D, level, static_cast<GLint>(object.internalFormat),
-			     static_cast<GLsizei>(mipExtent(op.width, level)),
-			     static_cast<GLsizei>(mipExtent(op.height, level)),
-			     static_cast<GLsizei>(mipExtent(op.depth, level)), 0,
-			     translated->format, translated->type, level == 0 ? op.pixels : nullptr);
+	if (object.storage && glTexStorage3D != nullptr) {
+		glTexStorage3D(GL_TEXTURE_3D, static_cast<GLsizei>(object.levels), object.internalFormat,
+			       static_cast<GLsizei>(op.width), static_cast<GLsizei>(op.height),
+			       static_cast<GLsizei>(op.depth));
+		if (op.pixels != nullptr) {
+			glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, static_cast<GLsizei>(op.width),
+					static_cast<GLsizei>(op.height),
+					static_cast<GLsizei>(op.depth), translated->format,
+					translated->type, op.pixels);
+		}
+	} else {
+		for (std::uint8_t level = 0; level < object.levels; ++level) {
+			glTexImage3D(GL_TEXTURE_3D, level, static_cast<GLint>(object.internalFormat),
+				     static_cast<GLsizei>(mipExtent(op.width, level)),
+				     static_cast<GLsizei>(mipExtent(op.height, level)),
+				     static_cast<GLsizei>(mipExtent(op.depth, level)), 0,
+				     translated->format, translated->type,
+				     level == 0 ? op.pixels : nullptr);
+		}
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	if (op.generateMipmaps && object.levels > 1) {
@@ -511,18 +569,32 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 	object.depth = 1;
 	object.layers = op.layers;
 	object.levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	glGenTextures(1, &object.name);
 	if (object.name == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
 	}
 	applyDefaultTextureParameters(object);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	for (std::uint8_t level = 0; level < object.levels; ++level) {
-		glTexImage3D(GL_TEXTURE_2D_ARRAY, level, static_cast<GLint>(object.internalFormat),
-			     static_cast<GLsizei>(mipExtent(op.width, level)),
-			     static_cast<GLsizei>(mipExtent(op.height, level)),
-			     static_cast<GLsizei>(op.layers), 0, translated->format, translated->type,
-			     level == 0 ? op.pixels : nullptr);
+	if (object.storage && glTexStorage3D != nullptr) {
+		glTexStorage3D(GL_TEXTURE_2D_ARRAY, static_cast<GLsizei>(object.levels),
+			       object.internalFormat, static_cast<GLsizei>(op.width),
+			       static_cast<GLsizei>(op.height), static_cast<GLsizei>(op.layers));
+		if (op.pixels != nullptr) {
+			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0,
+					static_cast<GLsizei>(op.width),
+					static_cast<GLsizei>(op.height),
+					static_cast<GLsizei>(op.layers), translated->format,
+					translated->type, op.pixels);
+		}
+	} else {
+		for (std::uint8_t level = 0; level < object.levels; ++level) {
+			glTexImage3D(GL_TEXTURE_2D_ARRAY, level, static_cast<GLint>(object.internalFormat),
+				     static_cast<GLsizei>(mipExtent(op.width, level)),
+				     static_cast<GLsizei>(mipExtent(op.height, level)),
+				     static_cast<GLsizei>(op.layers), 0, translated->format,
+				     translated->type, level == 0 ? op.pixels : nullptr);
+		}
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	if (op.generateMipmaps && object.levels > 1) {
@@ -539,6 +611,11 @@ Kld::HalStatus CommandExecutor::destroyTexture(const Kld::OpDestroy& op)
 		return failInvalidHandle("texture", op.id);
 	}
 	uploadQueue_.cancelForHandle(op.id);
+	for (CachedTextureBinding& entry : boundTextures_) {
+		if (entry.name == found->second.name) {
+			entry = CachedTextureBinding {};
+		}
+	}
 	glDeleteTextures(1, &found->second.name);
 	textures_.erase(found);
 	return Kld::HalOk;
@@ -611,6 +688,8 @@ Kld::HalStatus CommandExecutor::updateTexture2D(const Kld::OpUpdateTexture2D& op
 		return Kld::HalOk;
 	}
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height,
 			translated->format, translated->type, op.pixels);
@@ -722,6 +801,8 @@ Kld::HalStatus CommandExecutor::bindTile(const Kld::OpBindTile& op)
 		return failUnsupported("the tiled texture's format has no client-side upload format");
 	}
 	glBindTexture(object->target, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	const bool committed = detail::commitTexturePages(
 		object->target, static_cast<GLint>(op.mipLevel), static_cast<GLint>(originX),
 		static_cast<GLint>(originY), 0, pageWidth, pageHeight, 1, source != nullptr);
@@ -761,6 +842,8 @@ Kld::HalStatus CommandExecutor::updateCompressedTexture2D(
 		return fail(Kld::HalStatusCode::InvalidCommand, "the compressed update has no payload");
 	}
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glCompressedTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height,
 				  object->internalFormat, static_cast<GLsizei>(op.byteSize), op.data);
 	return Kld::HalOk;
@@ -782,6 +865,8 @@ Kld::HalStatus CommandExecutor::updateTextureCubeFace(const Kld::OpUpdateTexture
 			    "the cube face update needs an uncompressed format and pixel data");
 	}
 	glBindTexture(GL_TEXTURE_CUBE_MAP, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage2D(detail::cubeFaceTarget(op.face), op.mipLevel, op.x, op.y, op.width, op.height,
 			translated->format, translated->type, op.pixels);
@@ -808,6 +893,8 @@ Kld::HalStatus CommandExecutor::updateTexture2DArray(const Kld::OpUpdateTexture2
 		return fail(Kld::HalStatusCode::InvalidCommand, "the array layer is out of range");
 	}
 	glBindTexture(GL_TEXTURE_2D_ARRAY, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage3D(GL_TEXTURE_2D_ARRAY, op.mipLevel, op.x, op.y, op.layer, op.width, op.height, 1,
 			translated->format, translated->type, op.pixels);
@@ -827,6 +914,8 @@ Kld::HalStatus CommandExecutor::generateTextureMipmaps(const Kld::OpGenerateText
 		return failUnsupported("a tiled texture cannot generate mipmaps from uncommitted pages");
 	}
 	glBindTexture(object->target, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glGenerateMipmap(object->target);
 	return Kld::HalOk;
 }
@@ -882,6 +971,11 @@ Kld::HalStatus CommandExecutor::destroySampler(const Kld::OpDestroy& op)
 	if (found == samplers_.end()) {
 		return failInvalidHandle("sampler", op.id);
 	}
+	for (GLuint& entry : boundSamplers_) {
+		if (entry == found->second.name) {
+			entry = 0u;
+		}
+	}
 	glDeleteSamplers(1, &found->second.name);
 	samplers_.erase(found);
 	return Kld::HalOk;
@@ -906,16 +1000,24 @@ Kld::HalStatus CommandExecutor::createImage2D(const Kld::OpCreateImage2D& op)
 	object.width = op.width;
 	object.height = op.height;
 	object.levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	glGenTextures(1, &object.name);
 	if (object.name == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
 	}
 	applyDefaultTextureParameters(object);
-	for (std::uint8_t level = 0; level < object.levels; ++level) {
-		glTexImage2D(GL_TEXTURE_2D, level, static_cast<GLint>(object.internalFormat),
-			     static_cast<GLsizei>(mipExtent(op.width, level)),
-			     static_cast<GLsizei>(mipExtent(op.height, level)), 0,
-			     translated->format, translated->type, nullptr);
+	// GLES 3.1+ requires immutable storage (`glTexStorage2D`) for `glBindImageTexture`;
+	// mutable `glTexImage2D` textures are image-incomplete and drop all compute writes.
+	if (object.storage && glTexStorage2D != nullptr) {
+		glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(object.levels), object.internalFormat,
+			       static_cast<GLsizei>(op.width), static_cast<GLsizei>(op.height));
+	} else {
+		for (std::uint8_t level = 0; level < object.levels; ++level) {
+			glTexImage2D(GL_TEXTURE_2D, level, static_cast<GLint>(object.internalFormat),
+				     static_cast<GLsizei>(mipExtent(op.width, level)),
+				     static_cast<GLsizei>(mipExtent(op.height, level)), 0,
+				     translated->format, translated->type, nullptr);
+		}
 	}
 	images_.emplace(op.id, object);
 	return Kld::HalOk;
@@ -943,7 +1045,52 @@ Kld::HalStatus CommandExecutor::resizeImage2D(const Kld::OpResizeImage2D& op)
 	object->width = op.width;
 	object->height = op.height;
 	object->levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	if (object->storage && glTexStorage2D != nullptr) {
+		for (CachedTextureBinding& entry : boundTextures_) {
+			if (entry.name == object->name) {
+				entry = CachedTextureBinding {};
+			}
+		}
+		glDeleteTextures(1, &object->name);
+		object->name = 0;
+		glGenTextures(1, &object->name);
+		if (object->name == 0) {
+			return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
+		}
+		applyDefaultTextureParameters(*object);
+		glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(object->levels),
+			       object->internalFormat, static_cast<GLsizei>(op.width),
+			       static_cast<GLsizei>(op.height));
+		bool touchedFramebuffer = false;
+		for (auto& [fbId, fb] : framebuffers_) {
+			(void)fbId;
+			for (const GlFramebufferAttachment& attachment : fb.attachments) {
+				if (attachment.image != op.id) {
+					continue;
+				}
+				glBindFramebuffer(GL_FRAMEBUFFER, fb.name);
+				(void)attachImage(*object, GL_FRAMEBUFFER,
+						  detail::framebufferAttachment(
+							  attachment.role,
+							  attachment.index),
+						  0, 0);
+				touchedFramebuffer = true;
+			}
+		}
+		if (touchedFramebuffer) {
+			if (boundFramebuffer_ == Kld::DefaultFramebuffer) {
+				glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			} else if (GlFramebufferObject* fb = framebuffer(boundFramebuffer_)) {
+				glBindFramebuffer(GL_FRAMEBUFFER, fb->name);
+			} else {
+				glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			}
+		}
+		return Kld::HalOk;
+	}
+	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
 	for (std::uint8_t level = 0; level < object->levels; ++level) {
 		glTexImage2D(GL_TEXTURE_2D, level, static_cast<GLint>(object->internalFormat),
 			     static_cast<GLsizei>(mipExtent(op.width, level)),
@@ -984,6 +1131,8 @@ Kld::HalStatus CommandExecutor::createMultisampledImage2D(
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
 	}
 	glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, object.name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, op.samples, object.internalFormat, op.width,
 				  op.height, GL_TRUE);
 	images_.emplace(op.id, object);
@@ -1006,6 +1155,8 @@ Kld::HalStatus CommandExecutor::updateImage2D(const Kld::OpUpdateImage2D& op)
 			    "the image update needs an uncompressed format and pixel data");
 	}
 	glBindTexture(GL_TEXTURE_2D, object->name);
+	boundTextures_[0] = CachedTextureBinding {};
+	pendingBarrierMask_ = 0;
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height, translated->format,
 			translated->type, op.pixels);
@@ -1018,6 +1169,11 @@ Kld::HalStatus CommandExecutor::destroyImage(const Kld::OpDestroyImage& op)
 	const auto found = images_.find(op.id);
 	if (found == images_.end()) {
 		return failInvalidHandle("image", op.id);
+	}
+	for (CachedTextureBinding& entry : boundTextures_) {
+		if (entry.name == found->second.name) {
+			entry = CachedTextureBinding {};
+		}
 	}
 	glDeleteTextures(1, &found->second.name);
 	images_.erase(found);

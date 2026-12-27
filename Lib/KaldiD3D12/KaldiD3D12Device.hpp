@@ -20,8 +20,10 @@
  *
  * @note `KaldiD3D12.pro` compiles the Direct3D translation units on Windows, and on Linux too
  * when the meson-built vkd3d-proton install exists under `build/` (`CONFIG += kaldi_d3d_native`,
- * `MH_KALDI_D3D_NATIVE`). The native build always creates an offscreen context: vkd3d-proton has
- * no usable DXGI swap-chain handoff on Linux (`docs/graphics/DIRECT3D_NATIVE.md`).
+ * `MH_KALDI_D3D_NATIVE`). On Linux with an XCB window, presentation uses a readback + `xcb_put_image`
+ * software swap-chain over a real D3D12 render target (since vkd3d-proton has no working DXGI
+ * swap-chain handoff on Linux); without a window it stays offscreen
+ * (`docs/graphics/DIRECT3D_NATIVE.md`).
  */
 #include <Kaldi/KldDevice.hpp>
 #include "KldImplLib.h"
@@ -88,6 +90,10 @@ private:
 	// destructor deletes the context in the translation unit that defines it.
 	Context* context_ = nullptr;
 	CommandExecutor* executor_ = nullptr;
+#if defined(MH_KALDI_D3D_NATIVE)
+	/** @brief Owned DXVK XCB window descriptor backing the software present path. */
+	void* nativeWindow_ = nullptr;
+#endif
 	Kld::HalCapabilities capabilities_ = Kld::halCapabilitiesNone();
 };
 

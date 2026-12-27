@@ -139,7 +139,11 @@ OutlinePass OutlinePass::create(ResourceFactory& factory, std::uint16_t width,
 	pass.result_ = RenderTarget::create(factory, resultDescription);
 
 	pass.uniformData_ = std::make_shared<Uniforms>();
-	pass.uniformData_->flipV = conventions.yDown() ? 0.0f : 1.0f;
+	// `sceneColour`, `outlineMask`, and `result_` all share the backend's native render-target row
+	// order (`pixel` in -> `pixel` out); `ColorGradingPass` performs the single y-down -> bottom-up
+	// normalization at the end of `HdrChain`.
+	(void)conventions;
+	pass.uniformData_->flipV = 1.0f;
 	pass.uniformData_->targetTexelX = 1.0f / float(width);
 	pass.uniformData_->targetTexelY = 1.0f / float(height);
 	pass.uniformData_->thickness = float(outlineThickness(OutlineSettings {}));
@@ -341,7 +345,8 @@ void OutlinePass::record(Kld::HandleId background, const OutlineSettings& settin
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("OutlinePass: the pass is invalid");
 	uniformData_ = std::make_shared<Uniforms>();
-	uniformData_->flipV = conventions_.yDown() ? 0.0f : 1.0f;
+	// Keep native render-target row order (`pixel` in -> `pixel` out); `ColorGradingPass` flips.
+	uniformData_->flipV = 1.0f;
 	uniformData_->targetTexelX = 1.0f / float(result_.width());
 	uniformData_->targetTexelY = 1.0f / float(result_.height());
 	uniformData_->thickness = float(outlineThickness(settings));

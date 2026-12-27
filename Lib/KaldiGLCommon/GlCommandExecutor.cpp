@@ -13,6 +13,7 @@
 #include <Kaldi/KldDispatch.hpp>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 
@@ -162,6 +163,7 @@ void CommandExecutor::releaseAll() noexcept
 	boundFramebuffer_ = Kld::DefaultFramebuffer;
 	debugLabelDepth_ = 0;
 	frameActive_ = false;
+	resetStateCache();
 	for (GLuint* framebuffer : { &scratchReadFramebuffer_, &scratchDrawFramebuffer_ }) {
 		if (*framebuffer != 0) {
 			glDeleteFramebuffers(1, framebuffer);
@@ -451,8 +453,28 @@ Kld::HalStatus CommandExecutor::setScissor(const Kld::OpSetScissor& op)
 	return Kld::HalOk;
 }
 
+void CommandExecutor::resetStateCache() noexcept
+{
+	boundTextures_.fill(CachedTextureBinding {});
+	boundSamplers_.fill(0u);
+	boundUbos_.fill(CachedBufferRange {});
+	boundSsbos_.fill(CachedBufferRange {});
+	boundIndexBufferVao_ = 0;
+	boundIndexBufferName_ = 0;
+	hasCachedBlend_ = false;
+	cachedBlend_ = Kld::OpSetBlendState {};
+	hasCachedDepthStencil_ = false;
+	cachedDepthStencil_ = Kld::OpSetDepthStencilState {};
+	hasCachedRasterizer_ = false;
+	cachedRasterizer_ = Kld::OpSetRasterizerState {};
+	pendingBarrierMask_ = 0;
+}
+
 Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
 {
+	if (hasCachedBlend_ && std::memcmp(&cachedBlend_, &op, sizeof(op)) == 0) {
+		return Kld::HalOk;
+	}
 	if (op.enabled) {
 		glEnable(GL_BLEND);
 	} else {
@@ -486,11 +508,16 @@ Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
 		glDisable(GL_COLOR_LOGIC_OP);
 	}
 #endif
+	cachedBlend_ = op;
+	hasCachedBlend_ = true;
 	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::setDepthStencilState(const Kld::OpSetDepthStencilState& op)
 {
+	if (hasCachedDepthStencil_ && std::memcmp(&cachedDepthStencil_, &op, sizeof(op)) == 0) {
+		return Kld::HalOk;
+	}
 	if (op.depthTestEnabled) {
 		glEnable(GL_DEPTH_TEST);
 	} else {
@@ -514,11 +541,16 @@ Kld::HalStatus CommandExecutor::setDepthStencilState(const Kld::OpSetDepthStenci
 	};
 	applyFace(GL_FRONT, op.front);
 	applyFace(GL_BACK, op.back);
+	cachedDepthStencil_ = op;
+	hasCachedDepthStencil_ = true;
 	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerState& op)
 {
+	if (hasCachedRasterizer_ && std::memcmp(&cachedRasterizer_, &op, sizeof(op)) == 0) {
+		return Kld::HalOk;
+	}
 	const GLenum face = detail::cullFace(op.cullMode);
 	if (face == 0) {
 		glDisable(GL_CULL_FACE);
@@ -595,6 +627,8 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 	} else {
 		glDisable(GL_POLYGON_OFFSET_FILL);
 	}
+	cachedRasterizer_ = op;
+	hasCachedRasterizer_ = true;
 	return Kld::HalOk;
 }
 
@@ -620,6 +654,7 @@ Kld::HalStatus CommandExecutor::beginFrame(const Kld::OpBeginFrame& op)
 	if (!status.ok()) {
 		return status;
 	}
+	resetStateCache();
 	frameActive_ = true;
 	++frameIndex_;
 	return Kld::HalOk;
@@ -708,7 +743,12 @@ Kld::HalStatus CommandExecutor::transitionResource(const Kld::OpTransitionResour
 	}
 	// GL has no resource states. The destination stage still needs visibility of
 	// earlier writes, which is exactly what glMemoryBarrier provides.
-	glMemoryBarrier(barrierBits(op.destinationStages, Kld::ACCESS_NONE));
+	const GLbitfield bits = barrierBits(op.destinationStages, Kld::ACCESS_NONE);
+	const GLbitfield needed = bits & ~pendingBarrierMask_;
+	if (needed != 0) {
+		glMemoryBarrier(needed);
+		pendingBarrierMask_ |= needed;
+	}
 	return Kld::HalOk;
 }
 
@@ -717,7 +757,12 @@ Kld::HalStatus CommandExecutor::bufferBarrier(const Kld::OpBufferBarrier& op)
 	if (buffer(op.buffer) == nullptr) {
 		return failInvalidHandle("buffer", op.buffer);
 	}
-	glMemoryBarrier(barrierBits(op.destinationStages, op.destinationAccess));
+	const GLbitfield bits = barrierBits(op.destinationStages, op.destinationAccess);
+	const GLbitfield needed = bits & ~pendingBarrierMask_;
+	if (needed != 0) {
+		glMemoryBarrier(needed);
+		pendingBarrierMask_ |= needed;
+	}
 	return Kld::HalOk;
 }
 
@@ -726,7 +771,12 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 	if (image(op.image) == nullptr && texture(op.image) == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
-	glMemoryBarrier(barrierBits(op.destinationStages, op.destinationAccess));
+	const GLbitfield bits = barrierBits(op.destinationStages, op.destinationAccess);
+	const GLbitfield needed = bits & ~pendingBarrierMask_;
+	if (needed != 0) {
+		glMemoryBarrier(needed);
+		pendingBarrierMask_ |= needed;
+	}
 	return Kld::HalOk;
 }
 

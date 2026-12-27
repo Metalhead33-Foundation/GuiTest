@@ -273,11 +273,18 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->autoExposure = autoExposure ? 1.0f : 0.0f;
 		uniformData_->targetRect = glm::fvec4(1.0f / float(width), 1.0f / float(height),
 										 float(width), float(height));
-		// The block's bytes must outlive submission; createBuffer retains the payload for exactly
-		// that long.
-		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
-									  Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(),
-									  uniformData_);
+		// The block's bytes must outlive submission; create once, then update in place.
+		if (uniforms_.id() == 0u) {
+			uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+										  Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(),
+										  uniformData_);
+		} else {
+			factory_->retain(uniformData_);
+			commands.push({ Kld::Opcode::UpdateBufferObject,
+				{ .opUpdateBufferObject = { uniforms_.id(), 0u,
+											static_cast<std::uint32_t>(sizeof(Uniforms)),
+											uniformData_.get() } } });
+		}
 		lastSettings_ = settings;
 		lastWidth_ = width;
 		lastHeight_ = height;

@@ -442,6 +442,13 @@ void CommandExecutor::recordStagingToBuffer(const StagingSlice& slice,
 					   std::uint32_t size) noexcept
 {
 	endActiveRenderPass();
+	VkMemoryBarrier preBarrier {};
+	preBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	preBarrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+	preBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	vkCmdPipelineBarrier(commandBuffer_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+			     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &preBarrier, 0, nullptr, 0,
+			     nullptr);
 	VkBufferCopy copy {};
 	copy.srcOffset = slice.offset;
 	copy.dstOffset = offset;
@@ -603,24 +610,10 @@ Kld::HalStatus CommandExecutor::updateBuffer(const Kld::OpUpdateBufferObject& op
 			std::span<const std::byte>(bytes, op.size));
 		return Kld::HalOk;
 	}
-	// The buffer may be read by work still in flight, so drain before the host (or a
-	// copy) overwrites it. Frames-in-flight would otherwise turn a per-frame
-	// uniform update into a data race.
-	Kld::HalStatus status = flushForHostAccess();
-	if (!status.ok()) {
-		return status;
-	}
-	if (!object->hostVisible) {
-		// Device-local: stage the bytes and record the copy; the transfer barrier in
-		// `recordStagingToBuffer` makes them visible to the rest of the frame.
-		return stagedBufferUpload(*object, op.offset, op.size, op.data);
-	}
-	if (object->mapped == nullptr) {
-		return fail(Kld::HalStatusCode::BackendError, "the buffer has no host mapping");
-	}
-	std::memcpy(static_cast<std::uint8_t*>(object->mapped) + op.offset, op.data, op.size);
-	(void)vmaFlushAllocation(memory_.handle(), object->allocation, 0, VK_WHOLE_SIZE);
-	return Kld::HalOk;
+	// Pipeline the update through the current slot's staging ring with transfer
+	// barriers so dynamic uniform/material updates never stall the GPU queue.
+	// `mapBuffer()` still drains before host readbacks.
+	return stagedBufferUpload(*object, op.offset, op.size, op.data);
 }
 
 Kld::HalStatus CommandExecutor::mapBuffer(const Kld::OpMapBufferObject& op)
@@ -1107,6 +1100,9 @@ Kld::HalStatus CommandExecutor::createTexture2D(const Kld::OpCreateTexture2D& op
 	if (status.ok() && op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
 	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
+	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);
 		return status;
@@ -1279,6 +1275,9 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	if (status.ok() && op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
 	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
+	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);
 		return status;
@@ -1318,6 +1317,9 @@ Kld::HalStatus CommandExecutor::createTextureCube(const Kld::OpCreateTextureCube
 	}
 	if (op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
+	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
 	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);
@@ -1368,6 +1370,9 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 	}
 	if (status.ok() && op.generateMipmaps && object.levels > 1) {
 		status = generateMips(object);
+	}
+	if (status.ok() && object.layout != VK_IMAGE_LAYOUT_GENERAL) {
+		status = ensureImageLayout(object);
 	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);

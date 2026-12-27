@@ -96,9 +96,6 @@ void SkyboxPass::prepare(const glm::mat4& inverseViewProjection, float intensity
 		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
 						   Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(),
 						   uniformData_);
-	} else {
-		uniforms_.update(0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
-				 uniformData_.get());
 	}
 }
 
@@ -155,6 +152,7 @@ void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube, Kld::Han
 	uniformData_->targetRect = glm::fvec4(1.0f / static_cast<float>(target.width()),
 		1.0f / static_cast<float>(target.height()), static_cast<float>(target.width()),
 		static_cast<float>(target.height()));
+	factory_->retain(uniformData_);
 	uniforms_.update(0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)), uniformData_.get());
 
 	commands.push({ Kld::Opcode::BindComputePipeline,

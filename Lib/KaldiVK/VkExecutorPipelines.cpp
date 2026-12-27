@@ -625,6 +625,10 @@ Kld::HalStatus CommandExecutor::bindComputePipeline(const Kld::OpBindComputePipe
 		return status;
 	}
 	vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, object->computePipeline);
+	if (boundComputeLayout_ != object->layout) {
+		boundComputeLayout_ = object->layout;
+		boundComputeSets_.fill(VK_NULL_HANDLE);
+	}
 	boundComputePipelineId_ = op.id;
 	boundPipelineId_ = 0;
 	computeBound_ = true;
@@ -861,6 +865,7 @@ Kld::HalStatus CommandExecutor::bindVertexBuffer(const Kld::OpBindVertexBuffer& 
 	state.stride = op.stride;
 	state.divisor = op.instanceDivisor;
 	state.valid = true;
+	vertexBuffersDirty_ = true;
 	const VkDeviceSize offset = op.offset;
 	Kld::HalStatus status = ensureRecording();
 	if (!status.ok()) {
@@ -987,6 +992,44 @@ VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout lay
 	return set;
 }
 
+VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout layout,
+						       VkDescriptorType kindType,
+						       std::uint32_t descriptorCount,
+						       const std::vector<VkDescriptorPoolSize>& sizes,
+						       VkResult* failure)
+{
+	const VkDevice device = context_.device();
+	FrameSlot& slot = frames_[currentSlot_];
+	VkDescriptorSetAllocateInfo allocate {};
+	allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	allocate.descriptorSetCount = 1;
+	allocate.pSetLayouts = &layout;
+	VkDescriptorSet set = VK_NULL_HANDLE;
+	for (DescriptorPoolSlot& pooled : slot.descriptorPools) {
+		if (pooled.setsRemaining == 0) {
+			continue;
+		}
+		const auto found = pooled.remaining.find(kindType);
+		if (found == pooled.remaining.end() || found->second < descriptorCount) {
+			continue;
+		}
+		allocate.descriptorPool = pooled.pool;
+		const VkResult result = vkAllocateDescriptorSets(device, &allocate, &set);
+		if (result == VK_SUCCESS) {
+			--pooled.setsRemaining;
+			found->second -= descriptorCount;
+			return set;
+		}
+		pooled.setsRemaining = 0;
+		if (failure != nullptr) {
+			*failure = result;
+		}
+	}
+	std::map<VkDescriptorType, std::uint32_t> need;
+	need[kindType] = descriptorCount;
+	return allocateDescriptorSet(layout, need, sizes, failure);
+}
+
 Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 {
 	bool anySlots = false;
@@ -1000,6 +1043,13 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 	if (!status.ok()) {
 		return status;
 	}
+	FrameSlot& frameSlot = frames_[currentSlot_];
+	VkPipelineLayout& boundLayout = object.compute ? boundComputeLayout_ : boundGraphicsLayout_;
+	std::array<VkDescriptorSet, 6>& boundSets = object.compute ? boundComputeSets_ : boundGraphicsSets_;
+	if (boundLayout != object.layout) {
+		boundLayout = object.layout;
+		boundSets.fill(VK_NULL_HANDLE);
+	}
 	for (std::size_t kind = 0; kind < object.slotsByKind.size(); ++kind) {
 		if (kind == 5 && object.slotsByKind[5].empty()) {
 			object.setLayouts[5] = VK_NULL_HANDLE;
@@ -1009,46 +1059,36 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 		if (slots.empty()) {
 			continue;
 		}
-		// One set of this kind asks for the slots it declares; the pool ring is checked against
-		// exactly those counts (the pipeline's `poolSizes` cover every kind together).
-		std::map<VkDescriptorType, std::uint32_t> need;
 		const VkDescriptorType kindType = kind == 0 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
 			: kind == 1			   ? VK_DESCRIPTOR_TYPE_SAMPLER
 			: kind == 2			   ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
 			: kind == 3			   ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
 			: kind == 4			   ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
 							   : VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+		std::uint32_t totalDescriptors = 0u;
+		std::uint32_t imageDescriptorCount = 0u;
+		std::size_t keyWordsNeeded = 0u;
 		for (const VkDescriptorSlot& slot : slots) {
-			need[kindType] += slot.count;
-		}
-		VkResult failure = VK_SUCCESS;
-		const VkDescriptorSet set = allocateDescriptorSet(object.setLayouts[kind], need,
-								 object.poolSizes, &failure);
-		if (set == VK_NULL_HANDLE) {
-			return fail(Kld::HalStatusCode::AllocationFailed,
-				    std::string("vkCreateDescriptorPool/vkAllocateDescriptorSets"
-						" failed: ")
-					    + resultName(failure));
-		}
-		std::vector<VkDescriptorImageInfo> images;
-		std::vector<VkDescriptorBufferInfo> ranges;
-		std::vector<VkWriteDescriptorSet> writes;
-		std::uint32_t imageDescriptorCount = 0;
-		for (const VkDescriptorSlot& slot : slots) {
-			if (kind != 2 && kind != 3) {
+			totalDescriptors += slot.count;
+			if (kind == 2 || kind == 3) {
+				keyWordsNeeded += 3u;
+			} else {
 				imageDescriptorCount += slot.count;
+				keyWordsNeeded += slot.count;
 			}
 		}
-		images.reserve(imageDescriptorCount);
-		ranges.reserve(slots.size());
-		writes.reserve(slots.size());
+		const bool cacheable = keyWordsNeeded <= DescriptorSetKey::kMaxWords;
+		DescriptorSetKey key {};
+		key.layout = object.setLayouts[kind];
+		key.kind = static_cast<std::uint32_t>(kind);
+		std::vector<VkDescriptorImageInfo> images;
+		std::vector<VkDescriptorBufferInfo> ranges;
+		if (kind == 2 || kind == 3) {
+			ranges.reserve(slots.size());
+		} else {
+			images.reserve(imageDescriptorCount);
+		}
 		for (const VkDescriptorSlot& slot : slots) {
-			VkWriteDescriptorSet write {};
-			write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			write.dstSet = set;
-			write.dstBinding = slot.binding;
-			write.descriptorType = slot.type;
-			write.descriptorCount = slot.count;
 			if (kind == 2 || kind == 3) {
 				const BoundRange& state = kind == 2
 					? boundUniformBuffers_[std::min<std::uint32_t>(slot.binding, 31)]
@@ -1065,9 +1105,12 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 					}
 				}
 				ranges.push_back(VkDescriptorBufferInfo { handle, offset, range });
-				write.pBufferInfo = &ranges.back();
+				if (cacheable) {
+					key.words[key.wordCount++] = reinterpret_cast<std::uint64_t>(handle);
+					key.words[key.wordCount++] = static_cast<std::uint64_t>(offset);
+					key.words[key.wordCount++] = static_cast<std::uint64_t>(range);
+				}
 			} else {
-				const std::size_t base = images.size();
 				for (std::uint32_t index = 0; index < slot.count; ++index) {
 					const std::uint32_t slotIndex = slot.binding + index;
 					VkDescriptorImageInfo info {};
@@ -1079,6 +1122,9 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 								sampler(boundSamplers_[slotIndex])) {
 								info.sampler = bound->sampler;
 							}
+						}
+						if (cacheable) {
+							key.words[key.wordCount++] = reinterpret_cast<std::uint64_t>(info.sampler);
 						}
 					} else {
 						info.imageView = dummyTexture_.view;
@@ -1101,9 +1147,6 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 								bound = texture(imageState.image);
 							}
 							if (bound != nullptr) {
-								// A 3D storage image needs a 3D view; a nonzero mip needs its own
-								// view so it cannot alias mip 0. A single 2D slice needs a 2D
-								// view; a layered array bind needs a 2D_ARRAY one-mip view.
 								if (bound->imageType == VK_IMAGE_TYPE_3D) {
 									if (imageState.mipLevel == 0) {
 										info.imageView = bound->view;
@@ -1142,25 +1185,72 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 								}
 							}
 						}
+						if (cacheable) {
+							key.words[key.wordCount++] = reinterpret_cast<std::uint64_t>(info.imageView);
+						}
 					}
 					images.push_back(info);
 				}
-				write.pImageInfo = images.data() + base;
 			}
-			writes.push_back(write);
 		}
-		vkUpdateDescriptorSets(context_.device(), static_cast<std::uint32_t>(writes.size()),
-				       writes.data(), 0, nullptr);
-		vkCmdBindDescriptorSets(commandBuffer_,
-					object.compute ? VK_PIPELINE_BIND_POINT_COMPUTE
-						       : VK_PIPELINE_BIND_POINT_GRAPHICS,
-					object.layout, static_cast<std::uint32_t>(kind), 1, &set, 0, nullptr);
+		VkDescriptorSet set = VK_NULL_HANDLE;
+		if (cacheable) {
+			const auto found = frameSlot.descriptorSetCache.find(key);
+			if (found != frameSlot.descriptorSetCache.end()) {
+				set = found->second;
+			}
+		}
+		if (set == VK_NULL_HANDLE) {
+			VkResult failure = VK_SUCCESS;
+			set = allocateDescriptorSet(object.setLayouts[kind], kindType,
+						    totalDescriptors, object.poolSizes, &failure);
+			if (set == VK_NULL_HANDLE) {
+				return fail(Kld::HalStatusCode::AllocationFailed,
+					    std::string("vkCreateDescriptorPool/vkAllocateDescriptorSets"
+							" failed: ")
+						    + resultName(failure));
+			}
+			std::vector<VkWriteDescriptorSet> writes;
+			writes.reserve(slots.size());
+			std::size_t rangeIndex = 0u;
+			std::size_t imageIndex = 0u;
+			for (const VkDescriptorSlot& slot : slots) {
+				VkWriteDescriptorSet write {};
+				write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				write.dstSet = set;
+				write.dstBinding = slot.binding;
+				write.descriptorType = slot.type;
+				write.descriptorCount = slot.count;
+				if (kind == 2 || kind == 3) {
+					write.pBufferInfo = &ranges[rangeIndex++];
+				} else {
+					write.pImageInfo = &images[imageIndex];
+					imageIndex += slot.count;
+				}
+				writes.push_back(write);
+			}
+			vkUpdateDescriptorSets(context_.device(), static_cast<std::uint32_t>(writes.size()),
+					       writes.data(), 0, nullptr);
+			if (cacheable) {
+				frameSlot.descriptorSetCache.emplace(key, set);
+			}
+		}
+		if (boundSets[kind] != set) {
+			boundSets[kind] = set;
+			vkCmdBindDescriptorSets(commandBuffer_,
+						object.compute ? VK_PIPELINE_BIND_POINT_COMPUTE
+							       : VK_PIPELINE_BIND_POINT_GRAPHICS,
+						object.layout, static_cast<std::uint32_t>(kind), 1, &set, 0, nullptr);
+		}
 	}
 	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::bindVertexInputs()
 {
+	if (!vertexBuffersDirty_) {
+		return Kld::HalOk;
+	}
 	std::size_t highest = 0;
 	for (std::size_t binding = 0; binding < vertexBindings_.size(); ++binding) {
 		if (vertexBindings_[binding].valid) {
@@ -1168,25 +1258,45 @@ Kld::HalStatus CommandExecutor::bindVertexInputs()
 		}
 	}
 	if (highest == 0) {
+		vertexBuffersDirty_ = false;
 		return Kld::HalOk;
-	}
-	std::vector<VkBuffer> buffers(highest, dummyBuffer_.buffer);
-	std::vector<VkDeviceSize> offsets(highest, 0);
-	for (std::size_t binding = 0; binding < highest; ++binding) {
-		if (!vertexBindings_[binding].valid) {
-			continue;
-		}
-		if (VkBufferObject* object = buffer(vertexBindings_[binding].buffer)) {
-			buffers[binding] = object->buffer;
-			offsets[binding] = vertexBindings_[binding].offset;
-		}
 	}
 	Kld::HalStatus status = ensureRecording();
 	if (!status.ok()) {
 		return status;
 	}
-	vkCmdBindVertexBuffers(commandBuffer_, 0, static_cast<std::uint32_t>(highest), buffers.data(),
-			       offsets.data());
+	if (highest <= 16u) {
+		std::array<VkBuffer, 16> buffers {};
+		std::array<VkDeviceSize, 16> offsets {};
+		for (std::size_t binding = 0; binding < highest; ++binding) {
+			buffers[binding] = dummyBuffer_.buffer;
+			offsets[binding] = 0;
+			if (!vertexBindings_[binding].valid) {
+				continue;
+			}
+			if (VkBufferObject* object = buffer(vertexBindings_[binding].buffer)) {
+				buffers[binding] = object->buffer;
+				offsets[binding] = vertexBindings_[binding].offset;
+			}
+		}
+		vkCmdBindVertexBuffers(commandBuffer_, 0, static_cast<std::uint32_t>(highest),
+				       buffers.data(), offsets.data());
+	} else {
+		std::vector<VkBuffer> buffers(highest, dummyBuffer_.buffer);
+		std::vector<VkDeviceSize> offsets(highest, 0);
+		for (std::size_t binding = 0; binding < highest; ++binding) {
+			if (!vertexBindings_[binding].valid) {
+				continue;
+			}
+			if (VkBufferObject* object = buffer(vertexBindings_[binding].buffer)) {
+				buffers[binding] = object->buffer;
+				offsets[binding] = vertexBindings_[binding].offset;
+			}
+		}
+		vkCmdBindVertexBuffers(commandBuffer_, 0, static_cast<std::uint32_t>(highest),
+				       buffers.data(), offsets.data());
+	}
+	vertexBuffersDirty_ = false;
 	return Kld::HalOk;
 }
 
@@ -1258,7 +1368,10 @@ Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool line
 			return status;
 		}
 	}
-	vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, variant);
+	if (variant != boundGraphicsVariant_) {
+		vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, variant);
+		boundGraphicsVariant_ = variant;
+	}
 	// Per-draw shading rate is dynamic state in Vulkan, so it is recorded here, right after the
 	// pipeline that will consume it.
 	if (shadingRateActive_ && vkCmdSetFragmentShadingRateKHR != nullptr) {

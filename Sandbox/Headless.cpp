@@ -102,6 +102,31 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 			options.shadowReportDir = argv[++read];
 		} else if (argument == "--report" && read + 1 < argc) {
 			options.shadowReportPath = argv[++read];
+		} else if (argument == "--profile") {
+			options.profile = true;
+		} else if (argument == "--ssd") {
+			options.screenSpaceDisplacement = true;
+		} else if (argument == "--ssd-scale" && read + 1 < argc) {
+			options.screenSpaceDisplacement = true;
+			options.screenSpaceDisplacementScale = std::max(0.0f, std::strtof(argv[++read], nullptr));
+		} else if (argument == "--backend" && read + 1 < argc) {
+			std::string value = argv[++read];
+			std::string lower = value;
+			std::transform(lower.begin(), lower.end(), lower.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if (lower == "vulkan" || lower == "vk") {
+				options.backendLibrary = "libKaldiVK.so";
+			} else if (lower == "gl" || lower == "opengl") {
+				options.backendLibrary = "libKaldiGL.so";
+			} else if (lower == "gles" || lower == "gles2" || lower == "gles3") {
+				options.backendLibrary = "libKaldiGLES.so";
+			} else if (lower == "d3d11" || lower == "dx11") {
+				options.backendLibrary = "libKaldiD3D11.so";
+			} else if (lower == "d3d12" || lower == "dx12") {
+				options.backendLibrary = "libKaldiD3D12.so";
+			} else {
+				options.backendLibrary = std::move(value);
+			}
 		} else {
 			// Everything else is kept: `--theme` still works, and so does whatever a future mode
 			// adds. Only the options this function owns are removed from the vector.

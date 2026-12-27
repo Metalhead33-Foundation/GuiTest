@@ -61,7 +61,7 @@ constexpr const char* kProbes[] = {
 #ifdef _WIN32
 	"d3dcompiler_47.dll", "dxcompiler.dll"
 #else
-	"libd3dcompiler_47.so", "libvkd3d-utils.so", "d3dcompiler_47.dll", "libdxcompiler.so"
+	"libd3dcompiler_47.so", "libvkd3d-utils.so", "libvkd3d-utils.so.1", "d3dcompiler_47.dll", "libdxcompiler.so"
 #endif
 };
 
@@ -102,7 +102,7 @@ bool hlslCompilerAvailable() noexcept
 
 std::string_view hlslCompilerProbeList() noexcept
 {
-	return "d3dcompiler_47.dll / libd3dcompiler_47.so / libvkd3d-utils.so / d3dcompiler_47.dll";
+	return "d3dcompiler_47.dll / libd3dcompiler_47.so / libvkd3d-utils.so / libvkd3d-utils.so.1";
 }
 
 CompiledShader compileHlsl(std::string_view source, const HlslCompileOptions& options) noexcept

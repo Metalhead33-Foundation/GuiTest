@@ -261,7 +261,10 @@ public:
 	 *        chain measures the pre-bloom colour, adapts the exposure and the grading pass
 	 *        multiplies it in; the 1x1 state is read back every frame into
 	 *        @ref exposureState for the HUD readout.
-	 *        (`bLensFlare`).
+	 * @param hiZOcclusion Enable the GPU Hi-Z pyramid + synchronous occlusion verdict readback
+	 *        (`bHiZOcclusion`, default @c false to avoid mid-frame GPU pipeline stalls).
+	 * @param profileEnabled Enable periodic per-pass GPU/CPU timing logs (`--profile` or
+	 *        `bProfile`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -278,7 +281,8 @@ public:
 		std::uint8_t wboitLayers = 1,
 		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
 		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
-		std::uint32_t probeBounces = 2u, bool lensFlare = false, bool autoExposure = false);
+		std::uint32_t probeBounces = 2u, bool lensFlare = false, bool autoExposure = false,
+		bool hiZOcclusion = false, bool profileEnabled = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept override { return error_; }
@@ -296,6 +300,17 @@ public:
 	 * multiplier from here.
 	 */
 	[[nodiscard]] Lotte::Gfx::ExposureState exposureState() const noexcept override { return exposureState_; }
+	void setScreenSpaceDisplacement(
+		const Lotte::Gfx::ScreenSpaceDisplacementSettings& settings) override
+	{
+		if (hdr_) hdr_->setScreenSpaceDisplacement(settings);
+	}
+	[[nodiscard]] Lotte::Gfx::ScreenSpaceDisplacementSettings screenSpaceDisplacement()
+		const noexcept override
+	{
+		return hdr_ ? hdr_->screenSpaceDisplacement()
+			: Lotte::Gfx::ScreenSpaceDisplacementSettings {};
+	}
 
 	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
 	void update(float deltaSeconds) override;
@@ -344,6 +359,13 @@ public:
 	/** @brief Suggested walk speed in world units per second for this scene's scale. */
 	[[nodiscard]] float moveSpeed() const noexcept override { return moveSpeed_; }
 
+	/** @brief Enables or disables periodic per-pass GPU/CPU timing logs. */
+	void setProfilingEnabled(bool enabled) noexcept;
+	/** @brief Returns whether periodic per-pass GPU/CPU timing logs are enabled. */
+	[[nodiscard]] bool profilingEnabled() const noexcept { return profileEnabled_; }
+	/** @brief Feeds host-side frame timings into the rolling profiler summary. */
+	void recordHostTimings(double sceneRecordMs, double endFrameMs, double frameDeltaMs) noexcept;
+
 
 private:
 	struct Source;
@@ -361,8 +383,12 @@ private:
 	template <typename Applicator> void configureForwardPasses(Applicator&& apply)
 	{
 		apply(pass_);
+		if (opaquePass_.isValid())
+			apply(opaquePass_);
 		if (instancedPass_.isValid())
 			apply(instancedPass_);
+		if (instancedOpaquePass_.isValid())
+			apply(instancedOpaquePass_);
 	}
 	/** @brief Adapter metadata for one glTF node; the hierarchy itself is a `SceneTransform`. */
 	struct NodeRecord {
@@ -391,8 +417,12 @@ private:
 	std::uint32_t animFrame_ = 0u;
 	Lotte::Gfx::LinearFrameGraph frameGraph_;
 	Lotte::Gfx::ForwardPass pass_;
+	/// @brief Early-Z solid opaque variant (`lambert_opaque.frag`: no SV_Depth write, no discard).
+	Lotte::Gfx::ForwardPass opaquePass_;
 	/// @brief The instanced sibling of @ref pass_ (`bInstanced`); invalid when the stage is off.
 	Lotte::Gfx::ForwardPass instancedPass_;
+	/// @brief Instanced Early-Z solid opaque variant (`lambert_opaque.frag`).
+	Lotte::Gfx::ForwardPass instancedOpaquePass_;
 	bool instanced_ = false;
 	/// @brief The SSAO estimator every `HdrChain` (re)creation hands to `SsaoSettings::variant`.
 	Lotte::Gfx::SsaoVariant ssaoVariant_ = Lotte::Gfx::SsaoVariant::DepthDifference;
@@ -555,6 +585,53 @@ private:
 	glm::fvec3 previousOcclusionForward_ { 0.0f, 0.0f, -1.0f };
 	bool previousOcclusionPoseValid_ = false;
 	std::uint32_t occludedItems_ = 0u;
+	/// @brief True when static spot/point shadow atlases need to be re-rendered.
+	bool staticShadowsDirty_ = true;
+	/// @brief Opt-in gate for Hi-Z depth pyramid build + synchronous verdict readback.
+	bool hiZOcclusion_ = false;
+	/// @brief True when any uploaded draw uses the transmission/refraction target.
+	bool hasTransmissiveDraws_ = false;
+	/// @brief Per-pass GPU + CPU profiler state (disabled unless `--profile`, `bProfile`, or `F4`).
+	bool profileEnabled_ = false;
+	bool profilePoolsReady_ = false;
+	bool profileQueriesSupported_ = false;
+	float profileTimestampPeriodNs_ = 0.0f;
+	static constexpr std::uint32_t kProfileQueryCount = 14u;
+	std::array<Lotte::QueryPool, 3> profilePools_ {};
+	std::array<bool, 3> profilePoolWritten_ {};
+	std::uint64_t profileFrameCount_ = 0u;
+	std::array<std::uint64_t, kProfileQueryCount> lastGpuTicks_ {};
+	bool lastGpuTicksValid_ = false;
+	double profShadowMs_ = 0.0;
+	double profPrepMs_ = 0.0;
+	double profPrepassMs_ = 0.0;
+	double profForwardMs_ = 0.0;
+	double profPostMs_ = 0.0;
+	double profHostRecordMs_ = 0.0;
+	double profEndFrameMs_ = 0.0;
+	double profFrameDeltaMs_ = 0.0;
+	std::uint32_t profCpuSamples_ = 0u;
+	std::uint32_t profHostSamples_ = 0u;
+	std::size_t profShadowDraws_ = 0u;
+	std::size_t profPrepassDraws_ = 0u;
+	std::size_t profOpaqueDraws_ = 0u;
+	std::size_t profTranspDraws_ = 0u;
+	static void onProfileQueryResults(const std::uint64_t* values, std::uint32_t count,
+		void* userData);
+	/// @brief Reusable per-frame batch vectors to avoid heap churn inside `render()`.
+	std::vector<Lotte::Gfx::ShadowPass::BatchTile> shadowBatchTiles_;
+	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> shadowBatchTileDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchTile> instShadowBatchTiles_;
+	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> instShadowBatchTileDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> depthPrepassDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> instDepthPrepassDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> earlyZOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instEarlyZOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> opaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> transmissiveBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> transparentBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instTransparentBatchDraws_;
 	std::size_t buildCursor_ = 0;
 	bool geometryUploaded_ = false;
 

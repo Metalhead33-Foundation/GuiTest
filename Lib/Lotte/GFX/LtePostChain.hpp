@@ -79,6 +79,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSsao.hpp>
+#include <Lotte/GFX/LteScreenSpaceDisplacement.hpp>
 #include <Lotte/GFX/LteFroxelFog.hpp>
 #include <Lotte/GFX/LteTaa.hpp>
 #include <Lotte/GFX/LteDepthHierarchy.hpp>
@@ -664,6 +665,8 @@ struct HdrChainDescription {
 	SsaoSettings ao;
 	/// @brief Enables @ref ao; kept separate because `SsaoSettings` is the shared reference shape.
 	bool aoEnabled = false;
+	/// @brief Optional Screen Space Displacement stage running before SSAO/transmission/fog.
+	ScreenSpaceDisplacementSettings screenSpaceDisplacement;
 	/// @brief Optional bounded screen-space transmission/refraction resolve before bloom.
 	TransmissionSettings transmission;
 	/// @brief Enables @ref transmission and its resolved scene-colour target.
@@ -769,7 +772,8 @@ public:
 		&& (!description_.autoExposure.enabled || autoExposure_.isValid())
 		&& (!description_.motionBlurEnabled || (motionBlur_.isValid() && velocity_.isValid()))
 		&& (!description_.lensFlareEnabled || lensFlare_.isValid())
-		&& (!description_.godRays.enabled || godRays_.isValid());
+		&& (!description_.godRays.enabled || godRays_.isValid())
+		&& (!description_.screenSpaceDisplacement.enabled || ssd_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
@@ -786,6 +790,13 @@ public:
 	[[nodiscard]] const BloomPass& bloom() const noexcept { return bloom_; }
 	/** @brief The optional screen-space god-ray pass. */
 	[[nodiscard]] const GodRaysPass& godRays() const noexcept { return godRays_; }
+	/** @brief Updates Screen Space Displacement settings (lazy-allocating resources on first enable). */
+	void setScreenSpaceDisplacement(const ScreenSpaceDisplacementSettings& settings);
+	/** @brief Current Screen Space Displacement settings. */
+	[[nodiscard]] const ScreenSpaceDisplacementSettings& screenSpaceDisplacement() const noexcept
+	{
+		return description_.screenSpaceDisplacement;
+	}
 	/** @brief The chain's description. */
 	[[nodiscard]] const HdrChainDescription& description() const noexcept { return description_; }
 	/**
@@ -816,6 +827,27 @@ public:
 	 *        only meaningful for a scene measured in tens of units.
 	 */
 	void setSsaoSettings(const SsaoSettings& settings) noexcept { description_.ao = settings; }
+
+	/**
+	 * @brief Enables or skips the screen-space transmission resolve for subsequent frames.
+	 * @param active True to execute the transmission pass when enabled in description.
+	 *
+	 * Defaults to @c true so existing callers run unchanged. A scene with no transmissive
+	 * draws can pass @c false to avoid dispatching the full-resolution refraction shader.
+	 */
+	void setTransmissionActive(bool active) noexcept { transmissionActive_ = active; }
+
+	/**
+	 * @brief Installs an optional timestamp query pool for per-stage GPU profiling in @ref resolve.
+	 * @param pool Timestamp query pool handle, or @c 0 to disable timestamps.
+	 * @param firstQuery First query index; four slots (`+0..+3`) are written:
+	 *        after SSAO, before bloom, after bloom, and after grade/AA.
+	 */
+	void setTimestampPool(Kld::HandleId pool, std::uint32_t firstQuery) noexcept
+	{
+		timestampPool_ = pool;
+		timestampFirstQuery_ = firstQuery;
+	}
 
 	/** @brief Clears temporal history on the next resolve (resize, teleport, scene change). */
 	void resetHistory() noexcept
@@ -949,11 +981,18 @@ private:
 	DepthHierarchyPass depthHierarchy_;
 	/// @brief True between @ref recordDepthHierarchy and the @ref resolve that consumes the chain.
 	bool depthHierarchyRecorded_ = false;
+	/// @brief Allows callers with no transmissive geometry to skip the transmission resolve.
+	bool transmissionActive_ = true;
+	/// @brief Optional timestamp query pool for profiling @ref resolve stages.
+	Kld::HandleId timestampPool_ = 0u;
+	/// @brief First of four consecutive timestamp slots written inside @ref resolve.
+	std::uint32_t timestampFirstQuery_ = 0u;
 	BloomPass bloom_;
 	ColorGradingPass grade_;
 	SmaaPass smaa_;
 	FxaaPass fxaa_;
 	SsaoPass ssao_;
+	ScreenSpaceDisplacementPass ssd_;
 	FroxelFogPass fog_;
 	TaaPass taa_;
 	TransmissionPass transmission_;

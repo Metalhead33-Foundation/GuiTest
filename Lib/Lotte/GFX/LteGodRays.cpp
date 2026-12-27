@@ -30,14 +30,18 @@ struct Layout {
 void writeSettings(GodRaysPass::Uniforms& uniform, const GodRaySettings& settings,
 		std::uint16_t width, std::uint16_t height, const ClipSpaceConventions& conventions)
 {
-	uniform.shaft = glm::fvec4(settings.lightUv.x, settings.lightUv.y,
+	// Keep the scene copy in native render-target row order (`texelSize.w = 1.0f`) so
+	// `ColorGradingPass` performs the single y-down -> bottom-up flip; map the NDC-up light
+	// coordinate into the scene target's texture V direction to match.
+	const float lightV = conventions.yDown() ? (1.0f - settings.lightUv.y) : settings.lightUv.y;
+	uniform.shaft = glm::fvec4(settings.lightUv.x, lightV,
 		float(std::clamp(settings.samples, 1u, 64u)), settings.density);
 	uniform.decayWeight = glm::fvec4(settings.decay, settings.weight, settings.intensity,
 		settings.threshold);
 	uniform.texelSize = glm::fvec4(1.0f / float(std::max<int>(width, 1)),
 		1.0f / float(std::max<int>(height, 1)),
 		float(width) / float(std::max<int>(height, 1)),
-		conventions.yDown() ? 0.0f : 1.0f);
+		1.0f);
 	uniform.tint = glm::fvec4(settings.lightColour, settings.lightRadius);
 }
 

@@ -1471,3 +1471,97 @@ TEST_CASE("A morphing forward pass declares and binds the morph target blocks",
 	CHECK(morphStorage);
 	CHECK(pass.morphBuffer() == uploadedMorph.handle());
 }
+
+TEST_CASE("ForwardPass::recordBatch emits one render pass and deduplicates state",
+	"[forwardpass][batch]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	const Pipeline pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+		ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		layout.attributes(), layout.stride());
+	ForwardPass pass = ForwardPass::create(factory, pipeline);
+	REQUIRE(pass.isValid());
+
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	const RenderTarget target = smallTarget(factory);
+
+	Lotte::Material::SurfaceConstants surfaceA {};
+	surfaceA.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 1.0f);
+	Lotte::Material::SurfaceConstants surfaceB {};
+	surfaceB.baseColour = glm::fvec4(0.0f, 1.0f, 0.0f, 1.0f);
+
+	std::array<ForwardPass::BatchDraw, 3> draws {};
+	for (auto& d : draws) {
+		d.mesh = uploaded.view(mesh);
+		d.range = ranges.front();
+	}
+	draws[0].surface = surfaceA;
+	draws[1].surface = surfaceA;
+	draws[2].surface = surfaceB;
+
+	const std::size_t beforeFirst = writeOps(commands).size();
+	pass.recordBatch(target, frameFromPlusZ(), draws, {});
+	const std::vector<Kld::GfxOp> ops1 = writeOps(commands);
+	std::size_t begins = 0, ends = 0, drawsIssued = 0, bindsPipe = 0, bindsTex = 0;
+	Kld::HandleId surfaceBuf1 = 0;
+	for (std::size_t i = beforeFirst; i < ops1.size(); ++i) {
+		const Kld::GfxOp& op = ops1[i];
+		if (op.opcode == Kld::Opcode::BeginRenderPass) ++begins;
+		if (op.opcode == Kld::Opcode::EndRenderPass) ++ends;
+		if (op.opcode == Kld::Opcode::DrawIndexedTriangles) ++drawsIssued;
+		if (op.opcode == Kld::Opcode::BindPipeline) ++bindsPipe;
+		if (op.opcode == Kld::Opcode::BindTexture) ++bindsTex;
+		if (op.opcode == Kld::Opcode::BindUniformBuffer
+			&& op.opt.opBindUniformBuffer.slot == 1u && surfaceBuf1 == 0) {
+			surfaceBuf1 = op.opt.opBindUniformBuffer.buffer;
+		}
+	}
+	CHECK(begins == 1u);
+	CHECK(ends == 1u);
+	CHECK(drawsIssued == 3u);
+	CHECK(bindsPipe == 1u);
+	CHECK(bindsTex == ForwardPassSampledTextureSlotCount); // all 32 slots bound once, zero rebinds
+	CHECK(surfaceBuf1 != 0u);
+
+	// Calls 2 and 3 rotate through distinct ring slots; call 4 wraps around and reuses slot 0.
+	const auto findSurfaceBuf = [&](std::size_t from) {
+		const std::vector<Kld::GfxOp> opsN = writeOps(commands);
+		for (std::size_t i = from; i < opsN.size(); ++i) {
+			if (opsN[i].opcode == Kld::Opcode::BindUniformBuffer
+				&& opsN[i].opt.opBindUniformBuffer.slot == 1u) {
+				return opsN[i].opt.opBindUniformBuffer.buffer;
+			}
+		}
+		return Kld::HandleId{ 0u };
+	};
+	const std::size_t beforeSecond = writeOps(commands).size();
+	pass.recordBatch(target, frameFromPlusZ(), draws, {});
+	const Kld::HandleId surfaceBuf2 = findSurfaceBuf(beforeSecond);
+	const std::size_t beforeThird = writeOps(commands).size();
+	pass.recordBatch(target, frameFromPlusZ(), draws, {});
+	const Kld::HandleId surfaceBuf3 = findSurfaceBuf(beforeThird);
+	CHECK(surfaceBuf2 != 0u);
+	CHECK(surfaceBuf3 != 0u);
+	CHECK(surfaceBuf2 != surfaceBuf1);
+	CHECK(surfaceBuf3 != surfaceBuf1);
+	CHECK(surfaceBuf3 != surfaceBuf2);
+
+	const std::size_t beforeFourth = writeOps(commands).size();
+	pass.recordBatch(target, frameFromPlusZ(), draws, {});
+	const std::vector<Kld::GfxOp> ops4 = writeOps(commands);
+	bool reusedViaUpdate = false;
+	for (std::size_t i = beforeFourth; i < ops4.size(); ++i) {
+		const Kld::GfxOp& op = ops4[i];
+		if (op.opcode == Kld::Opcode::UpdateBufferObject
+			&& op.opt.opUpdateBufferObject.id == surfaceBuf1) {
+			reusedViaUpdate = true;
+		}
+	}
+	CHECK(reusedViaUpdate);
+}

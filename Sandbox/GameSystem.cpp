@@ -4,6 +4,7 @@
 #include "DaggerfallScene.hpp"
 #include "JklScene.hpp"
 #include <cstdio>
+#include <chrono>
 #include <Euphemy/Io/EuphFile.hpp>
 #include "AtSpiBridge.hpp"
 #include "IconGpuView.hpp"
@@ -383,6 +384,9 @@ void GameSystem::startGraphics()
 		// against, and it has no device-memory pool of its own to exhaust. The configuration still
 		// selects another one (`libKaldiVK.so`, `libKaldiGLES.so`) when it names one.
 		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiGL.so"));
+	if (!headless.backendLibrary.empty()) {
+		settings.backendLibrary = headless.backendLibrary;
+	}
 	// 10-bit output is an opt-in (`[Graphics] bTenBitOutput`): forwarded to the backend as
 	// `MhRenderingDeviceCreationInfo::tenBitOutput`, which only a backend whose surface offers a
 	// ten-bit format honours (`HalCapabilities::presentationFormat` reports what was got).
@@ -1497,8 +1501,19 @@ void GameSystem::render(float deltaSeconds)
 	// simply not drawn, which is what makes Esc return to the menu the player left. The status line
 	// is not a widget - it is the text block below - so it keeps drawing over the picture.
 	const bool drawInterface = sceneState != SceneState::Playing;
+	double sceneRecordMs = 0.0;
+	bool recordHostProfile = false;
 	if (sceneState == SceneState::Playing && sceneView && sceneView->isValid()) {
-		renderRootSurface();
+		if (auto* gltf = dynamic_cast<Sandbox::GltfSceneView*>(sceneView.get());
+			gltf != nullptr && gltf->profilingEnabled()) {
+			recordHostProfile = true;
+			const auto t0 = std::chrono::steady_clock::now();
+			renderRootSurface();
+			const auto t1 = std::chrono::steady_clock::now();
+			sceneRecordMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+		} else {
+			renderRootSurface();
+		}
 	}
 	if (drawInterface) {
 		// Nested surfaces are prepassed here, before the GUI batch, not from their widgets.
@@ -1565,7 +1580,16 @@ void GameSystem::render(float deltaSeconds)
 		}
 	}
 	guiRenderer->flush();
+	const auto endStart = recordHostProfile
+		? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
 	const Kld::HalStatus status = kaldi->endFrame();
+	if (recordHostProfile) {
+		const auto endStop = std::chrono::steady_clock::now();
+		const double endFrameMs = std::chrono::duration<double, std::milli>(endStop - endStart).count();
+		if (auto* gltf = dynamic_cast<Sandbox::GltfSceneView*>(sceneView.get())) {
+			gltf->recordHostTimings(sceneRecordMs, endFrameMs, double(deltaSeconds) * 1000.0);
+		}
+	}
 	if (!status.ok()) {
 		if (status.code == Kld::HalStatusCode::SwapchainLost) {
 			// The window changed size or mode and the backend destroyed the images it can no longer
@@ -1616,6 +1640,25 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 			case Sph::Scancode::Q: levelDown = held; return;
 			case Sph::Scancode::LeftShift: levelFast = held; return;
 			default: break;
+		}
+		if (event.code == Sph::KeyCode::F4 && held) {
+			if (auto* gltf = dynamic_cast<Sandbox::GltfSceneView*>(sceneView.get())) {
+				const bool next = !gltf->profilingEnabled();
+				gltf->setProfilingEnabled(next);
+				Sandbox::log("Profile: %s (F4)", next ? "enabled" : "disabled");
+			}
+			return;
+		}
+		if (event.code == Sph::KeyCode::F5 && held) {
+			if (sceneView) {
+				Lotte::Gfx::ScreenSpaceDisplacementSettings ssd =
+					sceneView->screenSpaceDisplacement();
+				ssd.enabled = !ssd.enabled;
+				sceneView->setScreenSpaceDisplacement(ssd);
+				Sandbox::log("SSD: %s (scale=%.3f) (F5)",
+					ssd.enabled ? "enabled" : "disabled", ssd.scale);
+			}
+			return;
 		}
 		if (event.code == Sph::KeyCode::Escape && held) {
 			// Press only. The *release* of the same key used to fall through to the quit branch
@@ -2054,6 +2097,8 @@ bool GameSystem::startScene(const std::string& sceneName)
 		// `uProbeBounces`: diffuse probe-grid bounces; the update clamps to its ceiling.
 		const std::uint32_t probeBounces = config.getUInteger("Graphics", "uProbeBounces", 2u);
 		const bool lensFlare = config.getBool("Graphics", "bLensFlare", false);
+		const bool hiZOcclusion = config.getBool("Graphics", "bHiZOcclusion", false);
+		const bool profileEnabled = headless.profile || config.getBool("Graphics", "bProfile", false);
 		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
 		if (proceduralRecipe == "brick")
 			proceduralParams = Lotte::Procedural::proceduralParams(
@@ -2098,7 +2143,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 				antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
 				proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
 				ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare,
-				autoExposure);
+				autoExposure, hiZOcclusion, profileEnabled);
 		}
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
@@ -2113,6 +2158,17 @@ bool GameSystem::startScene(const std::string& sceneName)
 		Sandbox::log("Scene: %s", reason.c_str());
 		sceneView.reset();
 		return false;
+	}
+	{
+		Lotte::Gfx::ScreenSpaceDisplacementSettings ssd;
+		ssd.enabled = config.getBool("Graphics", "bScreenSpaceDisplacement", false)
+			|| headless.screenSpaceDisplacement;
+		const float configScale = static_cast<float>(
+			config.getFloat("Graphics", "fScreenSpaceDisplacementScale", 0.015f));
+		ssd.scale = headless.screenSpaceDisplacementScale > 0.0f
+			? headless.screenSpaceDisplacementScale
+			: std::max(configScale, 0.0f);
+		sceneView->setScreenSpaceDisplacement(ssd);
 	}
 	sceneState = SceneState::Loading;
 	if (window)

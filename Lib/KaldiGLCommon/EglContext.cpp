@@ -13,6 +13,10 @@
 /** @brief `EGL_PLATFORM_XCB_EXT` from `EGL_EXT_platform_xcb`, for headers that predate it. */
 #define EGL_PLATFORM_XCB_EXT 0x31DC
 #endif
+#if !defined(EGL_PLATFORM_X11_EXT)
+/** @brief `EGL_PLATFORM_X11_EXT` from `EGL_EXT_platform_x11`, for headers that predate it. */
+#define EGL_PLATFORM_X11_EXT 0x31D5
+#endif
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -123,7 +127,23 @@ std::vector<EGLint> buildContextAttributes(const ContextConfig& config, bool use
 std::shared_ptr<EglDisplay> acquireDisplayFor(const Kld::SystemWindowInfo& handles)
 {
 	if (handles.system == Kld::WindowSystem::Xcb) {
+#if KALDIGL_IS_GLES
+		try {
+			return EglDisplay::acquirePlatform(EGL_PLATFORM_XCB_EXT, handles.display);
+		} catch (const std::exception&) {
+			// Loaders such as libglvnd on NVIDIA do not dispatch `EGL_PLATFORM_XCB_EXT`
+			// (returning `EGL_NO_DISPLAY` with `EGL_SUCCESS`). OpenGL ES has no GLX
+			// fallback, and an XCB window XID is a valid server-wide X11 `Window`, so
+			// fall back to the X11 EGL platform (default display) or `EGL_DEFAULT_DISPLAY`.
+			try {
+				return EglDisplay::acquirePlatform(EGL_PLATFORM_X11_EXT, nullptr);
+			} catch (const std::exception&) {
+				return EglDisplay::acquire(EGL_DEFAULT_DISPLAY);
+			}
+		}
+#else
 		return EglDisplay::acquirePlatform(EGL_PLATFORM_XCB_EXT, handles.display);
+#endif
 	}
 	return EglDisplay::acquire(reinterpret_cast<EGLNativeDisplayType>(handles.display));
 }

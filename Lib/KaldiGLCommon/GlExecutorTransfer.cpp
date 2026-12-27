@@ -266,15 +266,17 @@ Kld::HalStatus CommandExecutor::readBuffer(const Kld::OpReadBuffer& op)
 	if (op.callback == nullptr || op.offset > object->size || op.size > object->size - op.offset) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "the readback range or callback is invalid");
 	}
-	glBindBuffer(object->target, object->name);
-	void* mapped = glMapBufferRange(object->target, op.offset, op.size, GL_MAP_READ_BIT);
+	const GLenum target =
+		object->target == GL_ELEMENT_ARRAY_BUFFER ? GL_COPY_READ_BUFFER : object->target;
+	glBindBuffer(target, object->name);
+	void* mapped = glMapBufferRange(target, op.offset, op.size, GL_MAP_READ_BIT);
 	if (mapped == nullptr) {
-		glBindBuffer(object->target, 0);
+		glBindBuffer(target, 0);
 		return fail(Kld::HalStatusCode::BackendError, "glMapBufferRange failed for readback");
 	}
 	op.callback(mapped, op.size, op.userData);
-	glUnmapBuffer(object->target);
-	glBindBuffer(object->target, 0);
+	glUnmapBuffer(target);
+	glBindBuffer(target, 0);
 	return Kld::HalOk;
 }
 

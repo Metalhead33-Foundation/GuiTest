@@ -301,11 +301,21 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
 	// `surface.z` packs shader flags (`lambert.frag`'s `refractionFlags`): bit 0 a
 	// `RefractionType::Thin` shell, bit 1 the `RefractionMode::Cubemap` environment tier (§5.6),
-	// bit 2 a `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN).
+	// bit 2 a `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN),
+	// bit 3 a bound normal/bump map (enables SSD micro-relief), bit 4 a bound height map
+	// (enables SSD height-driven displacement).
+	const bool hasNormalMap =
+		material.textures[static_cast<std::size_t>(Material::TextureSlot::Normal)].isBound()
+		|| material.detail.normalStrength > 0.0f;
+	const bool hasHeightMap =
+		material.textures[static_cast<std::size_t>(Material::TextureSlot::HeightMap)].isBound()
+		|| material.heightScale > 0.0f;
 	const std::uint32_t shaderFlags =
 		(material.refractionType == Material::RefractionType::Thin ? 1u : 0u)
 		| (material.refractionMode == Material::RefractionMode::Cubemap ? 2u : 0u)
-		| (material.detail.normalBlend == Material::DetailNormalBlend::Reoriented ? 4u : 0u);
+		| (material.detail.normalBlend == Material::DetailNormalBlend::Reoriented ? 4u : 0u)
+		| (hasNormalMap ? 8u : 0u)
+		| (hasHeightMap ? 16u : 0u);
 	values.surface = glm::fvec4(material.ior, material.dispersion, float(shaderFlags),
 		material.heightScale);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
@@ -752,6 +762,9 @@ void ForwardPass::uploadMaterialSurface(const MaterialSurfaceUniforms& materialS
 
 void ForwardPass::uploadLights(const PunctualLightBlock& lights)
 {
+	if (hasLights_ && std::memcmp(&lastLights_, &lights, sizeof(PunctualLightBlock)) == 0) {
+		return;
+	}
 	lightsData_ = std::make_shared<PunctualLightBlock>(lights);
 	lightsBuffer_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(PunctualLightBlock)),
 		Kld::BUFFER_USAGE_UNIFORM, lightsData_.get(), lightsData_);
@@ -1005,11 +1018,28 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	for (std::size_t index = 0; index < shadows.size(); ++index) {
 		shadows[index] = shadowTexture(shadowDepthMaps[index]);
 	}
-	if (hasMaterialSurface_ && materialSurfaceData_ != nullptr && materialSurfaceData_->portal.x > 0.5f) {
-		MaterialSurfaceUniforms portalSurface = *materialSurfaceData_;
-		portalSurface.portal.y = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
-		portalSurface.portal.z = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
-		uploadMaterialSurface(portalSurface);
+	const MaterialSurfaceUniforms baseSurface =
+		(hasMaterialSurface_ && materialSurfaceData_ != nullptr)
+			? *materialSurfaceData_ : MaterialSurfaceUniforms {};
+	MaterialSurfaceUniforms effectiveSurface = baseSurface;
+	if (effectiveSurface.portal.x > 0.5f) {
+		effectiveSurface.portal.y = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
+		effectiveSurface.portal.z = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
+	}
+	const bool hasNormalBound = textures.normal != 0 || effectiveSurface.detail.w > 0.0f;
+	const bool hasHeightBound = textures.heightMap != 0 || effectiveSurface.surface.w > 0.0f;
+	std::uint32_t effectiveFlags =
+		static_cast<std::uint32_t>(std::max(effectiveSurface.surface.z, 0.0f) + 0.5f)
+		& ~(8u | 16u);
+	if (hasNormalBound) {
+		effectiveFlags |= 8u;
+	}
+	if (hasHeightBound) {
+		effectiveFlags |= 16u;
+	}
+	effectiveSurface.surface.z = static_cast<float>(effectiveFlags);
+	if (!hasMaterialSurface_ || !sameMaterialSurface(baseSurface, effectiveSurface)) {
+		uploadMaterialSurface(effectiveSurface);
 	}
 	// Materialise the shared fully-lit fallback before the pass opens: creating a texture inside
 	// a render pass is invalid, and a frame with no spot/point maps still needs a descriptor.
@@ -1280,6 +1310,491 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		Lotte::Gfx::recordDraw(commands, mesh, range);
 	}
 	// `pass` records `EndRenderPass` here, after the draw and before the caller's next command.
+}
+
+void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& frame,
+							  std::span<const BatchDraw> draws,
+							  const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+							  const RenderPassOptions& options)
+{
+	if (!isValid() || factory_ == nullptr || layout_ == nullptr) {
+		throw std::logic_error("ForwardPass: the pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+
+	// Count drawable items first so empty batches can still honour an explicit clear.
+	std::size_t drawableCount = 0u;
+	for (const BatchDraw& draw : draws) {
+		if (!draw.mesh.isValid() || draw.range.indexCount == 0u) {
+			continue;
+		}
+		if (instanced_ && (draw.instanceBuffer == 0u || draw.range.instanceCount > draw.instanceCount)) {
+			continue;
+		}
+		++drawableCount;
+	}
+	if (drawableCount == 0u) {
+		if (options.clearColor || options.clearDepth) {
+			RenderPassScope clearOnly = target.beginPass(commands, options);
+			(void)clearOnly;
+		}
+		return;
+	}
+
+	// Ensure frame-constant fallback textures exist before opening the render pass.
+	std::array<Kld::HandleId, 3> shadows {};
+	for (std::size_t i = 0u; i < shadows.size(); ++i) {
+		shadows[i] = shadowTexture(shadowDepthMaps[i]);
+	}
+	const Kld::HandleId depthFallback = shadowTexture(0);
+	const Kld::HandleId whiteId = whiteTexture(0);
+	const Kld::HandleId flatNormalId = flatNormalTexture(0);
+	const Kld::HandleId blackId = blackTexture(0);
+	const Kld::HandleId baseWhiteId = baseTexture(0);
+	if (!halfGrayFallback_) {
+		static const std::array<std::uint8_t, 4> gray { 128u, 128u, 128u, 255u };
+		halfGrayFallback_.emplace(factory_->createTexture2D(
+			Kld::TextureFormat::RGBA8U, 1, 1, gray.data()));
+	}
+	if (!anisotropyFallback_) {
+		static const std::array<std::uint8_t, 4> direction { 255u, 128u, 255u, 255u };
+		anisotropyFallback_.emplace(factory_->createTexture2D(
+			Kld::TextureFormat::RGBA8U, 1, 1, direction.data()));
+	}
+	const Kld::HandleId halfGrayId = halfGrayFallback_->id();
+	const Kld::HandleId anisotropyId = anisotropyFallback_->id();
+	const Kld::HandleId clusterTex = clusterTexture_ != 0 ? clusterTexture_ : blackId;
+
+	// Upload frame/light/object constants into persistent buffers via UpdateBufferObject.
+	if (batchFrameBuffer_.id() == 0u) {
+		batchFrameBuffer_ = factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(FrameUniforms)), Kld::BUFFER_USAGE_UNIFORM);
+		hasBatchFrame_ = false;
+	}
+	if (!hasBatchFrame_ || !sameFrame(lastBatchFrame_, frame)) {
+		auto framePayload = std::make_shared<FrameUniforms>(frame);
+		factory_->retain(framePayload);
+		commands.push({ Kld::Opcode::UpdateBufferObject,
+			{ .opUpdateBufferObject = { batchFrameBuffer_.id(), 0u,
+										static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+										framePayload.get() } } });
+		lastBatchFrame_ = frame;
+		hasBatchFrame_ = true;
+	}
+	if (batchLightsBuffer_.id() == 0u) {
+		batchLightsBuffer_ = factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(PunctualLightBlock)), Kld::BUFFER_USAGE_UNIFORM);
+		hasBatchLights_ = false;
+	}
+	if (!hasBatchLights_ || std::memcmp(&lastBatchLights_, &lastLights_, sizeof(PunctualLightBlock)) != 0) {
+		auto lightsPayload = std::make_shared<PunctualLightBlock>(lastLights_);
+		factory_->retain(lightsPayload);
+		commands.push({ Kld::Opcode::UpdateBufferObject,
+			{ .opUpdateBufferObject = { batchLightsBuffer_.id(), 0u,
+										static_cast<std::uint32_t>(sizeof(PunctualLightBlock)),
+										lightsPayload.get() } } });
+		lastBatchLights_ = lastLights_;
+		hasBatchLights_ = true;
+	}
+	if (!hasObject_) {
+		uploadObject(ObjectUniforms {});
+	}
+
+	// Pre-resolve pipelines, samplers, morph updates, and deduplicated material uniform slabs.
+	constexpr std::uint32_t kSurfaceStride = 256u;
+	constexpr std::uint32_t kMatSurfaceStride = 1024u; // >= sizeof(MaterialSurfaceUniforms) (880)
+	constexpr std::uint32_t kMorphStride = 256u;
+	static_assert(sizeof(Material::SurfaceConstants) <= kSurfaceStride, "SurfaceConstants exceeds stride");
+	static_assert(sizeof(MaterialSurfaceUniforms) <= kMatSurfaceStride, "MaterialSurfaceUniforms exceeds stride");
+
+	struct ResolvedDraw {
+		std::size_t sourceIndex = 0u;
+		Kld::HandleId pipelineId = 0u;
+		std::uint32_t surfaceOffset = 0u;
+		std::uint32_t matSurfaceOffset = 0u;
+		std::uint32_t morphOffset = 0u;
+		bool detailNormalActive = false;
+		std::array<Kld::HandleId, ForwardPassSamplerSlotLimit> samplerHandles {};
+	};
+
+	std::vector<ResolvedDraw> resolved;
+	resolved.reserve(drawableCount);
+	std::vector<Material::SurfaceConstants> uniqueSurfaces;
+	uniqueSurfaces.reserve(64u);
+	std::vector<MaterialSurfaceUniforms> uniqueMatSurfaces;
+	uniqueMatSurfaces.reserve(64u);
+	std::vector<MorphUniforms> uniqueMorphs;
+	if (morphing_) {
+		uniqueMorphs.reserve(16u);
+	}
+	// Advance the 3-slot uniform slab ring so back-to-back batches never overwrite in-flight reads.
+	const std::size_t ringSlot = batchRingSlot_;
+	batchRingSlot_ = (batchRingSlot_ + 1u) % kBatchRingSize;
+	Buffer& batchSurfaceBuffer = batchSurfaceBuffers_[ringSlot];
+	std::uint32_t& batchSurfaceCapacity = batchSurfaceCapacities_[ringSlot];
+	Buffer& batchMaterialSurfaceBuffer = batchMaterialSurfaceBuffers_[ringSlot];
+	std::uint32_t& batchMaterialSurfaceCapacity = batchMaterialSurfaceCapacities_[ringSlot];
+	Buffer& batchMorphUniformBuffer = batchMorphUniformBuffers_[ringSlot];
+	std::uint32_t& batchMorphUniformCapacity = batchMorphUniformCapacities_[ringSlot];
+	if (!hasBatchPipelineKey_) {
+		batchPipelineKey_ = pipelineKeyFor(pipeline_, &layout_->binding, 0, skinning_);
+		hasBatchPipelineKey_ = true;
+	}
+
+	const Kld::HandleId defaultPipeline = borrowedPipeline_ != 0 ? borrowedPipeline_ : pipelineHandle_.id();
+	const float invW = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
+	const float invH = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
+
+	for (std::size_t idx = 0u; idx < draws.size(); ++idx) {
+		const BatchDraw& draw = draws[idx];
+		if (!draw.mesh.isValid() || draw.range.indexCount == 0u) {
+			continue;
+		}
+		if (instanced_ && (draw.instanceBuffer == 0u || draw.range.instanceCount > draw.instanceCount)) {
+			continue;
+		}
+		ResolvedDraw r;
+		r.sourceIndex = idx;
+		r.pipelineId = draw.pipelineCache != nullptr
+			? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
+													  batchPipelineKey_,
+													  pipelineStateFor(draw.state, draw.frontFace),
+													  &layout_->binding)
+			: defaultPipeline;
+
+		if (!uniqueSurfaces.empty() && sameSurface(uniqueSurfaces.back(), draw.surface)) {
+			r.surfaceOffset = static_cast<std::uint32_t>(uniqueSurfaces.size() - 1u) * kSurfaceStride;
+		} else {
+			r.surfaceOffset = static_cast<std::uint32_t>(uniqueSurfaces.size()) * kSurfaceStride;
+			uniqueSurfaces.push_back(draw.surface);
+		}
+
+		MaterialSurfaceUniforms matSurface = draw.hasMaterialSurface
+			? draw.materialSurface : MaterialSurfaceUniforms {};
+		if (matSurface.portal.x > 0.5f) {
+			matSurface.portal.y = invW;
+			matSurface.portal.z = invH;
+		}
+		const bool hasNormalBound = draw.textures.normal != 0u || matSurface.detail.w > 0.0f;
+		const bool hasHeightBound = draw.textures.heightMap != 0u || matSurface.surface.w > 0.0f;
+		std::uint32_t batchFlags =
+			static_cast<std::uint32_t>(std::max(matSurface.surface.z, 0.0f) + 0.5f)
+			& ~(8u | 16u);
+		if (hasNormalBound) {
+			batchFlags |= 8u;
+		}
+		if (hasHeightBound) {
+			batchFlags |= 16u;
+		}
+		matSurface.surface.z = static_cast<float>(batchFlags);
+		r.detailNormalActive = matSurface.detail.w > 0.0f;
+		if (!uniqueMatSurfaces.empty() && sameMaterialSurface(uniqueMatSurfaces.back(), matSurface)) {
+			r.matSurfaceOffset = static_cast<std::uint32_t>(uniqueMatSurfaces.size() - 1u) * kMatSurfaceStride;
+		} else {
+			r.matSurfaceOffset = static_cast<std::uint32_t>(uniqueMatSurfaces.size()) * kMatSurfaceStride;
+			uniqueMatSurfaces.push_back(matSurface);
+		}
+
+		if (morphing_) {
+			MorphUniforms m {};
+			if (draw.morph != nullptr && draw.morph->isValid()) {
+				if (draw.morphSet != nullptr) {
+					draw.morph->recordUpdateWeights(commands, *draw.morphSet);
+				}
+				m = draw.morph->uniforms(draw.morphVertexBase);
+			}
+			if (!uniqueMorphs.empty() && std::memcmp(&uniqueMorphs.back(), &m, sizeof(MorphUniforms)) == 0) {
+				r.morphOffset = static_cast<std::uint32_t>(uniqueMorphs.size() - 1u) * kMorphStride;
+			} else {
+				r.morphOffset = static_cast<std::uint32_t>(uniqueMorphs.size()) * kMorphStride;
+				uniqueMorphs.push_back(m);
+			}
+		}
+
+		for (std::uint32_t slot = 0u; slot < ForwardPassSamplerSlotLimit; ++slot) {
+			if (slot == 0u || slot == 6u) {
+				continue;
+			}
+			r.samplerHandles[slot] = samplerHandle(draw.samplers.slots[slot]);
+		}
+		resolved.push_back(std::move(r));
+	}
+
+	// Upload slab buffers once outside the render pass.
+	{
+		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueSurfaces.size()) * kSurfaceStride;
+		auto payload = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		for (std::size_t i = 0u; i < uniqueSurfaces.size(); ++i) {
+			std::memcpy(payload->data() + i * kSurfaceStride, &uniqueSurfaces[i],
+						sizeof(Material::SurfaceConstants));
+		}
+		if (batchSurfaceBuffer.id() == 0u || batchSurfaceCapacity < bytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchSurfaceCapacity * 2u, kSurfaceStride * 64u);
+			while (newCap < bytes) {
+				newCap *= 2u;
+			}
+			batchSurfaceBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchSurfaceCapacity = newCap;
+		}
+		factory_->retain(payload);
+		commands.push({ Kld::Opcode::UpdateBufferObject,
+			{ .opUpdateBufferObject = { batchSurfaceBuffer.id(), 0u, bytes, payload->data() } } });
+	}
+	{
+		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueMatSurfaces.size()) * kMatSurfaceStride;
+		auto payload = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		for (std::size_t i = 0u; i < uniqueMatSurfaces.size(); ++i) {
+			std::memcpy(payload->data() + i * kMatSurfaceStride, &uniqueMatSurfaces[i],
+						sizeof(MaterialSurfaceUniforms));
+		}
+		if (batchMaterialSurfaceBuffer.id() == 0u || batchMaterialSurfaceCapacity < bytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchMaterialSurfaceCapacity * 2u, kMatSurfaceStride * 64u);
+			while (newCap < bytes) {
+				newCap *= 2u;
+			}
+			batchMaterialSurfaceBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchMaterialSurfaceCapacity = newCap;
+		}
+		factory_->retain(payload);
+		commands.push({ Kld::Opcode::UpdateBufferObject,
+			{ .opUpdateBufferObject = { batchMaterialSurfaceBuffer.id(), 0u, bytes, payload->data() } } });
+	}
+	if (morphing_) {
+		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueMorphs.size()) * kMorphStride;
+		auto payload = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		for (std::size_t i = 0u; i < uniqueMorphs.size(); ++i) {
+			std::memcpy(payload->data() + i * kMorphStride, &uniqueMorphs[i], sizeof(MorphUniforms));
+		}
+		if (batchMorphUniformBuffer.id() == 0u || batchMorphUniformCapacity < bytes) {
+			std::uint32_t newCap = std::max<std::uint32_t>(batchMorphUniformCapacity * 2u, kMorphStride * 16u);
+			while (newCap < bytes) {
+				newCap *= 2u;
+			}
+			batchMorphUniformBuffer = factory_->createBuffer(newCap, Kld::BUFFER_USAGE_UNIFORM);
+			batchMorphUniformCapacity = newCap;
+		}
+		factory_->retain(payload);
+		commands.push({ Kld::Opcode::UpdateBufferObject,
+			{ .opUpdateBufferObject = { batchMorphUniformBuffer.id(), 0u, bytes, payload->data() } } });
+	}
+
+	// Open ONE render pass for the whole batch.
+	RenderPassScope pass = target.beginPass(commands, options);
+	const float height = static_cast<float>(target.height());
+	const PixelRect viewport = factory_->conventions().halRect(
+		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
+	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
+							  0.0f, 1.0f);
+
+	// Bind the first draw's pipeline before frame samplers so backends that resolve
+	// sampler bindings against the active pipeline (OpenGL) apply them to the right units.
+	Kld::HandleId lastPipeline = 0u;
+	if (!resolved.empty()) {
+		lastPipeline = resolved.front().pipelineId;
+		commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { lastPipeline } } });
+	}
+
+	// Bind frame-constant textures, samplers, UBOs, and SSBOs ONCE.
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0u, shadows[0], Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 7u, shadows[1], Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 8u, shadows[2], Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 9u, spotShadowTexture_ != 0 ? spotShadowTexture_ : depthFallback,
+										 Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0u, shadowSampler_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 10u, environmentTexture_ != 0 ? environmentTexture_ : environmentFallback_.id(),
+										 Kld::TextureBindingType::TextureCube } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 6u, environmentSampler_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 12u, irradianceCube_ != 0 ? irradianceCube_ : environmentArrayFallback_.id(),
+										 Kld::TextureBindingType::ArrayTexture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 13u, prefilteredCube_ != 0 ? prefilteredCube_ : environmentArrayFallback_.id(),
+										 Kld::TextureBindingType::ArrayTexture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 14u, brdfLut_ != 0 ? brdfLut_ : blackId,
+										 Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 11u, pointShadowAtlas_ != 0 ? pointShadowAtlas_ : depthFallback,
+										 Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 6u, clusterTex, Kld::TextureBindingType::Texture2D } } });
+
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0u, batchFrameBuffer_.id(), 0u,
+											   static_cast<std::uint32_t>(sizeof(FrameUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 2u, batchLightsBuffer_.id(), 0u,
+											   static_cast<std::uint32_t>(sizeof(PunctualLightBlock)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 4u, objectBuffer_.id(), 0u,
+											   static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
+
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 0u, paletteFallback_.id(), 0u,
+											   static_cast<std::uint32_t>(sizeof(glm::mat4)),
+											   Kld::StorageAccess::ReadOnly } } });
+	if (!instanced_) {
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+						{ .opBindStorageBuffer = { 1u, instanceFallback_.id(), 0u,
+												   static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
+												   Kld::StorageAccess::ReadOnly } } });
+	}
+	const Kld::HandleId clusterCounts =
+		clusterCounts_ != 0 ? clusterCounts_ : clusterCountsFallback_.id();
+	const Kld::HandleId clusterIndices =
+		clusterIndices_ != 0 ? clusterIndices_ : clusterIndicesFallback_.id();
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 2u, clusterCounts, 0u,
+											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
+											   Kld::StorageAccess::ReadOnly } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 3u, ltcTableBuffer_.id(), 0u,
+											   static_cast<std::uint32_t>(sizeof(glm::fvec4) * ltcTableData_->size()),
+											   Kld::StorageAccess::ReadOnly } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 4u, clusterIndices, 0u,
+											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u * MaxPunctualLights),
+											   Kld::StorageAccess::ReadOnly } } });
+	const bool hasProbeBuffer = probeBuffer_ != 0 && probeBytes_ != 0;
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 5u, hasProbeBuffer ? probeBuffer_ : probeFallback_.id(), 0u,
+											   hasProbeBuffer ? probeBytes_
+															  : static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit * Lotte::Material::ShProbeFloat4s),
+											   Kld::StorageAccess::ReadOnly } } });
+	const bool hasCascade = cascadeLadder_ != 0 && cascadeLadderBytes_ != 0
+		&& cascadeIntervals_ != 0 && cascadeIntervalBytes_ != 0;
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 8u, hasCascade ? cascadeIntervals_ : cascadeIntervalFallback_.id(), 0u,
+											   hasCascade ? cascadeIntervalBytes_ : static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+											   Kld::StorageAccess::ReadOnly } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 7u, hasCascade ? cascadeLadder_ : cascadeLadderFallback_.id(), 0u,
+											   hasCascade ? cascadeLadderBytes_
+															: static_cast<std::uint32_t>(sizeof(glm::fvec4) * 3u * (ForwardPassCascadeMaxLevels + 1u)),
+											   Kld::StorageAccess::ReadOnly } } });
+
+	// Differential per-draw state tracking (`lastPipeline` was bound above for frame samplers).
+	bool hasMesh = false;
+	MeshView lastMesh {};
+	std::uint32_t lastSurfaceOffset = std::numeric_limits<std::uint32_t>::max();
+	std::uint32_t lastMatSurfaceOffset = std::numeric_limits<std::uint32_t>::max();
+	std::array<Kld::HandleId, 34> lastTextures {};
+	std::array<Kld::HandleId, ForwardPassSamplerSlotLimit> lastSamplers {};
+	Kld::HandleId lastInstanceBuffer = 0u;
+	std::uint32_t lastInstanceCount = 0u;
+	std::uint32_t lastMorphOffset = std::numeric_limits<std::uint32_t>::max();
+	Kld::HandleId lastMorphBuffer = 0u;
+
+	const auto bindTexIfChanged = [&](std::uint32_t slot, Kld::HandleId id) {
+		if (lastTextures[slot] != id) {
+			commands.push({ Kld::Opcode::BindTexture,
+							{ .opBindTexture = { slot, id, Kld::TextureBindingType::Texture2D } } });
+			lastTextures[slot] = id;
+		}
+	};
+
+	for (const ResolvedDraw& r : resolved) {
+		const BatchDraw& draw = draws[r.sourceIndex];
+		if (r.pipelineId != lastPipeline) {
+			commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { r.pipelineId } } });
+			lastPipeline = r.pipelineId;
+		}
+		if (!hasMesh
+			|| lastMesh.vertexBuffer != draw.mesh.vertexBuffer
+			|| lastMesh.indexBuffer != draw.mesh.indexBuffer
+			|| lastMesh.layout != draw.mesh.layout
+			|| lastMesh.indexType != draw.mesh.indexType) {
+			Lotte::Gfx::recordBind(commands, draw.mesh);
+			lastMesh = draw.mesh;
+			hasMesh = true;
+		}
+		if (r.surfaceOffset != lastSurfaceOffset) {
+			commands.push({ Kld::Opcode::BindUniformBuffer,
+							{ .opBindUniformBuffer = { 1u, batchSurfaceBuffer.id(), r.surfaceOffset,
+													   static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)) } } });
+			lastSurfaceOffset = r.surfaceOffset;
+		}
+		if (r.matSurfaceOffset != lastMatSurfaceOffset) {
+			commands.push({ Kld::Opcode::BindUniformBuffer,
+							{ .opBindUniformBuffer = { 3u, batchMaterialSurfaceBuffer.id(), r.matSurfaceOffset,
+													   static_cast<std::uint32_t>(sizeof(MaterialSurfaceUniforms)) } } });
+			lastMatSurfaceOffset = r.matSurfaceOffset;
+		}
+
+		const MaterialTextureHandles& t = draw.textures;
+		bindTexIfChanged(1u,  t.baseColour != 0 ? t.baseColour : baseWhiteId);
+		bindTexIfChanged(2u,  t.metallicRoughness != 0 ? t.metallicRoughness : whiteId);
+		bindTexIfChanged(3u,  t.normal != 0 ? t.normal : flatNormalId);
+		bindTexIfChanged(4u,  t.occlusion != 0 ? t.occlusion : whiteId);
+		bindTexIfChanged(5u,  t.emissive != 0 ? t.emissive : whiteId);
+		bindTexIfChanged(17u, t.clearcoat != 0 ? t.clearcoat : whiteId);
+		bindTexIfChanged(18u, t.clearcoatRoughness != 0 ? t.clearcoatRoughness : whiteId);
+		bindTexIfChanged(19u, t.clearcoatNormal != 0 ? t.clearcoatNormal : flatNormalId);
+		bindTexIfChanged(20u, t.sheenColour != 0 ? t.sheenColour : whiteId);
+		bindTexIfChanged(21u, t.sheenRoughness != 0 ? t.sheenRoughness : whiteId);
+		bindTexIfChanged(22u, t.transmission != 0 ? t.transmission : whiteId);
+		bindTexIfChanged(23u, t.thickness != 0 ? t.thickness : whiteId);
+		bindTexIfChanged(24u, t.iridescence != 0 ? t.iridescence : whiteId);
+		bindTexIfChanged(25u, t.iridescenceThickness != 0 ? t.iridescenceThickness : halfGrayId);
+		bindTexIfChanged(26u, t.anisotropy != 0 ? t.anisotropy : anisotropyId);
+		bindTexIfChanged(27u, t.specular != 0 ? t.specular : whiteId);
+		bindTexIfChanged(28u, t.specularColour != 0 ? t.specularColour : whiteId);
+		bindTexIfChanged(29u, t.multiscatterColour != 0 ? t.multiscatterColour : whiteId);
+		bindTexIfChanged(30u, r.detailNormalActive
+			? (t.detailNormal != 0 ? t.detailNormal : flatNormalId)
+			: (t.detail != 0 ? t.detail : whiteId));
+		bindTexIfChanged(31u, t.macro != 0 ? t.macro : whiteId);
+		bindTexIfChanged(32u, t.portal != 0 ? t.portal : whiteId);
+		bindTexIfChanged(33u, t.heightMap != 0 ? t.heightMap : blackId);
+
+		for (std::uint32_t slot = 0u; slot < ForwardPassSamplerSlotLimit; ++slot) {
+			if (slot == 0u || slot == 6u) {
+				continue;
+			}
+			const Kld::HandleId sid = r.samplerHandles[slot];
+			if (lastSamplers[slot] != sid) {
+				commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { slot, sid } } });
+				lastSamplers[slot] = sid;
+			}
+		}
+
+		if (instanced_ && (draw.instanceBuffer != lastInstanceBuffer || draw.instanceCount != lastInstanceCount)) {
+			commands.push({ Kld::Opcode::BindStorageBuffer,
+							{ .opBindStorageBuffer = { 1u, draw.instanceBuffer, 0u,
+													   static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels * draw.instanceCount),
+													   Kld::StorageAccess::ReadOnly } } });
+			lastInstanceBuffer = draw.instanceBuffer;
+			lastInstanceCount = draw.instanceCount;
+		}
+		if (morphing_) {
+			if (r.morphOffset != lastMorphOffset) {
+				commands.push({ Kld::Opcode::BindUniformBuffer,
+								{ .opBindUniformBuffer = { 5u, batchMorphUniformBuffer.id(), r.morphOffset,
+														   static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+				lastMorphOffset = r.morphOffset;
+			}
+			const Kld::HandleId mBuf = (draw.morph != nullptr && draw.morph->isValid())
+				? draw.morph->handle() : morphFallback_.id();
+			const std::uint32_t mBytes = (draw.morph != nullptr && draw.morph->isValid())
+				? draw.morph->byteSize() : static_cast<std::uint32_t>(sizeof(glm::fvec4));
+			if (mBuf != lastMorphBuffer) {
+				commands.push({ Kld::Opcode::BindStorageBuffer,
+								{ .opBindStorageBuffer = { 6u, mBuf, 0u, mBytes,
+														   Kld::StorageAccess::ReadOnly } } });
+				lastMorphBuffer = mBuf;
+			}
+		}
+		if (instanced_) {
+			recordDrawInstanced(commands, draw.mesh, draw.range, 0u);
+		} else {
+			Lotte::Gfx::recordDraw(commands, draw.mesh, draw.range);
+		}
+	}
 }
 
 } // namespace Gfx

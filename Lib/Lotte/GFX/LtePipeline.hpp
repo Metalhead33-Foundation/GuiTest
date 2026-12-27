@@ -95,8 +95,10 @@ public:
 	Kld::ShaderStage stage() const noexcept { return stage_; }
 	/** @brief Read-only access to the SPIR-V words. */
 	const std::vector<uint32_t>& words() const noexcept { return words_; }
-	/** @brief Mutable access to the SPIR-V words (invalidates outstanding descriptors). */
-	std::vector<uint32_t>& words() noexcept { return words_; }
+	/** @brief Mutable access to the SPIR-V words (invalidates outstanding descriptors and cached hash). */
+	std::vector<uint32_t>& words() noexcept { hashValid_ = false; return words_; }
+	/** @brief Cached FNV/mix hash of stage, word count, and SPIR-V words. */
+	[[nodiscard]] std::uint64_t contentHash() const noexcept;
 	/** @brief True when no SPIR-V words are stored. */
 	bool empty() const noexcept { return words_.empty(); }
 	/** @brief Size of the blob in bytes. */
@@ -108,6 +110,8 @@ public:
 private:
 	Kld::ShaderStage stage_;
 	std::vector<uint32_t> words_;
+	mutable std::uint64_t cachedHash_ = 0u;
+	mutable bool hashValid_ = false;
 };
 
 /**
