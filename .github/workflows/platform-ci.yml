@@ -63,7 +63,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             build-essential cmake ninja-build pkg-config curl git ca-certificates gperf perl \
             qt6-base-dev qt6-base-dev-tools \
-            libssl-dev zlib1g-dev libpng-dev libgif-dev libturbojpeg0-dev \
+            libssl-dev zlib1g-dev libpng-dev libgif-dev libturbojpeg0-dev libjpeg-turbo8-dev \
             libsndfile1-dev libsamplerate0-dev libopenmpt-dev libwebp-dev \
             libzstd-dev libsnappy-dev libphysfs-dev liburing-dev \
             libvpx-dev libopus-dev portaudio19-dev \

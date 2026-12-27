@@ -139,12 +139,12 @@ void Filesystem::enumerate(const char* path, bool withPath, FilenameCallback fun
 	auto tmpath = std::filesystem::directory_iterator(path);
 	if(withPath) {
 		for(const auto& p : tmpath ) {
-			const auto tmp = p.path();
+			const std::string tmp = p.path().string();
 			functor(tmp.c_str());
 		}
 	} else {
 		for(const auto& p : tmpath ) {
-			const auto tmp = p.path().filename();
+			const std::string tmp = p.path().filename().string();
 			functor(tmp.c_str());
 		}
 	}
@@ -154,8 +154,8 @@ void Filesystem::enumerate(const char* path, FilesystemCallback functor)
 {
 	auto tmpath = std::filesystem::directory_iterator(path);
 	for(const auto& p : tmpath ) {
-		const auto tmpA = p.path();
-		const auto tmpB = tmpA.filename();
+		const std::string tmpA = p.path().string();
+		const std::string tmpB = p.path().filename().string();
 		functor(this,tmpA.c_str(),tmpB.c_str());
 	}
 }
