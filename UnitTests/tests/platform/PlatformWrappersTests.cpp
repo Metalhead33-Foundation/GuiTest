@@ -24,6 +24,10 @@
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 #if defined(__linux__)
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -380,7 +384,7 @@ TEST_CASE("The factory falls back instead of returning nothing", "[platform][pol
 	// On Linux the preferred backend is epoll; this only fails when epoll is denied, in which
 	// case the fallback name is what shows up here.
 	const std::string name(poller->backendName());
-	CHECK((name == "epoll" || name == "select"));
+	CHECK((name == "epoll" || name == "kqueue" || name == "select"));
 }
 #endif
 

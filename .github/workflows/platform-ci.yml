@@ -72,7 +72,7 @@ jobs:
             libxcb-render0-dev libxcb-xkb-dev libxss-dev libxrandr-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libwayland-egl1 \
             libdbus-1-dev libglm-dev libharfbuzz-dev libunibreak-dev \
-            libassimp-dev libyaml-dev libsimdjson-dev libffi-dev libhwy-dev libutfcpp-dev \
+            libassimp-dev libyaml-dev libsimdjson-dev libffi-dev libutfcpp-dev \
             catch2 nlohmann-json3-dev
 
       # Provides dxc, SPIRV-Headers, SPIRV-Tools (with SPIRV-Tools.pc), SPIRV-Cross, and glslang.
@@ -97,14 +97,14 @@ jobs:
         if: steps.cache-naga.outputs.cache-hit != 'true'
         run: cargo install --locked naga-cli --version 24.0.0
 
-      - name: Cache simdutf and fastgltf
+      - name: Cache simdutf, fastgltf, and highway
         id: cache-deps
         uses: actions/cache@v4
         with:
           path: ~/ci-prefix
-          key: ci-prefix-simdutf-5.6.0-fastgltf-0.8.0-${{ runner.os }}-${{ runner.arch }}
+          key: ci-prefix-simdutf-5.6.0-fastgltf-0.8.0-hwy-1.2.0-${{ runner.os }}-${{ runner.arch }}
 
-      - name: Build simdutf and fastgltf
+      - name: Build simdutf, fastgltf, and highway
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$HOME/ci-prefix" /tmp/ci-src
@@ -125,6 +125,17 @@ jobs:
             -DFASTGLTF_COMPILE_AS_CPP20=ON
           cmake --build /tmp/ci-src/fastgltf/build -j"$(nproc)"
           cmake --install /tmp/ci-src/fastgltf/build
+
+          git clone --depth 1 --branch 1.2.0 https://github.com/google/highway.git /tmp/ci-src/highway
+          cmake -S /tmp/ci-src/highway -B /tmp/ci-src/highway/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/ci-prefix" \
+            -DBUILD_SHARED_LIBS=ON \
+            -DHWY_ENABLE_TESTS=OFF \
+            -DHWY_ENABLE_EXAMPLES=OFF \
+            -DHWY_ENABLE_CONTRIB=OFF
+          cmake --build /tmp/ci-src/highway/build -j"$(nproc)"
+          cmake --install /tmp/ci-src/highway/build
 
       - name: Configure
         run: |

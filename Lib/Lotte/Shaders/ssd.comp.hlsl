@@ -385,8 +385,6 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
                     break;
                 }
             }
-            (void)probeUvBest;
-            (void)deltaLenSq;
         }
     }
 

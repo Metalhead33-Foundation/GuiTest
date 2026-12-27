@@ -332,8 +332,6 @@ FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 
     output.volumeData = volumeInfo;
 #if !defined(LOTTE_LAMBERT_OPAQUE_EARLYZ)
     output.depth = depth;
-#else
-    (void)depth;
 #endif
     return output;
 }

@@ -5,6 +5,5 @@ struct VsOutput {
 };
 
 float4 main(VsOutput input) : SV_Target {
-    (void)input;
     return float4(0.0, 0.0, 0.0, 1.0);
 }

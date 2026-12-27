@@ -21,6 +21,9 @@
 #include <span>
 #include <stdexcept>
 #include <vector>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 namespace Elv {
 namespace Util {
 /**
@@ -690,6 +693,24 @@ private:
 		return (value + dataAlignment - 1) & ~(dataAlignment - 1);
 	}
 
+	/** @brief Allocates an aligned arena block portably across POSIX and Windows. */
+	static void* allocateAlignedArena(std::size_t alignment, std::size_t size) noexcept {
+#ifdef _WIN32
+		return _aligned_malloc(size, alignment);
+#else
+		return std::aligned_alloc(alignment, size);
+#endif
+	}
+
+	/** @brief Frees a block returned by @ref allocateAlignedArena. */
+	static void freeAlignedArena(void* block) noexcept {
+#ifdef _WIN32
+		_aligned_free(block);
+#else
+		std::free(block);
+#endif
+	}
+
 	/**
 	 * @brief Allocates the arena and constructs one allocator per subsystem.
 	 *
@@ -708,7 +729,7 @@ private:
 			totalSize += alignUpSize(sizeof(ContiguousFreeListAllocator)) + alignUpSize(size) + dataAlignment;
 		totalSize = alignUpSize(totalSize);
 
-		memoryBlock = std::aligned_alloc(dataAlignment, totalSize);
+		memoryBlock = allocateAlignedArena(dataAlignment, totalSize);
 		if (!memoryBlock)
 			throw std::bad_alloc();
 
@@ -735,7 +756,7 @@ private:
 			for (ContiguousFreeListAllocator* allocator : allocators)
 				allocator->~ContiguousFreeListAllocator();
 			allocators.clear();
-			std::free(memoryBlock);
+			freeAlignedArena(memoryBlock);
 			memoryBlock = nullptr;
 			throw;
 		}
@@ -772,7 +793,7 @@ public:
 		for (auto allocator : allocators) {
 			allocator->~ContiguousFreeListAllocator();
 		}
-		std::free(memoryBlock);
+		freeAlignedArena(memoryBlock);
 	}
 
 	/**
