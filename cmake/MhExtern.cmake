@@ -27,7 +27,9 @@ if(NOT MHLIB_USE_SYSTEM_CSS AND NOT "$ENV{LOTTE_USE_SYSTEM_CSS}" STREQUAL "1"
     set(_mh_netsurf_use_vendored ON)
 endif()
 
-if(_mh_netsurf_use_vendored)
+if(NOT (MHLIB_BUILD_CORE AND MHLIB_BUILD_GRAPHICS))
+    set(MHLIB_HAS_LIBCSS OFF CACHE INTERNAL "Whether Lotte builds with libcss support")
+elseif(_mh_netsurf_use_vendored)
     message(STATUS "NetSurf: building vendored libcss from ${_mh_netsurf_root}")
     set(_mh_netsurf_prefix "${CMAKE_BINARY_DIR}/extern/netsurf")
     set(_mh_netsurf_stamp "${_mh_netsurf_prefix}/.installed")

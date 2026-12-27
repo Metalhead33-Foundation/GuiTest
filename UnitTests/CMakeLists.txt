@@ -15,7 +15,7 @@ find_package(SpirvCross REQUIRED COMPONENTS Core GLSL HLSL)
 
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
 pkg_check_modules(LIBUNIBREAK REQUIRED IMPORTED_TARGET libunibreak)
-pkg_check_modules(SPIRV_TOOLS REQUIRED IMPORTED_TARGET SPIRV-Tools)
+find_package(SpirvTools REQUIRED)
 pkg_check_modules(YAML_0_1 REQUIRED IMPORTED_TARGET yaml-0.1)
 
 set(_ut_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
@@ -575,7 +575,7 @@ target_link_libraries(UnitTests PRIVATE
     MhLib::Scripting
     PkgConfig::HARFBUZZ
     PkgConfig::LIBUNIBREAK
-    PkgConfig::SPIRV_TOOLS
+    SpirvTools::SpirvTools
     PkgConfig::YAML_0_1
     assimp::assimp
     PhysFS::PhysFS

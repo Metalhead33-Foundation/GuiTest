@@ -1,4 +1,4 @@
-pkg_check_modules(SPIRV_TOOLS REQUIRED IMPORTED_TARGET SPIRV-Tools)
+find_package(SpirvTools REQUIRED)
 find_package(SpirvCross REQUIRED COMPONENTS Core GLSL HLSL)
 
 add_executable(ShaderGen
@@ -7,7 +7,7 @@ add_executable(ShaderGen
 mh_apply_common_flags(ShaderGen)
 
 target_link_libraries(ShaderGen PRIVATE
-    PkgConfig::SPIRV_TOOLS
+    SpirvTools::SpirvTools
     SpirvCross::Core
     SpirvCross::GLSL
     SpirvCross::HLSL

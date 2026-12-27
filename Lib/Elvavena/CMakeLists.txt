@@ -27,8 +27,15 @@ add_library(Elvavena SHARED
 add_library(MhLib::Elvavena ALIAS Elvavena)
 mh_configure_shared_lib(Elvavena MH_UTIL_EXPORT)
 
+find_path(MHLIB_GLM_INCLUDE_DIR
+    NAMES glm/glm.hpp
+    HINTS /opt/homebrew/include /usr/local/include
+    REQUIRED
+)
+
 target_include_directories(Elvavena PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Lib>"
+    "$<BUILD_INTERFACE:${MHLIB_GLM_INCLUDE_DIR}>"
     "$<INSTALL_INTERFACE:${MHLIB_INSTALL_INCLUDEDIR}>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
 )

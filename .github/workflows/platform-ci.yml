@@ -42,21 +42,26 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # Check out only the submodules needed by the Linux build. `extern/netsurf` uses git://
-      # (port 9418), which CI networks often block, so Linux builds with -DMHLIB_USE_SYSTEM_CSS=ON.
+      # Check out only the submodules needed by the Linux build. NetSurf uses git:// (port 9418),
+      # which CI networks often block, so rewrite it to https:// for the checkout.
       - name: Check out required submodules
         run: |
+          git config --global url."https://git.netsurf-browser.org/".insteadOf "git://git.netsurf-browser.org/"
           git submodule update --init --depth 1 \
             extern/SheenBidi \
             extern/sljit \
             extern/directx-headers \
-            extern/dxvk
+            extern/dxvk \
+            extern/netsurf/libwapcaplet \
+            extern/netsurf/libparserutils \
+            extern/netsurf/libcss \
+            extern/netsurf/buildsystem
 
       - name: Install system packages
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential cmake ninja-build pkg-config curl git ca-certificates \
+            build-essential cmake ninja-build pkg-config curl git ca-certificates gperf perl \
             qt6-base-dev qt6-base-dev-tools \
             libssl-dev zlib1g-dev libpng-dev libgif-dev libturbojpeg0-dev \
             libsndfile1-dev libsamplerate0-dev libopenmpt-dev libwebp-dev \
@@ -128,7 +133,6 @@ jobs:
             -DCMAKE_PREFIX_PATH="$VULKAN_SDK;$HOME/ci-prefix" \
             -DMHLIB_DXC="$VULKAN_SDK/bin/dxc" \
             -DMHLIB_NAGA="$HOME/.cargo/bin/naga" \
-            -DMHLIB_USE_SYSTEM_CSS=ON \
             -DMHLIB_BUILD_WASMJIT_TESTS=OFF
 
       - name: Build
@@ -148,7 +152,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install cmake ninja pkg-config openssl@3 libpng giflib jpeg-turbo \
+          brew install cmake ninja pkg-config glm openssl@3 libpng giflib jpeg-turbo \
             libsndfile libsamplerate libopenmpt webp zstd snappy physfs catch2 nlohmann-json
 
       - name: Configure
@@ -189,6 +193,7 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-glm
             mingw-w64-ucrt-x86_64-openssl
             mingw-w64-ucrt-x86_64-zlib
             mingw-w64-ucrt-x86_64-libpng
@@ -233,11 +238,14 @@ jobs:
         with:
           usesh: true
           prepare: >-
-            pkg install -y cmake ninja pkgconf openssl png giflib jpeg-turbo
+            pkg install -y cmake ninja pkgconf glm openssl png giflib jpeg-turbo
             libsndfile libsamplerate libopenmpt webp zstd snappy physfs catch2 nlohmann-json
           run: |
+            set -eux
+            export PKG_CONFIG_PATH="/usr/local/libdata/pkgconfig:/usr/local/lib/pkgconfig"
             cmake -S . -B build/cmake-freebsd -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH=/usr/local \
               -DMHLIB_BUILD_GRAPHICS=OFF \
               -DMHLIB_BUILD_WASMJIT=OFF \
               -DMHLIB_BUILD_PLUGINS=OFF \
