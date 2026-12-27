@@ -84,7 +84,7 @@ MemoryMapped& MemoryMapped::operator=(MemoryMapped&& mov)
 MemoryMapped::MemoryMapped(size_t fileSize)
 	:
 	  #ifdef _WIN32
-		mappingHandle(nullptr), mappedAddress(MAP_FAILED),
+		mappingHandle(nullptr), mappedView(nullptr),
 	  #else
 		mappedAddress(nullptr),
 	  #endif
@@ -97,6 +97,7 @@ void MemoryMapped::mapFile(bool readOnly = false)
 {
 	const PlatformDependentFileHandleBase& fileHandle = getFileHandle();
 #ifdef _WIN32
+	(void)fileHandle;
 	DWORD memoryMapAccess;
 	if(readOnly) memoryMapAccess = FILE_MAP_READ;
 	else memoryMapAccess = FILE_MAP_ALL_ACCESS;
@@ -189,7 +190,7 @@ void MemoryMapped::flushAsync(bool invalidate)
 {
 #ifdef _WIN32
 	FlushViewOfFile(mappedView, fileSize);
-	if(invalidate) FlushFileBuffers(fileHandle);
+	if(invalidate) FlushFileBuffers(getFileHandle().fileHandle);
 #else
 	msync(mappedAddress, fileSize, invalidate ? (MS_ASYNC | MS_INVALIDATE) : MS_ASYNC);
 #endif
@@ -199,7 +200,7 @@ void MemoryMapped::flushSync(bool invalidate)
 {
 #ifdef _WIN32
 	FlushViewOfFile(mappedView, fileSize);
-	if(invalidate) FlushFileBuffers(fileHandle);
+	if(invalidate) FlushFileBuffers(getFileHandle().fileHandle);
 #else
 	msync(mappedAddress, fileSize, invalidate ? (MS_SYNC | MS_INVALIDATE) : MS_SYNC);
 #endif

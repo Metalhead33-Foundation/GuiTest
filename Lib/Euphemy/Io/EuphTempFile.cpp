@@ -88,7 +88,7 @@ MemoryMappedTempFile::MemoryMappedTempFile(size_t fileSize, TemporaryFileCreatio
 	fileHandle.truncate(fileSize);
 #ifdef _WIN32
 	// Create file mapping
-	mappingHandle = CreateFileMappingA(fileHandlefileHandle, NULL, PAGE_READWRITE, 0, 0, NULL);
+	mappingHandle = CreateFileMappingA(fileHandle.fileHandle, NULL, PAGE_READWRITE, 0, 0, NULL);
 	if (mappingHandle == NULL) {
 		throw std::system_error(GetLastError(), std::system_category(), "Failed to create file mapping.");
 	}

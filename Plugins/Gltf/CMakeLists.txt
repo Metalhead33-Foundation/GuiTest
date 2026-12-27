@@ -1,4 +1,9 @@
-pkg_check_modules(SIMDJSON REQUIRED IMPORTED_TARGET simdjson)
+find_package(simdjson CONFIG QUIET)
+if(NOT TARGET simdjson::simdjson)
+    pkg_check_modules(SIMDJSON REQUIRED IMPORTED_TARGET simdjson)
+    add_library(simdjson::simdjson INTERFACE IMPORTED)
+    target_link_libraries(simdjson::simdjson INTERFACE PkgConfig::SIMDJSON)
+endif()
 pkg_check_modules(SIMDUTF  REQUIRED IMPORTED_TARGET simdutf)
 
 find_package(fastgltf QUIET)
@@ -20,7 +25,7 @@ target_include_directories(LotteGltf PUBLIC
 )
 target_link_libraries(LotteGltf
     PUBLIC  MhLib::Lotte
-    PRIVATE PkgConfig::SIMDJSON PkgConfig::SIMDUTF
+    PRIVATE simdjson::simdjson PkgConfig::SIMDUTF
 )
 if(TARGET fastgltf::fastgltf)
     target_link_libraries(LotteGltf PRIVATE fastgltf::fastgltf)

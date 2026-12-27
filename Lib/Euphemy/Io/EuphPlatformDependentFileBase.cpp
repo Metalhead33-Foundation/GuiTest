@@ -34,7 +34,7 @@ size_t PlatformDependentFileHandleBase::read(void* buffer, size_t size, size_t c
 {
 #ifdef _WIN32
 		DWORD bytesRead;
-		if (!ReadPlatformDependentFileHandleBase(fileHandle, buffer, size * count, &bytesRead, NULL)) {
+		if (!ReadFile(fileHandle, buffer, static_cast<DWORD>(size * count), &bytesRead, NULL)) {
 			return 0;
 		}
 		return bytesRead / size;
@@ -48,7 +48,7 @@ size_t PlatformDependentFileHandleBase::write(const void* buffer, size_t size, s
 {
 #ifdef _WIN32
 		DWORD bytesWritten;
-		if (!WritePlatformDependentFileHandleBase(fileHandle, buffer, size * count, &bytesWritten, NULL)) {
+		if (!WriteFile(fileHandle, buffer, static_cast<DWORD>(size * count), &bytesWritten, NULL)) {
 			return 0;
 		}
 		return bytesWritten / size;
@@ -68,7 +68,7 @@ int PlatformDependentFileHandleBase::seek(long offset, Elv::Io::SeekOrigin whenc
 			case Elv::Io::SeekOrigin::END: moveMethod = FILE_END; break;
 			default: return -1;
 		}
-		return SetPlatformDependentFileHandleBasePointer(fileHandle, offset, NULL, moveMethod) == INVALID_SET_FILE_POINTER ? -1 : 0;
+		return SetFilePointer(fileHandle, offset, NULL, moveMethod) == INVALID_SET_FILE_POINTER ? -1 : 0;
 #else
 		int origin;
 		switch (whence) {
@@ -84,7 +84,7 @@ int PlatformDependentFileHandleBase::seek(long offset, Elv::Io::SeekOrigin whenc
 long PlatformDependentFileHandleBase::tell()
 {
 #ifdef _WIN32
-		return SetPlatformDependentFileHandleBasePointer(fileHandle, 0, NULL, FILE_CURRENT);
+		return SetFilePointer(fileHandle, 0, NULL, FILE_CURRENT);
 #else
 		return lseek(fileDescriptor, 0, SEEK_CUR);
 #endif
@@ -94,7 +94,7 @@ size_t PlatformDependentFileHandleBase::size()
 {
 #ifdef _WIN32
 		LARGE_INTEGER fileSize;
-		if (GetPlatformDependentFileHandleBaseSizeEx(fileHandle, &fileSize)) {
+		if (GetFileSizeEx(fileHandle, &fileSize)) {
 			return static_cast<size_t>(fileSize.QuadPart);
 		}
 		return 0;
@@ -122,7 +122,7 @@ bool PlatformDependentFileHandleBase::eof()
 bool PlatformDependentFileHandleBase::flush()
 {
 #ifdef _WIN32
-		return FlushPlatformDependentFileHandleBaseBuffers(fileHandle) != 0;
+		return FlushFileBuffers(fileHandle) != 0;
 #else
 		return fsync(fileDescriptor) == 0;
 #endif
@@ -131,11 +131,9 @@ bool PlatformDependentFileHandleBase::flush()
 void PlatformDependentFileHandleBase::truncate(size_t newSize)
 {
 #ifdef _WIN32
-	// Set file size
-	if (SetFileValidData(fileHandle, newSize) == FALSE) {
-		throw std::system_error(GetLastError(), std::system_category(), "Failed to set valid data length.");
-	}
-	if (SetEndOfFile(fileHandle) == FALSE) {
+	LARGE_INTEGER li {};
+	li.QuadPart = static_cast<LONGLONG>(newSize);
+	if (!SetFilePointerEx(fileHandle, li, NULL, FILE_BEGIN) || !SetEndOfFile(fileHandle)) {
 		throw std::system_error(GetLastError(), std::system_category(), "Failed to set end of file.");
 	}
 #else
@@ -158,7 +156,7 @@ PlatformDependentFileHandleBase::PlatformDependentFileHandleBase()
 
 }
 #ifdef _WIN32
-PlatformDependentFileBase::PlatformDependentFileBase(HANDLE fileHandle)
+PlatformDependentFileHandleBase::PlatformDependentFileHandleBase(HANDLE fileHandle)
 	: fileHandle(fileHandle)
 {
 
@@ -244,7 +242,7 @@ void PlatformDependentFileBase::initializeViaRegularLoad(const char* cpath, Elv:
 			}
 			if (static_cast<int>(mode) & static_cast<int>(Elv::Io::Mode::APPEND)) creation = OPEN_ALWAYS;
 
-			fileHandle = CreateFile(cpath, access, 0, NULL, creation, FILE_ATTRIBUTE_NORMAL, NULL);
+			fileHandle = CreateFileA(cpath, access, 0, NULL, creation, FILE_ATTRIBUTE_NORMAL, NULL);
 			if (fileHandle == INVALID_HANDLE_VALUE) {
 				throw BasicException([](BasicException::StringStream& cerr) {
 					cerr << "Failed to open file. Error: " << GetLastError() << std::endl;
@@ -290,9 +288,9 @@ void PlatformDependentFileBase::initializeViaMkstemp()
 	if (GetTempFileNameA(tempPath, "tmp", 0, tempFileName) == 0) {
 		throw std::runtime_error("Failed to create temporary file name.");
 	}
-	filePath = std::string(tempFileName);
+	path = std::string(tempFileName);
 
-	fileHandle = CreateFile(filePath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+	fileHandle = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
 	if (fileHandle == INVALID_HANDLE_VALUE) {
 		throw std::system_error(GetLastError(), std::system_category(), "Failed to create temporary file.");
 	}
@@ -308,10 +306,12 @@ void PlatformDependentFileBase::initializeViaMkstemp()
 #endif
 }
 
+#ifndef _WIN32
 static void smh_unlink_wrapper(const char* cpath)
 {
 	shm_unlink(&cpath[8]);
 }
+#endif
 
 void PlatformDependentFileBase::initialiteViaShmOpen(const char* cpath)
 {
@@ -343,25 +343,14 @@ void PlatformDependentFileBase::initializeViaMemfdCreate(const char* cpath)
 	sprintf(tmpath,"/proc/%jd/fd/%d",static_cast<intmax_t>(getpid()),fileDescriptor);
 	path = tmpath;
 #else
-	initializeViaMkstemp(cpath);
+	(void)cpath;
+	initializeViaMkstemp();
 #endif
 #endif
 }
 #ifdef _WIN32
 PlatformDependentFileBase::PlatformDependentFileBase(HANDLE fileHandle, std::string&& path, Deleter deleter)
 	: PlatformDependentFileHandleBase(fileHandle), path(std::move(path)), deleter(deleter)
-{
-
-}
-
-PlatformDependentFileBase::PlatformDependentFileBase(HANDLE fileHandle, std::string&& path, Deleter deleter)
-	: PlatformDependentFileHandleBase(fileHandle), path(std::move(path)), deleter(deleter)
-{
-
-}
-
-PlatformDependentFileBase::PlatformDependentFileBase(HANDLE fileHandle, const std::string& path, Deleter deleter)
-	: PlatformDependentFileHandleBase(fileHandle), path(path), deleter(deleter)
 {
 
 }

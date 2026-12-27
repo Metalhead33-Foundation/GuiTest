@@ -50,7 +50,7 @@ public:
 	 *
 	 * @param fileHandle Windows file handle.
 	 */
-	PlatformDependentFileBase(HANDLE fileHandle);
+	PlatformDependentFileHandleBase(HANDLE fileHandle);
 #else
 	/**
 	 * @brief Constructor initializing the file descriptor.
@@ -210,15 +210,6 @@ public:
 	PlatformDependentFileBase();
 
 #ifdef _WIN32
-	/**
-	 * @brief Constructor initializing the file with a handle, path, and deleter.
-	 *
-	 * @param fileHandle Windows file handle.
-	 * @param path File path.
-	 * @param deleter Deleter function.
-	 */
-	PlatformDependentFileBase(HANDLE fileHandle, std::string&& path, Deleter deleter);
-
 	/**
 	 * @brief Constructor initializing the file with a handle, path, and deleter.
 	 *

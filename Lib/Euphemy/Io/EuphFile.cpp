@@ -195,7 +195,7 @@ MemoryMappedFile::MemoryMappedFile(const char* path, Elv::Io::Mode mode, size_t 
 	}
 #ifdef _WIN32
 	// Create file mapping
-	DWORD pageAccess;
+	DWORD pageAccess = PAGE_READONLY;
 	if (static_cast<int>(mode) & ( static_cast<int>(Elv::Io::Mode::READ) | static_cast<int>(Elv::Io::Mode::WRITE) )) pageAccess = PAGE_EXECUTE_READWRITE;
 	else if (static_cast<int>(mode) & static_cast<int>(Elv::Io::Mode::READ)) pageAccess = PAGE_EXECUTE_READ;
 	else if (static_cast<int>(mode) & static_cast<int>(Elv::Io::Mode::WRITE)) pageAccess = PAGE_EXECUTE_READWRITE;
