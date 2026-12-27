@@ -102,7 +102,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/ci-prefix
-          key: ci-prefix-simdutf-5.6.0-fastgltf-1.0.1-hwy-1.4.0-${{ runner.os }}-${{ runner.arch }}
+          key: ci-prefix-simdutf-5.6.0-fastgltf-1.0.1-pic-hwy-1.4.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Build simdutf, fastgltf, and highway
         if: steps.cache-deps.outputs.cache-hit != 'true'
@@ -122,7 +122,7 @@ jobs:
           cmake -S /tmp/ci-src/fastgltf -B /tmp/ci-src/fastgltf/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/ci-prefix" \
-            -DFASTGLTF_COMPILE_AS_CPP20=ON
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON
           cmake --build /tmp/ci-src/fastgltf/build -j"$(nproc)"
           cmake --install /tmp/ci-src/fastgltf/build
 

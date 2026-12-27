@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace Euph::Platform;
@@ -31,6 +32,17 @@ void writeTextFile(const std::filesystem::path& path, const std::string& content
 	REQUIRE(out.is_open());
 	out << content;
 	out.flush();
+}
+
+template <typename Predicate>
+bool pollUntil(FileWatcher& watcher, std::vector<FileWatchEvent>& events, Predicate&& pred)
+{
+	for (int attempt = 0; attempt < 50; ++attempt) {
+		watcher.poll(events);
+		if (pred()) return true;
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	return pred();
 }
 
 } // namespace
@@ -56,20 +68,28 @@ TEST_CASE("FileWatcher detects create, modify, rename, and remove events", "[eup
 	const auto fileA = dir / "alpha.txt";
 	const auto fileB = dir / "beta.txt";
 	std::vector<FileWatchEvent> events;
-	writeTextFile(fileA, "one");
-	watcher.poll(events);
-	writeTextFile(fileA, "two-modified");
-	watcher.poll(events);
-	std::filesystem::rename(fileA, fileB);
-	watcher.poll(events);
-	std::filesystem::remove(fileB);
-	watcher.poll(events);
-
 	auto hasAction = [&events](const std::string& name, FileWatchAction action) {
 		return std::any_of(events.begin(), events.end(), [&](const FileWatchEvent& ev) {
 			return ev.filename == name && ev.action == action;
 		});
 	};
+
+	writeTextFile(fileA, "one");
+	pollUntil(watcher, events, [&]() { return hasAction("alpha.txt", FileWatchAction::Created); });
+	writeTextFile(fileA, "two-modified");
+	pollUntil(watcher, events, [&]() { return hasAction("alpha.txt", FileWatchAction::Modified); });
+	std::filesystem::rename(fileA, fileB);
+	pollUntil(watcher, events, [&]() {
+#if defined(__linux__) || defined(_WIN32)
+		return hasAction("alpha.txt", FileWatchAction::RenamedFrom)
+			&& hasAction("beta.txt", FileWatchAction::RenamedTo);
+#else
+		return hasAction("alpha.txt", FileWatchAction::Removed)
+			&& hasAction("beta.txt", FileWatchAction::Created);
+#endif
+	});
+	std::filesystem::remove(fileB);
+	pollUntil(watcher, events, [&]() { return hasAction("beta.txt", FileWatchAction::Removed); });
 
 	REQUIRE(hasAction("alpha.txt", FileWatchAction::Created));
 	REQUIRE(hasAction("alpha.txt", FileWatchAction::Modified));

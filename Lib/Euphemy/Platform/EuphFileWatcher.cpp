@@ -512,32 +512,33 @@ struct FileWatcher::Impl {
 		std::set<std::pair<std::uint32_t, std::string>> modifiedSeen;
 		for (auto& [id, ptr] : watches) {
 			WatchEntry& w = *ptr;
-			if (!w.pending) continue;
-			DWORD bytes = 0;
-			if (!::GetOverlappedResult(w.dirHandle, &w.overlapped, &bytes, FALSE)) {
-				continue;
-			}
-			std::size_t offset = 0;
-			while (offset < bytes) {
-				const auto* info = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(w.buffer.data() + offset);
-				std::wstring wname(info->FileName, info->FileNameLength / sizeof(WCHAR));
-				const std::string filename = std::filesystem::path(wname).string();
-				FileWatchAction action = FileWatchAction::Modified;
-				switch (info->Action) {
-				case FILE_ACTION_ADDED: action = FileWatchAction::Created; break;
-				case FILE_ACTION_REMOVED: action = FileWatchAction::Removed; break;
-				case FILE_ACTION_MODIFIED: action = FileWatchAction::Modified; break;
-				case FILE_ACTION_RENAMED_OLD_NAME: action = FileWatchAction::RenamedFrom; break;
-				case FILE_ACTION_RENAMED_NEW_NAME: action = FileWatchAction::RenamedTo; break;
-				default: break;
+			for (int batch = 0; batch < 16 && w.pending; ++batch) {
+				DWORD bytes = 0;
+				if (!::GetOverlappedResult(w.dirHandle, &w.overlapped, &bytes, FALSE)) {
+					break;
 				}
-				pushEventCoalesced(outEvents, modifiedSeen,
-					FileWatchEvent{id, w.directory, filename, joinNormalized(w.directory, filename), action});
-				if (info->NextEntryOffset == 0) break;
-				offset += info->NextEntryOffset;
+				std::size_t offset = 0;
+				while (offset < bytes) {
+					const auto* info = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(w.buffer.data() + offset);
+					std::wstring wname(info->FileName, info->FileNameLength / sizeof(WCHAR));
+					const std::string filename = std::filesystem::path(wname).string();
+					FileWatchAction action = FileWatchAction::Modified;
+					switch (info->Action) {
+					case FILE_ACTION_ADDED: action = FileWatchAction::Created; break;
+					case FILE_ACTION_REMOVED: action = FileWatchAction::Removed; break;
+					case FILE_ACTION_MODIFIED: action = FileWatchAction::Modified; break;
+					case FILE_ACTION_RENAMED_OLD_NAME: action = FileWatchAction::RenamedFrom; break;
+					case FILE_ACTION_RENAMED_NEW_NAME: action = FileWatchAction::RenamedTo; break;
+					default: break;
+					}
+					pushEventCoalesced(outEvents, modifiedSeen,
+						FileWatchEvent{id, w.directory, filename, joinNormalized(w.directory, filename), action});
+					if (info->NextEntryOffset == 0) break;
+					offset += info->NextEntryOffset;
+				}
+				::ResetEvent(w.eventHandle);
+				(void)armRead(w);
 			}
-			::ResetEvent(w.eventHandle);
-			(void)armRead(w);
 		}
 		return outEvents.size() - initialSize;
 	}
