@@ -36,6 +36,7 @@
  */
 #include <Elvavena/Io/ElvDataStream.hpp>
 #include <Elvavena/Util/Core/ElvRng.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <array>
 #include <chrono>
 #include <compare>
@@ -57,7 +58,7 @@ namespace Util {
  * order as `memcmp` on @ref bytes) and hashable, so it works as a key in every standard
  * container without a custom comparer.
  */
-struct Uuid {
+struct MH_UTIL_API Uuid {
 	/// @brief Number of bytes in an identifier.
 	static constexpr std::size_t size = 16;
 

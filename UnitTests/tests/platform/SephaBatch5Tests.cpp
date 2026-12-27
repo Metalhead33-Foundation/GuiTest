@@ -7,7 +7,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Sepha/Platform/SphGamepad.hpp>
+#if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
 #include <Sepha/Platform/SphLinuxPlatformServices.hpp>
+#endif
 #include <Sepha/Platform/SphNullWindow.hpp>
 #include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include <Sepha/Platform/SphPlatformServices.hpp>
@@ -318,6 +320,7 @@ TEST_CASE("Display modes, fullscreen policy, lifecycle events, and idle inhibiti
 	CHECK(services.releaseIdleInhibit(t2));
 	CHECK_FALSE(services.isIdleInhibited());
 
+#if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
 	// LinuxPlatformServices smoke test (no crash without D-Bus or DISPLAY).
 	Sph::LinuxPlatformServices linuxServices;
 	const auto linuxModes = linuxServices.displayModes("");
@@ -326,6 +329,7 @@ TEST_CASE("Display modes, fullscreen policy, lifecycle events, and idle inhibiti
 	CHECK(linuxServices.isIdleInhibited());
 	CHECK(linuxServices.releaseIdleInhibit(lt));
 	CHECK_FALSE(linuxServices.isIdleInhibited());
+#endif
 
 	// FullscreenMode synced with isFullscreen() and new lifecycle event kinds.
 	Sph::WindowDescriptor descriptor;

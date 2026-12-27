@@ -45,7 +45,7 @@ public:
 };
 
 /** @brief Sink that keeps every record it receives. */
-class MemoryLogSink final : public LogSink {
+class MH_UTIL_API MemoryLogSink final : public LogSink {
 public:
 	/// @brief Stores @p record.
 	void write(const LogRecord& record) override { records.push_back(record); }
@@ -81,7 +81,7 @@ private:
  * @ref addSink registers a sink with a minimum severity and an optional category (empty means all).
  * A global floor discards records below it before any sink sees them.
  */
-class LogBus {
+class MH_UTIL_API LogBus {
 public:
 	/// @brief Registers a sink; registering the same sink again updates its filter.
 	void addSink(LogSink& sink, LogSeverity minimum = LogSeverity::Trace,
@@ -119,7 +119,7 @@ struct ProgressState {
 };
 
 /** @brief Begin/update/end progress reporting through an optional @ref LogBus. */
-class ProgressReporter {
+class MH_UTIL_API ProgressReporter {
 public:
 	/// @brief Posts records under category `"progress"` when @p bus is non-null.
 	explicit ProgressReporter(LogBus* bus = nullptr) noexcept : bus_(bus) {}
@@ -148,7 +148,7 @@ using SubsystemHandler =
 		std::function<bool(std::span<const std::string_view> arguments, const CommandOutput& output)>;
 
 /** @brief Routes `subsystem.verb args` lines to named subsystem handlers. */
-class SubsystemCommands {
+class MH_UTIL_API SubsystemCommands {
 public:
 	/// @brief Registers (or replaces) a subsystem; false for an empty or dotted name.
 	bool registerSubsystem(std::string name, SubsystemHandler handler);

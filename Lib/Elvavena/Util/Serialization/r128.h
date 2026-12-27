@@ -118,47 +118,59 @@ typedef struct R128 {
 #endif   //__cplusplus
 } R128;
 
+#ifndef R128_API
+#  if defined(_WIN32)
+#    if defined(MH_UTIL_EXPORT)
+#      define R128_API __declspec(dllexport)
+#    else
+#      define R128_API __declspec(dllimport)
+#    endif
+#  else
+#    define R128_API
+#  endif
+#endif
+
 // Type conversion
-extern void r128FromInt(R128 *dst, R128_S64 v);
-extern void r128FromFloat(R128 *dst, double v);
-extern R128_S64 r128ToInt(const R128 *v);
-extern double r128ToFloat(const R128 *v);
+extern R128_API void r128FromInt(R128 *dst, R128_S64 v);
+extern R128_API void r128FromFloat(R128 *dst, double v);
+extern R128_API R128_S64 r128ToInt(const R128 *v);
+extern R128_API double r128ToFloat(const R128 *v);
 
 // Copy
-extern void r128Copy(R128 *dst, const R128 *src);
+extern R128_API void r128Copy(R128 *dst, const R128 *src);
 
 // Sign manipulation
-extern void r128Neg(R128 *dst, const R128 *v);   // -v
-extern void r128Abs(R128* dst, const R128* v);   // abs(v)
-extern void r128Nabs(R128* dst, const R128* v);  // -abs(v)
+extern R128_API void r128Neg(R128 *dst, const R128 *v);   // -v
+extern R128_API void r128Abs(R128* dst, const R128* v);   // abs(v)
+extern R128_API void r128Nabs(R128* dst, const R128* v);  // -abs(v)
 
 // Bitwise operations
-extern void r128Not(R128 *dst, const R128 *src);               // ~a
-extern void r128Or(R128 *dst, const R128 *a, const R128 *b);   // a | b
-extern void r128And(R128 *dst, const R128 *a, const R128 *b);  // a & b
-extern void r128Xor(R128 *dst, const R128 *a, const R128 *b);  // a ^ b
-extern void r128Shl(R128 *dst, const R128 *src, int amount);   // shift left by amount mod 128
-extern void r128Shr(R128 *dst, const R128 *src, int amount);   // shift right logical by amount mod 128
-extern void r128Sar(R128 *dst, const R128 *src, int amount);   // shift right arithmetic by amount mod 128
+extern R128_API void r128Not(R128 *dst, const R128 *src);               // ~a
+extern R128_API void r128Or(R128 *dst, const R128 *a, const R128 *b);   // a | b
+extern R128_API void r128And(R128 *dst, const R128 *a, const R128 *b);  // a & b
+extern R128_API void r128Xor(R128 *dst, const R128 *a, const R128 *b);  // a ^ b
+extern R128_API void r128Shl(R128 *dst, const R128 *src, int amount);   // shift left by amount mod 128
+extern R128_API void r128Shr(R128 *dst, const R128 *src, int amount);   // shift right logical by amount mod 128
+extern R128_API void r128Sar(R128 *dst, const R128 *src, int amount);   // shift right arithmetic by amount mod 128
 
 // Arithmetic
-extern void r128Add(R128 *dst, const R128 *a, const R128 *b);  // a + b
-extern void r128Sub(R128 *dst, const R128 *a, const R128 *b);  // a - b
-extern void r128Mul(R128 *dst, const R128 *a, const R128 *b);  // a * b
-extern void r128Div(R128 *dst, const R128 *a, const R128 *b);  // a / b
-extern void r128Mod(R128 *dst, const R128 *a, const R128 *b);  // a - toInt(a / b) * b
+extern R128_API void r128Add(R128 *dst, const R128 *a, const R128 *b);  // a + b
+extern R128_API void r128Sub(R128 *dst, const R128 *a, const R128 *b);  // a - b
+extern R128_API void r128Mul(R128 *dst, const R128 *a, const R128 *b);  // a * b
+extern R128_API void r128Div(R128 *dst, const R128 *a, const R128 *b);  // a / b
+extern R128_API void r128Mod(R128 *dst, const R128 *a, const R128 *b);  // a - toInt(a / b) * b
 
-extern void r128Sqrt(R128 *dst, const R128 *v);  // sqrt(v)
-extern void r128Rsqrt(R128 *dst, const R128 *v); // 1 / sqrt(v)
+extern R128_API void r128Sqrt(R128 *dst, const R128 *v);  // sqrt(v)
+extern R128_API void r128Rsqrt(R128 *dst, const R128 *v); // 1 / sqrt(v)
 
 // Comparison
-extern int  r128Cmp(const R128 *a, const R128 *b);  // sign of a-b
-extern void r128Min(R128 *dst, const R128 *a, const R128 *b);
-extern void r128Max(R128 *dst, const R128 *a, const R128 *b);
-extern void r128Floor(R128 *dst, const R128 *v);
-extern void r128Ceil(R128 *dst, const R128 *v);
-extern void r128Round(R128 *dst, const R128 *v);    // round to nearest, rounding halfway values away from zero
-extern int  r128IsNeg(const R128 *v); // quick check for < 0
+extern R128_API int  r128Cmp(const R128 *a, const R128 *b);  // sign of a-b
+extern R128_API void r128Min(R128 *dst, const R128 *a, const R128 *b);
+extern R128_API void r128Max(R128 *dst, const R128 *a, const R128 *b);
+extern R128_API void r128Floor(R128 *dst, const R128 *v);
+extern R128_API void r128Ceil(R128 *dst, const R128 *v);
+extern R128_API void r128Round(R128 *dst, const R128 *v);    // round to nearest, rounding halfway values away from zero
+extern R128_API int  r128IsNeg(const R128 *v); // quick check for < 0
 
 // String conversion
 //
@@ -216,7 +228,7 @@ typedef struct R128ToStringFormat {
 // Returns the number of bytes that would have been written if dst was sufficiently large,
 // not including the final null terminator.
 //
-extern int r128ToStringOpt(char *dst, size_t dstSize, const R128 *v, const R128ToStringFormat *opt);
+extern R128_API int r128ToStringOpt(char *dst, size_t dstSize, const R128 *v, const R128ToStringFormat *opt);
 
 // r128ToStringf: convert R128 to a decimal string, with formatting.
 //
@@ -238,7 +250,7 @@ extern int r128ToStringOpt(char *dst, size_t dstSize, const R128 *v, const R128T
 // Returns the number of bytes that would have been written if dst was sufficiently large,
 // not including the final null terminator.
 //
-extern int r128ToStringf(char *dst, size_t dstSize, const char *format, const R128 *v);
+extern R128_API int r128ToStringf(char *dst, size_t dstSize, const char *format, const R128 *v);
 
 // r128ToString: convert R128 to a decimal string, with default formatting.
 // Equivalent to r128ToStringf(dst, dstSize, "%f", v).
@@ -251,7 +263,7 @@ extern int r128ToStringf(char *dst, size_t dstSize, const char *format, const R1
 // Returns the number of bytes that would have been written if dst was sufficiently large,
 // not including the final null terminator.
 //
-extern int r128ToString(char *dst, size_t dstSize, const R128 *v);
+extern R128_API int r128ToString(char *dst, size_t dstSize, const R128 *v);
 
 // r128FromString: Convert string to R128.
 //
@@ -261,16 +273,16 @@ extern int r128ToString(char *dst, size_t dstSize, const R128 *v);
 // endptr, if not NULL, is set to the character following the last character
 //   used in the conversion.
 //
-extern void r128FromString(R128 *dst, const char *s, char **endptr);
+extern R128_API void r128FromString(R128 *dst, const char *s, char **endptr);
 
 // Constants
-extern const R128 R128_min;      // minimum (most negative) value
-extern const R128 R128_max;      // maximum (most positive) value
-extern const R128 R128_smallest; // smallest positive value
-extern const R128 R128_zero;     // zero
-extern const R128 R128_one;      // 1.0
+extern R128_API const R128 R128_min;      // minimum (most negative) value
+extern R128_API const R128 R128_max;      // maximum (most positive) value
+extern R128_API const R128 R128_smallest; // smallest positive value
+extern R128_API const R128 R128_zero;     // zero
+extern R128_API const R128 R128_one;      // 1.0
 
-extern char R128_decimal;        // decimal point character used by r128From/ToString. defaults to '.'
+extern R128_API char R128_decimal;        // decimal point character used by r128From/ToString. defaults to '.'
 
 #ifdef __cplusplus
 }

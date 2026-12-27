@@ -101,7 +101,7 @@ struct SettingInfo {
 };
 
 /** @brief Typed runtime settings registry with flags, layering and archive save-back. */
-class RuntimeSettings {
+class MH_UTIL_API RuntimeSettings {
 public:
 	/// @brief Declares a setting; false for an empty/invalid name or duplicate.
 	bool declare(std::string name, SettingValue defaultValue, SettingFlags flags = 0,
@@ -158,7 +158,7 @@ using ConsoleCommandHandler = std::function<bool(std::span<const std::string_vie
 		const std::function<void(std::string_view)>& output)>;
 
 /** @brief Line console over a @ref RuntimeSettings registry and registered commands. */
-class Console {
+class MH_UTIL_API Console {
 public:
 	using Output = std::function<void(std::string_view)>;
 	/// @brief Creates a console; @p settings may be null (built-in `set`/`get`/`list` then fail).
