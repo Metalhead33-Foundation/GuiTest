@@ -140,6 +140,7 @@ are indexed below by directory.
 | `GFX/LteRenderTarget.hpp` | Colour/MRT/depth/MSAA `RenderTarget`, `RenderPassScope`, subpass inputs, and storage targets. |
 | `GFX/LteResourceFactory.hpp` | Kaldi handle factory managing payload lifetime retention and backend `ClipSpaceConventions`. |
 | `GFX/LteScreenSpace.hpp` | Header-only references for depth/normal sources, SSAO/HBAO/SAO/GTAO, CoC, velocity, and Halton. |
+| `GFX/LteScreenSpaceDisplacement.hpp` | Screen Space Displacement (SSD) compute pass displacing G-buffer colour, depth, normal, and ambient. |
 | `GFX/LteShadowCascades.hpp` | Texel-snapped cascaded shadow-map split calculation, blend selection, and 3x1 atlas packing. |
 | `GFX/LteShadowMap.hpp` | Directional/spot/point shadow map CPU reference, PCF/PCSS/VSM filters, culling, and `ShadowPass`. |
 | `GFX/LteShadowStability.hpp` | Deterministic CPU metrics measuring shadow edge flicker, coverage, and temporal stability. |

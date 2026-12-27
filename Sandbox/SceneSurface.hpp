@@ -23,6 +23,7 @@
  *       what keeps existing call sites spelling the qualified name valid.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/GFX/LteScreenSpaceDisplacement.hpp>
 #include <Lotte/GFX/LteAutoExposure.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
 #include <glm/glm.hpp>
@@ -108,6 +109,17 @@ public:
 	[[nodiscard]] virtual bool hasSelection() const noexcept = 0;
 	/** @brief The last auto-exposure readback; `valid` false when there is none. */
 	[[nodiscard]] virtual Lotte::Gfx::ExposureState exposureState() const noexcept = 0;
+	/** @brief Updates Screen Space Displacement settings on the scene's HDR chain. */
+	virtual void setScreenSpaceDisplacement(
+		const Lotte::Gfx::ScreenSpaceDisplacementSettings&)
+	{
+	}
+	/** @brief Current Screen Space Displacement settings. */
+	[[nodiscard]] virtual Lotte::Gfx::ScreenSpaceDisplacementSettings screenSpaceDisplacement()
+		const noexcept
+	{
+		return Lotte::Gfx::ScreenSpaceDisplacementSettings {};
+	}
 };
 
 } // namespace Sandbox

@@ -3241,6 +3241,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 		hdrDescription.autoExposure = hdr_->description().autoExposure;
 		hdrDescription.lensFlareEnabled = hdr_->description().lensFlareEnabled;
 		hdrDescription.lensFlare = hdr_->description().lensFlare;
+		hdrDescription.screenSpaceDisplacement = hdr_->description().screenSpaceDisplacement;
 	} else {
 		hdrDescription.wboitLayers = wboitLayers_;
 	}

@@ -157,7 +157,7 @@ struct MaterialSurfaceConstants {
     float4 iridescence;   // x thin-film ior, y min thickness, z max thickness
     float4 anisotropy;    // x strength, y rotation
     float4 specular;      // x factor, yzw colour
-    float4 surface;       // x ior, y dispersion, z shader flags (1 thin, 2 cubemap, 4 detail normal RNM), w height scale (parallax)
+    float4 surface;       // x ior, y dispersion, z shader flags (1 thin, 2 cubemap, 4 detail normal RNM, 8 has normal map, 16 has height map), w height scale (parallax)
     float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
     float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w detail normal strength
@@ -1160,8 +1160,38 @@ FragmentOutput main(VsOutput input) {
     const float recordThickness = thinShell && !absorbsVolume ? 0.0 : volumeThickness;
     const float recordDistance = thinShell && absorbsVolume
         ? -attenuationDistanceValue : attenuationDistanceValue;
-    const float4 transmissionInfo = float4(recordTransmission, max(safeIor, 1.0),
+    float4 transmissionInfo = float4(recordTransmission, max(safeIor, 1.0),
         recordThickness, max(materialSurface.surface.y, 0.0));
+    if (recordTransmission <= 0.0) {
+        // Non-transmissive pixels repurpose `surfaceData.zw` to gate Screen Space Displacement:
+        // z carries a normalized height in [0, 1] and w carries eligibility weight (0 = untouched).
+        const uint shaderFlagBits = uint(max(materialSurface.surface.z, 0.0) + 0.5);
+        const bool hasNormalMap = (shaderFlagBits & 8u) != 0u || detailNormalStrength > 0.0;
+        const bool hasHeightMap = (shaderFlagBits & 16u) != 0u || materialSurface.surface.w > 0.0;
+        float ssdHeight = 0.0;
+        float ssdWeight = 0.0;
+        if (hasHeightMap) {
+            ssdHeight = sampleParallaxHeight(surfaceUv, input.uv1);
+            ssdWeight = 1.0;
+        } else if (hasNormalMap) {
+            const float3 bumpTilt = shadingN - n;
+            const float3 dpdx = ddx(input.worldPosition);
+            const float3 dpdy = ddy(input.worldPosition);
+            const float dxLen = length(dpdx);
+            const float dyLen = length(dpdy);
+            float bumpCurv = 0.0;
+            if (dxLen > 1e-5) {
+                bumpCurv += dot(ddx(bumpTilt), dpdx / dxLen);
+            }
+            if (dyLen > 1e-5) {
+                bumpCurv += dot(ddy(bumpTilt), dpdy / dyLen);
+            }
+            const float aoOffset = surface.flags.z > 0.0 ? (occlusion - 0.5) * 0.6 : 0.0;
+            ssdHeight = saturate(0.5 + aoOffset + clamp(bumpCurv * 0.45, -0.45, 0.45));
+            ssdWeight = 0.65;
+        }
+        transmissionInfo = float4(0.0, max(safeIor, 1.0), ssdHeight, ssdWeight);
+    }
     const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb), recordDistance);
     FragmentOutput result = makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
                       surface.flags.w, outputAlpha, transmissionInfo, volumeInfo, fragmentDepth,

@@ -1649,6 +1649,17 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 			}
 			return;
 		}
+		if (event.code == Sph::KeyCode::F5 && held) {
+			if (sceneView) {
+				Lotte::Gfx::ScreenSpaceDisplacementSettings ssd =
+					sceneView->screenSpaceDisplacement();
+				ssd.enabled = !ssd.enabled;
+				sceneView->setScreenSpaceDisplacement(ssd);
+				Sandbox::log("SSD: %s (scale=%.3f) (F5)",
+					ssd.enabled ? "enabled" : "disabled", ssd.scale);
+			}
+			return;
+		}
 		if (event.code == Sph::KeyCode::Escape && held) {
 			// Press only. The *release* of the same key used to fall through to the quit branch
 			// below, so leaving a level closed the application a frame later - which is exactly what
@@ -2147,6 +2158,17 @@ bool GameSystem::startScene(const std::string& sceneName)
 		Sandbox::log("Scene: %s", reason.c_str());
 		sceneView.reset();
 		return false;
+	}
+	{
+		Lotte::Gfx::ScreenSpaceDisplacementSettings ssd;
+		ssd.enabled = config.getBool("Graphics", "bScreenSpaceDisplacement", false)
+			|| headless.screenSpaceDisplacement;
+		const float configScale = static_cast<float>(
+			config.getFloat("Graphics", "fScreenSpaceDisplacementScale", 0.015f));
+		ssd.scale = headless.screenSpaceDisplacementScale > 0.0f
+			? headless.screenSpaceDisplacementScale
+			: std::max(configScale, 0.0f);
+		sceneView->setScreenSpaceDisplacement(ssd);
 	}
 	sceneState = SceneState::Loading;
 	if (window)

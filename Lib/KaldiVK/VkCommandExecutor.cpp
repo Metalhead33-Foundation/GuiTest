@@ -582,6 +582,27 @@ void CommandExecutor::flushRetiredSwapchains(std::uint64_t timeoutNanoseconds) n
 	retiredSwapchains_.clear();
 }
 
+void CommandExecutor::flushRetiredSwapchainsBlocking() noexcept
+{
+	if (retiredSwapchains_.empty() || vkDestroySwapchainKHR == nullptr) {
+		return;
+	}
+	flushRetiredSwapchains(kPresentDrainTimeout);
+	if (retiredSwapchains_.empty()) {
+		return;
+	}
+	if (vkQueueWaitIdle != nullptr && context_.presentQueue() != VK_NULL_HANDLE) {
+		(void)vkQueueWaitIdle(context_.presentQueue());
+	}
+	presentPending_ = false;
+	presentMarkerArmed_ = false;
+	presentMarkerStale_ = false;
+	for (VkSwapchainKHR swapchain : retiredSwapchains_) {
+		vkDestroySwapchainKHR(context_.device(), swapchain, nullptr);
+	}
+	retiredSwapchains_.clear();
+}
+
 void CommandExecutor::releaseAll() noexcept
 {
 	if (vkDeviceWaitIdle == nullptr || context_.device() == VK_NULL_HANDLE) {

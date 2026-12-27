@@ -79,6 +79,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSsao.hpp>
+#include <Lotte/GFX/LteScreenSpaceDisplacement.hpp>
 #include <Lotte/GFX/LteFroxelFog.hpp>
 #include <Lotte/GFX/LteTaa.hpp>
 #include <Lotte/GFX/LteDepthHierarchy.hpp>
@@ -664,6 +665,8 @@ struct HdrChainDescription {
 	SsaoSettings ao;
 	/// @brief Enables @ref ao; kept separate because `SsaoSettings` is the shared reference shape.
 	bool aoEnabled = false;
+	/// @brief Optional Screen Space Displacement stage running before SSAO/transmission/fog.
+	ScreenSpaceDisplacementSettings screenSpaceDisplacement;
 	/// @brief Optional bounded screen-space transmission/refraction resolve before bloom.
 	TransmissionSettings transmission;
 	/// @brief Enables @ref transmission and its resolved scene-colour target.
@@ -769,7 +772,8 @@ public:
 		&& (!description_.autoExposure.enabled || autoExposure_.isValid())
 		&& (!description_.motionBlurEnabled || (motionBlur_.isValid() && velocity_.isValid()))
 		&& (!description_.lensFlareEnabled || lensFlare_.isValid())
-		&& (!description_.godRays.enabled || godRays_.isValid());
+		&& (!description_.godRays.enabled || godRays_.isValid())
+		&& (!description_.screenSpaceDisplacement.enabled || ssd_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
@@ -786,6 +790,13 @@ public:
 	[[nodiscard]] const BloomPass& bloom() const noexcept { return bloom_; }
 	/** @brief The optional screen-space god-ray pass. */
 	[[nodiscard]] const GodRaysPass& godRays() const noexcept { return godRays_; }
+	/** @brief Updates Screen Space Displacement settings (lazy-allocating resources on first enable). */
+	void setScreenSpaceDisplacement(const ScreenSpaceDisplacementSettings& settings);
+	/** @brief Current Screen Space Displacement settings. */
+	[[nodiscard]] const ScreenSpaceDisplacementSettings& screenSpaceDisplacement() const noexcept
+	{
+		return description_.screenSpaceDisplacement;
+	}
 	/** @brief The chain's description. */
 	[[nodiscard]] const HdrChainDescription& description() const noexcept { return description_; }
 	/**
@@ -981,6 +992,7 @@ private:
 	SmaaPass smaa_;
 	FxaaPass fxaa_;
 	SsaoPass ssao_;
+	ScreenSpaceDisplacementPass ssd_;
 	FroxelFogPass fog_;
 	TaaPass taa_;
 	TransmissionPass transmission_;

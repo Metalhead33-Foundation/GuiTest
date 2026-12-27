@@ -214,6 +214,9 @@ Kld::HalStatus CommandExecutor::buildSwapchainObjects(VkSwapchainObject& object,
 	// way to recreate: some WSIs (X11 among them) allow only one swapchain per
 	// native window, and it lets the driver hand the images over without the
 	// application draining the presentation queue first.
+	if (oldSwapchain == VK_NULL_HANDLE && !retiredSwapchains_.empty()) {
+		flushRetiredSwapchainsBlocking();
+	}
 	info.oldSwapchain = oldSwapchain;
 	const VkResult createResult = vkCreateSwapchainKHR(device, &info, nullptr,
 							   &object.swapchain);

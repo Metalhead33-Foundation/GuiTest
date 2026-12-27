@@ -301,11 +301,21 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
 	// `surface.z` packs shader flags (`lambert.frag`'s `refractionFlags`): bit 0 a
 	// `RefractionType::Thin` shell, bit 1 the `RefractionMode::Cubemap` environment tier (§5.6),
-	// bit 2 a `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN).
+	// bit 2 a `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN),
+	// bit 3 a bound normal/bump map (enables SSD micro-relief), bit 4 a bound height map
+	// (enables SSD height-driven displacement).
+	const bool hasNormalMap =
+		material.textures[static_cast<std::size_t>(Material::TextureSlot::Normal)].isBound()
+		|| material.detail.normalStrength > 0.0f;
+	const bool hasHeightMap =
+		material.textures[static_cast<std::size_t>(Material::TextureSlot::HeightMap)].isBound()
+		|| material.heightScale > 0.0f;
 	const std::uint32_t shaderFlags =
 		(material.refractionType == Material::RefractionType::Thin ? 1u : 0u)
 		| (material.refractionMode == Material::RefractionMode::Cubemap ? 2u : 0u)
-		| (material.detail.normalBlend == Material::DetailNormalBlend::Reoriented ? 4u : 0u);
+		| (material.detail.normalBlend == Material::DetailNormalBlend::Reoriented ? 4u : 0u)
+		| (hasNormalMap ? 8u : 0u)
+		| (hasHeightMap ? 16u : 0u);
 	values.surface = glm::fvec4(material.ior, material.dispersion, float(shaderFlags),
 		material.heightScale);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
@@ -1008,11 +1018,28 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	for (std::size_t index = 0; index < shadows.size(); ++index) {
 		shadows[index] = shadowTexture(shadowDepthMaps[index]);
 	}
-	if (hasMaterialSurface_ && materialSurfaceData_ != nullptr && materialSurfaceData_->portal.x > 0.5f) {
-		MaterialSurfaceUniforms portalSurface = *materialSurfaceData_;
-		portalSurface.portal.y = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
-		portalSurface.portal.z = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
-		uploadMaterialSurface(portalSurface);
+	const MaterialSurfaceUniforms baseSurface =
+		(hasMaterialSurface_ && materialSurfaceData_ != nullptr)
+			? *materialSurfaceData_ : MaterialSurfaceUniforms {};
+	MaterialSurfaceUniforms effectiveSurface = baseSurface;
+	if (effectiveSurface.portal.x > 0.5f) {
+		effectiveSurface.portal.y = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
+		effectiveSurface.portal.z = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
+	}
+	const bool hasNormalBound = textures.normal != 0 || effectiveSurface.detail.w > 0.0f;
+	const bool hasHeightBound = textures.heightMap != 0 || effectiveSurface.surface.w > 0.0f;
+	std::uint32_t effectiveFlags =
+		static_cast<std::uint32_t>(std::max(effectiveSurface.surface.z, 0.0f) + 0.5f)
+		& ~(8u | 16u);
+	if (hasNormalBound) {
+		effectiveFlags |= 8u;
+	}
+	if (hasHeightBound) {
+		effectiveFlags |= 16u;
+	}
+	effectiveSurface.surface.z = static_cast<float>(effectiveFlags);
+	if (!hasMaterialSurface_ || !sameMaterialSurface(baseSurface, effectiveSurface)) {
+		uploadMaterialSurface(effectiveSurface);
 	}
 	// Materialise the shared fully-lit fallback before the pass opens: creating a texture inside
 	// a render pass is invalid, and a frame with no spot/point maps still needs a descriptor.
@@ -1448,6 +1475,18 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 			matSurface.portal.y = invW;
 			matSurface.portal.z = invH;
 		}
+		const bool hasNormalBound = draw.textures.normal != 0u || matSurface.detail.w > 0.0f;
+		const bool hasHeightBound = draw.textures.heightMap != 0u || matSurface.surface.w > 0.0f;
+		std::uint32_t batchFlags =
+			static_cast<std::uint32_t>(std::max(matSurface.surface.z, 0.0f) + 0.5f)
+			& ~(8u | 16u);
+		if (hasNormalBound) {
+			batchFlags |= 8u;
+		}
+		if (hasHeightBound) {
+			batchFlags |= 16u;
+		}
+		matSurface.surface.z = static_cast<float>(batchFlags);
 		r.detailNormalActive = matSurface.detail.w > 0.0f;
 		if (!uniqueMatSurfaces.empty() && sameMaterialSurface(uniqueMatSurfaces.back(), matSurface)) {
 			r.matSurfaceOffset = static_cast<std::uint32_t>(uniqueMatSurfaces.size() - 1u) * kMatSurfaceStride;

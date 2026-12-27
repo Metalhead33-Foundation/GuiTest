@@ -104,6 +104,11 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 			options.shadowReportPath = argv[++read];
 		} else if (argument == "--profile") {
 			options.profile = true;
+		} else if (argument == "--ssd") {
+			options.screenSpaceDisplacement = true;
+		} else if (argument == "--ssd-scale" && read + 1 < argc) {
+			options.screenSpaceDisplacement = true;
+			options.screenSpaceDisplacementScale = std::max(0.0f, std::strtof(argv[++read], nullptr));
 		} else if (argument == "--backend" && read + 1 < argc) {
 			std::string value = argv[++read];
 			std::string lower = value;

@@ -300,6 +300,17 @@ public:
 	 * multiplier from here.
 	 */
 	[[nodiscard]] Lotte::Gfx::ExposureState exposureState() const noexcept override { return exposureState_; }
+	void setScreenSpaceDisplacement(
+		const Lotte::Gfx::ScreenSpaceDisplacementSettings& settings) override
+	{
+		if (hdr_) hdr_->setScreenSpaceDisplacement(settings);
+	}
+	[[nodiscard]] Lotte::Gfx::ScreenSpaceDisplacementSettings screenSpaceDisplacement()
+		const noexcept override
+	{
+		return hdr_ ? hdr_->screenSpaceDisplacement()
+			: Lotte::Gfx::ScreenSpaceDisplacementSettings {};
+	}
 
 	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
 	void update(float deltaSeconds) override;

@@ -844,6 +844,14 @@ private:
 	 */
 	void flushRetiredSwapchains(std::uint64_t timeoutNanoseconds) noexcept;
 	/**
+	 * @brief Waits for pending presents and destroys all retired swapchains.
+	 *
+	 * Used only before recreating a swapchain with `oldSwapchain == VK_NULL_HANDLE`,
+	 * where a retired handle still parked in `retiredSwapchains_` can otherwise
+	 * block creation with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`.
+	 */
+	void flushRetiredSwapchainsBlocking() noexcept;
+	/**
 	 * @brief Hands a swapchain handle to the deferred-destruction list.
 	 *
 	 * A handle whose last present is still on the queue cannot be destroyed, so it
@@ -1046,6 +1054,7 @@ private:
 	std::vector<VkSwapchainKHR> retiredSwapchains_;
 	std::uint32_t currentImageIndex_ = 0;
 	bool imageAcquired_ = false;
+	bool swapchainOutOfDate_ = false;
 	bool frameActive_ = false;
 
 	VkRenderPass activePass_ = VK_NULL_HANDLE;

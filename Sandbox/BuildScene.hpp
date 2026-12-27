@@ -106,6 +106,17 @@ public:
 	{
 		return Lotte::Gfx::ExposureState {};
 	}
+	void setScreenSpaceDisplacement(
+		const Lotte::Gfx::ScreenSpaceDisplacementSettings& settings) override
+	{
+		if (hdr_) hdr_->setScreenSpaceDisplacement(settings);
+	}
+	[[nodiscard]] Lotte::Gfx::ScreenSpaceDisplacementSettings screenSpaceDisplacement()
+		const noexcept override
+	{
+		return hdr_ ? hdr_->screenSpaceDisplacement()
+			: Lotte::Gfx::ScreenSpaceDisplacementSettings {};
+	}
 
 	/** @brief The last frame's sector-portal culling result. */
 	[[nodiscard]] const Lotte::Build::BuildDrawList& drawList() const noexcept { return drawList_; }

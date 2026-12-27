@@ -83,6 +83,10 @@ struct HeadlessOptions {
 	bool profile = false;
 	/** @brief Optional Kaldi backend override (`--backend`), e.g. `libKaldiVK.so` or `vulkan`. */
 	std::string backendLibrary;
+	/** @brief Enables Screen Space Displacement (`--ssd`). */
+	bool screenSpaceDisplacement = false;
+	/** @brief Optional SSD world-space scale override (`--ssd-scale`); `0` keeps config/default. */
+	float screenSpaceDisplacementScale = 0.0f;
 };
 
 /**
