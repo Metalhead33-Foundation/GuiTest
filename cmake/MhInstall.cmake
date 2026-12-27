@@ -11,6 +11,14 @@ set(MHLIB_INSTALL_CMAKEDIR   "${CMAKE_INSTALL_LIBDIR}/cmake/MhLib")
 
 file(RELATIVE_PATH MHLIB_INSTALL_BIN_TO_LIB "/${MHLIB_INSTALL_BINDIR}" "/${MHLIB_INSTALL_LIBDIR}")
 
+# Relative hops from the installed pkg-config and QMake files back to the prefix, so both stay
+# relocatable (`${pcfiledir}` / `$$PWD` instead of a baked-in CMAKE_INSTALL_PREFIX).
+file(RELATIVE_PATH MHLIB_PC_TO_PREFIX "/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/")
+string(REGEX REPLACE "/$" "" MHLIB_PC_TO_PREFIX "${MHLIB_PC_TO_PREFIX}")
+set(MHLIB_INSTALL_QMAKEDIR "${CMAKE_INSTALL_LIBDIR}/qmake")
+file(RELATIVE_PATH MHLIB_PRI_TO_PREFIX "/${MHLIB_INSTALL_QMAKEDIR}" "/")
+string(REGEX REPLACE "/$" "" MHLIB_PRI_TO_PREFIX "${MHLIB_PRI_TO_PREFIX}")
+
 # Install a library target into `${MHLIB_INSTALL_LIBDIR}` (DLLs into `${MHLIB_INSTALL_BINDIR}`)
 # and register it in an export set (default: `MhLibTargets`).
 function(mh_install_library target)

@@ -48,6 +48,20 @@ if(MHLIB_BUILD_TESTS)
     add_subdirectory(UnitTests)
 endif()
 
+# Packaging check: build examples/consumer against an installed copy of this build, as a game in
+# a separate repository would, and run the installed game directory without the prefix.
+option(MHLIB_TEST_CONSUMER "Register the out-of-tree consumer packaging check with CTest" ON)
+if(MHLIB_BUILD_TESTS AND MHLIB_TEST_CONSUMER AND UNIX AND NOT APPLE
+        AND MHLIB_BUILD_CORE AND MHLIB_BUILD_WASMJIT)
+    find_program(MHLIB_BASH bash)
+    if(MHLIB_BASH)
+        add_test(NAME MhLib.consumer
+            COMMAND "${MHLIB_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/examples/consumer/check.sh"
+                    "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(MhLib.consumer PROPERTIES LABELS "packaging" TIMEOUT 900)
+    endif()
+endif()
+
 # Generate the QMake consumer bridge for the standalone Sandbox project.
 set(MHLIB_CONSUMER_DEFINES "MH_SCRIPTING_HAS_WASMJIT")
 if(DEFINED MHLIB_QUICKJS_CONSUMER_DEFINES AND NOT "${MHLIB_QUICKJS_CONSUMER_DEFINES}" STREQUAL "")
@@ -64,6 +78,26 @@ configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mhlib-consumer.pri.in"
     "${CMAKE_CURRENT_BINARY_DIR}/mhlib-consumer.pri"
     @ONLY
+)
+
+# Installed, relocatable consumer files for projects outside this repository: a QMake include
+# (`<prefix>/<libdir>/qmake/MhLib.pri`) and a pkg-config file (`<prefix>/<libdir>/pkgconfig/mhlib.pc`).
+# The build-tree `mhlib-consumer.pri` above stays the Sandbox's bridge to an uninstalled build.
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MhLib.pri.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/MhLib.pri"
+    @ONLY
+)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mhlib.pc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/mhlib.pc"
+    @ONLY
+)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/MhLib.pri"
+    DESTINATION "${MHLIB_INSTALL_QMAKEDIR}"
+)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/mhlib.pc"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
 )
 
 # Install CMake package exports and config under `${MHLIB_INSTALL_CMAKEDIR}`.
@@ -109,6 +143,7 @@ configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MhLibConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfig.cmake"
     INSTALL_DESTINATION "${MHLIB_INSTALL_CMAKEDIR}"
+    PATH_VARS MHLIB_INSTALL_LIBDIR MHLIB_INSTALL_BINDIR MHLIB_INSTALL_INCLUDEDIR
 )
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfigVersion.cmake"
@@ -118,5 +153,6 @@ write_basic_package_version_file(
 install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/MhLibConfigVersion.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MhLibDeploy.cmake"
     DESTINATION "${MHLIB_INSTALL_CMAKEDIR}"
 )

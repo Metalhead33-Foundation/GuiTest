@@ -1,0 +1,12 @@
+prefix=${pcfiledir}/@MHLIB_PC_TO_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/@MHLIB_INSTALL_LIBDIR@
+includedir=${prefix}/@MHLIB_INSTALL_INCLUDEDIR@
+bindir=${prefix}/@MHLIB_INSTALL_BINDIR@
+
+Name: MhLib
+Description: MhLib engine core (Lotte, Haruka, Sepha, Euphemy, Elvavena). Plugins are extra -l flags (-lLotteGltf, -lLotteAssimp, ...); Kaldi backends are dlopen-ed and are shipped beside the game binary.
+Version: @PROJECT_VERSION@
+# The rpath lets a game run straight from its build directory; a shipped game uses $ORIGIN.
+Libs: -L${libdir} -Wl,-rpath,${libdir} -lLotte -lHaruka -lSepha -lEuphemy -lElvavena
+Cflags: -I${includedir}

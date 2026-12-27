@@ -300,6 +300,7 @@ add_executable(UnitTests
     tests/elvavena/BitStreamTests.cpp
     tests/elvavena/CrashReportTests.cpp
     tests/elvavena/CompressionTests.cpp
+    tests/elvavena/DynamicLibTests.cpp
     tests/elvavena/ElvavenaUtilTests.cpp
     tests/elvavena/ElvFftTests.cpp
     tests/elvavena/FixedPointStringTests.cpp

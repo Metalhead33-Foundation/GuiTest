@@ -43,7 +43,8 @@ TODO**.
 | `Tools/` | Offline console tools (`ShaderGen`, `AssetConverter`, `AssetPacker`, `VoiceAnalyser`, `ScriptingGen`) |
 | `UnitTests/` | Catch2 test suite and documentation gate (`[docs]`) |
 | `Sandbox/` | Independent standalone QMake playground; not part of the automated gate |
-| `cmake/` | Shared build options, vendored `extern/` helpers, `Find*.cmake` modules, and `mhlib-consumer.pri.in` for `Sandbox/` |
+| `cmake/` | Shared build options, vendored `extern/` helpers, `Find*.cmake` modules, `mhlib-consumer.pri.in` for `Sandbox/`, and the installed consumer files (`MhLibConfig.cmake.in`, `MhLibDeploy.cmake`, `MhLib.pri.in`, `mhlib.pc.in`) |
+| `examples/consumer/` | Out-of-tree consumer template (CMake and QMake) against an installed MhLib; the packaging check `MhLib.consumer`; game-repository bootstrap script and agent rules (see `examples/consumer/README.md`) |
 | `docs/` | Long-form note tree ([`docs/index.md`](docs/index.md)) and tutorials ([`docs/tutorials/index.md`](docs/tutorials/index.md)) |
 | `extern/` | Third-party checkouts (never documented here). `netsurf/` (`libcss`) is built into `build/`; `SheenBidi` compiles into `libLotte`; `FontPacker` is tooling-only |
 | `build/` | Shadow build output — **every** generated artefact lives here |
@@ -104,6 +105,18 @@ env MAKE=/usr/bin/make /usr/bin/make -j16
 ```
 
 The `debug` preset remains available (`cmake --preset debug && cmake --build build/cmake-debug -j16`).
+
+### Using MhLib from another repository
+
+`cmake --install build/cmake-release --prefix <prefix>` produces a relocatable prefix with
+headers under `include/MhLib/`, libraries and backends under `<libdir>/MhLib/`, and three consumer
+entry points: `find_package(MhLib CONFIG)` (`MhLib::*` targets plus `mhlib_deploy_runtime()`),
+`<libdir>/qmake/MhLib.pri` for QMake, and `<libdir>/pkgconfig/mhlib.pc`. A shipped game keeps
+every engine shared object beside its executable (the Unreal 1998 layout); backends named by a
+bare soname are loaded from there first. The recommended game setup - MhLib as a pinned, editable
+submodule built into a project-local prefix - and a ready template live in
+`examples/consumer/` (start with its `README.md`); CTest `MhLib.consumer` (label `packaging`)
+checks the whole path end to end.
 
 Keep the absolute `/usr/bin/qmake6` and `env MAKE=/usr/bin/make /usr/bin/make` paths for
 `Sandbox`: some terminals rewrite `argv[0]` and break recursive `make`. See `AGENTS.md`.

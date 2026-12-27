@@ -36,3 +36,18 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/MhLibScriptingTargets.cmake")
 endif()
 
 check_required_components(MhLib)
+
+# Installed layout, for consumers that need paths rather than targets.
+set_and_check(MHLIB_INCLUDE_DIR "@PACKAGE_MHLIB_INSTALL_INCLUDEDIR@")
+set_and_check(MHLIB_LIBRARY_DIR "@PACKAGE_MHLIB_INSTALL_LIBDIR@")
+set(MHLIB_TOOL_DIR "@PACKAGE_MHLIB_INSTALL_BINDIR@")
+# Where the shared objects a game ships beside its binary live: DLLs next to the tools on
+# Windows, the library directory everywhere else.
+if(WIN32)
+    set(MHLIB_RUNTIME_DIR "${MHLIB_TOOL_DIR}")
+else()
+    set(MHLIB_RUNTIME_DIR "${MHLIB_LIBRARY_DIR}")
+endif()
+
+# `mhlib_deploy_runtime(<target> [INSTALL_DESTINATION <dir>])`: the shipped-game layout.
+include("${CMAKE_CURRENT_LIST_DIR}/MhLibDeploy.cmake")

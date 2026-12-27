@@ -1,4 +1,4 @@
-prefix=@CMAKE_INSTALL_PREFIX@
+prefix=${pcfiledir}/@MHLIB_PC_TO_PREFIX@
 exec_prefix=${prefix}
 libdir=${prefix}/@MHLIB_INSTALL_LIBDIR@
 includedir=${prefix}/@MHLIB_INSTALL_INCLUDEDIR@

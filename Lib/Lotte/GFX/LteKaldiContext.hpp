@@ -55,8 +55,9 @@ struct KaldiContextSettings {
 	/**
 	 * @brief Backend library to load.
 	 *
-	 * Either an absolute path or a plain soname the loader resolves through
-	 * `LD_LIBRARY_PATH` (`libKaldiVK.so`, `libKaldiGL.so`, `libKaldiGLES.so`).
+	 * Either a path or a plain soname (`libKaldiVK.so`, `libKaldiGL.so`, `libKaldiGLES.so`). A
+	 * plain soname is looked up in the executable's directory first - the shipped-game layout -
+	 * and only then through the loader's search path (`Elv::Util::resolveModulePath`).
 	 */
 	std::string backendLibrary = "libKaldiVK.so";
 	/** @brief Linear RGBA the window is cleared to every frame. */

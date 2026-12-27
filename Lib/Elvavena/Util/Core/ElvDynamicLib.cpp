@@ -4,20 +4,34 @@
  */
 
 #include "ElvDynamicLib.hpp"
+#if defined(__unix)
+#include <unistd.h>
+#endif
+#include <array>
 
 namespace Elv {
 namespace Util {
+
+namespace {
+
+/// @brief The name the loader is handed: Windows already searches the application directory.
+std::string loaderName(const std::string& path)
+{
+#ifdef _WIN32
+	return path;
+#else
+	return resolveModulePath(path, executableDirectory());
+#endif
+}
+
+} // namespace
 
 /**
  * @brief Loads a dynamic library from a C-string path.
  * @param path Filesystem path to the dynamic library module.
  */
 DynamicLibrary::DynamicLibrary(const char* path)
-#ifdef _WIN32
-	: module(LoadLibraryA(path), freeLibWin)
-#elif defined(__unix)
-	: module(dlopen(path, RTLD_LAZY | RTLD_GLOBAL), dlclose)
-#endif
+	: DynamicLibrary(std::string(path != nullptr ? path : ""))
 {
 }
 
@@ -27,11 +41,47 @@ DynamicLibrary::DynamicLibrary(const char* path)
  */
 DynamicLibrary::DynamicLibrary(const std::string& path)
 #ifdef _WIN32
-	: module(LoadLibraryA(path.c_str()), freeLibWin)
+	: module(LoadLibraryA(loaderName(path).c_str()), freeLibWin)
 #elif defined(__unix)
-	: module(dlopen(path.c_str(), RTLD_LAZY | RTLD_GLOBAL), dlclose)
+	: module(dlopen(loaderName(path).c_str(), RTLD_LAZY | RTLD_GLOBAL), dlclose)
 #endif
 {
+}
+
+const std::string& executableDirectory()
+{
+	static const std::string directory = [] {
+		std::string path;
+#ifdef _WIN32
+		std::array<char, 4096> buffer {};
+		const DWORD length = GetModuleFileNameA(nullptr, buffer.data(), DWORD(buffer.size()));
+		if (length > 0 && length < buffer.size())
+			path.assign(buffer.data(), length);
+#elif defined(__linux__)
+		std::array<char, 4096> buffer {};
+		const ssize_t length = ::readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
+		if (length > 0)
+			path.assign(buffer.data(), std::size_t(length));
+#endif
+		const std::size_t slash = path.find_last_of("/\\");
+		return slash == std::string::npos ? std::string() : path.substr(0, slash);
+	}();
+	return directory;
+}
+
+std::string resolveModulePath(const std::string& name, const std::string& directory)
+{
+	if (name.empty() || directory.empty() || name.find_first_of("/\\") != std::string::npos)
+		return name;
+	const std::string candidate = directory + "/" + name;
+#ifdef _WIN32
+	const bool exists = GetFileAttributesA(candidate.c_str()) != INVALID_FILE_ATTRIBUTES;
+#elif defined(__unix)
+	const bool exists = ::access(candidate.c_str(), F_OK) == 0;
+#else
+	const bool exists = false;
+#endif
+	return exists ? candidate : name;
 }
 
 /**

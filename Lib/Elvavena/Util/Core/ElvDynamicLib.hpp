@@ -85,13 +85,15 @@ private:
 public:
 	/**
 	 * @brief Constructs a DynamicLibrary instance from a library path (C-style string).
-	 * @param path Path to the dynamic library.
+	 * @param path Path to the dynamic library. A bare file name (no directory separator) is
+	 *        looked up in the executable's directory first, see @ref resolveModulePath.
 	 */
 	DynamicLibrary(const char* path);
 
 	/**
 	 * @brief Constructs a DynamicLibrary instance from a library path (std::string).
-	 * @param path Path to the dynamic library.
+	 * @param path Path to the dynamic library. A bare file name (no directory separator) is
+	 *        looked up in the executable's directory first, see @ref resolveModulePath.
 	 */
 	DynamicLibrary(const std::string& path);
 
@@ -186,6 +188,32 @@ public:
  *       neither, this returns @c false and the caller carries on unpinned.
  */
 MH_UTIL_API bool retainLoadedModule(const char* name) noexcept;
+
+/**
+ * @brief The directory that holds the running executable, without a trailing separator.
+ *
+ * Linux reads `/proc/self/exe`; Windows asks `GetModuleFileNameA`. A platform without either
+ * answer returns an empty string, and @ref resolveModulePath then leaves every name alone.
+ * The value is computed once per process.
+ */
+MH_UTIL_API const std::string& executableDirectory();
+
+/**
+ * @brief Prefers a module that sits next to the executable over the loader's search path.
+ *
+ * This is the shipped-game layout of Unreal (1998) and Unreal Tournament (1999): the engine's
+ * shared objects - Kaldi backends, WasmJIT code generators, plugins - live in the game's own
+ * directory. Windows' `LoadLibrary` already searches the application directory first; this
+ * gives `dlopen` the same rule, so a backend named by its bare soname (`libKaldiVK.so`) is the
+ * game's copy, never a stray one from `LD_LIBRARY_PATH` or a system prefix.
+ *
+ * @param name Module name or path as the caller wrote it.
+ * @param directory Directory to try first; normally @ref executableDirectory.
+ * @return `directory/name` when @p name has no directory separator and that file exists;
+ *         @p name unchanged otherwise (an explicit path, or a module that is not shipped
+ *         beside the executable and is left to the loader's own search).
+ */
+MH_UTIL_API std::string resolveModulePath(const std::string& name, const std::string& directory);
 
 }
 }
