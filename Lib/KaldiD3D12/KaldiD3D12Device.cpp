@@ -7,6 +7,12 @@
 #include "D3D12Context.hpp"
 #include <cstdlib>
 #endif
+#if defined(MH_KALDI_D3D_NATIVE)
+#include <wsi/native_xcb.h>
+#include <xcb/xcb.h>
+#include <cstdint>
+#include <memory>
+#endif
 
 namespace {
 /** @brief Last `kld_create_rendering_device` failure on this thread. */
@@ -25,15 +31,31 @@ Device::Device(const Kld::SystemWindowInfo& window)
 		"KaldiD3D12: the Direct3D 12 backend is only available on Windows");
 #else
 #if defined(MH_KALDI_D3D_NATIVE)
-	// vkd3d-proton has no usable DXGI swap-chain handoff on Linux
-	// (`docs/graphics/DIRECT3D_NATIVE.md`), so the native build creates an offscreen context and
-	// accepts the window descriptor without using it.
-	(void)window;
-	ContextConfig config;
-	config.offscreen = true;
 	// DXVK's DXGI refuses to guess a WSI driver off Windows unless `DXVK_WSI_DRIVER` is set.
 	::setenv("DXVK_WSI_DRIVER", "XCB", 0);
-	context_ = new Context(nullptr, config);
+	std::unique_ptr<dxvk_xcb_window> native;
+	ContextConfig config;
+	if (window.system == Kld::WindowSystem::Xcb && window.display != nullptr
+	    && window.window != nullptr) {
+		// Software swap-chain over XCB: render on the GPU via vkd3d-proton into a real
+		// `B8G8R8A8_UNORM` D3D12 render target, then read back and blit via `xcb_put_image`.
+		native = std::make_unique<dxvk_xcb_window>();
+		native->connection = static_cast<xcb_connection_t*>(window.display);
+		native->window = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(window.window));
+		const xcb_get_geometry_cookie_t cookie = xcb_get_geometry(native->connection, native->window);
+		if (xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(native->connection, cookie, nullptr)) {
+			native->width = geometry->width;
+			native->height = geometry->height;
+			std::free(geometry);
+		}
+		config.offscreen = false;
+		config.colorFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+		context_ = new Context(native.get(), config);
+	} else {
+		// No XCB window: keep an offscreen context.
+		config.offscreen = true;
+		context_ = new Context(nullptr, config);
+	}
 #else
 	if (window.window == nullptr) {
 		throw std::invalid_argument("KaldiD3D12: the window descriptor has no Win32 handle");
@@ -43,6 +65,9 @@ Device::Device(const Kld::SystemWindowInfo& window)
 	try {
 		capabilities_ = probeCapabilities(context_->device());
 		executor_ = new CommandExecutor(*context_, capabilities_);
+#if defined(MH_KALDI_D3D_NATIVE)
+		nativeWindow_ = native.release();
+#endif
 	} catch (...) {
 		delete executor_;
 		executor_ = nullptr;
@@ -60,6 +85,10 @@ Device::~Device()
 	// must be destroyed before the context, just like the Direct3D 11 device.
 	delete executor_;
 	delete context_;
+#if defined(MH_KALDI_D3D_NATIVE)
+	delete static_cast<dxvk_xcb_window*>(nativeWindow_);
+	nativeWindow_ = nullptr;
+#endif
 #endif
 	executor_ = nullptr;
 	context_ = nullptr;
