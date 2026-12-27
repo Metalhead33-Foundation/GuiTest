@@ -116,9 +116,6 @@ endif()
 
 if(OpenMP_CXX_FOUND)
     target_link_libraries(Euphemy PRIVATE OpenMP::OpenMP_CXX)
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT APPLE))
-    target_compile_options(Euphemy PRIVATE -fopenmp)
-    target_link_options(Euphemy PRIVATE -fopenmp)
 endif()
 
 if(PkgConfig_FOUND)

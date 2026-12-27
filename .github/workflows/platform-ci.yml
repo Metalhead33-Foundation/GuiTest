@@ -102,7 +102,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/ci-prefix
-          key: ci-prefix-simdutf-5.6.0-fastgltf-0.8.0-hwy-1.2.0-${{ runner.os }}-${{ runner.arch }}
+          key: ci-prefix-simdutf-5.6.0-fastgltf-0.8.0-hwy-1.4.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Build simdutf, fastgltf, and highway
         if: steps.cache-deps.outputs.cache-hit != 'true'
@@ -126,7 +126,7 @@ jobs:
           cmake --build /tmp/ci-src/fastgltf/build -j"$(nproc)"
           cmake --install /tmp/ci-src/fastgltf/build
 
-          git clone --depth 1 --branch 1.2.0 https://github.com/google/highway.git /tmp/ci-src/highway
+          git clone --depth 1 --branch 1.4.0 https://github.com/google/highway.git /tmp/ci-src/highway
           cmake -S /tmp/ci-src/highway -B /tmp/ci-src/highway/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/ci-prefix" \
