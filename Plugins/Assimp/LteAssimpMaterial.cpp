@@ -187,12 +187,16 @@ bool textureSlotFrom(aiTextureType type, unsigned int stack, TextureSlot& slot)
 		return false;
 	case aiTextureType_DIFFUSE:
 	case aiTextureType_BASE_COLOR:
+#ifdef MH_ASSIMP_HAS_EXTENDED_TEXTURE_TYPES
 	case aiTextureType_MAYA_BASE:
+#endif
 		slot = TextureSlot::BaseColour;
 		return true;
 	case aiTextureType_SPECULAR:
+#ifdef MH_ASSIMP_HAS_EXTENDED_TEXTURE_TYPES
 	case aiTextureType_MAYA_SPECULAR:
 	case aiTextureType_MAYA_SPECULAR_COLOR:
+#endif
 		slot = TextureSlot::SpecularColour;
 		return true;
 	case aiTextureType_AMBIENT:
@@ -226,8 +230,10 @@ bool textureSlotFrom(aiTextureType type, unsigned int stack, TextureSlot& slot)
 		return true;
 	case aiTextureType_METALNESS:
 	case aiTextureType_DIFFUSE_ROUGHNESS:
+#ifdef MH_ASSIMP_HAS_EXTENDED_TEXTURE_TYPES
 	case aiTextureType_GLTF_METALLIC_ROUGHNESS:
 	case aiTextureType_MAYA_SPECULAR_ROUGHNESS:
+#endif
 		slot = TextureSlot::MetallicRoughness;
 		return true;
 	case aiTextureType_AMBIENT_OCCLUSION:
@@ -247,9 +253,11 @@ bool textureSlotFrom(aiTextureType type, unsigned int stack, TextureSlot& slot)
 	case aiTextureType_TRANSMISSION:
 		slot = stack == 1 ? TextureSlot::Thickness : TextureSlot::Transmission;
 		return true;
+#ifdef MH_ASSIMP_HAS_EXTENDED_TEXTURE_TYPES
 	case aiTextureType_ANISOTROPY:
 		slot = TextureSlot::Anisotropy;
 		return true;
+#endif
 	case aiTextureType_UNKNOWN:
 	default:
 		slot = TextureSlot::Unknown;
@@ -402,8 +410,10 @@ AssimpMaterialData importAssimpMaterial(const aiMaterial& source)
 		material.emissiveStrength = value;
 	if (readFloat(source, AI_MATKEY_ANISOTROPY_FACTOR, value))
 		material.anisotropyStrength = std::abs(value);
+#ifdef AI_MATKEY_ANISOTROPY_ROTATION
 	if (readFloat(source, AI_MATKEY_ANISOTROPY_ROTATION, value))
 		material.anisotropyRotation = value;
+#endif
 	// A legacy Phong exponent has no PBR equivalent; derive perceptual roughness only when no
 	// explicit PBR roughness/glossiness was supplied, while keeping the authored shininess intact.
 	if (!hasPbrRoughness && material.shininess > 0.0f)

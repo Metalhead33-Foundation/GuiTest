@@ -4,6 +4,7 @@
 #include <fastgltf/parser.hpp>
 #include <fastgltf/types.hpp>
 #include <nlohmann/json.hpp>
+#include <simdjson.h>
 #include <glm/gtc/quaternion.hpp>
 #include <array>
 #include <charconv>
@@ -12,7 +13,9 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <sstream>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -825,13 +828,24 @@ GltfSkin convertSkin(const fastgltf::Skin& source)
  * Only meshes are collected: `mesh.extras.targetNames` is the one extras field the engine
  * reads (the morph target names, see @ref GltfMorphTarget::name).
  */
-void collectMeshExtras(std::string_view extras, std::size_t objectIndex,
-					   fastgltf::Category objectType, void* userPointer)
+[[maybe_unused]] void collectMeshExtrasText(std::string_view extras, std::size_t objectIndex,
+											fastgltf::Category objectType, void* userPointer)
 {
 	if (objectType != fastgltf::Category::Meshes || userPointer == nullptr)
 		return;
 	static_cast<std::map<std::size_t, std::string>*>(userPointer)->operator[](objectIndex)
 		= std::string(extras);
+}
+
+[[maybe_unused]] void collectMeshExtrasDom(simdjson::dom::object* extras, std::size_t objectIndex,
+										   fastgltf::Category objectType, void* userPointer)
+{
+	if (objectType != fastgltf::Category::Meshes || userPointer == nullptr || extras == nullptr)
+		return;
+	std::ostringstream stream;
+	stream << *extras;
+	static_cast<std::map<std::size_t, std::string>*>(userPointer)->operator[](objectIndex)
+		= stream.str();
 }
 
 /**
@@ -1224,7 +1238,15 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 	std::map<std::size_t, std::string> meshExtras;
 	fastgltf::Parser parser(kExtensions);
 	parser.setUserPointer(&meshExtras);
-	parser.setExtrasParseCallback(&collectMeshExtras);
+	auto bindExtrasCallback = [](auto& p) {
+		if constexpr (std::is_same_v<fastgltf::ExtrasParseCallback,
+									 void(std::string_view, std::size_t, fastgltf::Category, void*)>) {
+			p.setExtrasParseCallback(&collectMeshExtrasText);
+		} else {
+			p.setExtrasParseCallback(&collectMeshExtrasDom);
+		}
+	};
+	bindExtrasCallback(parser);
 	auto document = parser.loadGltf(*data, directory, options, fastgltf::Category::All);
 	if (!document) {
 		result.status = GltfImportStatus::ParseError;

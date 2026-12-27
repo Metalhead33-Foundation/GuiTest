@@ -17,6 +17,9 @@ target_link_libraries(LotteAssimp
     PUBLIC  MhLib::Lotte
     PRIVATE assimp::assimp
 )
+if(assimp_VERSION VERSION_GREATER_EQUAL "5.4.0")
+    target_compile_definitions(LotteAssimp PRIVATE MH_ASSIMP_HAS_EXTENDED_TEXTURE_TYPES)
+endif()
 
 mh_install_library(LotteAssimp EXPORT_NAME Assimp)
 mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Assimp)

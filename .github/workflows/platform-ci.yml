@@ -235,7 +235,9 @@ jobs:
         run: cmake --build build/cmake-windows -j"$(nproc)" || cmake --build build/cmake-windows -j1
 
       - name: Test
-        run: ctest --test-dir build/cmake-windows --output-on-failure
+        run: |
+          find build/cmake-windows/Lib -name '*.dll' -exec cp -f {} build/cmake-windows/UnitTests/ \;
+          ctest --test-dir build/cmake-windows --output-on-failure
 
   freebsd:
     name: FreeBSD (kqueue, execinfo, PlatformTests)
