@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <io.h>
 #include <fcntl.h>
-#elif defined (__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -127,7 +127,7 @@ char Filesystem::separator() const
 {
 #if defined(_WIN32)
 	return '\\';
-#elif defined(__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 	return '/';
 #else
 #error "Unknown operating system, we don't know what the OS separator is!"

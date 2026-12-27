@@ -2,7 +2,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h> // For _fileno and _fstat64
-#elif defined(unix) || defined(__unix__) || defined(__unix)
+#elif defined(unix) || defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #include <sys/stat.h>
 #include <unistd.h>
 #else
@@ -72,7 +72,7 @@ size_t StdfileWrapper::size()
 	}
 
 	return static_cast<size_t>(stat_buf.st_size);
-#elif defined(unix) || defined(__unix__) || defined(__unix)
+#elif defined(unix) || defined(__unix__) || defined(__unix) || defined(__APPLE__)
 	int fd = fileno(cfile);
 	if (fd == -1) {
 		// Handle error

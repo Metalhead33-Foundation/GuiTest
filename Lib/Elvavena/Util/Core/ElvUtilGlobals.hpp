@@ -56,7 +56,7 @@
 /** @brief Import symbol visibility for Windows builds. */
 #define MH33_API_IMPORT __declspec(dllimport)
 /** @brief Export symbol visibility for Unix-like builds. */
-#elif __unix
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #define MH33_API_EXPORT __attribute__((__visibility__("default")))
 /** @brief Import symbol visibility for Unix-like builds. */
 #define MH33_API_IMPORT __attribute__((__visibility__("default")))

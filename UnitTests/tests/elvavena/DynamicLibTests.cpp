@@ -10,10 +10,10 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Util/Core/ElvDynamicLib.hpp>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -22,15 +22,20 @@ TEST_CASE("executableDirectory names the directory of the running binary", "[dyn
 	const std::string& directory = Elv::Util::executableDirectory();
 	REQUIRE_FALSE(directory.empty());
 	CHECK(fs::is_directory(directory));
-	CHECK(fs::exists(fs::path(directory) / "UnitTests"));
+	const fs::path base(directory);
+	CHECK((fs::exists(base / "UnitTests")
+		|| fs::exists(base / "UnitTests.exe")
+		|| fs::exists(base / "PlatformTests")
+		|| fs::exists(base / "PlatformTests.exe")));
 	// Computed once: the same storage every time.
 	CHECK(&directory == &Elv::Util::executableDirectory());
 }
 
 TEST_CASE("resolveModulePath prefers a module shipped beside the executable", "[dynlib]")
 {
+	const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
 	const fs::path directory = fs::temp_directory_path()
-		/ ("mhlib-dynlib-" + std::to_string(::getpid()));
+		/ ("mhlib-dynlib-" + std::to_string(stamp));
 	fs::create_directories(directory);
 	{
 		std::ofstream probe(directory / "libProbe.so");

@@ -1,12 +1,25 @@
 add_subdirectory(WasmBase)
 add_subdirectory(WasmStub)
-add_subdirectory(LibJit)
-add_subdirectory(Asmjit)
+
+find_package(LibJit QUIET)
+if(LibJit_FOUND)
+    add_subdirectory(LibJit)
+else()
+    message(STATUS "WasmJIT: LibJit not found; skipping WasmJIT/LibJit")
+endif()
+
+find_package(asmjit CONFIG QUIET)
+if(asmjit_FOUND)
+    add_subdirectory(Asmjit)
+else()
+    message(STATUS "WasmJIT: asmjit not found; skipping WasmJIT/Asmjit")
+endif()
+
 add_subdirectory(Sljit)
 add_subdirectory(Tools/Bindings)
 add_subdirectory(Tools/Managed)
 add_subdirectory(Test/ExampleBackend)
 
-if(MHLIB_BUILD_WASMJIT_TESTS)
+if(MHLIB_BUILD_WASMJIT_TESTS AND LibJit_FOUND AND asmjit_FOUND)
     add_subdirectory(Test)
 endif()

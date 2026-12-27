@@ -6,16 +6,18 @@ if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
         "Build type (Release, Debug, RelWithDebInfo, MinSizeRel)" FORCE)
 endif()
 
-find_package(PkgConfig REQUIRED)
+find_package(PkgConfig QUIET)
 find_package(Threads REQUIRED)
 
 # Top-level architectural layer toggles.
-option(MHLIB_BUILD_CORE          "Build core libraries under Lib/"                     ON)
-option(MHLIB_BUILD_WASMJIT       "Build WasmJIT runtime and backends"                  ON)
-option(MHLIB_BUILD_PLUGINS       "Build optional plugins under Plugins/"               ON)
-option(MHLIB_BUILD_TOOLS         "Build offline tools under Tools/"                    ON)
-option(MHLIB_BUILD_TESTS         "Build UnitTests Catch2 suite and register CTest"     ON)
-option(MHLIB_BUILD_WASMJIT_TESTS "Build WasmJIT/Test harness"                          ON)
+option(MHLIB_BUILD_CORE           "Build core libraries under Lib/"                        ON)
+option(MHLIB_BUILD_GRAPHICS       "Build Kaldi backends, Lotte, and SpirvAsm under Lib/"   ON)
+option(MHLIB_BUILD_WASMJIT        "Build WasmJIT runtime and backends"                     ON)
+option(MHLIB_BUILD_PLUGINS        "Build optional plugins under Plugins/"                  ON)
+option(MHLIB_BUILD_TOOLS          "Build offline tools under Tools/"                       ON)
+option(MHLIB_BUILD_TESTS          "Build UnitTests Catch2 suite and register CTest"        ON)
+option(MHLIB_BUILD_PLATFORM_TESTS "Build lean foundation/platform Catch2 suite (PlatformTests)" OFF)
+option(MHLIB_BUILD_WASMJIT_TESTS  "Build WasmJIT/Test harness"                             ON)
 
 # Optional behaviour toggles.
 option(MHLIB_USE_SYSTEM_CSS      "Prefer system libcss over vendored extern/netsurf"   OFF)

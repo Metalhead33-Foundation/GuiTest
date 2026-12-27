@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <io.h>
 #include <fcntl.h>
-#elif defined (__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/types.h>

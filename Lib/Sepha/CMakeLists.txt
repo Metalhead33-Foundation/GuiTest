@@ -21,7 +21,7 @@ target_link_libraries(Sepha
 set(_sepha_has_x11 OFF)
 set(_sepha_has_xcb OFF)
 
-if(UNIX AND NOT APPLE AND NOT ANDROID)
+if(UNIX AND NOT APPLE AND NOT ANDROID AND PkgConfig_FOUND)
     pkg_check_modules(SEPHA_XKBCOMMON QUIET IMPORTED_TARGET xkbcommon)
     if(SEPHA_XKBCOMMON_FOUND)
         target_link_libraries(Sepha PRIVATE PkgConfig::SEPHA_XKBCOMMON)

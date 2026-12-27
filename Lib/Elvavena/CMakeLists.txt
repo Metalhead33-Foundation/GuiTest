@@ -33,6 +33,12 @@ target_include_directories(Elvavena PUBLIC
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
 )
 target_link_libraries(Elvavena PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    find_library(EXECINFO_LIBRARY execinfo)
+    if(EXECINFO_LIBRARY)
+        target_link_libraries(Elvavena PRIVATE "${EXECINFO_LIBRARY}")
+    endif()
+endif()
 
 mh_install_library(Elvavena)
 mh_install_headers("${CMAKE_CURRENT_SOURCE_DIR}" Elvavena)

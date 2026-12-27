@@ -4,10 +4,17 @@
  */
 
 #include "ElvDynamicLib.hpp"
-#if defined(__unix)
+#if defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #include <unistd.h>
 #endif
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#elif defined(__FreeBSD__)
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
 #include <array>
+#include <vector>
 
 namespace Elv {
 namespace Util {
@@ -42,7 +49,7 @@ DynamicLibrary::DynamicLibrary(const char* path)
 DynamicLibrary::DynamicLibrary(const std::string& path)
 #ifdef _WIN32
 	: module(LoadLibraryA(loaderName(path).c_str()), freeLibWin)
-#elif defined(__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 	: module(dlopen(loaderName(path).c_str(), RTLD_LAZY | RTLD_GLOBAL), dlclose)
 #endif
 {
@@ -62,6 +69,22 @@ const std::string& executableDirectory()
 		const ssize_t length = ::readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
 		if (length > 0)
 			path.assign(buffer.data(), std::size_t(length));
+#elif defined(__APPLE__)
+		std::uint32_t size = 0;
+		(void)_NSGetExecutablePath(nullptr, &size);
+		if (size > 0) {
+			std::vector<char> buffer(size + 1, '\0');
+			if (_NSGetExecutablePath(buffer.data(), &size) == 0)
+				path.assign(buffer.data());
+		}
+#elif defined(__FreeBSD__)
+		int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1 };
+		std::size_t size = 0;
+		if (::sysctl(mib, 4, nullptr, &size, nullptr, 0) == 0 && size > 1) {
+			std::vector<char> buffer(size, '\0');
+			if (::sysctl(mib, 4, buffer.data(), &size, nullptr, 0) == 0)
+				path.assign(buffer.data());
+		}
 #endif
 		const std::size_t slash = path.find_last_of("/\\");
 		return slash == std::string::npos ? std::string() : path.substr(0, slash);
@@ -76,7 +99,7 @@ std::string resolveModulePath(const std::string& name, const std::string& direct
 	const std::string candidate = directory + "/" + name;
 #ifdef _WIN32
 	const bool exists = GetFileAttributesA(candidate.c_str()) != INVALID_FILE_ATTRIBUTES;
-#elif defined(__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 	const bool exists = ::access(candidate.c_str(), F_OK) == 0;
 #else
 	const bool exists = false;
@@ -118,7 +141,7 @@ void* DynamicLibrary::link(const char* sname)
 {
 #ifdef _WIN32
 	return GetProcAddress(reinterpret_cast<HMODULE>(module.get()), sname);
-#elif defined(__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 	return dlsym(module.get(), sname);
 #endif
 }

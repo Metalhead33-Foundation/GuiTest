@@ -24,7 +24,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #pragma comment(lib, "Ws2_32.lib")
-#elif defined(__unix__) || defined(__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #include <sys/types.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>

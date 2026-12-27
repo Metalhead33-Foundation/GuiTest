@@ -48,10 +48,12 @@ target_link_libraries(Haruka
     PRIVATE SndFile::sndfile SampleRate::samplerate OpenMPT::OpenMPT
 )
 
-pkg_check_modules(PORTAUDIO QUIET IMPORTED_TARGET portaudio-2.0)
-if(PORTAUDIO_FOUND)
-    target_link_libraries(Haruka PRIVATE PkgConfig::PORTAUDIO)
-    target_compile_definitions(Haruka PRIVATE MH_HAS_PORTAUDIO)
+if(PkgConfig_FOUND)
+    pkg_check_modules(PORTAUDIO QUIET IMPORTED_TARGET portaudio-2.0)
+    if(PORTAUDIO_FOUND)
+        target_link_libraries(Haruka PRIVATE PkgConfig::PORTAUDIO)
+        target_compile_definitions(Haruka PRIVATE MH_HAS_PORTAUDIO)
+    endif()
 endif()
 
 mh_install_library(Haruka)

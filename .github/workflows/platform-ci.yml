@@ -1,37 +1,30 @@
-# Cross-platform builds: Linux, macOS, Windows and FreeBSD.
+# Cross-platform CMake + Ninja CI: Linux, macOS, Windows (MSYS2 UCRT64), and FreeBSD.
 #
-# **Status: automatic runs are disabled.** The maintainers develop on Linux, so the WSAPoll,
-# IOCP and kqueue code paths have not yet compiled or executed everywhere. The first automatic
-# attempts surfaced dependency-install problems (missing GLM on Linux/FreeBSD, missing SPIRV
-# tools, and the Qt installer on Windows), so this workflow no longer runs on `push` or
-# `pull_request`. It remains available through **Actions -> Platform -> Run workflow** for a
-# deliberate attempt while those prerequisites are fixed.
-# To re-enable automatic runs, restore the `push`/`pull_request` triggers after a manual run is
-# green and delete this paragraph.
+# What each job proves:
 #
-# What each job is for, rather than "build everything everywhere":
+#   * **linux**   - full reference build (core, Kaldi backends, Lotte + embedded shaders via
+#                   Vulkan SDK dxc + naga-cli, WasmJIT + vendored Sljit, plugins, offline tools,
+#                   and UnitTests), focused CTest suites (including `[docs]`), and the
+#                   out-of-tree consumer packaging check (`MhLib.consumer`).
+#   * **macos**   - compiles and tests Elvavena, Euphemy, and Sepha (`PlatformTests`: POSIX/Apple
+#                   guards, `_NSGetExecutablePath`, kqueue poller and file watcher, Sepha null
+#                   window and input contracts).
+#   * **windows** - compiles and tests Elvavena, Euphemy, and Sepha via MSYS2 UCRT64
+#                   (`PlatformTests`: Win32 file/socket wrappers, WSAPoll, IOCP,
+#                   `GetModuleFileNameA`).
+#   * **freebsd** - compiles and tests Elvavena, Euphemy, and Sepha in a FreeBSD VM
+#                   (`PlatformTests`: kqueue, `KERN_PROC_PATHNAME`, `libexecinfo` backtraces).
 #
-#   * **linux** - the reference build. Same qmake invocation the developers use; runs the whole
-#     Catch2 suite, so a green Linux job means what it always meant.
-#   * **macos** - compiles and *runs* the kqueue poller. kqueue is a real backend with real
-#     behaviour (level-triggered knote semantics, EVFILT_WRITE edge cases), so the platform tests
-#     are the point of this job, not the compile.
-#   * **windows** - compiles WSAPoll and IOCP. Build only: the test binary links the codec
-#     libraries and a Qt runtime, and getting all of that installed is a separate piece of work
-#     from "does the WinSock code compile". (No third-party windowing library is linked by
-#     any target here - the window layer is Sepha, which is ours.)
-#   * **freebsd** - compiles and runs the kqueue path on the BSD the code was written for,
-#     through a VM action because GitHub has no native FreeBSD runner.
-#
-# Deliberately absent: `GLTF=1` (fastgltf is opt-in and its dependencies are not pinned yet) and
-# `liburing` (Linux-only by nature, and its absence is a supported configuration - it is the
-# `select`/epoll fallback that this job then exercises).
+# Graphics/plugins/WasmJIT on macOS, Windows, and FreeBSD stay off here (`MHLIB_BUILD_GRAPHICS=OFF`,
+# `MHLIB_BUILD_WASMJIT=OFF`, `MHLIB_BUILD_PLUGINS=OFF`) until their external toolchains (Vulkan
+# SDK, fastgltf, simdutf, shader compilers) are provisioned on those runners.
 
 name: Platform
 
 on:
-  # Automatic platform builds are intentionally disabled until the dependency installation
-  # problems recorded in the header are fixed. Manual runs remain available.
+  push:
+    branches: [master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -43,104 +36,213 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (epoll, select, io_uring)
-    runs-on: ubuntu-latest
+    name: Linux (full CMake + CTest + consumer)
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - name: Install dependencies
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # Check out only the submodules needed by the Linux build. `extern/netsurf` uses git://
+      # (port 9418), which CI networks often block, so Linux builds with -DMHLIB_USE_SYSTEM_CSS=ON.
+      - name: Check out required submodules
+        run: |
+          git submodule update --init --depth 1 \
+            extern/SheenBidi \
+            extern/sljit \
+            extern/directx-headers \
+            extern/dxvk
+
+      - name: Install system packages
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential qt6-base-dev qt6-base-dev-tools pkg-config \
-            libx11-dev libxcb1-dev libxcb-keysyms1-dev portaudio19-dev \
-            libpng-dev libjpeg-turbo8-dev libwebp-dev libgif-dev \
-            zlib1g-dev libzstd-dev libsnappy-dev libphysfs-dev \
-            libssl-dev liburing-dev catch2 doxygen
-      - uses: actions/setup-node@v4
+            build-essential cmake ninja-build pkg-config curl git ca-certificates \
+            qt6-base-dev qt6-base-dev-tools \
+            libssl-dev zlib1g-dev libpng-dev libgif-dev libturbojpeg0-dev \
+            libsndfile1-dev libsamplerate0-dev libopenmpt-dev libwebp-dev \
+            libzstd-dev libsnappy-dev libphysfs-dev liburing-dev \
+            libvpx-dev libopus-dev portaudio19-dev \
+            libx11-dev libxcb1-dev libxcb-keysyms1-dev libxcb-randr0-dev \
+            libxcb-xinput-dev libxi-dev libxcursor-dev libxcb-cursor-dev \
+            libxcb-render0-dev libxcb-xkb-dev libxss-dev libxrandr-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libwayland-egl1 \
+            libdbus-1-dev libglm-dev libharfbuzz-dev libunibreak-dev \
+            libassimp-dev libyaml-dev libsimdjson-dev libffi-dev libhwy-dev \
+            catch2 nlohmann-json3-dev
+
+      # Provides dxc, SPIRV-Headers, SPIRV-Tools (with SPIRV-Tools.pc), SPIRV-Cross, and glslang.
+      - name: Install LunarG Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
         with:
-          node-version: '22'
-      - name: Install TypeScript
-        run: npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
+          version: 1.4.309.0
+          cache: true
+
+      - name: Cache naga-cli
+        id: cache-naga
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/naga
+          key: naga-cli-24.0.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Set up Rust toolchain for naga-cli
+        if: steps.cache-naga.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install naga-cli
+        if: steps.cache-naga.outputs.cache-hit != 'true'
+        run: cargo install --locked naga-cli --version 24.0.0
+
+      - name: Cache simdutf and fastgltf
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/ci-prefix
+          key: ci-prefix-simdutf-5.6.0-fastgltf-0.8.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Build simdutf and fastgltf
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/ci-prefix" /tmp/ci-src
+          git clone --depth 1 --branch v5.6.0 https://github.com/simdutf/simdutf.git /tmp/ci-src/simdutf
+          cmake -S /tmp/ci-src/simdutf -B /tmp/ci-src/simdutf/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/ci-prefix" \
+            -DBUILD_SHARED_LIBS=ON \
+            -DSIMDUTF_TESTS=OFF \
+            -DSIMDUTF_TOOLS=OFF
+          cmake --build /tmp/ci-src/simdutf/build -j"$(nproc)"
+          cmake --install /tmp/ci-src/simdutf/build
+
+          git clone --depth 1 --branch v0.8.0 https://github.com/spnda/fastgltf.git /tmp/ci-src/fastgltf
+          cmake -S /tmp/ci-src/fastgltf -B /tmp/ci-src/fastgltf/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/ci-prefix" \
+            -DFASTGLTF_COMPILE_AS_CPP20=ON
+          cmake --build /tmp/ci-src/fastgltf/build -j"$(nproc)"
+          cmake --install /tmp/ci-src/fastgltf/build
+
       - name: Configure
         run: |
-          mkdir -p build/Desktop-Debug
-          cd build/Desktop-Debug
-          env QMAKE=/usr/bin/qmake6 /usr/bin/qmake6 ../../
+          export PKG_CONFIG_PATH="$VULKAN_SDK/lib/pkgconfig:$VULKAN_SDK/share/pkgconfig:$HOME/ci-prefix/lib/pkgconfig:$HOME/ci-prefix/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          cmake --preset release \
+            -DCMAKE_PREFIX_PATH="$VULKAN_SDK;$HOME/ci-prefix" \
+            -DMHLIB_DXC="$VULKAN_SDK/bin/dxc" \
+            -DMHLIB_NAGA="$HOME/.cargo/bin/naga" \
+            -DMHLIB_USE_SYSTEM_CSS=ON \
+            -DMHLIB_BUILD_WASMJIT_TESTS=OFF
+
       - name: Build
-        run: env MAKE=/usr/bin/make /usr/bin/make -C build/Desktop-Debug -j"$(nproc)"
+        run: cmake --build build/cmake-release -j"$(nproc)"
+
       - name: Test
-        run: build/Desktop-Debug/UnitTests/UnitTests
+        run: |
+          export LD_LIBRARY_PATH="$VULKAN_SDK/lib:$HOME/ci-prefix/lib:$HOME/ci-prefix/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          ctest --test-dir build/cmake-release --output-on-failure
 
   macos:
-    name: macOS (kqueue)
+    name: macOS (Cocoa, kqueue, PlatformTests)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.7.*'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Install TypeScript
-        run: npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
-      - name: Build
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
         run: |
-          mkdir -p build/Desktop-Debug
-          cd build/Desktop-Debug
-          qmake ../../
-          make -j"$(sysctl -n hw.ncpu)"
+          brew install cmake ninja pkg-config openssl@3 libpng giflib jpeg-turbo \
+            libsndfile libsamplerate libopenmpt webp zstd snappy physfs catch2 nlohmann-json
+
+      - name: Configure
+        run: |
+          cmake -S . -B build/cmake-macos -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMHLIB_BUILD_GRAPHICS=OFF \
+            -DMHLIB_BUILD_WASMJIT=OFF \
+            -DMHLIB_BUILD_PLUGINS=OFF \
+            -DMHLIB_BUILD_TOOLS=OFF \
+            -DMHLIB_BUILD_TESTS=OFF \
+            -DMHLIB_BUILD_PLATFORM_TESTS=ON \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+
+      - name: Build
+        run: cmake --build build/cmake-macos -j"$(sysctl -n hw.ncpu)"
+
       - name: Test
-        # The kqueue poller's cases live in `[platform]`; the rest of the suite is here too
-        # because a backend that breaks something else is also worth knowing about.
-        run: build/Desktop-Debug/UnitTests/UnitTests
+        run: ctest --test-dir build/cmake-macos --output-on-failure
 
   windows:
-    name: Windows (WSAPoll, IOCP)
+    name: Windows (MSYS2 UCRT64, WSAPoll, IOCP, PlatformTests)
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v7
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
         with:
-          version: '6.7.*'
-          arch: win64_msvc2022_64
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Install TypeScript
-        shell: cmd
-        run: npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-giflib
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libsndfile
+            mingw-w64-ucrt-x86_64-libsamplerate
+            mingw-w64-ucrt-x86_64-libopenmpt
+            mingw-w64-ucrt-x86_64-libwebp
+            mingw-w64-ucrt-x86_64-zstd
+            mingw-w64-ucrt-x86_64-snappy
+            mingw-w64-ucrt-x86_64-physfs
+            mingw-w64-ucrt-x86_64-catch
+            mingw-w64-ucrt-x86_64-nlohmann-json
+
       - name: Configure
-        shell: cmd
         run: |
-          mkdir build\Desktop-Debug
-          cd build\Desktop-Debug
-          qmake ..\..\
+          cmake -S . -B build/cmake-windows -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMHLIB_BUILD_GRAPHICS=OFF \
+            -DMHLIB_BUILD_WASMJIT=OFF \
+            -DMHLIB_BUILD_PLUGINS=OFF \
+            -DMHLIB_BUILD_TOOLS=OFF \
+            -DMHLIB_BUILD_TESTS=OFF \
+            -DMHLIB_BUILD_PLATFORM_TESTS=ON
+
       - name: Build
-        shell: cmd
-        # `nmake` ships with the MSVC image; `jom` would need an extra download.
-        run: |
-          cd build\Desktop-Debug
-          nmake /NOLOGO
-      # No test step yet: see the header. A "build only" job is still the difference between
-      # "nobody has ever compiled this" and "it compiles on the platform it targets".
+        run: cmake --build build/cmake-windows -j"$(nproc)"
+
+      - name: Test
+        run: ctest --test-dir build/cmake-windows --output-on-failure
 
   freebsd:
-    name: FreeBSD (kqueue)
+    name: FreeBSD (kqueue, execinfo, PlatformTests)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Build and test in a FreeBSD VM
         uses: vmactions/freebsd-vm@v1
         with:
           usesh: true
-          prepare: pkg install -y qt6-base gmake pkgconf node npm
+          prepare: >-
+            pkg install -y cmake ninja pkgconf openssl png giflib jpeg-turbo
+            libsndfile libsamplerate libopenmpt webp zstd snappy physfs catch2 nlohmann-json
           run: |
-            npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
-            mkdir -p build/Desktop-Debug
-            cd build/Desktop-Debug
-            qmake6 ../../
-            gmake -j"$(sysctl -n hw.ncpu)"
-            ./UnitTests/UnitTests '[platform]'
+            cmake -S . -B build/cmake-freebsd -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DMHLIB_BUILD_GRAPHICS=OFF \
+              -DMHLIB_BUILD_WASMJIT=OFF \
+              -DMHLIB_BUILD_PLUGINS=OFF \
+              -DMHLIB_BUILD_TOOLS=OFF \
+              -DMHLIB_BUILD_TESTS=OFF \
+              -DMHLIB_BUILD_PLATFORM_TESTS=ON
+            cmake --build build/cmake-freebsd -j"$(sysctl -n hw.ncpu)"
+            ctest --test-dir build/cmake-freebsd --output-on-failure

@@ -1,14 +1,16 @@
 find_package(Catch2 3 QUIET)
-if(NOT Catch2_FOUND)
+if(NOT Catch2_FOUND AND PkgConfig_FOUND)
     pkg_check_modules(CATCH2_WITH_MAIN REQUIRED IMPORTED_TARGET catch2-with-main)
 endif()
 find_package(nlohmann_json QUIET)
-if(NOT nlohmann_json_FOUND)
+if(NOT nlohmann_json_FOUND AND PkgConfig_FOUND)
     pkg_check_modules(NLOHMANN_JSON REQUIRED IMPORTED_TARGET nlohmann_json)
 endif()
 find_package(OpenSSL REQUIRED)
-find_package(assimp CONFIG REQUIRED)
 find_package(PhysFS REQUIRED)
+
+if(MHLIB_BUILD_TESTS)
+find_package(assimp CONFIG REQUIRED)
 find_package(SpirvCross REQUIRED COMPONENTS Core GLSL HLSL)
 
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
@@ -480,7 +482,9 @@ if(TARGET UnitTestsDxcProvenance)
     add_dependencies(UnitTests UnitTestsDxcProvenance)
 endif()
 
-if(NOT WIN32)
+if(NOT WIN32
+        AND EXISTS "${CMAKE_SOURCE_DIR}/extern/directx-headers/dxgiformat.h"
+        AND EXISTS "${CMAKE_SOURCE_DIR}/extern/dxvk/include/native/windows/windows.h")
     target_compile_definitions(UnitTests PRIVATE KALDID3D_FORMAT_TESTS)
     target_include_directories(UnitTests PRIVATE
         "${CMAKE_SOURCE_DIR}/extern/directx-headers"
@@ -569,9 +573,6 @@ target_link_libraries(UnitTests PRIVATE
     MhLib::Build
     MhLib::Daggerfall
     MhLib::Scripting
-    "-Wl,--no-as-needed"
-    WasmJIT::Sljit
-    "-Wl,--as-needed"
     PkgConfig::HARFBUZZ
     PkgConfig::LIBUNIBREAK
     PkgConfig::SPIRV_TOOLS
@@ -594,8 +595,65 @@ else()
     target_link_libraries(UnitTests PRIVATE PkgConfig::NLOHMANN_JSON)
 endif()
 
+if(UNIX AND NOT APPLE)
+    target_link_libraries(UnitTests PRIVATE
+        "-Wl,--no-as-needed"
+        WasmJIT::Sljit
+        "-Wl,--as-needed"
+    )
+else()
+    target_link_libraries(UnitTests PRIVATE WasmJIT::Sljit)
+endif()
+
 # Register focused CTest targets (never launch unrestricted windowed display tests).
 foreach(_tag "docs" "bsp" "jkl" "build" "daggerfall" "gui" "theme" "procedural" "scripting" "audio" "elvavena" "euphemy" "sepha" "kaldi" "net")
     add_test(NAME "unittests_${_tag}" COMMAND UnitTests "[${_tag}]")
     set_tests_properties("unittests_${_tag}" PROPERTIES LABELS "${_tag}")
 endforeach()
+endif() # MHLIB_BUILD_TESTS
+
+if(MHLIB_BUILD_PLATFORM_TESTS)
+    add_executable(PlatformTests
+        tests/platform/PlatformWrappersTests.cpp
+        tests/platform/FileWatcherTests.cpp
+        tests/platform/SephaTests.cpp
+        tests/platform/SephaInputContractTests.cpp
+        tests/platform/SephaBatch5Tests.cpp
+        tests/elvavena/DynamicLibTests.cpp
+        tests/elvavena/ElvavenaUtilTests.cpp
+        tests/elvavena/BitStreamTests.cpp
+        tests/elvavena/CompressionTests.cpp
+        tests/elvavena/CrashReportTests.cpp
+        tests/elvavena/FixedPointStringTests.cpp
+        tests/elvavena/JobGraphTests.cpp
+        tests/elvavena/ProfilerTests.cpp
+        tests/elvavena/SpatialMathTests.cpp
+        tests/elvavena/StreamBufferTests.cpp
+        tests/euphemy/ConfigTests.cpp
+    )
+    mh_apply_common_flags(PlatformTests)
+    target_include_directories(PlatformTests PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Lib"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_link_libraries(PlatformTests PRIVATE
+        MhLib::Elvavena
+        MhLib::Euphemy
+        MhLib::Sepha
+        OpenSSL::Crypto
+        PhysFS::PhysFS
+    )
+    if(TARGET Catch2::Catch2WithMain)
+        target_link_libraries(PlatformTests PRIVATE Catch2::Catch2WithMain)
+    else()
+        target_link_libraries(PlatformTests PRIVATE PkgConfig::CATCH2_WITH_MAIN)
+    endif()
+    if(TARGET nlohmann_json::nlohmann_json)
+        target_link_libraries(PlatformTests PRIVATE nlohmann_json::nlohmann_json)
+    else()
+        target_link_libraries(PlatformTests PRIVATE PkgConfig::NLOHMANN_JSON)
+    endif()
+    add_test(NAME platform_tests COMMAND PlatformTests)
+    set_tests_properties(platform_tests PROPERTIES LABELS "platform")
+endif()

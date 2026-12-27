@@ -10,7 +10,7 @@
  */
 #ifdef _WIN32
 #include <windows.h>
-#elif defined (__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 #include <dlfcn.h>
 #else
 #error "Unsupported operating system type!"
@@ -53,7 +53,7 @@ public:
 	 * @brief Unique pointer type for managing the loaded library, utilizing freeLibWin as the custom deleter.
 	 */
 	typedef std::unique_ptr<void,decltype(&freeLibWin)> LibType;
-#elif defined (__unix)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 	/**
 	 * @typedef LibType
 	 * @brief Unique pointer type for managing the loaded library, utilizing dlclose as the custom deleter.
@@ -192,8 +192,9 @@ MH_UTIL_API bool retainLoadedModule(const char* name) noexcept;
 /**
  * @brief The directory that holds the running executable, without a trailing separator.
  *
- * Linux reads `/proc/self/exe`; Windows asks `GetModuleFileNameA`. A platform without either
- * answer returns an empty string, and @ref resolveModulePath then leaves every name alone.
+ * Linux reads `/proc/self/exe`; macOS calls `_NSGetExecutablePath`; FreeBSD queries
+ * `KERN_PROC_PATHNAME`; Windows asks `GetModuleFileNameA`. A platform without any of those
+ * answers returns an empty string, and @ref resolveModulePath then leaves every name alone.
  * The value is computed once per process.
  */
 MH_UTIL_API const std::string& executableDirectory();

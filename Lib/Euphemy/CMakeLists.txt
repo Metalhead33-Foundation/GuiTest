@@ -9,7 +9,7 @@ find_package(SampleRate REQUIRED)
 find_package(OpenMPT REQUIRED)
 find_package(WebP REQUIRED COMPONENTS webp webpdecoder webpdemux webpmux)
 find_package(Zstd REQUIRED)
-find_package(Snappy CONFIG REQUIRED)
+find_package(Snappy REQUIRED)
 find_package(PhysFS REQUIRED)
 
 add_library(Euphemy SHARED
@@ -110,23 +110,29 @@ target_link_libraries(Euphemy
         ZLIB::ZLIB
 )
 
+if(WIN32)
+    target_link_libraries(Euphemy PRIVATE ws2_32)
+endif()
+
 if(OpenMP_CXX_FOUND)
     target_link_libraries(Euphemy PRIVATE OpenMP::OpenMP_CXX)
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT APPLE))
     target_compile_options(Euphemy PRIVATE -fopenmp)
     target_link_options(Euphemy PRIVATE -fopenmp)
 endif()
 
-pkg_check_modules(LIBURING QUIET IMPORTED_TARGET liburing)
-if(LIBURING_FOUND)
-    target_link_libraries(Euphemy PRIVATE PkgConfig::LIBURING)
-    target_compile_definitions(Euphemy PRIVATE MH_HAS_IO_URING)
-endif()
+if(PkgConfig_FOUND)
+    pkg_check_modules(LIBURING QUIET IMPORTED_TARGET liburing)
+    if(LIBURING_FOUND)
+        target_link_libraries(Euphemy PRIVATE PkgConfig::LIBURING)
+        target_compile_definitions(Euphemy PRIVATE MH_HAS_IO_URING)
+    endif()
 
-pkg_check_modules(WEBM_CODECS QUIET IMPORTED_TARGET vpx opus)
-if(WEBM_CODECS_FOUND)
-    target_link_libraries(Euphemy PRIVATE PkgConfig::WEBM_CODECS)
-    target_compile_definitions(Euphemy PUBLIC MH_EUPH_HAS_WEBM_CODECS)
+    pkg_check_modules(WEBM_CODECS QUIET IMPORTED_TARGET vpx opus)
+    if(WEBM_CODECS_FOUND)
+        target_link_libraries(Euphemy PRIVATE PkgConfig::WEBM_CODECS)
+        target_compile_definitions(Euphemy PUBLIC MH_EUPH_HAS_WEBM_CODECS)
+    endif()
 endif()
 
 mh_install_library(Euphemy)

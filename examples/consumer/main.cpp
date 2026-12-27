@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 namespace {
@@ -21,13 +22,14 @@ namespace {
 struct RuntimeModule {
 	const char* file;
 	const char* symbol;
+	bool optional;
 };
 
 constexpr RuntimeModule kModules[] = {
-	{ "libKaldiGL.so", "kld_create_rendering_device" },
-	{ "libKaldiGLES.so", "kld_create_rendering_device" },
-	{ "libKaldiVK.so", "kld_create_rendering_device" },
-	{ "libwasmjit-backend-libjit.so", "wasmjit_backend_query" },
+	{ "libKaldiGL.so", "kld_create_rendering_device", false },
+	{ "libKaldiGLES.so", "kld_create_rendering_device", false },
+	{ "libKaldiVK.so", "kld_create_rendering_device", false },
+	{ "libwasmjit-backend-libjit.so", "wasmjit_backend_query", true },
 };
 
 std::string directoryOf(const char* path)
@@ -62,6 +64,11 @@ int main(int argc, char** argv)
 	std::printf("game directory: %s\n", gameDirectory.c_str());
 	int failures = 0;
 	for (const RuntimeModule& module : kModules) {
+		if (module.optional
+			&& !std::filesystem::exists(std::filesystem::path(gameDirectory) / module.file)) {
+			std::printf("skip: %s (not built in this prefix)\n", module.file);
+			continue;
+		}
 		// Scoped: each module is closed before the next opens, so two GL flavours never share
 		// one global symbol namespace.
 		Elv::Util::DynamicLibrary library(module.file);
@@ -78,6 +85,18 @@ int main(int argc, char** argv)
 			where, local ? " (game directory)" : "");
 		if (requireLocal && !local)
 			++failures;
+	}
+	// Verify WasmJIT runtime (and always-vendored Sljit backend) deployed beside the binary.
+	const std::filesystem::path sljitPath = std::filesystem::path(gameDirectory) / "libSljit.so";
+	const std::filesystem::path wasmBasePath =
+		std::filesystem::path(gameDirectory) / "libWasmBase.so.1";
+	if (requireLocal && !std::filesystem::exists(sljitPath)
+		&& !std::filesystem::exists(wasmBasePath)) {
+		std::printf("FAIL: neither libSljit.so nor libWasmBase.so.1 is in game directory\n");
+		++failures;
+	} else {
+		std::printf("ok: WasmJIT runtime deployed (%s)\n",
+			std::filesystem::exists(sljitPath) ? "libSljit.so" : "libWasmBase.so.1");
 	}
 	if (failures != 0) {
 		std::fprintf(stderr, "%d runtime module(s) failed\n", failures);

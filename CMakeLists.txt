@@ -11,12 +11,12 @@ include(MhOptions)
 include(MhInstall)
 include(MhExtern)
 
-if(MHLIB_BUILD_TESTS OR MHLIB_BUILD_WASMJIT_TESTS)
+if(MHLIB_BUILD_TESTS OR MHLIB_BUILD_PLATFORM_TESTS OR MHLIB_BUILD_WASMJIT_TESTS)
     include(CTest)
 endif()
 
 # Host build-time tools that core libraries or tests invoke during generation.
-if(MHLIB_BUILD_CORE OR MHLIB_BUILD_TOOLS)
+if((MHLIB_BUILD_CORE AND MHLIB_BUILD_GRAPHICS) OR MHLIB_BUILD_TOOLS)
     add_subdirectory(Tools/ShaderGen)
 endif()
 if(MHLIB_BUILD_TOOLS OR MHLIB_BUILD_TESTS)
@@ -43,8 +43,8 @@ if(MHLIB_BUILD_TOOLS)
     add_subdirectory(Tools)
 endif()
 
-# Automated Catch2 suite (UnitTests).
-if(MHLIB_BUILD_TESTS)
+# Automated Catch2 suite (UnitTests) and optional lean platform suite (PlatformTests).
+if(MHLIB_BUILD_TESTS OR MHLIB_BUILD_PLATFORM_TESTS)
     add_subdirectory(UnitTests)
 endif()
 
@@ -52,7 +52,7 @@ endif()
 # a separate repository would, and run the installed game directory without the prefix.
 option(MHLIB_TEST_CONSUMER "Register the out-of-tree consumer packaging check with CTest" ON)
 if(MHLIB_BUILD_TESTS AND MHLIB_TEST_CONSUMER AND UNIX AND NOT APPLE
-        AND MHLIB_BUILD_CORE AND MHLIB_BUILD_WASMJIT)
+        AND MHLIB_BUILD_CORE AND MHLIB_BUILD_GRAPHICS AND MHLIB_BUILD_WASMJIT)
     find_program(MHLIB_BASH bash)
     if(MHLIB_BASH)
         add_test(NAME MhLib.consumer
@@ -101,7 +101,11 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/mhlib.pc"
 )
 
 # Install CMake package exports and config under `${MHLIB_INSTALL_CMAKEDIR}`.
-set(MHLIB_HAS_SPIRVASM "${MHLIB_BUILD_CORE}")
+if(MHLIB_BUILD_CORE AND MHLIB_BUILD_GRAPHICS)
+    set(MHLIB_HAS_SPIRVASM ON)
+else()
+    set(MHLIB_HAS_SPIRVASM OFF)
+endif()
 if(NOT DEFINED MHLIB_SPIRV_HEADERS_MODE)
     set(MHLIB_SPIRV_HEADERS_MODE "config")
 endif()
