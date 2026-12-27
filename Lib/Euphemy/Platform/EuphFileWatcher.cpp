@@ -270,7 +270,12 @@ struct FileWatcher::Impl {
 		for (const auto& [id, w] : watches) {
 			if (w.directory == normalized) return id;
 		}
-		const int fd = ::open(normalized.c_str(), O_RDONLY | O_DIRECTORY | O_EVTONLY | O_CLOEXEC);
+#ifdef O_EVTONLY
+		const int openFlags = O_RDONLY | O_DIRECTORY | O_EVTONLY | O_CLOEXEC;
+#else
+		const int openFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
+#endif
+		const int fd = ::open(normalized.c_str(), openFlags);
 		if (fd < 0) return 0;
 		struct kevent change{};
 		EV_SET(&change, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE | NOTE_DELETE | NOTE_RENAME, 0, nullptr);

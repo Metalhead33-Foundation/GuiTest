@@ -140,7 +140,7 @@ DynamicLibrary::~DynamicLibrary()
 void* DynamicLibrary::link(const char* sname)
 {
 #ifdef _WIN32
-	return GetProcAddress(reinterpret_cast<HMODULE>(module.get()), sname);
+	return reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(module.get()), sname));
 #elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
 	return dlsym(module.get(), sname);
 #endif
