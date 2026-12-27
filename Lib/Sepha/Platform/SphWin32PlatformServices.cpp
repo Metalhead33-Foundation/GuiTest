@@ -10,6 +10,7 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+#include <shlobj.h>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -147,8 +148,21 @@ NativeDialogResult Win32PlatformServices::showNativeDialog(const NativeDialogReq
 	NativeDialogResult result;
 	const std::wstring title(request.title.begin(), request.title.end());
 	switch (request.kind) {
-	case NativeDialogKind::FileOpen:
 	case NativeDialogKind::FolderOpen: {
+		BROWSEINFOW browse {};
+		browse.lpszTitle = title.empty() ? nullptr : title.c_str();
+		browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+		if (PIDLIST_ABSOLUTE item = SHBrowseForFolderW(&browse)) {
+			wchar_t folder[MAX_PATH] {};
+			if (SHGetPathFromIDListW(item, folder) != FALSE) {
+				result.accepted = true;
+				result.paths.push_back(narrow(folder));
+			}
+			CoTaskMemFree(item);
+		}
+		break;
+	}
+	case NativeDialogKind::FileOpen: {
 		std::vector<wchar_t> buffer(4096, L'\0');
 		const std::wstring filters = filterString(request.filters);
 		OPENFILENAMEW dialog {};
@@ -157,12 +171,7 @@ NativeDialogResult Win32PlatformServices::showNativeDialog(const NativeDialogReq
 		dialog.lpstrFile = buffer.data();
 		dialog.nMaxFile = static_cast<DWORD>(buffer.size());
 		dialog.lpstrTitle = title.empty() ? nullptr : title.c_str();
-		dialog.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-		if (request.kind == NativeDialogKind::FolderOpen) {
-			dialog.Flags |= OFN_PICKFOLDERS;
-		} else {
-			dialog.Flags |= OFN_FILEMUSTEXIST;
-		}
+		dialog.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
 		if (request.multiple) {
 			dialog.Flags |= OFN_ALLOWMULTISELECT;
 		}

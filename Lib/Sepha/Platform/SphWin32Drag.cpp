@@ -241,7 +241,8 @@ bool win32BeginDrag(void* ownerHwnd, const ClipboardPayload& payload, std::uint8
 	if (effects == 0)
 		effects = DROPEFFECT_COPY;
 	DWORD resultEffect = DROPEFFECT_NONE;
-	DoDragDrop(static_cast<HWND>(ownerHwnd), dataObject, dropSource, effects, &resultEffect);
+	(void)ownerHwnd;
+	DoDragDrop(dataObject, dropSource, effects, &resultEffect);
 	dropSource->Release();
 	dataObject->Release();
 	if (initialized)

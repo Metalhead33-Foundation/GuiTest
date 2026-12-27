@@ -215,6 +215,7 @@ struct FileWatcher::Impl {
 		int fd = -1;
 		std::string directory;
 		std::unordered_map<std::string, EntryStamp> snapshot;
+		std::unordered_map<std::string, int> fileFds;
 	};
 
 	int kq = -1;
@@ -261,6 +262,38 @@ struct FileWatcher::Impl {
 		return kq >= 0 ? static_cast<Elv::Io::NativeHandle>(kq) : Elv::Io::InvalidNativeHandle;
 	}
 
+	void syncFileWatches(WatchEntry& w)
+	{
+		for (auto it = w.fileFds.begin(); it != w.fileFds.end();) {
+			if (w.snapshot.find(it->first) == w.snapshot.end()) {
+				if (it->second >= 0) ::close(it->second);
+				it = w.fileFds.erase(it);
+			} else {
+				++it;
+			}
+		}
+#ifdef O_EVTONLY
+		const int fileOpenFlags = O_RDONLY | O_EVTONLY | O_CLOEXEC;
+#else
+		const int fileOpenFlags = O_RDONLY | O_CLOEXEC;
+#endif
+		for (const auto& [name, stamp] : w.snapshot) {
+			(void)stamp;
+			if (w.fileFds.find(name) != w.fileFds.end()) continue;
+			const std::string fullPath = joinNormalized(w.directory, name);
+			const int fileFd = ::open(fullPath.c_str(), fileOpenFlags);
+			if (fileFd < 0) continue;
+			struct kevent change{};
+			EV_SET(&change, fileFd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+				NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME, 0, nullptr);
+			if (::kevent(kq, &change, 1, nullptr, 0, nullptr) < 0) {
+				::close(fileFd);
+				continue;
+			}
+			w.fileFds.emplace(name, fileFd);
+		}
+	}
+
 	std::uint32_t addWatch(std::string_view directory)
 	{
 		if (kq < 0 || directory.empty()) return 0;
@@ -288,6 +321,7 @@ struct FileWatcher::Impl {
 		entry.fd = fd;
 		entry.directory = normalized;
 		entry.snapshot = takeSnapshot(normalized);
+		syncFileWatches(entry);
 		const std::uint32_t id = entry.id;
 		watches.emplace(id, std::move(entry));
 		return id;
@@ -297,6 +331,11 @@ struct FileWatcher::Impl {
 	{
 		auto it = watches.find(watchId);
 		if (it == watches.end()) return false;
+		for (auto& [name, fileFd] : it->second.fileFds) {
+			(void)name;
+			if (fileFd >= 0) ::close(fileFd);
+		}
+		it->second.fileFds.clear();
 		if (it->second.fd >= 0) ::close(it->second.fd);
 		watches.erase(it);
 		return true;
@@ -306,6 +345,11 @@ struct FileWatcher::Impl {
 	{
 		for (auto& [id, entry] : watches) {
 			(void)id;
+			for (auto& [name, fileFd] : entry.fileFds) {
+				(void)name;
+				if (fileFd >= 0) ::close(fileFd);
+			}
+			entry.fileFds.clear();
 			if (entry.fd >= 0) ::close(entry.fd);
 		}
 		watches.clear();
@@ -321,31 +365,53 @@ struct FileWatcher::Impl {
 		struct timespec timeout{0, 0};
 		const int count = ::kevent(kq, nullptr, 0, events, 32, &timeout);
 		if (count <= 0) return 0;
-		std::set<std::pair<std::uint32_t, std::string>> modifiedSeen;
+		std::set<std::uint32_t> triggeredWatches;
+		std::set<std::pair<std::uint32_t, std::string>> modifiedFiles;
 		for (int i = 0; i < count; ++i) {
 			const int evFd = static_cast<int>(events[i].ident);
-			for (auto& [id, w] : watches) {
-				if (w.fd != evFd) continue;
-				auto nextSnap = takeSnapshot(w.directory);
-				for (const auto& [name, stamp] : nextSnap) {
-					auto prevIt = w.snapshot.find(name);
-					if (prevIt == w.snapshot.end()) {
-						pushEventCoalesced(outEvents, modifiedSeen,
-							FileWatchEvent{id, w.directory, name, joinNormalized(w.directory, name), FileWatchAction::Created});
-					} else if (prevIt->second.size != stamp.size || prevIt->second.mtime != stamp.mtime) {
-						pushEventCoalesced(outEvents, modifiedSeen,
-							FileWatchEvent{id, w.directory, name, joinNormalized(w.directory, name), FileWatchAction::Modified});
+			const auto fflags = events[i].fflags;
+			for (const auto& [id, w] : watches) {
+				if (w.fd == evFd) {
+					triggeredWatches.insert(id);
+					continue;
+				}
+				for (const auto& [name, fileFd] : w.fileFds) {
+					if (fileFd == evFd) {
+						triggeredWatches.insert(id);
+						if ((fflags & (NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB)) != 0) {
+							modifiedFiles.emplace(id, name);
+						}
+						break;
 					}
 				}
-				for (const auto& [name, stamp] : w.snapshot) {
-					(void)stamp;
-					if (nextSnap.find(name) == nextSnap.end()) {
-						pushEventCoalesced(outEvents, modifiedSeen,
-							FileWatchEvent{id, w.directory, name, joinNormalized(w.directory, name), FileWatchAction::Removed});
-					}
-				}
-				w.snapshot = std::move(nextSnap);
 			}
+		}
+		std::set<std::pair<std::uint32_t, std::string>> modifiedSeen;
+		for (const std::uint32_t id : triggeredWatches) {
+			auto wIt = watches.find(id);
+			if (wIt == watches.end()) continue;
+			WatchEntry& w = wIt->second;
+			auto nextSnap = takeSnapshot(w.directory);
+			for (const auto& [name, stamp] : nextSnap) {
+				auto prevIt = w.snapshot.find(name);
+				if (prevIt == w.snapshot.end()) {
+					pushEventCoalesced(outEvents, modifiedSeen,
+						FileWatchEvent{id, w.directory, name, joinNormalized(w.directory, name), FileWatchAction::Created});
+				} else if (prevIt->second.size != stamp.size || prevIt->second.mtime != stamp.mtime
+					|| modifiedFiles.find({id, name}) != modifiedFiles.end()) {
+					pushEventCoalesced(outEvents, modifiedSeen,
+						FileWatchEvent{id, w.directory, name, joinNormalized(w.directory, name), FileWatchAction::Modified});
+				}
+			}
+			for (const auto& [name, stamp] : w.snapshot) {
+				(void)stamp;
+				if (nextSnap.find(name) == nextSnap.end()) {
+					pushEventCoalesced(outEvents, modifiedSeen,
+						FileWatchEvent{id, w.directory, name, joinNormalized(w.directory, name), FileWatchAction::Removed});
+				}
+			}
+			w.snapshot = std::move(nextSnap);
+			syncFileWatches(w);
 		}
 		return outEvents.size() - initialSize;
 	}

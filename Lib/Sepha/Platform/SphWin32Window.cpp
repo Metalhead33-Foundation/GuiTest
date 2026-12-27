@@ -433,7 +433,8 @@ LRESULT Win32Window::Impl::handleMessage(HWND window, UINT message, WPARAM wpara
 		case WM_GESTURENOTIFY: {
 			GESTURECONFIG config {};
 			config.dwID = 0;
-			config.dwWant = GC_ZOOM | GC_ROTATE | GC_PAN | GC_PAN_WITH_SINGLE_FINGER
+			config.dwWant = GC_ZOOM | GC_ROTATE | GC_PAN
+				| GC_PAN_WITH_SINGLE_FINGER_VERTICALLY | GC_PAN_WITH_SINGLE_FINGER_HORIZONTALLY
 				| GC_PAN_WITH_GUTTER | GC_PAN_WITH_INERTIA;
 			config.dwBlock = 0;
 			SetGestureConfig(window, 0, 1, &config, sizeof(config));
@@ -702,7 +703,7 @@ void Win32Window::Impl::translateGesture(HGESTUREINFO handle)
 		CloseGestureInfoHandle(handle);
 		return;
 	}
-	POINT location = info.ptsLocation;
+	POINT location { info.ptsLocation.x, info.ptsLocation.y };
 	ScreenToClient(window, &location);
 	Event event;
 	event.kind = EventKind::Gesture;
@@ -800,7 +801,7 @@ Win32Window::Win32Window(const WindowDescriptor& descriptor)
 	windowClass.style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW;
 	windowClass.lpfnWndProc = &Impl::windowProc;
 	windowClass.hInstance = impl_->instance;
-	windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+	windowClass.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
 	windowClass.lpszClassName = kWindowClass;
 	if (RegisterClassExW(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
 		throw std::runtime_error("Sph::Win32Window: RegisterClassExW failed");

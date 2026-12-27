@@ -72,7 +72,7 @@ jobs:
             libxcb-render0-dev libxcb-xkb-dev libxss-dev libxrandr-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libwayland-egl1 \
             libdbus-1-dev libglm-dev libharfbuzz-dev libunibreak-dev \
-            libassimp-dev libyaml-dev libsimdjson-dev libffi-dev libutfcpp-dev \
+            libassimp-dev libyaml-dev libsimdjson-dev libffi-dev libutfcpp-dev libvulkan-memory-allocator-dev \
             catch2 nlohmann-json3-dev
 
       # Provides dxc, SPIRV-Headers, SPIRV-Tools (with SPIRV-Tools.pc), SPIRV-Cross, and glslang.

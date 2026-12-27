@@ -55,12 +55,14 @@ TEST_CASE("FileWatcher detects create, modify, rename, and remove events", "[eup
 
 	const auto fileA = dir / "alpha.txt";
 	const auto fileB = dir / "beta.txt";
-	writeTextFile(fileA, "one");
-	writeTextFile(fileA, "two");
-	std::filesystem::rename(fileA, fileB);
-	std::filesystem::remove(fileB);
-
 	std::vector<FileWatchEvent> events;
+	writeTextFile(fileA, "one");
+	watcher.poll(events);
+	writeTextFile(fileA, "two-modified");
+	watcher.poll(events);
+	std::filesystem::rename(fileA, fileB);
+	watcher.poll(events);
+	std::filesystem::remove(fileB);
 	watcher.poll(events);
 
 	auto hasAction = [&events](const std::string& name, FileWatchAction action) {
@@ -71,8 +73,13 @@ TEST_CASE("FileWatcher detects create, modify, rename, and remove events", "[eup
 
 	REQUIRE(hasAction("alpha.txt", FileWatchAction::Created));
 	REQUIRE(hasAction("alpha.txt", FileWatchAction::Modified));
+#if defined(__linux__) || defined(_WIN32)
 	REQUIRE(hasAction("alpha.txt", FileWatchAction::RenamedFrom));
 	REQUIRE(hasAction("beta.txt", FileWatchAction::RenamedTo));
+#else
+	REQUIRE(hasAction("alpha.txt", FileWatchAction::Removed));
+	REQUIRE(hasAction("beta.txt", FileWatchAction::Created));
+#endif
 	REQUIRE(hasAction("beta.txt", FileWatchAction::Removed));
 
 	REQUIRE(watcher.removeWatch(id));

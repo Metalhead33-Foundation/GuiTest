@@ -17,7 +17,16 @@ add_library(KaldiVK SHARED
 add_library(MhLib::KaldiVK ALIAS KaldiVK)
 mh_configure_shared_lib(KaldiVK MH_KALDI_IMPL_EXPORT)
 
-target_include_directories(KaldiVK PRIVATE "${CMAKE_SOURCE_DIR}/Lib/glad/include")
+find_path(MHLIB_VMA_INCLUDE_DIR
+    NAMES vk_mem_alloc.h
+    PATH_SUFFIXES vma
+    HINTS "$ENV{VULKAN_SDK}/include" /usr/local/include /usr/include
+    REQUIRED
+)
+target_include_directories(KaldiVK PRIVATE
+    "${CMAKE_SOURCE_DIR}/Lib/glad/include"
+    "${MHLIB_VMA_INCLUDE_DIR}"
+)
 target_link_libraries(KaldiVK
     PUBLIC  MhLib::Kaldi MhLib::Euphemy MhLib::Elvavena
 )
