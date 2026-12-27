@@ -136,7 +136,7 @@ jobs:
             -DMHLIB_BUILD_WASMJIT_TESTS=OFF
 
       - name: Build
-        run: cmake --build build/cmake-release -j"$(nproc)"
+        run: cmake --build build/cmake-release -j"$(nproc)" || cmake --build build/cmake-release -j1
 
       - name: Test
         run: |

@@ -111,7 +111,7 @@ target_link_libraries(Euphemy
 )
 
 if(WIN32)
-    target_link_libraries(Euphemy PRIVATE ws2_32)
+    target_link_libraries(Euphemy PRIVATE ws2_32 bcrypt)
 endif()
 
 if(OpenMP_CXX_FOUND)

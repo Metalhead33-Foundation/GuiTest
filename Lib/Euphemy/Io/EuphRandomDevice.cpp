@@ -1,5 +1,12 @@
 #include "EuphRandomDevice.hpp"
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#endif
 namespace Euph {
 namespace Io {
 
@@ -9,49 +16,30 @@ RandomDevice::RandomDevice(RandomSource source) : source(source)
 #endif
 {
 #ifdef _WIN32
-if (source == RandomSource::RANDOM) {
-	// CryptAcquireContext is not strictly necessary for CryptGenRandom,
-	// but it's a good practice to acquire a context for more advanced crypto operations.
-	if (!CryptAcquireContext(&hCryptProv_, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
-		throw std::runtime_error("Could not acquire random device!");
-	}
-} else { /* URANDOM (using BCryptGenRandom, available from Windows 10) */
-	OSVersionInfo osvi;
-	ZeroMemory(&osvi, sizeof(OSVersionInfo));
-	osvi.dwOSVersionInfoSize = sizeof(OSVersionInfo);
-	GetVersionEx(&osvi);
-	if (osvi.dwMajorVersion >= 10) { /* Windows 10 or later */
-		// BCryptGenRandom doesn't require explicit initialization
-	} else {
-		throw std::runtime_error("Could not acquire random device!");
-	}
-}
+	// BCryptGenRandom with BCRYPT_USE_SYSTEM_PREFERRED_RNG needs no explicit provider handle.
+	valid_ = true;
 #endif
 }
 
-RandomDevice::~RandomDevice()
-{
-#ifdef _WIN32
-	if(hCryptProv_) CryptReleaseContext(hCryptProv_,0);
-#endif
-}
+RandomDevice::~RandomDevice() = default;
 
 RandomDevice::RandomDevice(RandomDevice&& mov) : source(mov.source)
-  #ifndef _WIN32
+#ifdef _WIN32
+	, valid_(mov.valid_)
+#else
 	, randomFile_(std::move(mov.randomFile_))
-  #endif
+#endif
 {
 #ifdef _WIN32
-	this->hCryptProv_ = mov.hCryptProv_;
-	mov.hCryptProv_ = nullptr;
+	mov.valid_ = false;
 #endif
 }
 
 RandomDevice& RandomDevice::operator=(RandomDevice&& mov)
 {
 #ifdef _WIN32
-	this->hCryptProv_ = mov.hCryptProv_;
-	mov.hCryptProv_ = nullptr;
+	this->valid_ = mov.valid_;
+	mov.valid_ = false;
 #else
 	this->randomFile_ = std::move(mov.randomFile_);
 #endif
@@ -62,34 +50,31 @@ RandomDevice& RandomDevice::operator=(RandomDevice&& mov)
 size_t RandomDevice::read(void* buffer, size_t size, size_t count)
 {
 #ifdef _WIN32
-if (source_ == RandomSource::RANDOM) {
-	if (hCryptProv_) {
-		if (CryptGenRandom(hCryptProv_, size * count, static_cast<BYTE*>(buffer))) {
-			return count;
-		} else {
-			return 0;
-		}
-	}
-} else { /* URANDOM (BCryptGenRandom) */
-	if (BCryptGenRandom(nullptr, static_cast<PUCHAR>(buffer), size * count, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) {
-		return count;
-	} else {
+	const size_t totalBytes = size * count;
+	if (!valid_ || buffer == nullptr || totalBytes == 0) {
 		return 0;
 	}
-}
-return count;
+	return BCryptGenRandom(nullptr, static_cast<PUCHAR>(buffer),
+		static_cast<ULONG>(totalBytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0
+		? count
+		: 0;
 #else
-return fread(buffer, size, count, randomFile_.get());
+	return fread(buffer, size, count, randomFile_.get());
 #endif
 }
 
 size_t RandomDevice::write(const void* buffer, size_t size, size_t count)
 {
+	(void)buffer;
+	(void)size;
+	(void)count;
 	return 0;
 }
 
 int RandomDevice::seek(long offset, Elv::Io::SeekOrigin whence)
 {
+	(void)offset;
+	(void)whence;
 	return -1;
 }
 
@@ -121,9 +106,9 @@ bool RandomDevice::flush()
 bool RandomDevice::isValid() const
 {
 #ifdef _WIN32
-return hCryptProv_!= nullptr || (source_ == RandomSource::URANDOM && OSVersionInfo().dwMajorVersion >= 10);
+	return valid_;
 #else
-return randomFile_!= nullptr;
+	return randomFile_ != nullptr;
 #endif
 }
 

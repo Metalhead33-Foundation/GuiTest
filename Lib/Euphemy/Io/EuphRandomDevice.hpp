@@ -10,9 +10,7 @@
  */
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
-#ifdef _WIN32
-#include <Wincrypt.h>
-#else
+#ifndef _WIN32
 #include <cstdio>
 #include <memory>
 #endif
@@ -58,9 +56,9 @@ private:
 
 #ifdef _WIN32
 	/**
-	 * @brief Handle to the cryptographic provider (for CryptGenRandom).
+	 * @brief True while the Windows RNG provider is usable.
 	 */
-	HCRYPTPROV hCryptProv_ = nullptr;
+	bool valid_ = true;
 #else
 	/**
 	 * @brief File pointer to the random device (/dev/random or /dev/urandom).
