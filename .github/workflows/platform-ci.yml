@@ -87,7 +87,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/naga
-          key: naga-cli-24.0.0-${{ runner.os }}-${{ runner.arch }}
+          key: naga-cli-30.0.2-${{ runner.os }}-${{ runner.arch }}
 
       - name: Set up Rust toolchain for naga-cli
         if: steps.cache-naga.outputs.cache-hit != 'true'
@@ -95,7 +95,7 @@ jobs:
 
       - name: Install naga-cli
         if: steps.cache-naga.outputs.cache-hit != 'true'
-        run: cargo install --locked naga-cli --version 24.0.0
+        run: cargo install --locked naga-cli --version 30.0.2
 
       - name: Cache simdutf, fastgltf, and highway
         id: cache-deps
@@ -152,7 +152,7 @@ jobs:
       - name: Test
         run: |
           export LD_LIBRARY_PATH="$VULKAN_SDK/lib:$HOME/ci-prefix/lib:$HOME/ci-prefix/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          ctest --test-dir build/cmake-release --output-on-failure
+          ctest --test-dir build/cmake-release --output-on-failure --timeout 120
 
   macos:
     name: macOS (Cocoa, kqueue, PlatformTests)
