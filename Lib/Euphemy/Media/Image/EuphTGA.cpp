@@ -497,8 +497,12 @@ void encode(Elv::Io::Device& iodev, DecodeTarget& source, const std::optional<Ex
 		}
 		// Date time
 		{
-			tm datetime;
+			tm datetime{};
+#ifdef _WIN32
+			gmtime_s(&datetime, &extval.timestamp);
+#else
 			gmtime_r(&extval.timestamp, &datetime);
+#endif
 			head.extensionInfo.timestamp[0] = datetime.tm_mon + 1;
 			head.extensionInfo.timestamp[1] = datetime.tm_mday;
 			head.extensionInfo.timestamp[2] = datetime.tm_year + 1900;

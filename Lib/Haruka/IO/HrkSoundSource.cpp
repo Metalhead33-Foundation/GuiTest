@@ -35,7 +35,7 @@ Euph::Media::Audio::FrameCount SoundSource::outputTo(Output& output)
 	FrameCount processed(0);
 	FrameCount remaining = output.frameCount;
 	do {
-		if(state.getCursor() >= metadata.frameCount) {
+		if(state.getCursor().var >= metadata.frameCount.var) {
 			if(state.getRepeat()) {
 				state.setCursor(FrameIndex(0));
 			} else {
@@ -43,13 +43,14 @@ Euph::Media::Audio::FrameCount SoundSource::outputTo(Output& output)
 				break;
 			}
 		}
-		const FrameCount toProcess = std::min(remaining, metadata.frameCount - state.getCursor());
+		const FrameCount available(static_cast<FrameCount::dataType>(metadata.frameCount.var - state.getCursor().var));
+		const FrameCount toProcess = std::min(remaining, available);
 		if(!toProcess.var) break;
 		const SampleCount dstOffset = Hrk::framesToSamples(processed, output.channels);
 		// Copy contiguous frames from the in-memory buffer.
 		memcpy(&output.dst[dstOffset.var], &buffer.data()[state.getCursor().var * metadata.channels.var],
 			   toProcess.var * metadata.channels.var * sizeof(float));
-		state.setCursor(state.getCursor() + toProcess);
+		state.setCursor(FrameIndex(state.getCursor().var + toProcess.var));
 		processed += toProcess.var;
 		remaining -= toProcess.var;
 	} while(remaining.var);

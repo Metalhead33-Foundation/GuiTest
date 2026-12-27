@@ -9,7 +9,7 @@ void RingBufferedStreamer::setCursorInternal(Euph::Media::Audio::FrameIndex newC
 
 void RingBufferedStreamer::advanceCursorInternal(Euph::Media::Audio::FrameCount advanceBy)
 {
-	setCursorInternal(state.getCursor() + advanceBy);
+	setCursorInternal(FrameIndex(state.getCursor().var + advanceBy.var));
 }
 
 void RingBufferedStreamer::clearBufferedFrames()
