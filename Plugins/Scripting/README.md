@@ -26,9 +26,10 @@ The offline `mh.scripting/1` generator lives in `Tools/ScriptingGen` (`\ref mod_
 
 | Item | Value |
 |---|---|
-| CMake target | `MhScripting` (`MhLib::Scripting`, `SHARED`, C++20, no Qt) |
-| Export macro | `MH_SCRIPTING_EXPORT` while building, `MH_SCRIPTING_API` for consumers |
-| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Scripting)` (pulls `MhLib::Elvavena`, `MhLib::Euphemy`, `WasmJIT::WasmBase`, and QuickJS) |
+| CMake targets | `MhScriptingWasm` (`MhLib::ScriptingWasm`, `SHARED`, zero QuickJS/Lua/Ruby/Python dependency), `MhScriptingQuickJs` (`MhLib::ScriptingQuickJs`, `SHARED`, optional when QuickJS is found), backwards-compatible `MhScripting` (`MhLib::Scripting`, `INTERFACE` umbrella combining Wasm + QuickJS), plus optional non-JS Tier-1 plugins `MhScriptingLua` (`MhLib::ScriptingLua`), `MhScriptingRuby` (`MhLib::ScriptingRuby`), and `MhScriptingPython` (`MhLib::ScriptingPython`) |
+| Export macros | `MH_SCRIPTING_EXPORT` / `MH_SCRIPTING_API` for `MhScriptingWasm`; `MH_SCRIPTING_QUICKJS_API`, `MH_SCRIPTING_LUA_API`, `MH_SCRIPTING_RUBY_API`, `MH_SCRIPTING_PYTHON_API` for each language plugin |
+| Consumer link | `MhLib::ScriptingWasm` for WasmJIT/WASI-only; `MhLib::ScriptingQuickJs` or `MhLib::Scripting` for the canonical `WasmJIT + QuickJS` stack; `MhLib::ScriptingLua`, `MhLib::ScriptingRuby`, or `MhLib::ScriptingPython` for opt-in alternative Tier-1 VMs |
+| Optional toggles | `MHLIB_SCRIPTING_LUA=ON` (`MHLIB_LUA_FLAVOR`: `auto`, `luajit`, or `lua5.4`), `MHLIB_SCRIPTING_RUBY=ON` (system CRuby; `mruby` requires vendoring), `MHLIB_SCRIPTING_PYTHON=ON` (restricted CPython 3.x embed) |
 | QuickJS detection | Prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `-DMHLIB_QUICKJS_PREFIX=...` (`/usr/local`) |
 | Link dependencies | `MhLib::Elvavena`, `MhLib::Euphemy`, `WasmJIT::WasmBase`, plus optional `quickjs-ng` (`-lqjs`) or `MHLIB_QUICKJS_PREFIX` (`-lquickjs`) |
 | Build wiring | `Plugins/CMakeLists.txt` (`MHLIB_PLUGIN_SCRIPTING=ON`) |
@@ -44,6 +45,9 @@ The offline `mh.scripting/1` generator lives in `Tools/ScriptingGen` (`\ref mod_
 | Binary I/O | `Binary/SandboxIoGuard.hpp`, `BinaryIo.{hpp,cpp}`, `BinaryQuickJs.{hpp,cpp}` | PhysFS guard, endian-aware `BinaryStream`/`SchemaType` over `Elv::Io::DataStream`, QuickJS `Binary` module |
 | Wasm seams & bridges | `Wasm/*` (11 headers, 10 `.cpp` — see §5) | Seams 1–8 plus `WasmDelegate`, header-only `WasmItemModel`, and PhysFS-only `WasmPhysFsIo` (`mh_io`) |
 | WASI 0.1 / 0.2 / 0.3 | `Wasm/Wasi/*` (`wit/preview{1,2,3}/`) | `WasiHost`, `WasiHostCore`, `WasiPolicy` (`PhysFS`-only IO, deny-by-default network whitelist, opt-in terminal sink), `WasiPreview1`, `WasiPreview2`, `WasiPreview3`; see \ref doc_wasi |
+| Optional Lua / LuaJIT | `Lua/*` (`LuaCompat.hpp`, `LuaCore.{hpp,cpp}`, `LuaBindingRuntime.hpp`, `LuaHostBridge.{hpp,cpp}`) | Sandboxed `Lua::Core` (LuaJIT 2.1 or Lua 5.4 via one C-API shim; no `io`/`os`/`package`/`debug`/`ffi`/`jit`, bytecode rejected, PhysFS `require()`), `LuaValueCodec`/`LuaNativeHolder`, and `LuaHostBridge` |
+| Optional CRuby | `Ruby/*` (`RubyCompat.hpp`, `RubyCore.{hpp,cpp}`, `RubyBindingRuntime.hpp`, `RubyHostBridge.{hpp,cpp}`) | Process-global CRuby initialized once, isolated anonymous `Module` sandbox with shadowed `Kernel` methods & PhysFS `mh_require()`, `RubyValueCodec`/`RubyNativeHolder`, and `RubyHostBridge` (`mruby` noted as optional vendored drop-in) |
+| Optional CPython | `Python/*` (`PythonCompat.hpp`, `PythonCore.{hpp,cpp}`, `PythonBindingRuntime.hpp`, `PythonHostBridge.{hpp,cpp}`) | Isolated `PyConfig`, `sys.addaudithook`, restricted `__builtins__`, PhysFS `__import__` allow-list, dunder escape pre-check, `PythonValueCodec`/`PythonNativeHolder`, and `PythonHostBridge` (see caveat below: weaker than QuickJS/WasmJIT/Lua for adversarial untrusted mods) |
 
 ## 1. Architectural mandate: why a plugin, why `WasmJIT + QuickJS`
 
@@ -283,9 +287,8 @@ inline here:
 
 Phases 0–6 are implemented. Open follow-ups:
 
-- [ ] Expand `Tools/ScriptingGen`'s `emitWasmJitHostGlue()` from object metadata and
-      `Wasm::Delegate` factory emission into live `HostObjectRegistry` / `RegistryImportResolver`
-      thunk bodies.
+- [x] Expand `Tools/ScriptingGen`'s `emitWasmJitHostGlue()` from object metadata and
+      `Wasm::Delegate` factory emission into live callable `WASM::nativeImport` thunk bodies.
 - [ ] Optional `libclang` or SWIG/Glue cross-check mode validating `mh.scripting/1` signatures
       against real C++ headers.
 - [ ] Migrate the remaining hand-written `Sandbox/JS/Wrappers/{GUI,System,Util}/*` direct-QuickJS

@@ -1,0 +1,23 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "ElvCore",
+  "cppNamespace": "Mh::Scripting::Host::ElvCore",
+  "headers": ["Scripting/Host/ElvCoreHost.hpp"],
+  "functions": [
+    { "name": "logTrace", "cppName": "logTrace", "params": [{ "name": "category", "type": "string" }, { "name": "message", "type": "string" }], "returns": "void" },
+    { "name": "logDebug", "cppName": "logDebug", "params": [{ "name": "category", "type": "string" }, { "name": "message", "type": "string" }], "returns": "void" },
+    { "name": "logInfo", "cppName": "logInfo", "params": [{ "name": "category", "type": "string" }, { "name": "message", "type": "string" }], "returns": "void" },
+    { "name": "logWarn", "cppName": "logWarn", "params": [{ "name": "category", "type": "string" }, { "name": "message", "type": "string" }], "returns": "void" },
+    { "name": "logError", "cppName": "logError", "params": [{ "name": "category", "type": "string" }, { "name": "message", "type": "string" }], "returns": "void" },
+    { "name": "cvarExists", "cppName": "cvarExists", "params": [{ "name": "name", "type": "string" }], "returns": "bool" },
+    { "name": "cvarGetString", "cppName": "cvarGetString", "params": [{ "name": "name", "type": "string" }], "returns": "string" },
+    { "name": "cvarSetString", "cppName": "cvarSetString", "params": [{ "name": "name", "type": "string" }, { "name": "value", "type": "string" }], "returns": "bool" },
+    { "name": "cvarGetNumber", "cppName": "cvarGetNumber", "params": [{ "name": "name", "type": "string" }], "returns": "f64" },
+    { "name": "cvarSetNumber", "cppName": "cvarSetNumber", "params": [{ "name": "name", "type": "string" }, { "name": "value", "type": "f64" }], "returns": "bool" },
+    { "name": "cvarGetBool", "cppName": "cvarGetBool", "params": [{ "name": "name", "type": "string" }], "returns": "bool" },
+    { "name": "cvarSetBool", "cppName": "cvarSetBool", "params": [{ "name": "name", "type": "string" }, { "name": "value", "type": "bool" }], "returns": "bool" },
+    { "name": "inputActionValue", "cppName": "inputActionValue", "params": [{ "name": "action", "type": "string" }], "returns": "f32" },
+    { "name": "inputActionPressed", "cppName": "inputActionPressed", "params": [{ "name": "action", "type": "string" }], "returns": "bool" },
+    { "name": "inputActiveContext", "cppName": "inputActiveContext", "params": [], "returns": "string" }
+  ]
+}

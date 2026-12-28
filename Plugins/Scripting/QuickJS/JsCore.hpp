@@ -32,7 +32,7 @@ typedef std::function<std::string(const std::string&)> FileReadFunction;
 /**
  * @brief Owns a single QuickJS `JSRuntime` + `JSContext` with ES-module and CommonJS loading.
  */
-class MH_SCRIPTING_API Core
+class MH_SCRIPTING_QUICKJS_API Core
 {
 public:
 	/** @brief Callback populating properties on a native module exports object. */

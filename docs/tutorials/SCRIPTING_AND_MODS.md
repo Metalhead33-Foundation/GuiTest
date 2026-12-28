@@ -14,7 +14,8 @@ Status: guide - Audience: developers embedding QuickJS, WasmJIT, or both through
 | §4 | Embedding QuickJS: ES modules, `NativeHolder`, `ConnectionBag`, `Binary`, `JS::Delegate` |
 | §5 | Embedding WasmJIT: host seams, `Wasm::Delegate`, `WasmItemModel`, and `"mh_io"` |
 | §6 | Sandboxing invariants and safe teardown |
-| §7 | References |
+| §7 | Optional non-JS plugins (Lua, Ruby, Python) |
+| §8 | References |
 
 ## 2. Picking the right runtime
 
@@ -123,7 +124,23 @@ dependency and `libLotte.so` stays free of WasmJIT.
    `js.releaseNativeObjects()` -> destroy `js` -> destroy `ScriptHost` -> destroy engine
    subsystems (\ref doc_tutorial_game_roadmap §10).
 
-## 7. References
+## 7. Optional non-JS plugins (Lua, Ruby, Python)
+
+`MhScriptingWasm` carries zero QuickJS dependency, so `Plugins/Scripting` also provides three
+opt-in Tier-1 plugins that reuse the same `WASM::HostBridge` seam and the same `mh.scripting/1`
+descriptors via `Tools/ScriptingGen`:
+
+- `MhScriptingLua` (`--emit lua-hpp` / `lua-cpp`): LuaJIT 2.1 or Lua 5.4 via one sandboxed C-API
+  wrapper (`MHLIB_LUA_FLAVOR=auto|luajit|lua5.4`).
+- `MhScriptingRuby` (`--emit ruby-hpp` / `ruby-cpp`): system CRuby (`libruby`) in an anonymous
+  sandbox `Module`; `mruby` remains an optional vendored alternative.
+- `MhScriptingPython` (`--emit python-hpp` / `python-cpp`): restricted CPython 3.x embed with
+  isolated `PyConfig`, `sys.addaudithook`, and PhysFS `__import__` (intended for trusted or
+  semi-trusted scripts; prefer QuickJS, WasmJIT, or Lua for untrusted downloads).
+
+`QuickJS + WasmJIT` (`MhLib::Scripting`) remains the canonical, officially recommended stack.
+
+## 8. References
 
 - \ref doc_scripting — Sandbox ES modules, direct-QuickJS architecture, and worked controls.
 - \ref doc_wasi — sandboxed WASI 0.1, 0.2, and 0.3 host implementation.

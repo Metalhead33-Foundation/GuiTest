@@ -25,7 +25,7 @@ namespace Mh::Scripting::Wasm {
  * ownership via `retain`/`release`, implements JS `SameValue` semantics for `equals`, and releases
  * per-instance roots cleanly in `instanceDestroying` without re-entering Wasm.
  */
-class MH_SCRIPTING_API QuickJsHostBridge {
+class MH_SCRIPTING_QUICKJS_API QuickJsHostBridge {
 public:
 	/**
 	 * @brief Creates a bridge bound to @p cx (must outlive the bridge, or call @ref releaseAll()).

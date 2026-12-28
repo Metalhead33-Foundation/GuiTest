@@ -48,7 +48,7 @@ struct SuspendedTask {
  * guards against double-resume of a continuation, and interleaves `scheduler.step()` with
  * `JS_ExecutePendingJob` on the owning thread.
  */
-class MH_SCRIPTING_API ContinuationPromiseBridge {
+class MH_SCRIPTING_QUICKJS_API ContinuationPromiseBridge {
 public:
 	/**
 	 * @brief Handler invoked when a continuation suspends; returns a QuickJS `Promise` (or `JS_UNDEFINED`

@@ -1,0 +1,49 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "HarukaAudio",
+  "cppNamespace": "Mh::Scripting::Host::HarukaAudio",
+  "headers": ["Scripting/Host/HarukaAudioHost.hpp"],
+  "objects": [
+    {
+      "name": "SoundCue",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::HarukaAudio::SoundCueHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }]
+        }
+      ],
+      "properties": [
+        { "name": "path", "type": "string", "cppGet": "path" },
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" }
+      ],
+      "methods": [
+        {
+          "name": "playAt",
+          "cppName": "playAt",
+          "params": [
+            { "name": "actorId", "type": "u64" },
+            { "name": "x", "type": "f32" },
+            { "name": "y", "type": "f32" },
+            { "name": "z", "type": "f32" }
+          ],
+          "returns": "u64"
+        }
+      ]
+    }
+  ],
+  "functions": [
+    { "name": "setMasterVolume", "cppName": "setMasterVolume", "params": [{ "name": "volume", "type": "f32" }], "returns": "void" },
+    { "name": "masterVolume", "cppName": "masterVolume", "params": [], "returns": "f32" },
+    { "name": "setMuted", "cppName": "setMuted", "params": [{ "name": "muted", "type": "bool" }], "returns": "void" },
+    { "name": "isMuted", "cppName": "isMuted", "params": [], "returns": "bool" },
+    { "name": "setListenerPosition", "cppName": "setListenerPosition", "params": [{ "name": "x", "type": "f32" }, { "name": "y", "type": "f32" }, { "name": "z", "type": "f32" }], "returns": "void" },
+    { "name": "setListenerForwardUp", "cppName": "setListenerForwardUp", "params": [{ "name": "fx", "type": "f32" }, { "name": "fy", "type": "f32" }, { "name": "fz", "type": "f32" }, { "name": "ux", "type": "f32" }, { "name": "uy", "type": "f32" }, { "name": "uz", "type": "f32" }], "returns": "void" },
+    { "name": "activeVoiceCount", "cppName": "activeVoiceCount", "params": [], "returns": "i32" },
+    { "name": "stopActor", "cppName": "stopActor", "params": [{ "name": "actorId", "type": "u64" }], "returns": "i32" }
+  ]
+}

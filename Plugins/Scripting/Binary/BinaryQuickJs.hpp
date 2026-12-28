@@ -14,7 +14,7 @@ namespace Mh::Scripting::Binary {
  * @param cx Active QuickJS context.
  * @param moduleObj Exports object populated with `Endian`, `Buffer`, and `Schema`.
  */
-MH_SCRIPTING_API void registerBinaryQuickJsModule(JSContext* cx, JSValueConst moduleObj);
+MH_SCRIPTING_QUICKJS_API void registerBinaryQuickJsModule(JSContext* cx, JSValueConst moduleObj);
 
 } // namespace Mh::Scripting::Binary
 

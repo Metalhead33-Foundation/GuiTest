@@ -190,10 +190,12 @@ TEST_CASE("ScriptingGen emits deterministic direct-QuickJS, TypeScript and wasmj
 	REQUIRE(eObj.at("self") == "externref");
 	REQUIRE(eObj.at("destructor") == "dispose");
 
-	// WasmJIT host glue scaffold
+	// WasmJIT host glue with live WASM::nativeImport thunks
 	const std::string host = emitWasmJitHostGlue(desc, WasmSelfPreference::Handle);
 	REQUIRE(host.find("DemoWasmHostBindings") != std::string::npos);
 	REQUIRE(host.find("CheckBoxEntry") != std::string::npos);
+	REQUIRE(host.find("registerImports(") != std::string::npos);
+	REQUIRE(host.find("WASM::nativeImport<&thunk_") != std::string::npos);
 }
 
 TEST_CASE("ScriptingGen emits deterministic Catch2 conformance tests for sample and Sandbox descriptors", "[scripting][generator][phase6]")

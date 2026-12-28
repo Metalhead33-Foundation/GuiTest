@@ -174,6 +174,23 @@ Any alternative Tier 1 language plugged into this 3-tier ecosystem reuses:
 3. **The same three safety invariants**: PhysFS-only I/O, trap-never-unwind (`WASM::trap()`), and
    a single owner per bridged reference value.
 
+In-tree optional Tier-1 plugins built on top of `MhLib::ScriptingWasm` (separate from the
+canonical `MhScripting` umbrella) demonstrate this architecture directly:
+
+- **`MhScriptingLua`** (`Plugins/Scripting/Lua/`): one C-API codebase targeting either LuaJIT 2.1
+  (default when detected) or Lua 5.4 (`-DMHLIB_LUA_FLAVOR=lua5.4`), with `io`/`os`/`package`/
+  `debug`/`ffi`/`jit` disabled, binary bytecode rejected, PhysFS-only `require()`, and
+  `LuaHostBridge`.
+- **`MhScriptingRuby`** (`Plugins/Scripting/Ruby/`): system CRuby (`libruby`) using a
+  once-per-process VM, isolated anonymous `Module` evaluation, shadowed `Kernel` methods, PhysFS
+  `mh_require()`, and `RubyHostBridge`. (If per-VM isolation without CRuby's process-global VM is
+  required, `mruby` can be vendored as a separate drop-in plugin.)
+- **`MhScriptingPython`** (`Plugins/Scripting/Python/`): restricted CPython 3.x embed using
+  isolated `PyConfig`, `sys.addaudithook`, a safe `__builtins__` subset, PhysFS `__import__`,
+  dunder escape scanning, and `PythonHostBridge`. **Caveat:** CPython was never designed as a
+  hardened adversarial sandbox, so use it for trusted/semi-trusted game scripts and tooling rather
+  than untrusted multiplayer downloads (prefer QuickJS, WasmJIT, or sandboxed Lua for those).
+
 ## 8. References
 
 - \ref doc_scripting — current `Sandbox` QuickJS + TypeScript architecture.

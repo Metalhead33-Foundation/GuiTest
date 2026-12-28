@@ -1,0 +1,57 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "LottePresentation",
+  "cppNamespace": "Mh::Scripting::Host::LottePresentation",
+  "headers": ["Scripting/Host/LottePresentationHost.hpp"],
+  "objects": [
+    {
+      "name": "SceneNode",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::LottePresentation::SceneNodeHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "name", "type": "string" }]
+        }
+      ],
+      "properties": [
+        { "name": "nodeId", "type": "u64", "cppGet": "nodeId" },
+        { "name": "name", "type": "string", "cppGet": "name" },
+        { "name": "visible", "type": "bool", "cppGet": "visible", "cppSet": "setVisible" }
+      ],
+      "methods": [
+        {
+          "name": "setPosition",
+          "cppName": "setPosition",
+          "params": [
+            { "name": "x", "type": "f64" },
+            { "name": "y", "type": "f64" },
+            { "name": "z", "type": "f64" }
+          ],
+          "returns": "void"
+        },
+        {
+          "name": "setScale",
+          "cppName": "setScale",
+          "params": [
+            { "name": "x", "type": "f64" },
+            { "name": "y", "type": "f64" },
+            { "name": "z", "type": "f64" }
+          ],
+          "returns": "void"
+        }
+      ]
+    }
+  ],
+  "functions": [
+    { "name": "rootChildCount", "cppName": "rootChildCount", "params": [], "returns": "i32" },
+    { "name": "findCustomGuiEffect", "cppName": "findCustomGuiEffect", "params": [{ "name": "name", "type": "string" }], "returns": "u32" },
+    { "name": "activeScreenId", "cppName": "activeScreenId", "params": [], "returns": "string" },
+    { "name": "screenDepth", "cppName": "screenDepth", "params": [], "returns": "i32" },
+    { "name": "popScreen", "cppName": "popScreen", "params": [], "returns": "bool" },
+    { "name": "drawDebugLine", "cppName": "drawDebugLine", "params": [{ "name": "x0", "type": "f32" }, { "name": "y0", "type": "f32" }, { "name": "z0", "type": "f32" }, { "name": "x1", "type": "f32" }, { "name": "y1", "type": "f32" }, { "name": "z1", "type": "f32" }, { "name": "r", "type": "f32" }, { "name": "g", "type": "f32" }, { "name": "b", "type": "f32" }], "returns": "void" }
+  ]
+}

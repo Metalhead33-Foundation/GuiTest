@@ -159,7 +159,7 @@ inline int qjsToBigUint64(JSContext* cx, std::uint64_t* out, Val value)
  * - `std::exception` → `InternalError`
  * - unknown exception → `InternalError`
  */
-MH_SCRIPTING_API JSValue translateCurrentException(JSContext* cx) noexcept;
+MH_SCRIPTING_QUICKJS_API JSValue translateCurrentException(JSContext* cx) noexcept;
 
 /**
  * @brief Formats a QuickJS value (including `Error` message and stack) into a C++ string.
@@ -167,14 +167,14 @@ MH_SCRIPTING_API JSValue translateCurrentException(JSContext* cx) noexcept;
  * @param value QuickJS value to describe.
  * @return Human-readable description.
  */
-MH_SCRIPTING_API std::string describeJsValue(JSContext* cx, JSValueConst value);
+MH_SCRIPTING_QUICKJS_API std::string describeJsValue(JSContext* cx, JSValueConst value);
 
 /**
  * @brief Reads and clears the pending QuickJS exception as a formatted C++ string.
  * @param cx Active QuickJS context.
  * @return Formatted exception string, or `"JavaScript error"` when none is pending.
  */
-MH_SCRIPTING_API std::string takePendingExceptionString(JSContext* cx);
+MH_SCRIPTING_QUICKJS_API std::string takePendingExceptionString(JSContext* cx);
 
 /**
  * @brief Throws `std::runtime_error` when @p value is `JS_EXCEPTION`.
@@ -210,7 +210,7 @@ enum class NativeOwnership {
  * disconnect signals, release callback roots and drop native handles while the runtime is
  * still usable — even when a JS wrapper sits in a reference cycle with a C++ signal.
  */
-class MH_SCRIPTING_API BindingHolderBase {
+class MH_SCRIPTING_QUICKJS_API BindingHolderBase {
 public:
 	/** @brief Virtual destructor. */
 	virtual ~BindingHolderBase() = default;
@@ -270,7 +270,7 @@ protected:
  * @brief Releases all registered direct-QuickJS holders belonging to @p cx.
  * @param cx Context whose wrappers are being torn down.
  */
-MH_SCRIPTING_API void releaseAllHolders(JSContext* cx) noexcept;
+MH_SCRIPTING_QUICKJS_API void releaseAllHolders(JSContext* cx) noexcept;
 
 /**
  * @brief Typed wrapper holder storing a `Unique`, `Shared`, or `Borrowed` C++ instance.

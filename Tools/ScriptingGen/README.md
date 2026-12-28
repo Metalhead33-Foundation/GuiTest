@@ -14,6 +14,9 @@ strictly validates `mh.scripting/1` JSON descriptors once into a typed C++ IR
 - **Direct-QuickJS C++ bindings** (`<Module>QuickJs.{hpp,cpp}`) targeting
   `Plugins/Scripting/QuickJS/JsBindingRuntime.hpp` with zero dependency on deprecated
   `Compat/JsCompat.hpp`;
+- **Optional non-JS Tier-1 bindings** (`<Module>Lua.{hpp,cpp}`, `<Module>Ruby.{hpp,cpp}`,
+  `<Module>Python.{hpp,cpp}`) consuming the exact same `mh.scripting/1` IR and targeting
+  `MhScriptingLua`, `MhScriptingRuby`, and `MhScriptingPython`;
 - **TypeScript ambient declarations** (`<Module>.d.ts`) replacing handwritten `.d.ts` files;
 - **Lowered `wasmjit.binding/2` JSON schemas** (`<Module>.wasmjit.json`) validated directly by
   `WasmJIT/Tools/Bindings/wasmjit-bindings`;
@@ -39,6 +42,9 @@ strictly validates `mh.scripting/1` JSON descriptors once into a typed C++ IR
 |---|---|
 | `DescriptorIr.hpp` / `.cpp` | Typed IR (`ModuleDescriptor`, `TypeRef`, `ObjectDecl`, `DelegateDecl`, ...), recursive type parser, forbidden layout-key rejection (`EN-8`/`EN-9`), and §7.4 validator |
 | `EmitQuickJs.hpp` / `.cpp` | Direct-QuickJS `.hpp`/`.cpp` emitter (`EnumTraits`, `FlagsTraits`, `QjsValueCodec`, `QjsCallbackRoot` delegate adapters, `NativeHolder`, `QjsOptionsReader`, lock-policy & default-arg trampolines) |
+| `EmitLua.hpp` / `.cpp` | Lua / LuaJIT `.hpp`/`.cpp` emitter (`--emit lua-hpp` / `lua-cpp`) targeting `Plugins/Scripting/Lua/LuaBindingRuntime.hpp` |
+| `EmitRuby.hpp` / `.cpp` | CRuby `.hpp`/`.cpp` emitter (`--emit ruby-hpp` / `ruby-cpp`) targeting `Plugins/Scripting/Ruby/RubyBindingRuntime.hpp` |
+| `EmitPython.hpp` / `.cpp` | CPython `.hpp`/`.cpp` emitter (`--emit python-hpp` / `python-cpp`) targeting `Plugins/Scripting/Python/PythonBindingRuntime.hpp` |
 | `EmitTypeScript.hpp` / `.cpp` | Deterministic `declare module '<module>'` `.d.ts` emitter |
 | `EmitWasmJit.hpp` / `.cpp` | Lowered `wasmjit.binding/2` JSON emitter (handle & externref modes, synthesized getter/setter methods, `fields: []`, signal subscribe/unsubscribe) plus host-glue header emitting object metadata and `Wasm::Delegate` tables (`DelegateMethodEntry`, `DelegateEntry`, `delegates()`, `make<Name>Delegate()`) |
 | `EmitConformanceTests.hpp` / `.cpp` | Catch2 conformance test emitter (`--emit conformance-tests`) producing standalone tests compiled into `UnitTests` (`[scripting][conformance][phase6]`) |
@@ -50,16 +56,19 @@ strictly validates `mh.scripting/1` JSON descriptors once into a typed C++ IR
 ```sh
 ScriptingGen <descriptor.json> --validate-only
 ScriptingGen <descriptor.json> --emit all --out-dir /tmp/out
+ScriptingGen <descriptor.json> --emit lua-hpp --output DemoLua.hpp
+ScriptingGen <descriptor.json> --emit ruby-cpp --output DemoRuby.cpp
+ScriptingGen <descriptor.json> --emit python-hpp --output DemoPython.hpp
 ScriptingGen <descriptor.json> --emit wasm-schema --wasm-self externref --output Demo.wasmjit.json
 ScriptingGen <descriptor.json> --emit conformance-tests --output DemoConformanceTests.cpp
 ```
 
 ## TODOs and known gaps
 
+- [x] Expand `emitWasmJitHostGlue()` from object metadata and `Wasm::Delegate` factory emission
+      into live callable `WASM::nativeImport` thunk bodies with `NativeHandleTable` management.
 - [ ] Optional `libclang` or SWIG/Glue cross-check mode validating descriptor signatures
       against real C++ headers.
-- [ ] Expand `emitWasmJitHostGlue()` from object metadata and `Wasm::Delegate` factory emission
-      into live `HostObjectRegistry` / `RegistryImportResolver` thunk bodies.
 
 ## References
 

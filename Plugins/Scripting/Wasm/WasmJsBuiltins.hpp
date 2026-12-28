@@ -30,7 +30,7 @@ namespace Mh::Scripting::Wasm {
  * - `wasm:js-prototypes.configureAll` backed by `ModuleInstance::descriptorPrototype`;
  * - JS Types reflection arrays built from `Module::importDescriptors()` / `exportDescriptors()`.
  */
-class MH_SCRIPTING_API JsWasmBuiltins {
+class MH_SCRIPTING_QUICKJS_API JsWasmBuiltins {
 public:
 	/**
 	 * @brief Creates a builtins instance bound to @p cx and @p bridge (both must outlive this object).

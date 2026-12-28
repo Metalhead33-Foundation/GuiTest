@@ -24,12 +24,100 @@ set(_ut_prov_src_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders/provenance")
 set(_ut_generated_conformance_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/conformance")
 set(_ut_asset_deps "")
 
+# Generated live QuickJS + WasmJIT engine bindings from Plugins/Scripting/Descriptors/*.json.
+set(_ut_engine_binding_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/engine_bindings")
+set(_ut_engine_descriptors
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/ElvCore.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/EuphServices.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/HarukaAudio.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/LottePresentation.json"
+)
+set(_ut_engine_binding_sources "")
+set(_ut_engine_binding_headers "")
+foreach(_desc ${_ut_engine_descriptors})
+    get_filename_component(_base "${_desc}" NAME_WE)
+    set(_whpp "${_ut_engine_binding_dir}/${_base}WasmHost.hpp")
+    add_custom_command(
+        OUTPUT "${_whpp}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ut_engine_binding_dir}"
+        COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit wasm-host --output "${_whpp}"
+        DEPENDS ScriptingGen "${_desc}"
+        COMMENT "Generating WasmJIT host thunks for ${_base}"
+        VERBATIM
+    )
+    list(APPEND _ut_engine_binding_headers "${_whpp}")
+    if(MHLIB_INSTALLED_WITH_QUICKJS)
+        set(_qhpp "${_ut_engine_binding_dir}/${_base}QuickJs.hpp")
+        set(_qcpp "${_ut_engine_binding_dir}/${_base}QuickJs.cpp")
+        add_custom_command(
+            OUTPUT "${_qhpp}" "${_qcpp}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ut_engine_binding_dir}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit quickjs-hpp --output "${_qhpp}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit quickjs-cpp --output "${_qcpp}"
+            DEPENDS ScriptingGen "${_desc}"
+            COMMENT "Generating QuickJS bindings for ${_base}"
+            VERBATIM
+        )
+        list(APPEND _ut_engine_binding_headers "${_qhpp}")
+        list(APPEND _ut_engine_binding_sources "${_qcpp}")
+    endif()
+    if(MHLIB_INSTALLED_WITH_LUA)
+        set(_lhpp "${_ut_engine_binding_dir}/${_base}Lua.hpp")
+        set(_lcpp "${_ut_engine_binding_dir}/${_base}Lua.cpp")
+        add_custom_command(
+            OUTPUT "${_lhpp}" "${_lcpp}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ut_engine_binding_dir}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit lua-hpp --output "${_lhpp}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit lua-cpp --output "${_lcpp}"
+            DEPENDS ScriptingGen "${_desc}"
+            COMMENT "Generating Lua bindings for ${_base}"
+            VERBATIM
+        )
+        list(APPEND _ut_engine_binding_headers "${_lhpp}")
+        list(APPEND _ut_engine_binding_sources "${_lcpp}")
+    endif()
+    if(MHLIB_INSTALLED_WITH_RUBY)
+        set(_rhpp "${_ut_engine_binding_dir}/${_base}Ruby.hpp")
+        set(_rcpp "${_ut_engine_binding_dir}/${_base}Ruby.cpp")
+        add_custom_command(
+            OUTPUT "${_rhpp}" "${_rcpp}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ut_engine_binding_dir}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit ruby-hpp --output "${_rhpp}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit ruby-cpp --output "${_rcpp}"
+            DEPENDS ScriptingGen "${_desc}"
+            COMMENT "Generating Ruby bindings for ${_base}"
+            VERBATIM
+        )
+        list(APPEND _ut_engine_binding_headers "${_rhpp}")
+        list(APPEND _ut_engine_binding_sources "${_rcpp}")
+    endif()
+    if(MHLIB_INSTALLED_WITH_PYTHON)
+        set(_phpp "${_ut_engine_binding_dir}/${_base}Python.hpp")
+        set(_pcpp "${_ut_engine_binding_dir}/${_base}Python.cpp")
+        add_custom_command(
+            OUTPUT "${_phpp}" "${_pcpp}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ut_engine_binding_dir}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit python-hpp --output "${_phpp}"
+            COMMAND $<TARGET_FILE:ScriptingGen> "${_desc}" --emit python-cpp --output "${_pcpp}"
+            DEPENDS ScriptingGen "${_desc}"
+            COMMENT "Generating Python bindings for ${_base}"
+            VERBATIM
+        )
+        list(APPEND _ut_engine_binding_headers "${_phpp}")
+        list(APPEND _ut_engine_binding_sources "${_pcpp}")
+    endif()
+endforeach()
+
 # Generated Catch2 conformance suites (`Tools/ScriptingGen --emit conformance-tests`).
 set(_ut_conformance_descriptors
     "${CMAKE_SOURCE_DIR}/Tools/ScriptingGen/examples/sample_widget.json"
     "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/Localization.json"
     "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/IO.json"
     "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/Audio.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/ElvCore.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/EuphServices.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/HarukaAudio.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/LottePresentation.json"
 )
 set(_ut_conformance_sources "")
 foreach(_desc ${_ut_conformance_descriptors})
@@ -267,6 +355,9 @@ add_executable(UnitTests
     ../Tools/VoiceAnalyser/VoiceAnalysis.cpp
     ../Tools/ScriptingGen/DescriptorIr.cpp
     ../Tools/ScriptingGen/EmitQuickJs.cpp
+    ../Tools/ScriptingGen/EmitLua.cpp
+    ../Tools/ScriptingGen/EmitRuby.cpp
+    ../Tools/ScriptingGen/EmitPython.cpp
     ../Tools/ScriptingGen/EmitTypeScript.cpp
     ../Tools/ScriptingGen/EmitWasmJit.cpp
     ../Tools/ScriptingGen/EmitConformanceTests.cpp
@@ -276,6 +367,9 @@ add_executable(UnitTests
     ../Lib/KaldiGLCommon/GlSpirvShader.cpp
     # Generated ScriptingGen conformance suites.
     ${_ut_conformance_sources}
+    # Generated engine bindings (QuickJS + WasmJIT headers).
+    ${_ut_engine_binding_sources}
+    ${_ut_engine_binding_headers}
     # Test suites.
     tests/asset/AssetConverterTests.cpp
     tests/asset/RecordFormatTests.cpp
@@ -472,6 +566,8 @@ add_executable(UnitTests
     tests/scripting/ScriptingWasmSeamsTests.cpp
     tests/scripting/ScriptingWasmDelegateTests.cpp
     tests/scripting/ScriptingWasiTests.cpp
+    tests/scripting/ScriptingEngineBindingsTests.cpp
+    tests/scripting/ScriptingAltLanguagesTests.cpp
     tests/meta/DocumentationTests.cpp
     tests/EngineServicesTests.cpp
     tests/EngineRuntimeTests.cpp
@@ -506,6 +602,7 @@ target_include_directories(UnitTests PRIVATE
     "${CMAKE_SOURCE_DIR}/Tools/VoiceAnalyser"
     "${CMAKE_SOURCE_DIR}/Tools/ScriptingGen"
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${_ut_engine_binding_dir}"
 )
 
 target_compile_definitions(UnitTests PRIVATE
@@ -575,6 +672,9 @@ target_link_libraries(UnitTests PRIVATE
     MhLib::Build
     MhLib::Daggerfall
     MhLib::Scripting
+    $<$<BOOL:${MHLIB_INSTALLED_WITH_LUA}>:MhLib::ScriptingLua>
+    $<$<BOOL:${MHLIB_INSTALLED_WITH_RUBY}>:MhLib::ScriptingRuby>
+    $<$<BOOL:${MHLIB_INSTALLED_WITH_PYTHON}>:MhLib::ScriptingPython>
     PkgConfig::HARFBUZZ
     PkgConfig::LIBUNIBREAK
     SpirvTools::SpirvTools

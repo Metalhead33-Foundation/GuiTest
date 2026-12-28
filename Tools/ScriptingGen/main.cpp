@@ -1,5 +1,8 @@
 #include "DescriptorIr.hpp"
 #include "EmitQuickJs.hpp"
+#include "EmitLua.hpp"
+#include "EmitRuby.hpp"
+#include "EmitPython.hpp"
 #include "EmitTypeScript.hpp"
 #include "EmitWasmJit.hpp"
 #include "EmitConformanceTests.hpp"
@@ -17,7 +20,7 @@ void printUsage(std::ostream& out)
 {
 	out << "usage: ScriptingGen <descriptor.json> [options]\n"
 		   "  --validate-only            parse and validate descriptor without emitting output\n"
-		   "  --emit quickjs-hpp|quickjs-cpp|dts|wasm-schema|wasm-host|conformance-tests|all\n"
+		   "  --emit quickjs-hpp|quickjs-cpp|lua-hpp|lua-cpp|ruby-hpp|ruby-cpp|python-hpp|python-cpp|dts|wasm-schema|wasm-host|conformance-tests|all\n"
 		   "                             target output to generate (default: all)\n"
 		   "  --wasm-self handle|externref\n"
 		   "                             receiver mode for objects declaring wasmSelf: 'both'\n"
@@ -115,6 +118,12 @@ int main(int argc, char** argv)
 		auto emitOne = [&](std::string_view target) -> std::string {
 			if (target == "quickjs-hpp") return Mh::ScriptingGen::emitQuickJsHeader(desc);
 			if (target == "quickjs-cpp") return Mh::ScriptingGen::emitQuickJsSource(desc);
+			if (target == "lua-hpp") return Mh::ScriptingGen::emitLuaHeader(desc);
+			if (target == "lua-cpp") return Mh::ScriptingGen::emitLuaSource(desc);
+			if (target == "ruby-hpp") return Mh::ScriptingGen::emitRubyHeader(desc);
+			if (target == "ruby-cpp") return Mh::ScriptingGen::emitRubySource(desc);
+			if (target == "python-hpp") return Mh::ScriptingGen::emitPythonHeader(desc);
+			if (target == "python-cpp") return Mh::ScriptingGen::emitPythonSource(desc);
 			if (target == "dts") return Mh::ScriptingGen::emitTypeScriptDeclarations(desc);
 			if (target == "wasm-schema") return Mh::ScriptingGen::emitWasmJitSchemaJson(desc, wasmSelf);
 			if (target == "wasm-host") return Mh::ScriptingGen::emitWasmJitHostGlue(desc, wasmSelf);
