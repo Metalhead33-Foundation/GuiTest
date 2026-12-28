@@ -34,6 +34,39 @@
           "returns": "u64"
         }
       ]
+    },
+    {
+      "name": "ModuleTrack",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::HarukaAudio::ModuleTrackHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }],
+          "optionsBag": {
+            "fields": [
+              { "name": "volume", "type": "f32", "default": 0.5, "cppSetter": "setInitialVolume" },
+              { "name": "repeating", "type": "bool", "default": false, "cppSetter": "setInitialRepeating" },
+              { "name": "playing", "type": "bool", "default": true, "cppSetter": "setInitialPlaying" }
+            ]
+          },
+          "postInit": "attachToMixer"
+        }
+      ],
+      "properties": [
+        { "name": "playing", "type": "bool", "cppGet": "playing", "cppSet": "setPlaying" },
+        { "name": "paused", "type": "bool", "cppGet": "paused", "cppSet": "setPaused" },
+        { "name": "status", "type": "i32", "cppGet": "status" },
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" },
+        { "name": "repeating", "type": "bool", "cppGet": "repeating", "cppSet": "setRepeating" },
+        { "name": "cursor", "type": "f64", "cppGet": "cursor", "cppSet": "setCursor" }
+      ],
+      "methods": [
+        { "name": "stop", "cppName": "stop", "params": [], "returns": "void" }
+      ]
     }
   ],
   "functions": [

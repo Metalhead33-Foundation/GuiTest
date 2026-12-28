@@ -25,6 +25,8 @@
 #include <EuphServicesLua.hpp>
 #include <HarukaAudioLua.hpp>
 #include <LottePresentationLua.hpp>
+#include <PhysFsIoLua.hpp>
+#include <RandomLua.hpp>
 #include <Scripting/Lua/LuaCore.hpp>
 #include <Scripting/Lua/LuaHostBridge.hpp>
 #endif
@@ -326,6 +328,41 @@ TEST_CASE("MhScriptingLua enforces sandbox, runs generated engine bindings, and 
 	}
 
 	lua.releaseNativeObjects();
+}
+#endif
+
+#ifdef MH_SCRIPTING_HAS_LUA
+TEST_CASE("Migrated PhysFsIo and Random descriptors work in Lua", "[scripting][lua][migrated]")
+{
+	TempDir vfsDir("mh_lua_migrated");
+	writeText(vfsDir.path / "note.txt", "hello-physfs");
+	PhysFsMountGuard mount(vfsDir.path);
+	Mh::Scripting::Host::PhysFsIo::Context ioCtx { mount.fs.get() };
+	Mh::Scripting::Host::PhysFsIo::setHost(ioCtx);
+
+	Mh::Scripting::Lua::Core lua(*mount.fs);
+	Mh::Scripting::Generated::PhysFsIo::registerPhysFsIoLuaModule(lua);
+	Mh::Scripting::Generated::Random::registerRandomLuaModule(lua);
+
+	lua.eval(R"(
+		assert(PhysFsIo.exists('note.txt') == true)
+		assert(PhysFsIo.isFile('note.txt') == true)
+		assert(PhysFsIo.isDirectory('note.txt') == false)
+		local f = PhysFsIo.File.open('note.txt', 'r')
+		assert(f:readString() == 'hello-physfs')
+		f:dispose()
+		local r1 = Random.mt19937.create(12345)
+		local r2 = Random.mt19937.create(12345)
+		assert(r1:generate() == r2:generate())
+		r1:discard(3)
+		r2:discard(3)
+		assert(r1:generate() == r2:generate())
+		r1:dispose()
+		r2:dispose()
+	)");
+	REQUIRE_THROWS(lua.eval("PhysFsIo.exists('../escape')"));
+	lua.releaseNativeObjects();
+	Mh::Scripting::Host::PhysFsIo::clearHost();
 }
 #endif
 

@@ -12,10 +12,12 @@
 #include <Haruka/Advanced/HrAudioScene.hpp>
 #include <Haruka/Core/HrkMixer.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
+#include <Haruka/IO/HrkModuleStreamer.hpp>
 #include <Scripting/Binary/SandboxIoGuard.hpp>
 
 #include <cstdint>
 #include <functional>
+#include <stdexcept>
 #include <string>
 
 namespace Mh::Scripting::Host::HarukaAudio {
@@ -161,6 +163,129 @@ public:
 private:
 	std::string path_;
 	float volume_ = 1.0f;
+};
+
+/** @brief Handle-backed tracker module streamer (`Hrk::ModuleStreamer`) attached to the mixer. */
+class ModuleTrackHandle {
+public:
+	/** @brief Validates @p path and opens a `Hrk::ModuleStreamer` from the active filesystem. */
+	explicit ModuleTrackHandle(std::string path)
+	{
+		Binary::validateSandboxPath(path);
+		Context* c = activeHost();
+		if (c == nullptr || c->mixer == nullptr || c->fileSystem == nullptr) {
+			throw std::runtime_error("HarukaAudio.ModuleTrack: mixer and filesystem are required");
+		}
+		Elv::Io::uDevice file = c->fileSystem->openUnique(path.c_str(), Elv::Io::Mode::READ);
+		if (!file || !file->isValid()) {
+			throw std::runtime_error("HarukaAudio.ModuleTrack: could not open '" + path + "'");
+		}
+		streamer_ = Elv::Util::pmr_make_shared<Hrk::ModuleStreamer>(
+			std::pmr::get_default_resource(), std::move(file));
+		if (!streamer_->isValid()) {
+			throw std::runtime_error("HarukaAudio.ModuleTrack: could not parse '" + path + "'");
+		}
+	}
+
+	/** @brief Detaches the streamer from the mixer under the host's audio lock. */
+	~ModuleTrackHandle()
+	{
+		Context* c = activeHost();
+		if (attached_ && c != nullptr && c->mixer != nullptr && streamer_) {
+			runLocked(*c, [this, c]() {
+				c->mixer->getChildren().erase(streamer_.get());
+			});
+			attached_ = false;
+		}
+	}
+
+	ModuleTrackHandle(const ModuleTrackHandle&) = delete;
+	ModuleTrackHandle& operator=(const ModuleTrackHandle&) = delete;
+
+	/** @brief Stores initial gain prior to @ref attachToMixer(). */
+	void setInitialVolume(float v) noexcept { volume_ = v < 0.0f ? 0.0f : v; }
+	/** @brief Stores initial loop flag prior to @ref attachToMixer(). */
+	void setInitialRepeating(bool r) noexcept { initialRepeating_ = r; }
+	/** @brief Stores initial playing flag prior to @ref attachToMixer(). */
+	void setInitialPlaying(bool p) noexcept { initialPlaying_ = p; }
+
+	/** @brief Configures playback state and attaches the streamer to the active mixer. */
+	void attachToMixer()
+	{
+		Context* c = activeHost();
+		if (c == nullptr || c->mixer == nullptr || !streamer_ || attached_) return;
+		runLocked(*c, [this, c]() {
+			streamer_->getState().setCursor(Hrk::FrameIndex(0));
+			streamer_->getState().setRepeat(initialRepeating_);
+			streamer_->getState().setPlayStatus(
+				initialPlaying_ ? Hrk::PlayStatus::PLAYING : Hrk::PlayStatus::PAUSED);
+			c->mixer->getChildren().emplace(streamer_.get(), volume_);
+			attached_ = true;
+		});
+	}
+
+	/** @brief Reports whether the underlying streamer is valid. */
+	bool isValid() const noexcept { return streamer_ && streamer_->isValid(); }
+	/** @brief Returns whether playback status is `PLAYING`. */
+	bool playing() const { return requireStreamer()->getState().getPlayStatus() == Hrk::PlayStatus::PLAYING; }
+	/** @brief Switches between `PLAYING` and `PAUSED`. */
+	void setPlaying(bool next)
+	{
+		requireStreamer()->getState().setPlayStatus(next ? Hrk::PlayStatus::PLAYING : Hrk::PlayStatus::PAUSED);
+	}
+	/** @brief Returns whether playback status is `PAUSED`. */
+	bool paused() const { return requireStreamer()->getState().getPlayStatus() == Hrk::PlayStatus::PAUSED; }
+	/** @brief Switches between `PAUSED` and `PLAYING`. */
+	void setPaused(bool next)
+	{
+		requireStreamer()->getState().setPlayStatus(next ? Hrk::PlayStatus::PAUSED : Hrk::PlayStatus::PLAYING);
+	}
+	/** @brief Returns the numeric `Hrk::PlayStatus` code. */
+	std::int32_t status() const { return static_cast<std::int32_t>(requireStreamer()->getState().getPlayStatus()); }
+	/** @brief Returns the cached linear mixer gain. */
+	float volume() const noexcept { return volume_; }
+	/** @brief Updates both cached gain and the mixer's child entry. */
+	void setVolume(float next)
+	{
+		volume_ = next < 0.0f ? 0.0f : next;
+		Context* c = activeHost();
+		if (c != nullptr && c->mixer != nullptr && streamer_) {
+			runLocked(*c, [this, c]() {
+				auto& children = c->mixer->getChildren();
+				if (const auto it = children.find(streamer_.get()); it != children.end()) {
+					it->second = volume_;
+				}
+			});
+		}
+	}
+	/** @brief Returns whether repeating is enabled. */
+	bool repeating() const { return requireStreamer()->getState().getRepeat(); }
+	/** @brief Enables or disables repeating. */
+	void setRepeating(bool next) { requireStreamer()->getState().setRepeat(next); }
+	/** @brief Returns the playback cursor in frames. */
+	double cursor() const { return static_cast<double>(requireStreamer()->getState().getCursor().var); }
+	/** @brief Seeks the playback cursor in frames. */
+	void setCursor(double frame)
+	{
+		requireStreamer()->getState().setCursor(Hrk::FrameIndex(static_cast<std::int64_t>(frame)));
+	}
+	/** @brief Stops playback. */
+	void stop() { requireStreamer()->getState().setPlayStatus(Hrk::PlayStatus::STOPPED); }
+
+private:
+	Hrk::ModuleStreamer* requireStreamer() const
+	{
+		if (!streamer_) {
+			throw std::runtime_error("HarukaAudio.ModuleTrack: streamer is not valid");
+		}
+		return streamer_.get();
+	}
+
+	Hrk::sModuleStreamer streamer_;
+	float volume_ = 0.5f;
+	bool initialRepeating_ = false;
+	bool initialPlaying_ = true;
+	bool attached_ = false;
 };
 
 } // namespace Mh::Scripting::Host::HarukaAudio

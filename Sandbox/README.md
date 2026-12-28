@@ -62,12 +62,14 @@ The Sandbox embeds QuickJS through [`Plugins/Scripting`](../Plugins/Scripting/RE
 `JsBindingRuntime.hpp` and `NativeHolder`:
 
 - **Generated via `Tools/ScriptingGen`** (`QMAKE_EXTRA_COMPILERS` into `$$OUT_PWD/generated/`):
-  `Localization`, `IO`, and `Audio` from `Sandbox/JS/Descriptors/{Localization,IO,Audio}.json`.
-- **Direct-QuickJS host wrappers:** `System`, `CONFIG`, `random`, and `GUI` (`Button`, `CheckBox`,
-  `ComboBox`, `Dial`, `Label`, `Layout`, `ListBox`, `MenuBar`, `Models`, `Slider`, `Splitter`,
-  `TextInput`, `Widget`), plus `JS::Delegate` for reverse C++ → script callbacks.
-- **PhysFS-only I/O:** All script-accessible file operations go through `PhysFS::System`
-  (`Sandbox/JS/Wrappers/Io/IoHost.hpp`) with path-traversal rejection (`validateSandboxPath()`).
+  ALL Sandbox script modules — `Localization`, `IO`, `Audio`, `System`, and `GUI` from
+  `Sandbox/JS/Descriptors/{Localization,IO,Audio,System,GUI}.json`, plus `Random` from
+  `Plugins/Scripting/Descriptors/Random.json`. Zero hand-written wrapper `.cpp` files remain under
+  `Sandbox/JS/Wrappers/`; only thin host facades (`AudioHost.hpp`, `GuiHost.hpp`,
+  `GuiWidgetBridge.hpp`, `IoHost.hpp`, `LocalizationHost.hpp`, `SystemHost.hpp`) live there.
+- **PhysFS-only I/O:** All script-accessible file operations delegate to
+  `Plugins/Scripting/Host/PhysFsIoHost.hpp` (via `Sandbox/JS/Wrappers/Io/IoHost.hpp`) with
+  path-traversal rejection (`Binary::validateSandboxPath()`).
 - **WasmJIT integration:** All embedder seams and delegation bridges (`WasmDelegate`,
   `WasmItemModel`, `WasmPhysFsIo`, `QuickJsHostBridge`, `ContinuationPromiseBridge`, etc.) are
   implemented in `Plugins/Scripting/Wasm/`.
@@ -111,12 +113,12 @@ afterwards is in *canvas units*, and the engine maps it onto the window:
 
 | Module | Key surface | Backing engine type |
 |---|---|---|
-| `System` | `setRichText`, `loadTexture`, `textStyle`, `setConfig`, `setBackground`, `setFullscreen`, `scenes()`, `quit()`, `viewport` | `Lotte::Text`, `WriteableTexture2D`, `Theme`, `Euph::Conf::Configuration` |
+| `System` | `setRichText`, `loadTexture`, `textStyle`, `setConfig`, `setBackground`, `setFullscreen`, `scenes()`, `quit()`, `viewport` | `Lotte::Text`, `WriteableTexture2D`, `Theme`, `Euph::Conf::Configuration` (generated) |
 | `Localization` | read-only key properties, `get(key)`, `count` | `Euph::Loc::Localization` (generated) |
-| `GUI` | `Layout`, `Button`, `CheckBox`, `ComboBox`, `Dial`, `Label`, `ListBox`, `ListModel`, `MenuBar`, `Slider`, `Splitter`, `TextInput`, `Widget` | `Sandbox::GuiScene` + `Lotte::Gui` controls |
+| `GUI` | `Layout`, `Button`, `CheckBox`, `ComboBox`, `Dial`, `Label`, `ListBox`, `ListModel`, `MenuBar`, `Slider`, `Splitter`, `TextInput`, `Widget` | `Sandbox::GuiScene` + `Lotte::Gui` controls (generated via `GuiHost.hpp`) |
 | `Audio` | `Module`, `Sound` (mutex-guarded via `AudioLock`) | `Hrk::ModuleStreamer`, `Hrk::SoundPlayer` (generated) |
-| `IO` | `File`, `exists`, `isFile`, `isDirectory` | `PhysFS::System` via `IoHost.hpp` (generated) |
-| `random`, `CONFIG`, `console`, `print` | RNG, INI access, logging | `JsRandom`, `Euph::Conf::Configuration` |
+| `IO` | `File`, `exists`, `isFile`, `isDirectory` | `Mh::Scripting::Host::PhysFsIo` via `IoHost.hpp` (generated) |
+| `random`, `CONFIG`, `console`, `print` | RNG, INI access, logging | `Mh::Scripting::Host::Random` (generated), `Euph::Conf::Configuration` |
 
 ### Text painting, keyboard, and accessibility
 

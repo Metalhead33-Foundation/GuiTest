@@ -1,0 +1,143 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "System",
+  "cppNamespace": "Sandbox::JsSystem",
+  "headers": ["JS/Wrappers/System/SystemHost.hpp"],
+  "values": [
+    {
+      "name": "TextStyle",
+      "cppType": "Sandbox::JsSystem::TextStyle",
+      "fields": [
+        { "name": "face", "type": "string" },
+        { "name": "colour", "type": "string" },
+        { "name": "size", "type": "f64" },
+        { "name": "weight", "type": "f64" },
+        { "name": "italic", "type": "bool" },
+        { "name": "underline", "type": "bool" }
+      ]
+    },
+    {
+      "name": "RichTextOptions",
+      "cppType": "Sandbox::JsSystem::RichTextOptions",
+      "fields": [
+        { "name": "x", "type": "f64", "default": 0.0 },
+        { "name": "y", "type": "f64", "default": 0.0 },
+        { "name": "spacing", "type": "f64", "default": 0.0 },
+        { "name": "wordSpacing", "type": "f64", "default": 0.0 },
+        { "name": "scale", "type": "f64", "default": 1.0 }
+      ]
+    },
+    {
+      "name": "Viewport",
+      "cppType": "Sandbox::JsSystem::Viewport",
+      "fields": [
+        { "name": "width", "type": "f64", "default": 0.0 },
+        { "name": "height", "type": "f64", "default": 0.0 }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "name": "Texture",
+      "version": 1,
+      "cppType": "Sandbox::JsSystem::TextureHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "load",
+          "params": [{ "name": "path", "type": "string" }]
+        }
+      ],
+      "properties": [
+        { "name": "path", "type": "string", "cppGet": "path" },
+        { "name": "width", "type": "f64", "cppGet": "width" },
+        { "name": "height", "type": "f64", "cppGet": "height" }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "name": "setRichText",
+      "cppName": "setRichText",
+      "params": [
+        { "name": "mml", "type": "string" },
+        { "name": "options", "type": "optional<value:RichTextOptions>", "default": null }
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "textStyle",
+      "cppName": "textStyle",
+      "params": [{ "name": "name", "type": "string" }],
+      "returns": "value:TextStyle"
+    },
+    {
+      "name": "newGame",
+      "cppName": "newGame",
+      "params": [{ "name": "scene", "type": "string", "default": "Sponza Demo" }],
+      "returns": "bool"
+    },
+    {
+      "name": "continueGame",
+      "cppName": "continueGame",
+      "params": [],
+      "returns": "bool"
+    },
+    {
+      "name": "scenes",
+      "cppName": "scenes",
+      "params": [],
+      "returns": "vector<string>"
+    },
+    {
+      "name": "setBackground",
+      "cppName": "setBackground",
+      "params": [{ "name": "alias", "type": "string", "default": "" }],
+      "returns": "void"
+    },
+    {
+      "name": "quit",
+      "cppName": "quit",
+      "params": [],
+      "returns": "void"
+    },
+    {
+      "name": "setFullscreen",
+      "cppName": "setFullscreen",
+      "params": [{ "name": "fullscreen", "type": "bool", "default": false }],
+      "returns": "void"
+    },
+    {
+      "name": "setConfigString",
+      "cppName": "setConfigString",
+      "params": [
+        { "name": "section", "type": "string" },
+        { "name": "key", "type": "string" },
+        { "name": "value", "type": "string" }
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "setConfigNumber",
+      "cppName": "setConfigNumber",
+      "params": [
+        { "name": "section", "type": "string" },
+        { "name": "key", "type": "string" },
+        { "name": "value", "type": "f64" }
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "setConfigBool",
+      "cppName": "setConfigBool",
+      "params": [
+        { "name": "section", "type": "string" },
+        { "name": "key", "type": "string" },
+        { "name": "value", "type": "bool" }
+      ],
+      "returns": "void"
+    }
+  ]
+}

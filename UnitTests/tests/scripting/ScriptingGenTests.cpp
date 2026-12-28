@@ -314,5 +314,5 @@ TEST_CASE("Sandboxed script IO enforces PhysFS-only backend and rejects path tra
 	REQUIRE_THROWS_AS(Sandbox::JsIo::isDirectory("localization"), std::runtime_error);
 	REQUIRE_THROWS_AS(Sandbox::JsIo::FileHandle("localization/english/ui.yml"), std::runtime_error);
 	REQUIRE_THROWS_AS(Sandbox::JsIo::requirePhysFs(nullptr), std::runtime_error);
-	Sandbox::JsIo::activeHost() = nullptr;
+	Mh::Scripting::Host::PhysFsIo::clearHost();
 }

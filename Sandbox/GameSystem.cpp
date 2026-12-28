@@ -56,24 +56,13 @@
 #include <Scripting/QuickJS/JsCore.hpp>
 #include <Scripting/Binary/BinaryQuickJs.hpp>
 #include "AudioQuickJs.hpp"
+#include "GUIQuickJs.hpp"
 #include "IOQuickJs.hpp"
 #include "LocalizationQuickJs.hpp"
-#include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
-#include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
-#include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
-#include "JS/Wrappers/GUI/JsGuiModels.hpp"
-#include "JS/Wrappers/GUI/JsGuiSplitter.hpp"
+#include "RandomQuickJs.hpp"
+#include "SystemQuickJs.hpp"
 #include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <Lotte/Gui/Controls/LteSplitter.hpp>
-#include "JS/Wrappers/GUI/JsGuiLabel.hpp"
-#include "JS/Wrappers/GUI/JsGuiLayout.hpp"
-#include "JS/Wrappers/GUI/JsGuiSlider.hpp"
-#include "JS/Wrappers/GUI/JsGuiDial.hpp"
-#include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
-#include "JS/Wrappers/GUI/JsGuiWidget.hpp"
-#include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
-#include "JS/Wrappers/System/JsSystem.hpp"
-#include "JS/Wrappers/Util/JsRandom.hpp"
 
 namespace {
 
@@ -878,7 +867,7 @@ void GameSystem::startScript()
 
 	jsCore = std::make_unique<JS::Core>(iosys);
 	jsCore->insertRawModule("random", [](JSContext* ctx, JSValueConst obj) {
-		JS::RegisterRandomModule(ctx, obj);
+		Mh::Scripting::Generated::Random::registerRandomQuickJsModule(ctx, obj);
 	});
 	jsCore->insertRawModule("CONFIG", [this](JSContext* ctx, JSValueConst obj) {
 		for (auto it = std::begin(config); it != std::end(config); ++it) {
@@ -914,30 +903,18 @@ void GameSystem::startScript()
 		}
 	});
 	jsCore->insertRawModule("System", [this](JSContext* ctx, JSValueConst obj) {
-		JS::RegisterSystemModule(ctx, obj, *scriptHost);
+		Sandbox::JsSystem::setHost(*scriptHost);
+		Mh::Scripting::Generated::System::registerSystemQuickJsModule(ctx, obj);
+		Sandbox::JsSystem::exportExtras(ctx, obj, *scriptHost);
 	});
 	jsCore->insertRawModule("Audio", [this](JSContext* ctx, JSValueConst obj) {
 		Sandbox::JsAudio::setHost(*scriptHost);
 		Mh::Scripting::Generated::Audio::registerAudioQuickJsModule(ctx, obj);
 	});
 	jsCore->insertRawModule("GUI", [this](JSContext* ctx, JSValueConst obj) {
-		JS::RegisterGuiClasses(ctx, obj, *scriptHost);
-		JS::RegisterGuiSliderClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiDialClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiLabelClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiLayoutClass(ctx, obj, *scriptHost);
-		// The first script-visible Lotte control: it exercises the widget renderer, the
-		// scene's TextPainter bridge and the window's key/text routing at once.
-		JS::RegisterGuiTextInputClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiCheckBoxClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiComboBoxClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiMenuBarClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiSplitterClass(ctx, obj, *scriptHost);
-		// The delegation surface: models and composite widgets are implemented by the
-		// script, so they are registered after the concrete controls their children use.
-		JS::RegisterGuiModelClasses(ctx, obj, *scriptHost);
-		JS::RegisterGuiListBoxClass(ctx, obj, *scriptHost);
-		JS::RegisterGuiWidgetClass(ctx, obj, *scriptHost);
+		Sandbox::JsGui::setHost(*scriptHost);
+		Mh::Scripting::Generated::GUI::registerGUIQuickJsModule(ctx, obj);
+		Sandbox::JsGui::exportConstants(ctx, obj);
 	});
 	jsCore->insertRawModule("IO", [this](JSContext* ctx, JSValueConst obj) {
 		Sandbox::JsIo::setHost(*scriptHost);

@@ -31,6 +31,8 @@ set(_ut_engine_descriptors
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/EuphServices.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/HarukaAudio.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/LottePresentation.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/PhysFsIo.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/Random.json"
 )
 set(_ut_engine_binding_sources "")
 set(_ut_engine_binding_headers "")
@@ -114,10 +116,14 @@ set(_ut_conformance_descriptors
     "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/Localization.json"
     "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/IO.json"
     "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/Audio.json"
+    "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/System.json"
+    "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/GUI.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/ElvCore.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/EuphServices.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/HarukaAudio.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/LottePresentation.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/PhysFsIo.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/Random.json"
 )
 set(_ut_conformance_sources "")
 foreach(_desc ${_ut_conformance_descriptors})

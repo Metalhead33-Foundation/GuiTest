@@ -2016,6 +2016,60 @@ JSValue qjsCallSetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, JS
 	}
 }
 
+/**
+ * @brief Optional customization hooks invoked by generated `ScriptingGen` QuickJS classes.
+ *
+ * Specialize for a host handle type @p T to provide any subset of:
+ * - `static void onRegistered(JSContext*, JSClassID)`
+ * - `static void onPrototypeCreated(JSContext*, JSValueConst proto, JSClassID)`
+ * - `static void onCreated(JSContext*, JSValueConst obj, Holder& holder, int argc, JSValueConst* argv)`
+ *
+ * @tparam T Wrapped C++ host handle type.
+ */
+template <typename T>
+struct QjsClassHooks {};
+
+/** @brief Invokes `QjsClassHooks<T>::onRegistered` when specialized. */
+template <typename T>
+inline void invokeQjsHookOnRegistered(JSContext* cx, JSClassID classId)
+{
+	if constexpr (requires { QjsClassHooks<T>::onRegistered(cx, classId); }) {
+		QjsClassHooks<T>::onRegistered(cx, classId);
+	} else {
+		(void)cx;
+		(void)classId;
+	}
+}
+
+/** @brief Invokes `QjsClassHooks<T>::onPrototypeCreated` when specialized. */
+template <typename T>
+inline void invokeQjsHookOnPrototypeCreated(JSContext* cx, JSValueConst proto, JSClassID classId)
+{
+	if constexpr (requires { QjsClassHooks<T>::onPrototypeCreated(cx, proto, classId); }) {
+		QjsClassHooks<T>::onPrototypeCreated(cx, proto, classId);
+	} else {
+		(void)cx;
+		(void)proto;
+		(void)classId;
+	}
+}
+
+/** @brief Invokes `QjsClassHooks<T>::onCreated` when specialized. */
+template <typename T, typename Holder>
+inline void invokeQjsHookOnCreated(JSContext* cx, JSValueConst obj, Holder& holder,
+								   int argc, JSValueConst* argv)
+{
+	if constexpr (requires { QjsClassHooks<T>::onCreated(cx, obj, holder, argc, argv); }) {
+		QjsClassHooks<T>::onCreated(cx, obj, holder, argc, argv);
+	} else {
+		(void)cx;
+		(void)obj;
+		(void)holder;
+		(void)argc;
+		(void)argv;
+	}
+}
+
 } // namespace Mh::Scripting::Qjs
 
 #endif // MH_SCRIPTING_QUICKJS_JSBINDINGRUNTIME_HPP

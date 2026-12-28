@@ -1,0 +1,679 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "GUI",
+  "cppNamespace": "Sandbox::JsGui",
+  "headers": ["JS/Wrappers/GUI/GuiHost.hpp"],
+  "values": [
+    {
+      "name": "Resolution",
+      "cppType": "Sandbox::JsGui::Resolution",
+      "fields": [
+        { "name": "width", "type": "f64", "default": 0.0 },
+        { "name": "height", "type": "f64", "default": 0.0 }
+      ]
+    },
+    {
+      "name": "LabelStyleOverride",
+      "cppType": "Sandbox::JsGui::LabelStyleOverride",
+      "fields": [
+        { "name": "face", "type": "optional<string>" },
+        { "name": "colour", "type": "optional<string>" },
+        { "name": "size", "type": "optional<f64>" },
+        { "name": "weight", "type": "optional<f64>" },
+        { "name": "italic", "type": "optional<bool>" },
+        { "name": "underline", "type": "optional<bool>" }
+      ]
+    },
+    {
+      "name": "ButtonColours",
+      "cppType": "Sandbox::JsGui::ButtonColours",
+      "fields": [
+        { "name": "idle", "type": "optional<string>" },
+        { "name": "hover", "type": "optional<string>" },
+        { "name": "active", "type": "optional<string>" },
+        { "name": "disabled", "type": "optional<string>" }
+      ]
+    },
+    {
+      "name": "PaneOptions",
+      "cppType": "Sandbox::JsGui::PaneOptions",
+      "fields": [
+        { "name": "text", "type": "optional<string>" },
+        { "name": "key", "type": "optional<string>" },
+        { "name": "align", "type": "optional<string>" },
+        { "name": "element", "type": "optional<string>" },
+        { "name": "role", "type": "optional<string>" }
+      ]
+    },
+    {
+      "name": "MenuSubItemDef",
+      "cppType": "Sandbox::JsGui::MenuSubItemDef",
+      "fields": [
+        { "name": "text", "type": "optional<string>" },
+        { "name": "key", "type": "optional<string>" },
+        { "name": "command", "type": "optional<string>" },
+        { "name": "separator", "type": "bool", "default": false },
+        { "name": "enabled", "type": "bool", "default": true }
+      ]
+    },
+    {
+      "name": "MenuItemDef",
+      "cppType": "Sandbox::JsGui::MenuItemDef",
+      "fields": [
+        { "name": "text", "type": "optional<string>" },
+        { "name": "key", "type": "optional<string>" },
+        { "name": "command", "type": "optional<string>" },
+        { "name": "separator", "type": "bool", "default": false },
+        { "name": "enabled", "type": "bool", "default": true },
+        { "name": "items", "type": "optional<vector<value:MenuSubItemDef>>" }
+      ]
+    },
+    {
+      "name": "MenuDef",
+      "cppType": "Sandbox::JsGui::MenuDef",
+      "fields": [
+        { "name": "title", "type": "optional<string>" },
+        { "name": "key", "type": "optional<string>" },
+        { "name": "items", "type": "optional<vector<value:MenuItemDef>>" }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "name": "Button",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::ButtonHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "optional<f64>", "default": null, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "optional<f64>", "default": null, "cppSetter": "setOptHeight" },
+              { "name": "enabled", "type": "bool", "default": true, "cppSetter": "setOptEnabled" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" },
+              { "name": "element", "type": "optional<string>", "default": null, "cppSetter": "setOptElement" },
+              { "name": "tooltip", "type": "optional<string>", "default": null, "cppSetter": "setOptTooltip" },
+              { "name": "tooltipTitle", "type": "optional<string>", "default": null, "cppSetter": "setOptTooltipTitle" },
+              { "name": "tooltipIcon", "type": "optional<string>", "default": null, "cppSetter": "setOptTooltipIcon" },
+              { "name": "showTooltipAlways", "type": "optional<bool>", "default": null, "cppSetter": "setOptShowTooltipAlways" },
+              { "name": "colours", "type": "optional<value:ButtonColours>", "default": null, "cppSetter": "setOptColours" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "x", "type": "f64", "cppGet": "x", "cppSet": "setX" },
+        { "name": "y", "type": "f64", "cppGet": "y", "cppSet": "setY" },
+        { "name": "width", "type": "f64", "cppGet": "width", "cppSet": "setWidth" },
+        { "name": "height", "type": "f64", "cppGet": "height", "cppSet": "setHeight" },
+        { "name": "enabled", "type": "bool", "cppGet": "enabled", "cppSet": "setEnabled" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" },
+        { "name": "hovered", "type": "bool", "cppGet": "hovered" },
+        { "name": "pressed", "type": "bool", "cppGet": "pressed" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ],
+      "signals": [
+        { "name": "click", "cppMember": "onClickSignal", "cppArgs": [], "jsEventName": "onClick" }
+      ]
+    },
+    {
+      "name": "Label",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::LabelHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 240.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 32.0, "cppSetter": "setOptHeight" },
+              { "name": "text", "type": "optional<string>", "default": null, "cppSetter": "setOptText" },
+              { "name": "key", "type": "optional<string>", "default": null, "cppSetter": "setOptKey" },
+              { "name": "element", "type": "optional<string>", "default": null, "cppSetter": "setOptElement" },
+              { "name": "role", "type": "optional<string>", "default": null, "cppSetter": "setOptRole" },
+              { "name": "style", "type": "optional<value:LabelStyleOverride>", "default": null, "cppSetter": "setOptStyle" },
+              { "name": "align", "type": "string", "default": "centre", "cppSetter": "setOptAlign" },
+              { "name": "scale", "type": "f64", "default": 1.0, "cppSetter": "setOptScale" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "text", "type": "string", "cppGet": "text", "cppSet": "setText" },
+        { "name": "key", "type": "string", "cppGet": "key", "cppSet": "setKey" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "box", "cppName": "box", "params": [{ "name": "x", "type": "f64" }, { "name": "y", "type": "f64" }, { "name": "width", "type": "f64" }, { "name": "height", "type": "f64" }], "returns": "void" },
+        { "name": "setRole", "cppName": "setRole", "params": [{ "name": "role", "type": "string" }], "returns": "void" },
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ]
+    },
+    {
+      "name": "Slider",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::SliderHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 240.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 32.0, "cppSetter": "setOptHeight" },
+              { "name": "orientation", "type": "string", "default": "horizontal", "cppSetter": "setOptOrientation" },
+              { "name": "look", "type": "string", "default": "gold", "cppSetter": "setOptLook" },
+              { "name": "fill", "type": "string", "default": "none", "cppSetter": "setOptFill" },
+              { "name": "min", "type": "f32", "default": 0.0, "cppSetter": "setOptMin" },
+              { "name": "max", "type": "f32", "default": 1.0, "cppSetter": "setOptMax" },
+              { "name": "step", "type": "f32", "default": 0.0, "cppSetter": "setOptStep" },
+              { "name": "value", "type": "f32", "default": 0.0, "cppSetter": "setOptValue" },
+              { "name": "values", "type": "optional<vector<f32>>", "default": null, "cppSetter": "setOptValues" },
+              { "name": "tickFrequency", "type": "f32", "default": 0.0, "cppSetter": "setOptTickFrequency" },
+              { "name": "tickStyle", "type": "string", "default": "none", "cppSetter": "setOptTickStyle" },
+              { "name": "enabled", "type": "bool", "default": true, "cppSetter": "setOptEnabled" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "value", "type": "f32", "cppGet": "value", "cppSet": "setValue" },
+        { "name": "min", "type": "f32", "cppGet": "min" },
+        { "name": "max", "type": "f32", "cppGet": "max" },
+        { "name": "values", "type": "vector<f32>", "cppGet": "values", "cppSet": "setValues" },
+        { "name": "discrete", "type": "bool", "cppGet": "discrete" },
+        { "name": "stopCount", "type": "f64", "cppGet": "stopCount" },
+        { "name": "tickFrequency", "type": "f32", "cppGet": "tickFrequency", "cppSet": "setTickFrequency" },
+        { "name": "tickStyle", "type": "string", "cppGet": "tickStyle", "cppSet": "setTickStyle" },
+        { "name": "fill", "type": "string", "cppGet": "fill", "cppSet": "setFill" },
+        { "name": "enabled", "type": "bool", "cppGet": "enabled", "cppSet": "setEnabled" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ],
+      "signals": [
+        { "name": "change", "cppMember": "onChangeSignal", "cppArgs": ["f32"], "jsEventName": "onChange" }
+      ]
+    },
+    {
+      "name": "Dial",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::DialHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 120.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 120.0, "cppSetter": "setOptHeight" },
+              { "name": "min", "type": "f32", "default": 0.0, "cppSetter": "setOptMin" },
+              { "name": "max", "type": "f32", "default": 1.0, "cppSetter": "setOptMax" },
+              { "name": "step", "type": "f32", "default": 0.0, "cppSetter": "setOptStep" },
+              { "name": "value", "type": "f32", "default": 0.0, "cppSetter": "setOptValue" },
+              { "name": "values", "type": "optional<vector<f32>>", "default": null, "cppSetter": "setOptValues" },
+              { "name": "ticks", "type": "optional<i32>", "default": null, "cppSetter": "setOptTicks" },
+              { "name": "startAngle", "type": "optional<f64>", "default": null, "cppSetter": "setOptStartAngle" },
+              { "name": "endAngle", "type": "optional<f64>", "default": null, "cppSetter": "setOptEndAngle" },
+              { "name": "enabled", "type": "bool", "default": true, "cppSetter": "setOptEnabled" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "value", "type": "f32", "cppGet": "value", "cppSet": "setValue" },
+        { "name": "min", "type": "f32", "cppGet": "min" },
+        { "name": "max", "type": "f32", "cppGet": "max" },
+        { "name": "values", "type": "vector<f32>", "cppGet": "values", "cppSet": "setValues" },
+        { "name": "discrete", "type": "bool", "cppGet": "discrete" },
+        { "name": "stopCount", "type": "f64", "cppGet": "stopCount" },
+        { "name": "ticks", "type": "i32", "cppGet": "ticks", "cppSet": "setTicks" },
+        { "name": "enabled", "type": "bool", "cppGet": "enabled", "cppSet": "setEnabled" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ],
+      "signals": [
+        { "name": "change", "cppMember": "onChangeSignal", "cppArgs": ["f32"], "jsEventName": "onChange" }
+      ]
+    },
+    {
+      "name": "Layout",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::LayoutHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "width", "type": "optional<f64>", "default": null, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "optional<f64>", "default": null, "cppSetter": "setOptHeight" },
+              { "name": "uiScale", "type": "optional<f64>", "default": null, "cppSetter": "setOptUiScale" },
+              { "name": "minScale", "type": "optional<f64>", "default": null, "cppSetter": "setOptMinScale" },
+              { "name": "maxScale", "type": "optional<f64>", "default": null, "cppSetter": "setOptMaxScale" },
+              { "name": "mode", "type": "optional<string>", "default": null, "cppSetter": "setOptMode" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "width", "type": "f64", "cppGet": "width" },
+        { "name": "height", "type": "f64", "cppGet": "height" },
+        { "name": "uiScale", "type": "f64", "cppGet": "uiScale", "cppSet": "setUiScale" },
+        { "name": "scale", "type": "f64", "cppGet": "scale" },
+        { "name": "aspect", "type": "f64", "cppGet": "aspect" },
+        { "name": "visibleWidth", "type": "f64", "cppGet": "visibleWidth" },
+        { "name": "visibleHeight", "type": "f64", "cppGet": "visibleHeight" },
+        { "name": "mode", "type": "string", "cppGet": "mode" },
+        { "name": "resolution", "type": "value:Resolution", "cppGet": "resolution" }
+      ],
+      "methods": [
+        { "name": "x", "cppName": "x", "params": [{ "name": "fraction", "type": "f64" }], "returns": "f64" },
+        { "name": "y", "cppName": "y", "params": [{ "name": "fraction", "type": "f64" }], "returns": "f64" },
+        { "name": "w", "cppName": "w", "params": [{ "name": "fraction", "type": "f64" }], "returns": "f64" },
+        { "name": "h", "cppName": "h", "params": [{ "name": "fraction", "type": "f64" }], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "TextInput",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::TextInputHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 220.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 28.0, "cppSetter": "setOptHeight" },
+              { "name": "multiline", "type": "bool", "default": false, "cppSetter": "setOptMultiline" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "placeholder", "type": "string", "default": "", "cppSetter": "setOptPlaceholder" },
+              { "name": "text", "type": "string", "default": "", "cppSetter": "setOptText" },
+              { "name": "focused", "type": "bool", "default": false, "cppSetter": "setOptFocused" },
+              { "name": "inputMode", "type": "string", "default": "text", "cppSetter": "setOptInputMode" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "text", "type": "string", "cppGet": "text", "cppSet": "setText" },
+        { "name": "placeholder", "type": "string", "cppGet": "placeholder", "cppSet": "setPlaceholder" },
+        { "name": "inputMode", "type": "string", "cppGet": "inputMode", "cppSet": "setInputMode" },
+        { "name": "focused", "type": "bool", "cppGet": "focused" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ],
+      "signals": [
+        { "name": "change", "cppMember": "onChangeSignal", "cppArgs": ["string"], "jsEventName": "onChange" }
+      ]
+    },
+    {
+      "name": "CheckBox",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::CheckBoxHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 220.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 32.0, "cppSetter": "setOptHeight" },
+              { "name": "text", "type": "string", "default": "", "cppSetter": "setOptText" },
+              { "name": "checked", "type": "bool", "default": false, "cppSetter": "setOptChecked" },
+              { "name": "enabled", "type": "bool", "default": true, "cppSetter": "setOptEnabled" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "checked", "type": "bool", "cppGet": "checked", "cppSet": "setChecked" },
+        { "name": "text", "type": "string", "cppGet": "text", "cppSet": "setText" },
+        { "name": "enabled", "type": "bool", "cppGet": "enabled", "cppSet": "setEnabled" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ],
+      "signals": [
+        { "name": "change", "cppMember": "onChangeSignal", "cppArgs": ["bool"], "jsEventName": "onChange" }
+      ]
+    },
+    {
+      "name": "ComboBox",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::ComboBoxHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 220.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "optional<f64>", "default": null, "cppSetter": "setOptHeight" },
+              { "name": "items", "type": "optional<vector<string>>", "default": null, "cppSetter": "setOptItems" },
+              { "name": "selected", "type": "i32", "default": -1, "cppSetter": "setOptSelected" },
+              { "name": "enabled", "type": "bool", "default": true, "cppSetter": "setOptEnabled" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "index", "type": "i32", "cppGet": "index", "cppSet": "setIndex" },
+        { "name": "text", "type": "string", "cppGet": "text" },
+        { "name": "items", "type": "vector<string>", "cppGet": "items" },
+        { "name": "open", "type": "bool", "cppGet": "open" },
+        { "name": "enabled", "type": "bool", "cppGet": "enabled", "cppSet": "setEnabled" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ],
+      "signals": [
+        { "name": "change", "cppMember": "onChangeSignal", "cppArgs": ["i32"], "jsEventName": "onChange" }
+      ]
+    },
+    {
+      "name": "MenuBar",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::MenuBarHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 800.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 30.0, "cppSetter": "setOptHeight" },
+              { "name": "titleWidth", "type": "f64", "default": 0.0, "cppSetter": "setOptTitleWidth" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" },
+              { "name": "menus", "type": "optional<vector<value:MenuDef>>", "default": null, "cppSetter": "setOptMenus" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "open", "type": "bool", "cppGet": "open" },
+        { "name": "index", "type": "i32", "cppGet": "index" },
+        { "name": "menuCount", "type": "i32", "cppGet": "menuCount" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "openMenu", "cppName": "openMenu", "params": [{ "name": "index", "type": "i32" }], "returns": "void" },
+        { "name": "closeMenu", "cppName": "closeMenu", "params": [], "returns": "void" },
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ],
+      "signals": [
+        { "name": "command", "cppMember": "onCommandSignal", "cppArgs": ["string"], "jsEventName": "onCommand" }
+      ]
+    },
+    {
+      "name": "Splitter",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::SplitterHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 400.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 200.0, "cppSetter": "setOptHeight" },
+              { "name": "orientation", "type": "string", "default": "vertical", "cppSetter": "setOptOrientation" },
+              { "name": "thickness", "type": "optional<f64>", "default": null, "cppSetter": "setOptThickness" },
+              { "name": "minSize", "type": "optional<f64>", "default": null, "cppSetter": "setOptMinSize" },
+              { "name": "minExtra", "type": "optional<f64>", "default": null, "cppSetter": "setOptMinExtra" },
+              { "name": "ratio", "type": "optional<f64>", "default": null, "cppSetter": "setOptRatio" },
+              { "name": "position", "type": "optional<f64>", "default": null, "cppSetter": "setOptPosition" },
+              { "name": "tabStop", "type": "bool", "default": true, "cppSetter": "setOptTabStop" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" },
+              { "name": "first", "type": "optional<value:PaneOptions>", "default": null, "cppSetter": "setOptFirst" },
+              { "name": "second", "type": "optional<value:PaneOptions>", "default": null, "cppSetter": "setOptSecond" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "ratio", "type": "f64", "cppGet": "ratio", "cppSet": "setRatio" },
+        { "name": "position", "type": "f64", "cppGet": "position", "cppSet": "setPosition" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ]
+    },
+    {
+      "name": "ItemModel",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::ItemModelHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "columns", "type": "i32", "default": 1, "cppSetter": "setOptColumns" }
+            ]
+          }
+        }
+      ],
+      "methods": [
+        { "name": "reset", "cppName": "reset", "params": [], "returns": "void" },
+        {
+          "name": "dataChanged",
+          "cppName": "dataChanged",
+          "params": [
+            { "name": "topRow", "type": "i32" },
+            { "name": "leftColumn", "type": "i32" },
+            { "name": "bottomRow", "type": "i32" },
+            { "name": "rightColumn", "type": "i32" },
+            { "name": "roles", "type": "optional<vector<i32>>", "default": null }
+          ],
+          "returns": "void"
+        }
+      ]
+    },
+    {
+      "name": "ListModel",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::ListModelHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": []
+          }
+        }
+      ],
+      "methods": [
+        { "name": "reset", "cppName": "reset", "params": [], "returns": "void" },
+        {
+          "name": "dataChanged",
+          "cppName": "dataChanged",
+          "params": [
+            { "name": "topRow", "type": "i32" },
+            { "name": "leftColumn", "type": "i32" },
+            { "name": "bottomRow", "type": "i32" },
+            { "name": "rightColumn", "type": "i32" },
+            { "name": "roles", "type": "optional<vector<i32>>", "default": null }
+          ],
+          "returns": "void"
+        }
+      ]
+    },
+    {
+      "name": "TableModel",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::TableModelHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "columns", "type": "i32", "default": 1, "cppSetter": "setOptColumns" }
+            ]
+          }
+        }
+      ],
+      "methods": [
+        { "name": "reset", "cppName": "reset", "params": [], "returns": "void" },
+        {
+          "name": "dataChanged",
+          "cppName": "dataChanged",
+          "params": [
+            { "name": "topRow", "type": "i32" },
+            { "name": "leftColumn", "type": "i32" },
+            { "name": "bottomRow", "type": "i32" },
+            { "name": "rightColumn", "type": "i32" },
+            { "name": "roles", "type": "optional<vector<i32>>", "default": null }
+          ],
+          "returns": "void"
+        }
+      ]
+    },
+    {
+      "name": "ListBox",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::ListBoxHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 220.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 160.0, "cppSetter": "setOptHeight" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" },
+              { "name": "overflow", "type": "string", "default": "scroll", "cppSetter": "setOptOverflow" },
+              { "name": "selected", "type": "optional<i32>", "default": null, "cppSetter": "setOptSelected" }
+            ]
+          },
+          "postInit": "finalizeInit"
+        }
+      ],
+      "properties": [
+        { "name": "index", "type": "i32", "cppGet": "index" },
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" },
+        { "name": "overflow", "type": "string", "cppGet": "overflow", "cppSet": "setOverflow" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ]
+    },
+    {
+      "name": "Widget",
+      "version": 1,
+      "cppType": "Sandbox::JsGui::CompositeWidgetHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "optionsBag": {
+            "fields": [
+              { "name": "x", "type": "f64", "default": 0.0, "cppSetter": "setOptX" },
+              { "name": "y", "type": "f64", "default": 0.0, "cppSetter": "setOptY" },
+              { "name": "width", "type": "f64", "default": 0.0, "cppSetter": "setOptWidth" },
+              { "name": "height", "type": "f64", "default": 0.0, "cppSetter": "setOptHeight" },
+              { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
+              { "name": "tabStop", "type": "bool", "default": false, "cppSetter": "setOptTabStop" },
+              { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" }
+            ]
+          }
+        }
+      ],
+      "properties": [
+        { "name": "hidden", "type": "bool", "cppGet": "hidden", "cppSet": "setHidden" }
+      ],
+      "methods": [
+        { "name": "remove", "cppName": "remove", "params": [], "returns": "void" }
+      ]
+    }
+  ]
+}

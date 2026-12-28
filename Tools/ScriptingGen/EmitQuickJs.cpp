@@ -286,6 +286,9 @@ std::string emitQuickJsHeader(const ModuleDescriptor& desc)
 			if (f.defaultValue.present()) {
 				out << "\t\tout." << f.cppName << " = reader.get<" << fieldType << ">("
 					<< cppEscapeString(f.name) << ", " << cppDefaultLiteral(f.defaultValue, f.type, desc) << ");\n";
+			} else if (f.type.kind == TypeKind::Optional) {
+				out << "\t\tout." << f.cppName << " = reader.get<" << fieldType << ">("
+					<< cppEscapeString(f.name) << ", std::nullopt);\n";
 			} else {
 				out << "\t\tout." << f.cppName << " = reader.require<" << fieldType << ">("
 					<< cppEscapeString(f.name) << ");\n";
@@ -513,8 +516,12 @@ std::string emitQuickJsSource(const ModuleDescriptor& desc)
 			out << "\t\tif (JS_IsException(obj)) return JS_EXCEPTION;\n";
 			out << "\t\tauto* holder = new " << holderAlias << "(cx, std::move(instance));\n";
 			out << "\t\tJS_SetOpaque(obj, holder);\n";
+			out << "\t\tMh::Scripting::Qjs::invokeQjsHookOnCreated<" << oCpp
+				<< ">(cx, obj, *holder, argc, argv);\n";
 			for (const auto& s : o.signals) {
 				const std::string evName = s.jsEventName.empty() ? s.name : s.jsEventName;
+				out << "\t\tJS_DefinePropertyValueStr(cx, obj, " << cppEscapeString(evName)
+					<< ", JS_UNDEFINED, JS_PROP_ENUMERABLE | JS_PROP_WRITABLE);\n";
 				if (s.dropArgs.empty()) {
 					out << "\t\tMh::Scripting::Qjs::connectQjsSignal(cx, obj, "
 						<< cppEscapeString(evName) << ", holder->raw()->" << s.cppMember << ", *holder);\n";
@@ -608,6 +615,7 @@ emit_members:
 	out << "\tif (cx == nullptr || !JS_IsObject(targetObj)) return false;\n";
 	for (const auto& o : desc.objects) {
 		const std::string oIdent = sanitizeIdent(o.name);
+		const std::string oCpp = ensureGlobalCpp(o.cppType);
 		const std::string holderAlias = oIdent + "Holder";
 		const std::string cidVar = "g_" + oIdent + "ClassId";
 		const std::size_t ctorArity = o.constructors.empty()
@@ -626,6 +634,8 @@ emit_members:
 		out << "\t\tif (!JS_IsRegisteredClass(JS_GetRuntime(cx), " << cidVar << ")) {\n";
 		out << "\t\t\tif (JS_NewClass(JS_GetRuntime(cx), " << cidVar << ", &def) < 0) return false;\n";
 		out << "\t\t}\n";
+		out << "\t\tMh::Scripting::Qjs::invokeQjsHookOnRegistered<" << oCpp
+			<< ">(cx, " << cidVar << ");\n";
 		out << "\t\tstatic const JSCFunctionListEntry kProto[] = {\n";
 		out << "\t\t\tJS_CGETSET_DEF(\"valid\", get_valid_" << oIdent << ", nullptr),\n";
 		out << "\t\t\tJS_CFUNC_DEF(\"dispose\", 0, fn_dispose_" << oIdent << "),\n";
@@ -642,6 +652,8 @@ emit_members:
 		out << "\t\t};\n";
 		out << "\t\tJSValue proto = JS_NewObjectProto(cx, JS_NULL);\n";
 		out << "\t\tJS_SetPropertyFunctionList(cx, proto, kProto, static_cast<int>(sizeof(kProto) / sizeof(kProto[0])));\n";
+		out << "\t\tMh::Scripting::Qjs::invokeQjsHookOnPrototypeCreated<" << oCpp
+			<< ">(cx, proto, " << cidVar << ");\n";
 		out << "\t\tJSValue ctor = JS_NewCFunction2(cx, ctor_" << oIdent << ", " << cppEscapeString(o.name)
 			<< ", " << ctorArity << ", JS_CFUNC_constructor, 0);\n";
 		out << "\t\tJS_SetConstructor(cx, ctor, proto);\n";

@@ -291,8 +291,9 @@ Phases 0–6 are implemented. Open follow-ups:
       `Wasm::Delegate` factory emission into live callable `WASM::nativeImport` thunk bodies.
 - [ ] Optional `libclang` or SWIG/Glue cross-check mode validating `mh.scripting/1` signatures
       against real C++ headers.
-- [ ] Migrate the remaining hand-written `Sandbox/JS/Wrappers/{GUI,System,Util}/*` direct-QuickJS
-      wrappers onto `mh.scripting/1` descriptors as needed.
+- [x] Migrate the remaining hand-written `Sandbox/JS/Wrappers/{GUI,System,Util}/*` direct-QuickJS
+      wrappers onto `mh.scripting/1` descriptors (`GUI.json`, `System.json`, `Random.json`) and
+      shared host facades (`PhysFsIoHost.hpp`, `RandomHost.hpp`, `HarukaAudioHost.hpp`).
 - [ ] Optional standalone plugin test binary (currently tests live in `UnitTests` under
       `[scripting][*]`).
 - [ ] Optional `Haruka`/`Sepha`/`Lotte` convenience adapter sub-headers beyond header-only
