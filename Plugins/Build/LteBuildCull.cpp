@@ -256,7 +256,7 @@ bool BuildCuller::build(const BuildMap& map, const BuildArtBank* art)
 	sectors_.resize(map.sectors.size());
 
 	const auto pushDrawable = [&](std::size_t sectorIndex, std::int16_t picnum,
-								  std::uint32_t firstIndex) {
+								  std::uint32_t firstIndex, bool water = false) {
 		if (triangleIndices_.size() - firstIndex < 3u) {
 			triangleIndices_.resize(firstIndex);
 			return;
@@ -265,6 +265,7 @@ bool BuildCuller::build(const BuildMap& map, const BuildArtBank* art)
 		d.picnum = picnum >= 0 ? static_cast<std::uint32_t>(picnum) : 0u;
 		d.firstIndex = firstIndex;
 		d.indexCount = static_cast<std::uint32_t>(triangleIndices_.size()) - firstIndex;
+		d.water = water;
 		const std::uint32_t idx = static_cast<std::uint32_t>(drawables_.size());
 		drawables_.push_back(d);
 		sectors_[sectorIndex].drawables.push_back(idx);
@@ -486,7 +487,9 @@ bool BuildCuller::build(const BuildMap& map, const BuildArtBank* art)
 				triangleIndices_.push_back(base + 1u);
 				triangleIndices_.push_back(base + 2u);
 			}
-			pushDrawable(secIdx, picnum, first);
+			const bool isWater = (!ceiling && sec.loTag == BuildSector::kLoTagAboveWater)
+				|| (ceiling && sec.loTag == BuildSector::kLoTagUnderwater);
+			pushDrawable(secIdx, picnum, first, isWater);
 		};
 
 		emitCap(false); // floor
@@ -502,6 +505,8 @@ bool BuildCuller::build(const BuildMap& map, const BuildArtBank* art)
 	std::vector<std::uint32_t> order(drawables_.size());
 	std::iota(order.begin(), order.end(), 0u);
 	std::stable_sort(order.begin(), order.end(), [this](std::uint32_t a, std::uint32_t b) {
+		if (drawables_[a].water != drawables_[b].water)
+			return !drawables_[a].water;
 		return drawables_[a].picnum < drawables_[b].picnum;
 	});
 	for (std::uint32_t rank = 0; rank < order.size(); ++rank)
@@ -646,12 +651,14 @@ void BuildCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye,
 		const Drawable& d = drawables_[idx];
 		if (d.indexCount == 0u)
 			continue;
-		if (!out.batches.empty() && out.batches.back().picnum == d.picnum) {
+		if (!out.batches.empty() && out.batches.back().picnum == d.picnum
+			&& out.batches.back().water == d.water) {
 			out.batches.back().indexCount += d.indexCount;
 		} else {
 			out.batches.push_back(BuildBatch { d.picnum,
 											   static_cast<std::uint32_t>(out.indices.size()),
-											   d.indexCount });
+											   d.indexCount,
+											   d.water });
 		}
 		out.indices.insert(out.indices.end(), triangleIndices_.begin() + d.firstIndex,
 						   triangleIndices_.begin() + d.firstIndex + d.indexCount);

@@ -9,11 +9,16 @@
  */
 #include <GuiScene.hpp>
 #include <JS/Wrappers/Io/IoHost.hpp>
+#include <Lotte/GFX/LteKaldiContext.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <ScriptHost.hpp>
 #include <Scripting/QuickJS/JsBindingRuntime.hpp>
-
+#ifdef MH_SCRIPTING_HAS_WASMJIT
+#include <WasmBase/WasmBackendRegistry.hpp>
+#endif
+#include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -66,6 +71,13 @@ struct RichTextOptions {
 struct Viewport {
 	double width = 0.0;
 	double height = 0.0;
+};
+
+/** @brief Dynamically discovered renderer or WasmJIT backend metadata. */
+struct BackendInfo {
+	std::string fileName;
+	std::string name;
+	std::string version;
 };
 
 /** @brief Formats a linear colour as `#RRGGBBAA`. */
@@ -279,6 +291,36 @@ inline void setConfigNumber(std::string section, std::string key, double number)
 	} else {
 		target.setFloat(key, static_cast<float>(number));
 	}
+}
+
+/** @brief Dynamically discovers Kaldi renderer backends next to the executable. */
+inline std::vector<BackendInfo> kaldiBackends()
+{
+	std::vector<BackendInfo> out;
+	for (const Lotte::Gfx::KaldiBackendInfo& info : Lotte::Gfx::discoverKaldiBackends()) {
+		out.push_back(BackendInfo { info.fileName, info.rendererName, info.version });
+	}
+	return out;
+}
+
+/** @brief Dynamically discovers WasmJIT backend plugins and registered in-process backends. */
+inline std::vector<BackendInfo> wasmBackends()
+{
+	std::vector<BackendInfo> out;
+#ifdef MH_SCRIPTING_HAS_WASMJIT
+	std::vector<std::string> seenNames;
+	for (const WASM::BackendPluginInfo& info : WASM::listBackendPlugins()) {
+		const std::string fileName = std::filesystem::path(info.path).filename().string();
+		out.push_back(BackendInfo { fileName, info.name, info.version });
+		seenNames.push_back(info.name);
+	}
+	for (const std::string& name : WASM::backendNames()) {
+		if (std::find(seenNames.begin(), seenNames.end(), name) == seenNames.end()) {
+			out.push_back(BackendInfo { std::string(), name, std::string() });
+		}
+	}
+#endif
+	return out;
 }
 
 /** @brief Returns the current window viewport dimensions. */

@@ -865,3 +865,63 @@ TEST_CASE("The foam diffusion spreads a spike periodically and leaves a flat fie
 	CHECK(diffuseOceanFoam(std::span<const float>(spike).first(8), size, 0.5f).empty());
 	CHECK(diffuseOceanFoam(spike, 0u, 0.5f).empty());
 }
+
+TEST_CASE("WaterPass emits OpDrawPatches with controlPoints=3 when dynamicTessellation is enabled",
+	"[ocean][water][tess]")
+{
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	WaterPass water = WaterPass::create(factory);
+	REQUIRE(water.isValid());
+	REQUIRE(water.supportsTessellation());
+
+	RenderTargetDescription desc;
+	desc.width = 64;
+	desc.height = 64;
+	desc.colorFormat = Kld::TextureFormat::RGBA16F;
+	desc.depth = true;
+	const RenderTarget target = RenderTarget::create(factory, desc);
+	const MeshData grid = waterGridMesh(2u, 20.0f);
+	const UploadedMesh uploaded = uploadMesh(commands, grid);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(grid);
+	REQUIRE_FALSE(ranges.empty());
+
+	FrameUniforms frame {};
+	WaterDrawOptions options;
+	options.dynamicTessellation = true;
+	options.doubleSided = true;
+	options.tessMinEdgeLength = 1.25f;
+	options.tessDistanceScale = 0.08f;
+	options.tessMaxFactor = 12.0f;
+
+	const std::size_t beforeTess = writeOps(commands).size();
+	water.record(target, frame, 42u, 43u, uploaded.view(grid), ranges.front(), options);
+	const std::vector<Kld::GfxOp> tessOps = opsSince(commands, beforeTess);
+	const std::vector<Kld::GfxOp> patches = opsOf(tessOps, Kld::Opcode::DrawPatches);
+	REQUIRE(patches.size() == 1u);
+	CHECK(patches.front().opt.opDrawPatches.controlPoints == 3u);
+	CHECK(patches.front().opt.opDrawPatches.patchCount == ranges.front().indexCount / 3u);
+	CHECK(countOps(tessOps, Kld::Opcode::DrawIndexedTriangles) == 0u);
+
+	bool foundTessConstants = false;
+	for (const Kld::GfxOp& op : opsOf(tessOps, Kld::Opcode::UpdateBufferObject)) {
+		if (op.opt.opUpdateBufferObject.size == sizeof(WaterConstants)
+			&& op.opt.opUpdateBufferObject.data != nullptr) {
+			WaterConstants constants {};
+			std::memcpy(&constants, op.opt.opUpdateBufferObject.data, sizeof(constants));
+			if (constants.texelSize.z == Catch::Approx(1.25f)
+				&& constants.texelSize.w == Catch::Approx(0.08f)
+				&& constants.foamColour.w == Catch::Approx(12.0f)) {
+				foundTessConstants = true;
+			}
+		}
+	}
+	CHECK(foundTessConstants);
+
+	options.dynamicTessellation = false;
+	const std::size_t beforeFlat = writeOps(commands).size();
+	water.record(target, frame, 42u, 43u, uploaded.view(grid), ranges.front(), options);
+	const std::vector<Kld::GfxOp> flatOps = opsSince(commands, beforeFlat);
+	CHECK(countOps(flatOps, Kld::Opcode::DrawPatches) == 0u);
+	CHECK(countOps(flatOps, Kld::Opcode::DrawIndexedTriangles) == 1u);
+}

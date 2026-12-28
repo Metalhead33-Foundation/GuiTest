@@ -44,8 +44,10 @@
 #include <Kaldi/KldNativeWindow.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -195,6 +197,43 @@ private:
 	/** @brief Factory over @ref commands_ and @ref device_. */
 	ResourceFactory resources_;
 };
+
+/** @brief Metadata discovered from one dynamically loadable Kaldi backend library. */
+struct KaldiBackendInfo {
+	/** @brief Bare filename (e.g. `libKaldiGL.so`), suitable for config persistence. */
+	std::string fileName;
+	/** @brief Full filesystem path that was probed. */
+	std::string path;
+	/** @brief Human-readable backend name from `kld_get_renderer_name()`. */
+	std::string rendererName;
+	/** @brief Version string from `kld_get_version()`, or empty if absent. */
+	std::string version;
+};
+
+/**
+ * @brief Probes one shared library for Kaldi backend entry points without creating a device.
+ *
+ * Uses `RTLD_LOCAL` on POSIX and verifies with `dladdr` / `GetModuleHandleEx` that the resolved
+ * entry points originate from @p path itself rather than from an already-loaded global backend.
+ *
+ * @param path Filesystem path to the candidate shared library.
+ * @return Populated metadata when @p path is a valid Kaldi backend, or `std::nullopt` otherwise.
+ */
+[[nodiscard]] MH_LOTTE_API std::optional<KaldiBackendInfo> probeKaldiBackend(
+	const std::string& path);
+
+/**
+ * @brief Dynamically discovers every Kaldi renderer backend library in @p directory.
+ *
+ * Scans regular shared-library files (matching the platform suffix `.so`, `.dylib`, or `.dll`)
+ * with no hardcoded backend list or filename prefix filter, probes each candidate via
+ * @ref probeKaldiBackend, deduplicates by filename, and sorts by renderer name then filename.
+ *
+ * @param directory Directory to scan; empty defaults to @ref Elv::Util::executableDirectory.
+ * @return Sorted list of valid discovered Kaldi backends.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<KaldiBackendInfo> discoverKaldiBackends(
+	const std::string& directory = {});
 
 } // namespace Gfx
 } // namespace Lotte

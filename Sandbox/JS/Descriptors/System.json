@@ -34,6 +34,15 @@
         { "name": "width", "type": "f64", "default": 0.0 },
         { "name": "height", "type": "f64", "default": 0.0 }
       ]
+    },
+    {
+      "name": "BackendInfo",
+      "cppType": "Sandbox::JsSystem::BackendInfo",
+      "fields": [
+        { "name": "fileName", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "version", "type": "string" }
+      ]
     }
   ],
   "objects": [
@@ -138,6 +147,18 @@
         { "name": "value", "type": "bool" }
       ],
       "returns": "void"
+    },
+    {
+      "name": "kaldiBackends",
+      "cppName": "kaldiBackends",
+      "params": [],
+      "returns": "vector<value:BackendInfo>"
+    },
+    {
+      "name": "wasmBackends",
+      "cppName": "wasmBackends",
+      "params": [],
+      "returns": "vector<value:BackendInfo>"
     }
   ]
 }

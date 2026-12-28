@@ -434,6 +434,7 @@ add_executable(UnitTests
     tests/graphics/ShellTests.cpp
     tests/graphics/GrassTests.cpp
     tests/graphics/OceanTests.cpp
+    tests/graphics/KaldiBackendDiscoveryTests.cpp
     tests/graphics/materials/MaterialSeamTests.cpp
     tests/graphics/materials/ProceduralMaterialGpuTests.cpp
     tests/graphics/materials/IconGpuTests.cpp

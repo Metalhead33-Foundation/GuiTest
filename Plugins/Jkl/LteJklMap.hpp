@@ -114,8 +114,15 @@ struct JklSurface {
 
 /** @brief One 3D convex sector in `SECTION: SECTORS`. */
 struct JklSector {
+	/// @brief Sector flag bit marking an underwater sector (`0x2`).
+	static constexpr std::uint32_t kFlagUnderwater = 0x2u;
 	/// @brief Sector flags word.
 	std::uint32_t flags = 0;
+	/** @brief True when this sector is flagged underwater (`flags & 0x2`). */
+	[[nodiscard]] bool isUnderwater() const noexcept
+	{
+		return (flags & kFlagUnderwater) != 0u;
+	}
 	/// @brief Sector ambient light in `[0, 1]`.
 	float ambientLight = 0.0f;
 	/// @brief Sector extra light.

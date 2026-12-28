@@ -131,6 +131,9 @@ constexpr RequiredModule requiredModules[] = {
 	{ "ocean_foam.comp", Kld::ShaderStage::Compute },
 	{ "water.vert", Kld::ShaderStage::Vertex },
 	{ "water.frag", Kld::ShaderStage::Fragment },
+	{ "water_tess.vert", Kld::ShaderStage::Vertex },
+	{ "water_tess.hull", Kld::ShaderStage::TessControl },
+	{ "water_tess.domain", Kld::ShaderStage::TessEvaluation },
 	{ "grass_cull.comp", Kld::ShaderStage::Compute },
 	{ "grass_compact.comp", Kld::ShaderStage::Compute },
 	{ "grass_shadow.vert", Kld::ShaderStage::Vertex },
@@ -310,6 +313,32 @@ TEST_CASE("The coverage probe writes the sample mask and GL gates it on sample s
 	const std::string essl = GL::spirvToGlsl(probe->descriptor(), es);
 	CHECK(essl.find("gl_SampleMask") != std::string::npos);
 	CHECK(essl.find("gl_SampleID") != std::string::npos);
+}
+
+TEST_CASE("Tessellated water stages only apply GL clip-space fixup on the domain shader",
+		  "[shader][embedded][gl][tess]")
+{
+	using namespace Lotte::Gfx;
+	GL::GlslOptions desktop;
+	desktop.version = 430;
+	desktop.es = false;
+	GL::GlslOptions es;
+	es.version = 320;
+	es.es = true;
+
+	for (const GL::GlslOptions& opts : { desktop, es }) {
+		CAPTURE(opts.version, opts.es);
+		const std::string vert =
+			GL::spirvToGlsl(embeddedShader("water_tess.vert").descriptor(), opts);
+		const std::string hull =
+			GL::spirvToGlsl(embeddedShader("water_tess.hull").descriptor(), opts);
+		const std::string domain =
+			GL::spirvToGlsl(embeddedShader("water_tess.domain").descriptor(), opts);
+		CHECK(vert.find("gl_Position") == std::string::npos);
+		CHECK(hull.find("gl_Position") == std::string::npos);
+		CHECK(domain.find("gl_Position.z = 2.0 * gl_Position.z - gl_Position.w")
+			!= std::string::npos);
+	}
 }
 
 TEST_CASE("A pipeline built from embedded modules keeps their words", "[shader][embedded]")

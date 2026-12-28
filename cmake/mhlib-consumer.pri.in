@@ -32,6 +32,8 @@ LIBS += \
     @MHLIB_CONSUMER_SCRIPTING_LIBS@ \
     -L$$MHLIB_BUILD_DIR/WasmJIT/WasmBase -lWasmBase
 
+unix: QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN\'
+
 unix: QMAKE_RPATHDIR += \
     $$MHLIB_BUILD_DIR/Lib/Elvavena \
     $$MHLIB_BUILD_DIR/Lib/Euphemy \
@@ -52,6 +54,49 @@ unix: QMAKE_RPATHDIR += \
     $$MHLIB_BUILD_DIR/Plugins/Daggerfall \
     $$MHLIB_BUILD_DIR/Plugins/Scripting \
     $$MHLIB_BUILD_DIR/WasmJIT/WasmBase
+
+unix: MHLIB_RUNTIME_LIBS += \
+    $$MHLIB_BUILD_DIR/Lib/Elvavena/libElvavena.so \
+    $$MHLIB_BUILD_DIR/Lib/Euphemy/libEuphemy.so \
+    $$MHLIB_BUILD_DIR/Lib/Lotte/libLotte.so \
+    $$MHLIB_BUILD_DIR/Lib/Haruka/libHaruka.so \
+    $$MHLIB_BUILD_DIR/Lib/Sepha/libSepha.so \
+    $$MHLIB_BUILD_DIR/Plugins/Gltf/libLotteGltf.so \
+    $$MHLIB_BUILD_DIR/Plugins/Assimp/libLotteAssimp.so \
+    $$MHLIB_BUILD_DIR/Plugins/Procedural/libLotteProcedural.so \
+    $$MHLIB_BUILD_DIR/Plugins/Bsp/libLotteBsp.so \
+    $$MHLIB_BUILD_DIR/Plugins/Jkl/libLotteJkl.so \
+    $$MHLIB_BUILD_DIR/Plugins/Build/libLotteBuild.so \
+    $$MHLIB_BUILD_DIR/Plugins/Daggerfall/libLotteDaggerfall.so \
+    @MHLIB_CONSUMER_SCRIPTING_DEPS@ \
+    $$MHLIB_BUILD_DIR/WasmJIT/WasmBase/libWasmBase.so
+
+unix: {
+    _MHLIB_OPTIONAL_SO = \
+        $$MHLIB_BUILD_DIR/Lib/KaldiGL/libKaldiGL.so \
+        $$MHLIB_BUILD_DIR/Lib/KaldiGLES/libKaldiGLES.so \
+        $$MHLIB_BUILD_DIR/Lib/KaldiVK/libKaldiVK.so \
+        $$MHLIB_BUILD_DIR/Lib/KaldiD3D11/libKaldiD3D11.so \
+        $$MHLIB_BUILD_DIR/Lib/KaldiD3D12/libKaldiD3D12.so \
+        $$files($$MHLIB_BUILD_DIR/WasmJIT/WasmBase/libWasmBase.so*) \
+        $$files($$MHLIB_BUILD_DIR/WasmJIT/LibJit/libLibJit.so*) \
+        $$files($$MHLIB_BUILD_DIR/WasmJIT/*/libwasmjit-backend-*.so)
+    for(_lib, _MHLIB_OPTIONAL_SO) {
+        exists($$_lib): MHLIB_RUNTIME_LIBS += $$_lib
+    }
+    MHLIB_RUNTIME_LIBS = $$unique(MHLIB_RUNTIME_LIBS)
+}
+
+win32: {
+    _MHLIB_OPTIONAL_DLL = \
+        $$files($$MHLIB_BUILD_DIR/Lib/*/*.dll) \
+        $$files($$MHLIB_BUILD_DIR/Plugins/*/*.dll) \
+        $$files($$MHLIB_BUILD_DIR/WasmJIT/*/*.dll)
+    for(_lib, _MHLIB_OPTIONAL_DLL) {
+        exists($$_lib): MHLIB_RUNTIME_LIBS += $$_lib
+    }
+    MHLIB_RUNTIME_LIBS = $$unique(MHLIB_RUNTIME_LIBS)
+}
 
 unix: PRE_TARGETDEPS += \
     $$MHLIB_BUILD_DIR/Lib/Elvavena/libElvavena.so \

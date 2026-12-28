@@ -36,23 +36,27 @@ std::string loaderName(const std::string& path)
 /**
  * @brief Loads a dynamic library from a C-string path.
  * @param path Filesystem path to the dynamic library module.
+ * @param localScope When true on POSIX, opens with `RTLD_LOCAL` instead of `RTLD_GLOBAL`.
  */
-DynamicLibrary::DynamicLibrary(const char* path)
-	: DynamicLibrary(std::string(path != nullptr ? path : ""))
+DynamicLibrary::DynamicLibrary(const char* path, bool localScope)
+	: DynamicLibrary(std::string(path != nullptr ? path : ""), localScope)
 {
 }
 
 /**
  * @brief Loads a dynamic library from a string path.
  * @param path Filesystem path to the dynamic library module.
+ * @param localScope When true on POSIX, opens with `RTLD_LOCAL` instead of `RTLD_GLOBAL`.
  */
-DynamicLibrary::DynamicLibrary(const std::string& path)
+DynamicLibrary::DynamicLibrary(const std::string& path, bool localScope)
 #ifdef _WIN32
 	: module(LoadLibraryA(loaderName(path).c_str()), freeLibWin)
 #elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
-	: module(dlopen(loaderName(path).c_str(), RTLD_LAZY | RTLD_GLOBAL), dlclose)
+	: module(dlopen(loaderName(path).c_str(),
+					RTLD_LAZY | (localScope ? RTLD_LOCAL : RTLD_GLOBAL)), dlclose)
 #endif
 {
+	(void)localScope;
 }
 
 const std::string& executableDirectory()

@@ -35,6 +35,7 @@
  * | the textures | `Lotte::Gfx::decodeImagePayload`, `ResourceFactory::createTexture2D` | a third image decoder |
  * | the target | `Lotte::Gfx::RenderTarget` | a second framebuffer |
  */
+#include "FancyWaterOverlay.hpp"
 #include "SceneSurface.hpp"
 #include "SceneView.hpp"
 #include <Elvavena/Io/ElvIoSystem.hpp>
@@ -97,11 +98,12 @@ public:
 	 *        slash), for example `/rtcw/`: a surface named `textures/wall01` reads
 	 *        `/rtcw/textures/wall01.tga` (or `.jpg`, `.png`).
 	 * @param width,height Initial target size.
+	 * @param fancyWater Opt-in replacement of water surfaces with dynamic tessellated FFT ocean.
 	 * @return The view; @ref isValid is false and @ref error says why when loading failed.
 	 */
 	[[nodiscard]] static std::unique_ptr<BspScene> create(Lotte::Gfx::KaldiContext& context,
 			Elv::Io::System& io, const std::string& levelPath, const std::string& textureRoot,
-			std::uint16_t width, std::uint16_t height);
+			std::uint16_t width, std::uint16_t height, bool fancyWater = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] glm::uvec2 size() const noexcept override;
@@ -214,6 +216,9 @@ private:
 	std::optional<Lotte::Buffer> shadowIndexBuffer_;
 	std::uint32_t shadowIndexCount_ = 0u;
 	std::vector<BatchTexture> batchTextures_;
+	std::vector<bool> textureIsWater_;
+	std::vector<glm::vec3> waterPositions_;
+	std::unique_ptr<FancyWaterOverlay> fancyWater_;
 	std::size_t unresolvedTextures_ = 0u;
 	SceneCamera camera_;
 	Lotte::Gfx::FrameUniforms frame_;

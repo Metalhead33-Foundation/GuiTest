@@ -39,7 +39,16 @@ void applyOptions(spirv_cross::CompilerGLSL& glsl, const GlslOptions& options)
 	spirv_cross::CompilerGLSL::Options glslOptions;
 	glslOptions.version = options.version;
 	glslOptions.es = options.es;
-	glslOptions.vertex.fixup_clipspace = options.fixupClipspace;
+	// Only apply the [0, 1] -> [-1, 1] depth fixup when the stage actually writes gl_Position.
+	// Tessellation pass-through vertex shaders and hull (tess-control) shaders do not declare
+	// gl_Position, and SPIRV-Cross otherwise emits an undeclared assignment to gl_Position.
+	bool writesPosition = false;
+	if (options.fixupClipspace
+		&& glsl.get_execution_model() != spv::ExecutionModelTessellationControl) {
+		glsl.update_active_builtins();
+		writesPosition = glsl.has_active_builtin(spv::BuiltInPosition, spv::StorageClassOutput);
+	}
+	glslOptions.vertex.fixup_clipspace = options.fixupClipspace && writesPosition;
 	glslOptions.vulkan_semantics = options.vulkanSemantics;
 	glslOptions.fragment.default_float_precision = options.fragmentFloatPrecision;
 	glslOptions.fragment.default_int_precision = options.fragmentIntPrecision;

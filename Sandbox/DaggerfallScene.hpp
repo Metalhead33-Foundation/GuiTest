@@ -20,6 +20,7 @@
  * | skybox & IBL | `Lotte::Gfx::SkyboxPass`, `IblPrefilterPass` | a second sky or cubemap prefilter |
  * | HDR, SSAO, bloom, tonemap | `Lotte::Gfx::HdrChain`, `GradeSettings` | a second post chain |
  */
+#include "FancyWaterOverlay.hpp"
 #include "SceneSurface.hpp"
 #include "SceneView.hpp"
 #include <Elvavena/Io/ElvIoSystem.hpp>
@@ -81,11 +82,12 @@ public:
 	 * @param io Mounted virtual filesystem carrying `/daggerfall` (`ARENA2`) and the shared skybox.
 	 * @param arena2Root Virtual root directory holding `WOODS.WLD`, `PAL.PAL` and `TEXTURE.302`.
 	 * @param width,height Initial target size.
+	 * @param fancyWater Opt-in replacement of water surfaces with dynamic tessellated FFT ocean.
 	 * @return The view; @ref isValid is false and @ref error explains why on failure.
 	 */
 	[[nodiscard]] static std::unique_ptr<DaggerfallScene> create(Lotte::Gfx::KaldiContext& context,
 			Elv::Io::System& io, const std::string& arena2Root,
-			std::uint16_t width, std::uint16_t height);
+			std::uint16_t width, std::uint16_t height, bool fancyWater = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] glm::uvec2 size() const noexcept override;
@@ -178,6 +180,7 @@ private:
 
 	Lotte::Gfx::RenderTarget target_;
 	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	std::unique_ptr<FancyWaterOverlay> fancyWater_;
 	Lotte::Gfx::GradeSettings grade_;
 	Kld::TextureFormat outputFormat_ = Kld::TextureFormat::RGBA8U;
 	Lotte::Gfx::ForwardPass pass_;

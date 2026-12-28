@@ -322,8 +322,11 @@ void BspShaderTable::parse(std::string_view text)
 				else if (parm == "nodraw" || parm == "hint" || parm == "skip")
 					activeInfo.nodraw = true;
 				else if (parm == "trans" || parm == "water" || parm == "slime" ||
-						 parm == "lava" || parm == "alphashadow")
+						 parm == "lava" || parm == "alphashadow") {
 					activeInfo.translucent = true;
+					if (parm == "water")
+						activeInfo.water = true;
+				}
 			} else if (keyword == "skyparms") {
 				activeInfo.sky = true;
 			} else if (keyword == "polygonoffset") {

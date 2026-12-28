@@ -21,6 +21,7 @@
  * | skybox & IBL | `Lotte::Gfx::SkyboxPass`, `IblPrefilterPass` | a second sky or cubemap prefilter |
  * | HDR, SSAO, bloom, tonemap | `Lotte::Gfx::HdrChain`, `GradeSettings` | a second post chain |
  */
+#include "FancyWaterOverlay.hpp"
 #include "SceneSurface.hpp"
 #include "SceneView.hpp"
 #include <Elvavena/Io/ElvIoSystem.hpp>
@@ -80,12 +81,13 @@ public:
 	 * @param resourceArchives Ordered list of `.gob` virtual paths searched for `.cmp` and `.mat`
 	 *        resources.
 	 * @param width,height Initial target size.
+	 * @param fancyWater Opt-in replacement of water surfaces with dynamic tessellated FFT ocean.
 	 * @return The view; @ref isValid is false and @ref error explains why on failure.
 	 */
 	[[nodiscard]] static std::unique_ptr<JklScene> create(Lotte::Gfx::KaldiContext& context,
 			Elv::Io::System& io, const std::string& levelArchive, const std::string& levelEntry,
 			const std::vector<std::string>& resourceArchives,
-			std::uint16_t width, std::uint16_t height);
+			std::uint16_t width, std::uint16_t height, bool fancyWater = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] glm::uvec2 size() const noexcept override;
@@ -183,6 +185,8 @@ private:
 	std::optional<Lotte::Buffer> shadowIndexBuffer_;
 	std::uint32_t shadowIndexCount_ = 0u;
 	std::vector<BatchTexture> batchTextures_;
+	std::vector<glm::vec3> waterPositions_;
+	std::unique_ptr<FancyWaterOverlay> fancyWater_;
 	std::size_t unresolvedTextures_ = 0u;
 	SceneCamera camera_;
 	Lotte::Gfx::FrameUniforms frame_;

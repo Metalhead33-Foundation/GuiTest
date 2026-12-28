@@ -67,6 +67,8 @@ struct BuildBatch {
 	std::uint32_t firstIndex = 0;
 	/// @brief Number of indices in the batch.
 	std::uint32_t indexCount = 0;
+	/// @brief True when this batch represents a water surface (`loTag` 1 floor / `loTag` 2 ceiling).
+	bool water = false;
 };
 
 /** @brief Per-frame output of @ref BuildCuller::cull. */
@@ -182,6 +184,7 @@ private:
 		std::uint32_t firstIndex = 0;
 		std::uint32_t indexCount = 0;
 		std::uint32_t rank = 0;
+		bool water = false;
 	};
 
 	struct Portal {

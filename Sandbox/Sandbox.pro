@@ -71,6 +71,7 @@ SOURCES += main.cpp sandbox.cpp \
     JklScene.cpp \
     BuildScene.cpp \
     DaggerfallScene.cpp \
+    FancyWaterOverlay.cpp \
     RenderSurfaceView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
@@ -94,6 +95,7 @@ HEADERS += sandbox.hpp \
     JklScene.hpp \
     BuildScene.hpp \
     DaggerfallScene.hpp \
+    FancyWaterOverlay.hpp \
     RenderSurfaceView.hpp \
     AudioLock.hpp \
     SoundPrepare.hpp \
@@ -163,6 +165,15 @@ COPIES += localization_english
 gfx_fld.files = $$files($$PWD/gfx/*)
 gfx_fld.path = $$OUT_PWD/gfx
 COPIES += gfx_fld
+
+# Co-locate all built runtime shared libraries (core, plugins, WasmJIT backends,
+# and every built Kaldi renderer backend) beside the Sandbox executable so runtime
+# discovery matches the shipped-game layout.
+!isEmpty(MHLIB_RUNTIME_LIBS) {
+    runtime_libs.files = $$MHLIB_RUNTIME_LIBS
+    runtime_libs.path = $$OUT_PWD
+    COPIES += runtime_libs
+}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Offline shader compilation

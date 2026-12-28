@@ -398,8 +398,26 @@ BackendPluginInfo probeBackendPlugin(const std::string& path)
 	throw std::runtime_error("backend plugin probing is not implemented on this"
 			" platform (docs/BACKEND_PLUGIN_ABI.md BP-3)");
 #else
+	std::set<std::string> registeredBefore;
+	{
+		std::lock_guard<std::mutex> lock(registryMutex());
+		for (const auto& entry : registry())
+			registeredBefore.insert(entry.first);
+	}
+	const auto cleanupProbeRegistrations = [&registeredBefore] {
+		std::lock_guard<std::mutex> lock(registryMutex());
+		Registry& reg = registry();
+		for (auto it = reg.begin(); it != reg.end(); ) {
+			if (registeredBefore.find(it->first) == registeredBefore.end())
+				it = reg.erase(it);
+			else
+				++it;
+		}
+	};
+
 	void* handle = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 	if (handle == nullptr) {
+		cleanupProbeRegistrations();
 		const char* reason = ::dlerror();
 		failPlugin("cannot probe backend plugin '" + path + "': "
 				+ (reason != nullptr ? reason : "unknown loader error"));
@@ -408,6 +426,7 @@ BackendPluginInfo probeBackendPlugin(const std::string& path)
 	const auto query = reinterpret_cast<wasmjit_backend_query_fn>(
 			::dlsym(handle, "wasmjit_backend_query"));
 	if (query == nullptr) {
+		cleanupProbeRegistrations();
 		::dlclose(handle);
 		failPlugin("'" + path + "' is not a WasmJit backend plugin: no"
 				" wasmjit_backend_query export (docs/BACKEND_PLUGIN_ABI.md §4.1)");
@@ -415,6 +434,7 @@ BackendPluginInfo probeBackendPlugin(const std::string& path)
 
 	const wasmjit_backend_desc* desc = query(WASMJIT_BACKEND_ABI_VERSION);
 	if (desc == nullptr) {
+		cleanupProbeRegistrations();
 		::dlclose(handle);
 		failPlugin("backend plugin '" + path + "' refused host ABI version "
 				+ std::to_string(WASMJIT_BACKEND_ABI_VERSION));
@@ -433,6 +453,7 @@ BackendPluginInfo probeBackendPlugin(const std::string& path)
 	info.maxResults       = desc->capabilities.max_results;
 	info.name             = desc->name != nullptr ? desc->name : "";
 	info.version          = desc->version != nullptr ? desc->version : "";
+	cleanupProbeRegistrations();
 	::dlclose(handle);
 
 	// The same two checks the loader makes, so a probe and a load agree on what

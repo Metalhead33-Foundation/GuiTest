@@ -88,7 +88,7 @@ DaggerfallScene::~DaggerfallScene()
 
 std::unique_ptr<DaggerfallScene> DaggerfallScene::create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, const std::string& arena2Root,
-		std::uint16_t width, std::uint16_t height)
+		std::uint16_t width, std::uint16_t height, bool fancyWater)
 {
 	auto view = std::unique_ptr<DaggerfallScene>(new DaggerfallScene());
 	view->context_ = &context;
@@ -277,6 +277,19 @@ std::unique_ptr<DaggerfallScene> DaggerfallScene::create(Lotte::Gfx::KaldiContex
 			kStartMapX, kStartMapZ, view->streamedCells_.size(),
 			static_cast<unsigned long long>(view->gpuStreamer_.currentUsage()),
 			static_cast<unsigned long long>(view->gpuStreamer_.budget()));
+	if (fancyWater) {
+		FancyWaterConfig wc;
+		wc.unitsPerMeter = 1.0f;
+		wc.patchSize = 96.0f;
+		wc.displacementScale = 0.55f;
+		wc.displacementFadeDistance = 400.0f;
+		wc.tessMinEdgeLength = 1.0f;
+		wc.tessDistanceScale = 0.05f;
+		wc.tessMaxFactor = 16.0f;
+		view->fancyWater_ = FancyWaterOverlay::create(*view->factory_, width, height, wc);
+		if (view->fancyWater_ && !view->fancyWater_->isValid())
+			view->fancyWater_.reset();
+	}
 	view->ready_ = true;
 	view->progress_.ready = true;
 	view->progress_.fraction = 1.0f;
@@ -537,6 +550,9 @@ void DaggerfallScene::resize(glm::uvec2 targetSize)
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
+	if (fancyWater_)
+		fancyWater_->resize(static_cast<std::uint16_t>(targetSize.x),
+			static_cast<std::uint16_t>(targetSize.y));
 	if (hiZConsumer_)
 		hiZConsumer_->clearVerdicts();
 	previousOcclusionPoseValid_ = false;
@@ -545,7 +561,8 @@ void DaggerfallScene::resize(glm::uvec2 targetSize)
 
 void DaggerfallScene::update(float deltaSeconds)
 {
-	(void)deltaSeconds;
+	if (fancyWater_)
+		fancyWater_->update(deltaSeconds);
 	syncStreaming(camera_.position);
 }
 
@@ -806,6 +823,8 @@ void DaggerfallScene::render()
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;
+		std::vector<glm::vec3> waterPositions;
+		std::vector<std::uint32_t> waterIndices;
 		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
 			const auto cellIt = nodeToCell_.find(draw.node);
 			if (cellIt == nodeToCell_.end())
@@ -818,7 +837,8 @@ void DaggerfallScene::render()
 			if (!mv)
 				continue;
 			std::size_t tileIndex = 2u; // temperate grass default
-			if (const Lotte::Daggerfall::DaggerfallCell* cell = grid_.findCell(coord)) {
+			const Lotte::Daggerfall::DaggerfallCell* cell = grid_.findCell(coord);
+			if (cell != nullptr) {
 				const float avgY = 0.5f * (cell->bounds.minimum.y + cell->bounds.maximum.y);
 				if (cell->bounds.maximum.y <= 1.0f)
 					tileIndex = 0u; // water
@@ -827,10 +847,24 @@ void DaggerfallScene::render()
 				else if (avgY >= 22.0f)
 					tileIndex = 3u; // stone / highlands
 			}
+			if (fancyWater_ && tileIndex == 0u && cell != nullptr) {
+				const std::uint32_t base = static_cast<std::uint32_t>(waterPositions.size());
+				for (const Lotte::Daggerfall::DaggerfallVertex& v : cell->vertices)
+					waterPositions.push_back(v.position);
+				for (const std::uint32_t idx : grid_.sharedIndices())
+					waterIndices.push_back(base + idx);
+				continue;
+			}
 			Lotte::Gfx::MaterialTextureHandles textures;
 			textures.baseColour = tileHandles[tileIndex] != 0 ? tileHandles[tileIndex] : tileHandles[2];
 			pass_.record(hdr_->sceneTarget(), frame_, surface_, *mv, draw.range,
 				shadowAtlasHandles, textures, options);
+			++recorded;
+		}
+		if (fancyWater_ && waterIndices.size() >= 3u) {
+			fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
+				waterPositions, waterIndices, skyCube_.id(),
+				shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
 			++recorded;
 		}
 	}

@@ -2095,25 +2095,26 @@ bool GameSystem::startScene(const std::string& sceneName)
 		else
 			proceduralParams = Lotte::Procedural::proceduralParams(
 				Lotte::Procedural::woodStyle(Lotte::Procedural::WoodSpecies::Oak, 7u));
+		const bool fancyWater = config.getBool("Graphics", "bFancyWater", false);
 		if (scene.bsp) {
 			// A BSP level (`Plugins/Bsp`): the plugin parses and culls it, `Sandbox::BspScene`
 			// draws it. None of the glTF-side settings apply - there is no glTF document to read,
 			// and the level loads synchronously, so the loading cover is gone on the next frame.
 			sceneView = Sandbox::BspScene::create(*kaldi, iosys, scene.bspPath, scene.bspRoot,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
 		} else if (scene.jkl) {
 			// A Sith-engine 3D sector-portal level (`Plugins/Jkl`, `Sandbox/JklScene`).
 			sceneView = Sandbox::JklScene::create(*kaldi, iosys, scene.jklArchive, scene.jklEntry,
 				scene.jklResourceArchives,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
 		} else if (scene.build) {
 			// A Build Engine 2.5D sector-portal level (`Plugins/Build`, `Sandbox/BuildScene`).
 			sceneView = Sandbox::BuildScene::create(*kaldi, iosys, scene.buildPath, scene.buildRoot,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
 		} else if (scene.daggerfall) {
 			// Daggerfall `WOODS.WLD` streaming 2D cell-grid world (`Plugins/Daggerfall`).
 			sceneView = Sandbox::DaggerfallScene::create(*kaldi, iosys, scene.daggerfallRoot,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
 		} else {
 			sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
