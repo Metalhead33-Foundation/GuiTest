@@ -121,7 +121,10 @@ Surface directives:
 | `transparent <r> <g> <b>` / `reflective <r> <g> <b>` | legacy transparent/reflective colours |
 | `reflectivity <f>` | legacy reflectivity scale |
 | `shininess <f>`, `shininessStrength <f>` | legacy Phong exponent and specular multiplier |
-| `shadingModel <flat\|gouraud\|phong\|blinn\|toon\|orenNayar\|minnaert\|cookTorrance\|unlit\|fresnel\|pbr>` | shading model the surface was authored for |
+| `shadingModel <flat\|gouraud\|phong\|blinn\|toon\|orenNayar\|minnaert\|cookTorrance\|unlit\|fresnel\|pbr\|custom>` | shading model the surface was authored for (`custom` selects `ShadingModel::Custom`, §10) |
+| `shaderProgram "<name>"` | logical custom shader program identifier (`CustomShaderSpec::name`, §10) |
+| `vertexShader`, `fragmentShader`, `geometryShader`, `tessControlShader`, `tessEvalShader`, `computeShader "<path-or-name>"` | precompiled SPIR-V module path or logical name resolved through `Lotte::Gfx::ShaderLibrary` (§10) |
+| `shaderParam <0..3> <x> [y [z [w]]]` | sets one of four `vec4` user parameter slots in `CustomShaderSpec::params` and marks `paramMask` (§10) |
 | `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
 | `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
 | `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
@@ -147,6 +150,7 @@ Stage directives:
 | `alphaGen <identity\|vertex\|constant a\|wave ...>` | per-pass alpha |
 | `deform <wave\|normal\|bulge\|move\|autoSprite> <args>` | vertex displacement |
 | `blend ...`, `depthWrite ...` | per-pass overrides of the surface state |
+| `shaderProgram "<name>"`, `vertexShader`..`computeShader "<path-or-name>"`, `shaderParam <0..3> <x> [y [z [w]]]` | per-stage custom precompiled SPIR-V shader overrides (`CustomShaderSpec`, §10) |
 
 Texture blocks come in two forms. `textureSlot <slot> { ... }` is the primary binding for a slot.
 `textureLayer <slot> <stack> { ... }` stores an additional stack layer (`n > 0`, or a second
