@@ -24,7 +24,7 @@ namespace Image {
  */
 template <typename T, Format formatId> struct PixelGreyscale {
 	T pixel; ///< Stored greyscale channel value.
-	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
+	static constexpr Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	// 0.299R + 0.587G + 0.114B
 	/**
 	 * @brief Converts a normalized RGBA kernel to this pixel format.
@@ -97,7 +97,7 @@ typedef PixelGreyscale<double, Format::R64F> PixelGreyscale_F64;
 template <typename T, Format formatId> struct PixelRG {
 	T r; ///< Red channel value.
 	T g; ///< Green channel value.
-	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
+	static constexpr Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	/**
 	 * @brief Converts a normalized RGBA kernel to this pixel format.
 	 */
@@ -168,7 +168,7 @@ template <typename T, Format formatId> struct PixelRGB {
 	T r; ///< Red channel value.
 	T g; ///< Green channel value.
 	T b; ///< Blue channel value.
-	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
+	static constexpr Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	/**
 	 * @brief Converts a normalized RGBA kernel to this pixel format.
 	 */
@@ -239,7 +239,7 @@ template <typename T, Format formatId> struct PixelBGR {
 	T b; ///< Blue channel value.
 	T g; ///< Green channel value.
 	T r; ///< Red channel value.
-	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
+	static constexpr Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	/**
 	 * @brief Converts a normalized RGBA kernel to this pixel format.
 	 */
@@ -318,7 +318,7 @@ template <typename T, Format formatId> struct PixelRGBA {
 	T g; ///< Green channel value.
 	T b; ///< Blue channel value.
 	T a; ///< Alpha channel value.
-	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
+	static constexpr Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	/**
 	 * @brief Converts a normalized RGBA kernel to this pixel format.
 	 */
@@ -391,7 +391,7 @@ template <typename T, Format formatId> struct PixelBGRA {
 	T g; ///< Green channel value.
 	T r; ///< Red channel value.
 	T a; ///< Alpha channel value.
-	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
+	static constexpr Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	/**
 	 * @brief Converts a normalized RGBA kernel to this pixel format.
 	 */
@@ -464,7 +464,7 @@ template <typename T, Format formatId> struct PixelARGB {
 	T r; ///< Red channel value.
 	T g; ///< Green channel value.
 	T b; ///< Blue channel value.
-	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
+	static constexpr Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	/**
 	 * @brief Converts a normalized RGBA kernel to this pixel format.
 	 */
@@ -530,7 +530,7 @@ typedef PixelARGB<double, Format::ARGB64F> PixelARGB_F64;
 /// 8-bit texture format
 /// @brief Packed 8-bit RGB format using 3:3:2 channel bit allocation.
 struct PixelRGB332 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t,3> Dither3; /**< Ordered dithering helper. */
 	typedef Elv::Util::OrderedDither<uint8_t,3> Dither2; /**< Ordered dithering helper. */
 	static constexpr const uint_fast8_t max2 = (1 << 2) - 1; /**< Precomputed packing/normalization constant. */
@@ -592,7 +592,7 @@ struct PixelRGB332 {
 /// 16-bit texture formats
 /// @brief Packed 16-bit RGB format using 4:4:4 channel bit allocation.
 struct PixelRGB444 {
-	static const Format FMT_ID = Format::RGB444; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::RGB444; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,4> Dither4; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max4 = (1 << 4) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max4F = static_cast<float>(max4); /**< Precomputed packing/normalization constant. */
@@ -649,7 +649,7 @@ struct PixelRGB444 {
 };
 /// @brief Packed 16-bit RGB format using 5:5:5 channel bit allocation.
 struct PixelRGB555 {
-	static const Format FMT_ID = Format::RGB555; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::RGB555; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max5F = static_cast<float>(max5); /**< Precomputed packing/normalization constant. */
@@ -706,7 +706,7 @@ struct PixelRGB555 {
 };
 /// @brief Packed 16-bit RGB format using 5:6:5 channel bit allocation.
 struct PixelRGB565 {
-	static const Format FMT_ID = Format::RGB565; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::RGB565; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,6> Dither6; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
@@ -767,7 +767,7 @@ struct PixelRGB565 {
 };
 /// @brief Packed 16-bit BGR format using 5:5:5 channel bit allocation.
 struct PixelBGR555 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max5F = static_cast<float>(max5); /**< Precomputed packing/normalization constant. */
@@ -824,7 +824,7 @@ struct PixelBGR555 {
 };
 /// @brief Packed 16-bit BGR format using 5:6:5 channel bit allocation.
 struct PixelBGR565 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,6> Dither6; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
@@ -885,7 +885,7 @@ struct PixelBGR565 {
 };
 /// @brief Packed 16-bit ARGB format using 4:4:4:4 channel bit allocation.
 struct PixelARGB4444 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,4> Dither4; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max4 = (1 << 4) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max4F = static_cast<float>(max4); /**< Precomputed packing/normalization constant. */
@@ -946,7 +946,7 @@ struct PixelARGB4444 {
 };
 /// @brief Packed 16-bit BGRA format using 4:4:4:4 channel bit allocation.
 struct PixelBGRA4444 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,4> Dither4; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max4 = (1 << 4) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max4F = static_cast<float>(max4); /**< Precomputed packing/normalization constant. */
@@ -1007,7 +1007,7 @@ struct PixelBGRA4444 {
 };
 /// @brief Packed 16-bit RGBA format using 4:4:4:4 channel bit allocation.
 struct PixelRGBA4444 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,4> Dither4; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max4 = (1 << 4) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max4F = static_cast<float>(max4); /**< Precomputed packing/normalization constant. */
@@ -1068,7 +1068,7 @@ struct PixelRGBA4444 {
 };
 /// @brief Packed 16-bit ABGR format using 4:4:4:4 channel bit allocation.
 struct PixelABGR4444 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,4> Dither4; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max4 = (1 << 4) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max4F = static_cast<float>(max4); /**< Precomputed packing/normalization constant. */
@@ -1129,7 +1129,7 @@ struct PixelABGR4444 {
 };
 /// @brief Packed 16-bit ARGB format using 1:5:5:5 channel bit allocation.
 struct PixelARGB1555 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max5F = static_cast<float>(max5); /**< Precomputed packing/normalization constant. */
@@ -1190,7 +1190,7 @@ struct PixelARGB1555 {
 };
 /// @brief Packed 16-bit RGBA format using 5:5:5:1 channel bit allocation.
 struct PixelRGBA5551 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max5F = static_cast<float>(max5); /**< Precomputed packing/normalization constant. */
@@ -1251,7 +1251,7 @@ struct PixelRGBA5551 {
 };
 /// @brief Packed 16-bit ABGR format using 1:5:5:5 channel bit allocation.
 struct PixelABGR1555 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max5F = static_cast<float>(max5); /**< Precomputed packing/normalization constant. */
@@ -1312,7 +1312,7 @@ struct PixelABGR1555 {
 };
 /// @brief Packed 16-bit BGRA format using 5:5:5:1 channel bit allocation.
 struct PixelBGRA5551 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint_fast16_t,5> Dither5; /**< Ordered dithering helper. */
 	static constexpr const uint_fast16_t max5 = (1 << 5) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max5F = static_cast<float>(max5); /**< Precomputed packing/normalization constant. */
@@ -1374,7 +1374,7 @@ struct PixelBGRA5551 {
 /// 32-bit texture formats
 /// @brief Packed 32-bit RGBX format (unused alpha byte).
 struct PixelRGBX8888 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
@@ -1431,7 +1431,7 @@ struct PixelRGBX8888 {
 };
 /// @brief Packed 32-bit BGRX format (unused alpha byte).
 struct PixelBGRX8888 {
-	static const Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::INVALID; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
@@ -1488,7 +1488,7 @@ struct PixelBGRX8888 {
 };
 /// @brief Packed 24-bit RGB format (8 bits per color channel).
 struct PixelRGB888 {
-	static const Format FMT_ID = Format::RGB8U; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::RGB8U; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
@@ -1545,7 +1545,7 @@ struct PixelRGB888 {
 };
 /// @brief Packed 24-bit BGR format (8 bits per color channel).
 struct PixelBGR888 {
-	static const Format FMT_ID = Format::BGR8U; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::BGR8U; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
@@ -1602,7 +1602,7 @@ struct PixelBGR888 {
 };
 /// @brief Packed 32-bit ARGB format (8 bits per channel).
 struct PixelARGB8888 {
-	static const Format FMT_ID = Format::ARGB8U; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::ARGB8U; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
@@ -1663,7 +1663,7 @@ struct PixelARGB8888 {
 };
 /// @brief Packed 32-bit RGBA format (8 bits per channel).
 struct PixelRGBA8888 {
-	static const Format FMT_ID = Format::BGRA8U; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::BGRA8U; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
@@ -1724,7 +1724,7 @@ struct PixelRGBA8888 {
 };
 /// @brief Packed 32-bit ABGR format (8 bits per channel).
 struct PixelABGR8888 {
-	static const Format FMT_ID = Format::ARGB8U; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::ARGB8U; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
@@ -1785,7 +1785,7 @@ struct PixelABGR8888 {
 };
 /// @brief Packed 32-bit BGRA format (8 bits per channel).
 struct PixelBGRA8888 {
-	static const Format FMT_ID = Format::BGRA8U; /**< Pixel format identifier. */
+	static constexpr Format FMT_ID = Format::BGRA8U; /**< Pixel format identifier. */
 	typedef Elv::Util::OrderedDither<uint8_t> Dither8; /**< Ordered dithering helper. */
 	static constexpr const uint32_t max8 = (1 << 8) - 1; /**< Precomputed packing/normalization constant. */
 	static constexpr const float max8F = static_cast<float>(max8); /**< Precomputed packing/normalization constant. */
