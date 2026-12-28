@@ -1,4 +1,4 @@
-find_package(SpirvCross REQUIRED COMPONENTS Core HLSL)
+find_package(SpirvCross REQUIRED COMPONENTS Core GLSL HLSL)
 
 set(_kd3d_common "${CMAKE_SOURCE_DIR}/Lib/KaldiD3DCommon")
 
@@ -17,6 +17,7 @@ target_include_directories(KaldiD3D12 PRIVATE
 target_link_libraries(KaldiD3D12 PRIVATE
     MhLib::Kaldi
     SpirvCross::Core
+    SpirvCross::GLSL
     SpirvCross::HLSL
 )
 
