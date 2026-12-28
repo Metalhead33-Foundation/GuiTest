@@ -28,7 +28,10 @@ script-free (\ref doc_sdk_roadmap §2):
 
 They coexist seamlessly through `QuickJsHostBridge` (shared handle arena and `SameValue`
 identity) and `ContinuationPromiseBridge` (interleaving Wasm continuations with JS `Promise`
-jobs).
+jobs). Games that explicitly opt into unsandboxed native modding can add a third tier
+(an SKSE-style `.so`/`.dll` loader over `Elv::Util::DynamicLib` and a versioned C ABI) — see
+\ref doc_scripting_boundary for the full 3-tier model, exposure matrix, and alternative-language
+guidance.
 
 ## 3. Descriptor-driven bindings with `ScriptingGen`
 
@@ -123,6 +126,8 @@ dependency and `libLotte.so` stays free of WasmJIT.
 ## 7. References
 
 - \ref doc_scripting — Sandbox ES modules, direct-QuickJS architecture, and worked controls.
+- \ref doc_wasi — sandboxed WASI 0.1, 0.2, and 0.3 host implementation.
+- \ref doc_scripting_boundary — exposure boundary above WASI, 3-tier modding model, and alternative languages.
 - \ref doc_gui_delegation — reverse C++ -> QuickJS/WasmJIT delegation contracts.
 - \ref docs_wasmjit_index — WasmJIT core, proposals, \ref doc_writing_a_backend,
   \ref doc_embedding_surface, and \ref doc_diagnostics.

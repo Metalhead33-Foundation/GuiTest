@@ -61,6 +61,7 @@ header's `verifyInterfaceBindings()` helper to guarantee every declared function
 
 - \ref mod_scripting — `Plugins/Scripting` (`QuickJS/`, `Binary/`, `Wasm/`, `Wasm/Wasi/`).
 - \ref doc_scripting — scripting architecture and verification commands.
+- \ref doc_scripting_boundary — what to expose above WASI, 3-tier modding model, and language-agnostic `HostBridge`.
 - \ref mod_wasmjit — WasmJIT runtime, Component Model engine, and `wasmjit-bindings`.
 - [`../Plugins/Scripting/Wasm/Wasi/WasiHost.hpp`](../Plugins/Scripting/Wasm/Wasi/WasiHost.hpp) —
   unified WASI host facade.

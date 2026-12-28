@@ -209,6 +209,8 @@ host-glue scaffolds. The broader asset-tooling and editor direction is recorded 
 
 - \ref mod_sandbox — the sandbox's own manual: build, headless options and feature walkthrough.
 - \ref mod_scripting — `Plugins/Scripting` (`QuickJS/`, `Binary/`, `Wasm/`).
+- \ref doc_wasi — sandboxed WASI 0.1, 0.2, and 0.3 host implementation.
+- \ref doc_scripting_boundary — engine API exposure boundary, Quake 3 precedent, 3-tier modding model, and alternative languages.
 - \ref mod_scriptinggen — `Tools/ScriptingGen` (`mh.scripting/1` binding generator).
 - [`../Plugins/Scripting/QuickJS/JsCore.cpp`](../Plugins/Scripting/QuickJS/JsCore.cpp) — the QuickJS module loader.
 - [`../Plugins/Scripting/QuickJS/JsBindingRuntime.hpp`](../Plugins/Scripting/QuickJS/JsBindingRuntime.hpp) — the direct-QuickJS binding runtime targeted by generated and hand-written wrappers.
