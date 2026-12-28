@@ -50,14 +50,18 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShaderLibrary.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderCache.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/Gui/Core/LteGuiVertex.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Lotte {
@@ -78,6 +82,19 @@ struct KaldiGuiRendererSettings {
 	 * (tests, offline recording).
 	 */
 	std::optional<Kld::ClipSpaceYAxis> clipSpaceYAxis;
+	/** @brief Optional shader library used for built-in overrides and custom effects. */
+	const Gfx::ShaderLibrary* shaderLibrary = nullptr;
+	/** @brief Optional override shader names for the five built-in 2D pipelines. */
+	std::string colourVertex;
+	std::string colourFragment;
+	std::string texturedVertex;
+	std::string texturedFragment;
+	std::string shapeVertex;
+	std::string shapeFragment;
+	std::string maskedVertex;
+	std::string maskedFragment;
+	std::string effectVertex;
+	std::string effectFragment;
 };
 
 /**
@@ -160,15 +177,43 @@ public:
 	/**
 	 * @brief Registers an offline-compiled fragment shader for @ref CustomEffectQuad.
 	 *
-	 * Common use-cases include SDF/MSDF/MSDFA textured labels shaded as metallic bevels,
-	 * glowing runes, animated flames, or holographic emblems from a single distance-field
-	 * texture.
+	 * Uses the configured @ref Gfx::ShaderLibrary when set, falling back to
+	 * `Gfx::embeddedShader()`.
 	 *
-	 * @param fragmentShaderName Manifest name passed to `Gfx::embeddedShader()`.
+	 * @param fragmentShaderName Manifest or shader-library name.
 	 * @return 1-based effect identifier for @ref CustomEffectQuad::effectId.
-	 * @throws std::out_of_range When @p fragmentShaderName is not in the embedded manifest.
+	 * @throws std::out_of_range When @p fragmentShaderName cannot be resolved.
 	 */
 	std::uint32_t registerCustomEffect(std::string_view fragmentShaderName);
+	/** @brief Registers a custom fragment shader binary paired with the default effect vertex shader. */
+	std::uint32_t registerCustomEffect(const Gfx::ShaderBinary& fragmentShader);
+	/** @brief Registers a custom vertex/fragment shader binary pair for @ref CustomEffectQuad. */
+	std::uint32_t registerCustomEffect(const Gfx::ShaderBinary& vertexShader,
+									   const Gfx::ShaderBinary& fragmentShader);
+	/** @brief Registers a custom effect resolved from @p library. */
+	std::uint32_t registerCustomEffect(const Gfx::ShaderLibrary& library,
+									   std::string_view fragmentName,
+									   std::string_view vertexName = "gui.effect.vert");
+	/** @brief Loads a custom effect from precompiled `.spv` file(s) via `Elv::Io::System`. */
+	std::uint32_t registerCustomEffect(Elv::Io::System& io,
+									   std::string_view fragmentPath,
+									   std::string_view vertexPath = "");
+	/** @brief Registers or replaces a named custom effect from shader binaries. */
+	std::uint32_t registerNamedCustomEffect(std::string effectName,
+											const Gfx::ShaderBinary& vertexShader,
+											const Gfx::ShaderBinary& fragmentShader);
+	/** @brief Registers or replaces a named custom effect from @p library. */
+	std::uint32_t registerNamedCustomEffect(std::string effectName,
+											const Gfx::ShaderLibrary& library,
+											std::string_view fragmentName,
+											std::string_view vertexName = "gui.effect.vert");
+	/** @brief Registers or replaces a named custom effect loaded from `Elv::Io::System`. */
+	std::uint32_t registerNamedCustomEffect(std::string effectName,
+											Elv::Io::System& io,
+											std::string_view fragmentPath,
+											std::string_view vertexPath = "");
+	/** @brief Resolves a named custom effect to its 1-based id, or `0` if unknown. */
+	std::uint32_t findCustomEffect(std::string_view name) const noexcept override;
 	/**
 	 * @brief Records every pending batch, in the order textured, coloured, lines.
 	 *
@@ -276,6 +321,10 @@ private:
 
 	/** @brief Non-owning resource factory. */
 	Gfx::ResourceFactory& factory_;
+	/** @brief Optional shader library borrowed from settings. */
+	const Gfx::ShaderLibrary* shaderLibrary_ = nullptr;
+	/** @brief Default vertex shader used when registering fragment-only custom effects. */
+	Gfx::ShaderBinary defaultEffectVertex_;
 
 	/** @brief Coloured pipeline: owning shader container, descriptors and Kaldi proxy. */
 	Gfx::Pipeline colourShader_;
@@ -315,8 +364,10 @@ private:
 	Kld::SamplerBindingLayout effectSamplerLayout_ {};
 	Kld::PipelineBindingLayout effectBindings_ {};
 	Lotte::Pipeline effectPipeline_;
-	/** @brief Custom effect pipelines registered by @ref registerCustomEffect(). */
-	std::vector<CustomEffectPipeline> customEffectPipelines_;
+	/** @brief Custom effect pipelines retained in stable shared allocations. */
+	std::vector<std::shared_ptr<CustomEffectPipeline>> customEffectPipelines_;
+	/** @brief Maps logical custom effect names to 1-based ids in @ref customEffectPipelines_. */
+	std::unordered_map<std::string, std::uint32_t> namedCustomEffects_;
 
 	/** @brief 1x1 white fallback texture for unbacked mask/effect quads. */
 	Gfx::WriteableTexture2D whiteTexture_;

@@ -355,6 +355,84 @@ bool legacyParmFromName(std::string_view name, LegacySurfaceOptions& legacy)
 	return false;
 }
 
+bool parseCustomShaderDirective(CustomShaderSpec& spec, const std::vector<Token>& tokens,
+								std::size_t line, const ScriptParseOptions& options,
+								DiagnosticSink& sink)
+{
+	const std::vector<Token> arguments(tokens.begin() + 1, tokens.end());
+	const auto fail = [&](std::string message) { sink.report(line, std::move(message)); };
+	const auto need = [&](std::size_t count) {
+		if (arguments.size() >= count)
+			return true;
+		fail("'" + tokens[0].text + "' needs " + std::to_string(count) + " argument(s)");
+		return false;
+	};
+
+	if (matches(tokens[0], options, "shaderProgram")) {
+		if (need(1))
+			spec.name = arguments[0].text;
+		return true;
+	}
+	if (matches(tokens[0], options, "vertexShader")) {
+		if (need(1))
+			spec.vertex = arguments[0].text;
+		return true;
+	}
+	if (matches(tokens[0], options, "fragmentShader")) {
+		if (need(1))
+			spec.fragment = arguments[0].text;
+		return true;
+	}
+	if (matches(tokens[0], options, "geometryShader")) {
+		if (need(1))
+			spec.geometry = arguments[0].text;
+		return true;
+	}
+	if (matches(tokens[0], options, "tessControlShader")) {
+		if (need(1))
+			spec.tessControl = arguments[0].text;
+		return true;
+	}
+	if (matches(tokens[0], options, "tessEvalShader")) {
+		if (need(1))
+			spec.tessEval = arguments[0].text;
+		return true;
+	}
+	if (matches(tokens[0], options, "computeShader")) {
+		if (need(1))
+			spec.compute = arguments[0].text;
+		return true;
+	}
+	if (matches(tokens[0], options, "shaderParam")) {
+		if (!need(2))
+			return true;
+		float idxFloat = -1.0f;
+		if (!parseFloat(arguments[0].text, idxFloat)) {
+			fail("shaderParam index must be an integer in [0, 3]");
+			return true;
+		}
+		const int idx = static_cast<int>(idxFloat);
+		if (idx < 0 || idx > 3 || static_cast<float>(idx) != idxFloat) {
+			fail("shaderParam index must be an integer in [0, 3]");
+			return true;
+		}
+		glm::fvec4 value(0.0f);
+		const std::size_t count = std::min<std::size_t>(arguments.size() - 1u, 4u);
+		for (std::size_t i = 0u; i < count; ++i) {
+			float component = 0.0f;
+			if (!parseFloat(arguments[1u + i].text, component)) {
+				fail("expected a number, found '" + arguments[1u + i].text + "'");
+				return true;
+			}
+			value[static_cast<int>(i)] = component;
+		}
+		spec.params[static_cast<std::size_t>(idx)] = value;
+		spec.paramMask = static_cast<std::uint8_t>(spec.paramMask | (1u << idx));
+		return true;
+	}
+	return false;
+}
+
 /**
  * @brief Applies one surface-level directive.
  * @param script Surface being filled.
@@ -885,6 +963,8 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.sampler = sampler;
 		return;
 	}
+	if (parseCustomShaderDirective(script.customShader, tokens, line, options, sink))
+		return;
 	if (matches(tokens[0], options, "stage")) {
 		fail("'stage' must be followed by a block on the next line");
 		return;
@@ -1150,6 +1230,8 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 		stage.deforms.push_back(deform);
 		return;
 	}
+	if (parseCustomShaderDirective(stage.customShader, tokens, line, options, sink))
+		return;
 	if (matches(tokens[0], options, "stage")) {
 		fail("a stage cannot contain another stage");
 		return;
@@ -1722,6 +1804,7 @@ material.scatterAnisotropy = script.scatterAnisotropy;
 	material.shininess = script.shininess;
 	material.shininessStrength = script.shininessStrength;
 	material.shadingModel = script.shadingModel;
+	material.customShader = script.customShader;
 	material.stages = script.stages;
 	material.textures = script.textures;
 	material.textureLayers = script.textureLayers;
@@ -1919,6 +2002,31 @@ bool slotBindingHasMetadata(const TextureBinding& binding) noexcept
  * @param script Script that owns the stage.
  * @param stage Stage to write.
  */
+void writeCustomShader(std::ostream& output, const char* indent, const CustomShaderSpec& spec)
+{
+	if (!spec.name.empty())
+		output << indent << "shaderProgram \"" << spec.name << "\"\n";
+	if (!spec.vertex.empty())
+		output << indent << "vertexShader \"" << spec.vertex << "\"\n";
+	if (!spec.fragment.empty())
+		output << indent << "fragmentShader \"" << spec.fragment << "\"\n";
+	if (!spec.geometry.empty())
+		output << indent << "geometryShader \"" << spec.geometry << "\"\n";
+	if (!spec.tessControl.empty())
+		output << indent << "tessControlShader \"" << spec.tessControl << "\"\n";
+	if (!spec.tessEval.empty())
+		output << indent << "tessEvalShader \"" << spec.tessEval << "\"\n";
+	if (!spec.compute.empty())
+		output << indent << "computeShader \"" << spec.compute << "\"\n";
+	for (std::uint32_t i = 0u; i < 4u; ++i) {
+		if ((spec.paramMask & (1u << i)) == 0u)
+			continue;
+		const glm::fvec4& p = spec.params[i];
+		output << indent << "shaderParam " << i << ' ' << formatFloat(p.x) << ' '
+			   << formatFloat(p.y) << ' ' << formatFloat(p.z) << ' ' << formatFloat(p.w) << '\n';
+	}
+}
+
 void writeStage(std::ostream& output, const SurfaceScript& script, const MaterialStage& stage)
 {
 	output << "\tstage\n\t{\n";
@@ -2004,6 +2112,7 @@ void writeStage(std::ostream& output, const SurfaceScript& script, const Materia
 		output << "\t\tdepthWrite " << (*stage.depthWrite ? "on" : "off") << '\n';
 	if (stage.blend)
 		writeBlend(output, "\t\t", *stage.blend);
+	writeCustomShader(output, "\t\t", stage.customShader);
 	output << "\t}\n";
 }
 
@@ -2134,6 +2243,7 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 		output << "\tshininessStrength " << formatFloat(script.shininessStrength) << '\n';
 	if (script.shadingModel != ShadingModel::Pbr)
 		output << "\tshadingModel " << shadingModelName(script.shadingModel) << '\n';
+	writeCustomShader(output, "\t", script.customShader);
 	// The extension parameters (§5.1), written only when they differ from the inert default, so a
 	// script without them round-trips byte for byte.
 	const SurfaceScript& fields = script;

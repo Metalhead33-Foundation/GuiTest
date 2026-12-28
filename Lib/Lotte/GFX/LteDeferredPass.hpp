@@ -29,8 +29,10 @@
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShaderLibrary.hpp>
 #include <Lotte/GFX/LteWboitPass.hpp>
 #include <Lotte/Material/LteLighting.hpp>
 #include <Lotte/Material/LteShading.hpp>
@@ -120,6 +122,16 @@ struct DeferredLightingUniforms {
 	glm::fvec4 clearColour { 0.0f };
 };
 
+/** @brief Optional precompiled SPIR-V overrides for @ref DeferredPass. */
+struct DeferredShaderOverrides {
+	/** @brief Optional custom G-buffer vertex shader (defaults to `"lambert.vert"`). */
+	std::optional<ShaderBinary> gbufferVertex;
+	/** @brief Optional custom G-buffer fragment shader (defaults to `"gbuffer.frag"`). */
+	std::optional<ShaderBinary> gbufferFragment;
+	/** @brief Optional custom deferred lighting compute shader (defaults to `"deferred_lighting.comp"`). */
+	std::optional<ShaderBinary> lightingCompute;
+};
+
 /** @brief One opaque draw submitted to @ref DeferredPass::recordGeometry(). */
 struct DeferredDraw {
 	MeshView mesh;
@@ -133,6 +145,10 @@ struct DeferredDraw {
 	Kld::HandleId occlusionTexture = 0;
 	Kld::HandleId emissiveTexture = 0;
 	Kld::CullMode cull = Kld::CullMode::Back;
+	/** @brief Optional per-draw custom G-buffer graphics pipeline. */
+	const Pipeline* customPipeline = nullptr;
+	/** @brief Pipeline cache used when @ref customPipeline is non-null. */
+	MaterialPipelineCache* pipelineCache = nullptr;
 };
 
 /** @brief Frame lighting inputs for @ref DeferredPass::recordLighting(). */
@@ -166,6 +182,21 @@ public:
 	 */
 	[[nodiscard]] static DeferredPass create(
 		ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+		Kld::TextureFormat hdrFormat = Kld::TextureFormat::RGBA16F,
+		Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24);
+
+	/** @brief Creates a @ref DeferredPass with custom precompiled SPIR-V shader overrides. */
+	[[nodiscard]] static DeferredPass create(
+		ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+		const DeferredShaderOverrides& shaders,
+		Kld::TextureFormat hdrFormat = Kld::TextureFormat::RGBA16F,
+		Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24);
+
+	/** @brief Creates a @ref DeferredPass resolving stages through @p library. */
+	[[nodiscard]] static DeferredPass create(
+		ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+		const ShaderLibrary& library,
+		const Material::CustomShaderSpec& spec,
 		Kld::TextureFormat hdrFormat = Kld::TextureFormat::RGBA16F,
 		Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24);
 
@@ -229,6 +260,7 @@ private:
 
 	RenderTarget gbuffer_;
 	StorageTarget litTarget_;
+	std::shared_ptr<GBufferLayout> gbufferLayout_;
 	Lotte::Pipeline gbufferPipeline_;
 	Lotte::ComputePipeline lightingPipeline_;
 	Lotte::Sampler linearSampler_;

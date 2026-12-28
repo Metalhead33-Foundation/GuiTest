@@ -1,0 +1,402 @@
+package wasi:preview3@0.3.0;
+
+interface monotonic-clock {
+  type mark = u64;
+  type duration = u64;
+
+  now: func() -> mark;
+  get-resolution: func() -> duration;
+  wait-for: async func(how-long: duration);
+  wait-until: async func(when: mark);
+}
+
+interface wall-clock {
+  record datetime {
+    seconds: u64,
+    nanoseconds: u32,
+  }
+  now: func() -> datetime;
+  get-resolution: func() -> datetime;
+}
+
+interface timezone {
+  use wall-clock.{datetime};
+  record timezone-display {
+    utc-offset: s32,
+    name: string,
+    in-daylight-saving-time: bool,
+  }
+  display: func(when: datetime) -> timezone-display;
+  utc-offset: func(when: datetime) -> s32;
+}
+
+interface random {
+  get-random-bytes: func(len: u64) -> list<u8>;
+  get-random-u64: func() -> u64;
+}
+
+interface insecure {
+  get-insecure-random-bytes: func(len: u64) -> list<u8>;
+  get-insecure-random-u64: func() -> u64;
+}
+
+interface insecure-seed {
+  get-insecure-seed: func() -> tuple<u64, u64>;
+}
+
+interface environment {
+  get-environment: func() -> list<tuple<string, string>>;
+  get-arguments: func() -> list<string>;
+  get-initial-cwd: func() -> option<string>;
+}
+
+interface exit {
+  exit: func(status: result);
+  exit-with-code: func(status-code: u8);
+}
+
+interface stdin {
+  read-via-stream: func() -> stream<u8>;
+}
+
+interface stdout {
+  write-via-stream: async func(data: stream<u8>);
+}
+
+interface stderr {
+  write-via-stream: async func(data: stream<u8>);
+}
+
+interface terminal-input {
+  resource terminal-input;
+}
+
+interface terminal-output {
+  resource terminal-output;
+}
+
+interface terminal-stdin {
+  use terminal-input.{terminal-input};
+  get-terminal-stdin: func() -> option<terminal-input>;
+}
+
+interface terminal-stdout {
+  use terminal-output.{terminal-output};
+  get-terminal-stdout: func() -> option<terminal-output>;
+}
+
+interface terminal-stderr {
+  use terminal-output.{terminal-output};
+  get-terminal-stderr: func() -> option<terminal-output>;
+}
+
+interface filesystem-types {
+  use wall-clock.{datetime};
+  type filesize = u64;
+
+  enum descriptor-type {
+    unknown,
+    block-device,
+    character-device,
+    directory,
+    fifo,
+    symbolic-link,
+    regular-file,
+    socket,
+  }
+
+  flags descriptor-flags {
+    read,
+    write,
+    file-integrity-sync,
+    data-integrity-sync,
+    requested-write-sync,
+    mutate-directory,
+  }
+
+  flags path-flags {
+    symlink-follow,
+  }
+
+  flags open-flags {
+    create,
+    directory,
+    exclusive,
+    truncate,
+  }
+
+  enum error-code {
+    access,
+    would-block,
+    already,
+    bad-descriptor,
+    busy,
+    deadlock,
+    quota,
+    exist,
+    file-too-large,
+    illegal-byte-sequence,
+    in-progress,
+    interrupted,
+    invalid,
+    io,
+    is-directory,
+    loop,
+    too-many-links,
+    message-size,
+    name-too-long,
+    no-device,
+    no-entry,
+    no-lock,
+    insufficient-memory,
+    insufficient-space,
+    not-directory,
+    not-empty,
+    not-recoverable,
+    unsupported,
+    no-tty,
+    no-such-device,
+    overflow,
+    not-permitted,
+    pipe,
+    read-only,
+    invalid-seek,
+    text-file-busy,
+    cross-device,
+  }
+
+  record descriptor-stat {
+    %type: descriptor-type,
+    link-count: u64,
+    size: filesize,
+    data-access-timestamp: option<datetime>,
+    data-modification-timestamp: option<datetime>,
+    status-change-timestamp: option<datetime>,
+  }
+
+  record directory-entry {
+    %type: descriptor-type,
+    name: string,
+  }
+
+  record metadata-hash-value {
+    lower: u64,
+    upper: u64,
+  }
+
+  resource descriptor {
+    read-via-stream: func(offset: filesize) -> tuple<stream<u8>, future<result<_, error-code>>>;
+    write-via-stream: async func(data: stream<u8>, offset: filesize) -> result<_, error-code>;
+    append-via-stream: async func(data: stream<u8>) -> result<_, error-code>;
+    read-directory: func() -> tuple<stream<directory-entry>, future<result<_, error-code>>>;
+    sync-data: async func() -> result<_, error-code>;
+    get-flags: async func() -> result<descriptor-flags, error-code>;
+    get-type: async func() -> result<descriptor-type, error-code>;
+    set-size: async func(size: filesize) -> result<_, error-code>;
+    sync: async func() -> result<_, error-code>;
+    create-directory-at: async func(path: string) -> result<_, error-code>;
+    stat: async func() -> result<descriptor-stat, error-code>;
+    stat-at: async func(path-flags: path-flags, path: string) -> result<descriptor-stat, error-code>;
+    open-at: async func(path-flags: path-flags, path: string, open-flags: open-flags, %flags: descriptor-flags) -> result<descriptor, error-code>;
+    remove-directory-at: async func(path: string) -> result<_, error-code>;
+    rename-at: async func(old-path: string, new-descriptor: borrow<descriptor>, new-path: string) -> result<_, error-code>;
+    unlink-file-at: async func(path: string) -> result<_, error-code>;
+    is-same-object: async func(other: borrow<descriptor>) -> bool;
+    metadata-hash: async func() -> result<metadata-hash-value, error-code>;
+  }
+}
+
+interface preopens {
+  use filesystem-types.{descriptor};
+  get-directories: func() -> list<tuple<descriptor, string>>;
+}
+
+interface sockets-types {
+  enum error-code {
+    unknown,
+    access-denied,
+    not-supported,
+    invalid-argument,
+    out-of-memory,
+    timeout,
+    invalid-state,
+    address-not-bindable,
+    address-in-use,
+    remote-unreachable,
+    connection-refused,
+    connection-reset,
+    connection-aborted,
+    datagram-too-large,
+    name-unresolvable,
+    temporary-resolver-failure,
+    permanent-resolver-failure,
+  }
+
+  enum ip-address-family {
+    ipv4,
+    ipv6,
+  }
+
+  variant ip-address {
+    ipv4(tuple<u8, u8, u8, u8>),
+    ipv6(tuple<u16, u16, u16, u16, u16, u16, u16, u16>),
+  }
+
+  record ipv4-socket-address {
+    port: u16,
+    address: tuple<u8, u8, u8, u8>,
+  }
+
+  record ipv6-socket-address {
+    port: u16,
+    flow-info: u32,
+    address: tuple<u16, u16, u16, u16, u16, u16, u16, u16>,
+    scope-id: u32,
+  }
+
+  variant ip-socket-address {
+    ipv4(ipv4-socket-address),
+    ipv6(ipv6-socket-address),
+  }
+
+  enum shutdown-type {
+    receive,
+    send,
+    both,
+  }
+
+  resource tcp-socket {
+    create: static func(address-family: ip-address-family) -> result<tcp-socket, error-code>;
+    bind: func(local-address: ip-socket-address) -> result<_, error-code>;
+    connect: async func(remote-address: ip-socket-address) -> result<_, error-code>;
+    listen: func() -> result<stream<tcp-socket>, error-code>;
+    send: async func(data: stream<u8>) -> result<_, error-code>;
+    receive: func() -> tuple<stream<u8>, future<result<_, error-code>>>;
+    shutdown: func(shutdown-type: shutdown-type) -> result<_, error-code>;
+    get-local-address: func() -> result<ip-socket-address, error-code>;
+    get-remote-address: func() -> result<ip-socket-address, error-code>;
+    get-is-listening: func() -> bool;
+    get-address-family: func() -> ip-address-family;
+  }
+
+  resource udp-socket {
+    create: static func(address-family: ip-address-family) -> result<udp-socket, error-code>;
+    bind: func(local-address: ip-socket-address) -> result<_, error-code>;
+    connect: func(remote-address: ip-socket-address) -> result<_, error-code>;
+    send: async func(data: list<u8>, remote-address: option<ip-socket-address>) -> result<_, error-code>;
+    receive: async func() -> result<tuple<list<u8>, ip-socket-address>, error-code>;
+    get-local-address: func() -> result<ip-socket-address, error-code>;
+    get-remote-address: func() -> result<ip-socket-address, error-code>;
+    get-address-family: func() -> ip-address-family;
+  }
+}
+
+interface ip-name-lookup {
+  use sockets-types.{error-code, ip-address};
+  resolve-addresses: async func(name: string) -> result<list<ip-address>, error-code>;
+}
+
+interface http-types {
+  variant method {
+    get,
+    head,
+    post,
+    put,
+    delete,
+    connect,
+    options,
+    trace,
+    patch,
+    other(string),
+  }
+
+  variant scheme {
+    HTTP,
+    HTTPS,
+    other(string),
+  }
+
+  variant error-code {
+    DNS-error(option<string>),
+    connection-refused,
+    connection-terminated,
+    connection-timeout,
+    destination-not-found,
+    destination-ip-prohibited,
+    HTTP-request-denied,
+    internal-error(option<string>),
+  }
+
+  resource fields {
+    constructor();
+    get: func(name: string) -> list<list<u8>>;
+    has: func(name: string) -> bool;
+    set: func(name: string, value: list<list<u8>>) -> result<_, error-code>;
+    delete: func(name: string) -> result<_, error-code>;
+    append: func(name: string, value: list<u8>) -> result<_, error-code>;
+    entries: func() -> list<tuple<string, list<u8>>>;
+    clone: func() -> fields;
+  }
+
+  resource request-options {
+    constructor();
+    get-connect-timeout: func() -> option<u64>;
+    set-connect-timeout: func(duration: option<u64>) -> result;
+    get-first-byte-timeout: func() -> option<u64>;
+    set-first-byte-timeout: func(duration: option<u64>) -> result;
+    get-between-bytes-timeout: func() -> option<u64>;
+    set-between-bytes-timeout: func(duration: option<u64>) -> result;
+  }
+
+  resource request {
+    new: static func(headers: fields, contents: option<stream<u8>>, trailers: future<result<option<fields>, error-code>>, options: option<request-options>) -> tuple<request, future<result<_, error-code>>>;
+    get-method: func() -> method;
+    set-method: func(method: method) -> result;
+    get-path-with-query: func() -> option<string>;
+    set-path-with-query: func(path-with-query: option<string>) -> result;
+    get-scheme: func() -> option<scheme>;
+    set-scheme: func(scheme: option<scheme>) -> result;
+    get-authority: func() -> option<string>;
+    set-authority: func(authority: option<string>) -> result;
+    get-options: func() -> option<request-options>;
+    get-headers: func() -> fields;
+  }
+
+  resource response {
+    new: static func(headers: fields, contents: option<stream<u8>>, trailers: future<result<option<fields>, error-code>>) -> tuple<response, future<result<_, error-code>>>;
+    get-status-code: func() -> u16;
+    set-status-code: func(status-code: u16) -> result;
+    get-headers: func() -> fields;
+    consume-body: static func(res: response, completion: future<result<_, error-code>>) -> tuple<stream<u8>, future<result<option<fields>, error-code>>>;
+  }
+}
+
+interface client {
+  use http-types.{request, response, error-code};
+  send: async func(request: request) -> result<response, error-code>;
+}
+
+world mh-wasi-preview3 {
+  import monotonic-clock;
+  import wall-clock;
+  import timezone;
+  import random;
+  import insecure;
+  import insecure-seed;
+  import environment;
+  import exit;
+  import stdin;
+  import stdout;
+  import stderr;
+  import terminal-input;
+  import terminal-output;
+  import terminal-stdin;
+  import terminal-stdout;
+  import terminal-stderr;
+  import filesystem-types;
+  import preopens;
+  import sockets-types;
+  import ip-name-lookup;
+  import http-types;
+  import client;
+}

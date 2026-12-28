@@ -172,6 +172,30 @@ bool witCppIsVoid(const Json& document, const Json& type)
 	return resolved.value("type", "") == "void";
 }
 
+std::string witCppIdent(std::string_view raw)
+{
+	std::string name = sanitize(raw);
+	static const std::set<std::string_view> kKeywords = {
+		"alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
+		"bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t",
+		"class", "compl", "concept", "const", "consteval", "constexpr", "constinit",
+		"const_cast", "continue", "co_await", "co_return", "co_yield", "decltype",
+		"default", "delete", "do", "double", "dynamic_cast", "else", "enum",
+		"explicit", "export", "extern", "false", "final", "float", "for", "friend",
+		"goto", "if", "import", "inline", "int", "long", "module", "mutable",
+		"namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator",
+		"or", "or_eq", "override", "private", "protected", "public", "register",
+		"reinterpret_cast", "requires", "return", "short", "signed", "sizeof",
+		"static", "static_assert", "static_cast", "struct", "switch", "template",
+		"this", "thread_local", "throw", "true", "try", "typedef", "typeid",
+		"typename", "union", "unsigned", "using", "virtual", "void", "volatile",
+		"wchar_t", "while", "xor", "xor_eq"
+	};
+	if (kKeywords.count(name) != 0u)
+		name.push_back('_');
+	return name;
+}
+
 void emitWitCppNamedField(std::ostringstream& out, const Json& document,
 		const Json& field)
 {
@@ -179,7 +203,7 @@ void emitWitCppNamedField(std::ostringstream& out, const Json& document,
 			|| !field.at("name").is_string())
 		return;
 	out << "\t" << witCppType(document, field.value("type", Json{})) << " "
-		<< sanitize(field.at("name").get<std::string>()) << ";\n";
+		<< witCppIdent(field.at("name").get<std::string>()) << ";\n";
 }
 
 void emitWitCppRecord(std::ostringstream& out, const Json& document,
@@ -202,7 +226,7 @@ void emitWitCppVariant(std::ostringstream& out, const Json& document,
 	out << "\tenum class Tag : std::uint32_t {\n";
 	std::size_t caseIndex = 0;
 	for (const Json& alternative : *cases) {
-		out << "\t\t" << sanitize(alternative.value("name", std::string()))
+		out << "\t\t" << witCppIdent(alternative.value("name", std::string()))
 			<< " = " << caseIndex++ << ",\n";
 	}
 	out << "\t};\n\tTag tag;\n";
@@ -217,7 +241,7 @@ void emitWitCppVariant(std::ostringstream& out, const Json& document,
 		if (!alternative.contains("type") || alternative.at("type").is_null())
 			continue;
 		out << "\t\t" << witCppType(document, alternative.at("type")) << " "
-			<< sanitize(alternative.value("name", std::string())) << ";\n";
+			<< witCppIdent(alternative.value("name", std::string())) << ";\n";
 	}
 	out << "\t} payload;\n";
 }
@@ -241,11 +265,12 @@ void emitWitCppFlags(std::ostringstream& out, const Json& kind,
 	const auto values = flags.find("flags");
 	if (values == flags.end() || !values->is_array())
 		return;
+	const bool wide = values->size() > 32u;
 	std::size_t bit = 0;
 	for (const Json& flag : *values) {
 		out << "constexpr " << name << " "
 			<< sanitize(name + "_" + flag.value("name", std::string())) << " = "
-			<< "(" << name << ")(1u << " << bit++ << ");\n";
+			<< "(" << name << ")(" << (wide ? "1ULL" : "1u") << " << " << bit++ << ");\n";
 	}
 }
 
@@ -285,7 +310,7 @@ void emitWitCppTypeDefinitions(std::ostringstream& out, const Json& schema)
 					const std::string caseName = entry.is_string()
 							? entry.get<std::string>()
 							: entry.value("name", std::string());
-					out << "\t" << sanitize(caseName) << " = " << value++
+					out << "\t" << witCppIdent(caseName) << " = " << value++
 						<< ",\n";
 				}
 			}
@@ -615,6 +640,119 @@ std::string emitCppAdapterImpl(const Json& schema, const Schema& typed)
 	});
 	out << "\n} // extern \"C\"\n";
 	out << nonFunctionNotes(schema);
+	return out.str();
+}
+
+std::string emitCppComponentSignaturesImpl(const Json& schema, const Schema& typed)
+{
+	const std::string module = sanitize(typed.module);
+	std::string guard = "WASMJIT_GENERATED_COMPONENT_" + module + "_HPP";
+	for (char& ch : guard) {
+		if (ch >= 'a' && ch <= 'z')
+			ch = static_cast<char>(ch - 'a' + 'A');
+	}
+
+	std::set<std::string> interfaces;
+	std::vector<const Entry*> funcs;
+	for (const Entry& entry : typed.imports) {
+		if (entry.kind != EntryKind::Function)
+			continue;
+		if (!entry.module.empty())
+			interfaces.insert(entry.module);
+		funcs.push_back(&entry);
+	}
+
+	std::set<std::string> resources;
+	if (schema.contains("types") && schema.at("types").is_array()) {
+		const Json document = { { "types", schema.at("types") } };
+		std::size_t idx = 0;
+		for (const Json& def : schema.at("types")) {
+			const std::size_t current = idx++;
+			if (!def.is_object() || !def.contains("kind"))
+				continue;
+			if (def.at("kind").is_string() && def.at("kind").get<std::string>() == "resource") {
+				const std::string name = def.contains("witName")
+					? def.value("witName", std::string())
+					: witTypeDisplayName(document, current);
+				if (!name.empty())
+					resources.insert(name);
+			}
+		}
+	}
+
+	std::ostringstream out;
+	out << "// Generated C++ Component Model signatures from the " << typed.id
+		<< " (" << directionName(typed.direction) << ") schema. Do not edit.\n";
+	out << "#ifndef " << guard << "\n#define " << guard << "\n\n";
+	out << "#include <WasmBase/WasmComponentValue.hpp>\n";
+	out << "#include <array>\n#include <cstddef>\n#include <cstdint>\n";
+	out << "#include <memory>\n#include <span>\n#include <string>\n#include <string_view>\n#include <variant>\n\n";
+	out << "namespace WASM::Bindings::Generated::" << module << " {\n\n";
+
+	// Emit forward declarations then WIT types inside the generated namespace so
+	// multiple generated headers never collide and forward references compile cleanly.
+	emitWitOpaqueTypes(out, schema, true);
+	emitWitCppTypeDefinitions(out, schema);
+	out << "\n";
+
+	out << "struct FunctionSpec {\n"
+		   "\tstd::string_view interfaceName;\n"
+		   "\tstd::string_view name;\n"
+		   "\tbool isAsync;\n"
+		   "\tstd::size_t paramCount;\n"
+		   "\tstd::size_t resultCount;\n"
+		   "};\n\n";
+
+	out << "inline constexpr std::array<std::string_view, " << interfaces.size()
+		<< "> kInterfaces = {\n";
+	for (const std::string& iface : interfaces) {
+		out << "\t" << quoteName(iface, false) << ",\n";
+	}
+	out << "};\n\n";
+
+	out << "inline constexpr std::array<std::string_view, " << resources.size()
+		<< "> kResources = {\n";
+	for (const std::string& res : resources) {
+		out << "\t" << quoteName(res, false) << ",\n";
+	}
+	out << "};\n\n";
+
+	out << "inline constexpr std::array<FunctionSpec, " << funcs.size()
+		<< "> kFunctions = {\n";
+	for (const Entry* entry : funcs) {
+		const bool isAsync = entry->raw.value("witAsync", false);
+		out << "\tFunctionSpec{ " << quoteName(entry->module, false)
+			<< ", " << quoteName(entry->name, false)
+			<< ", " << (isAsync ? "true" : "false")
+			<< ", " << entry->function.params.size()
+			<< ", " << entry->function.results.size() << " },\n";
+	}
+	out << "};\n\n";
+
+	out << "inline bool verifyInterfaceBindings(\n"
+		   "\t\tconst WASM::ComponentHostImports& imports,\n"
+		   "\t\tstd::string* missingOut = nullptr)\n{\n"
+		   "\tfor (const FunctionSpec& spec : kFunctions) {\n"
+		   "\t\tconst auto instIt = imports.find(std::string(spec.interfaceName));\n"
+		   "\t\tif (instIt == imports.end()\n"
+		   "\t\t\t\t|| instIt->second.kind != WASM::ComponentImport::Kind::Instance) {\n"
+		   "\t\t\tif (missingOut != nullptr)\n"
+		   "\t\t\t\t*missingOut = \"missing interface: \" + std::string(spec.interfaceName);\n"
+		   "\t\t\treturn false;\n"
+		   "\t\t}\n"
+		   "\t\tconst auto& bag = instIt->second.instance;\n"
+		   "\t\tif (bag == nullptr || bag->functions.find(std::string(spec.name)) == bag->functions.end()) {\n"
+		   "\t\t\tif (missingOut != nullptr)\n"
+		   "\t\t\t\t*missingOut = \"missing function: \" + std::string(spec.interfaceName)\n"
+		   "\t\t\t\t\t\t+ \"#\" + std::string(spec.name);\n"
+		   "\t\t\treturn false;\n"
+		   "\t\t}\n"
+		   "\t}\n"
+		   "\treturn true;\n"
+		   "}\n\n";
+
+	out << "} // namespace WASM::Bindings::Generated::" << module << "\n\n";
+	out << "#endif // " << guard << "\n";
 	return out.str();
 }
 

@@ -132,7 +132,54 @@ enum class ShadingModel : std::uint8_t {
 	CookTorrance,  ///< Cook-Torrance microfacet shading.
 	Unlit,         ///< No lighting (`aiShadingMode_NoShading`).
 	Fresnel,       ///< Fresnel-weighted shading.
-	Pbr            ///< Physically based metallic-roughness shading.
+	Pbr,           ///< Physically based metallic-roughness shading.
+	Custom         ///< User-supplied custom SPIR-V shader program.
+};
+
+/**
+ * @brief Named or path-referenced custom SPIR-V shader stages attached to a material or stage.
+ *
+ * Allows a surface script (`.lss`) or material to bypass Lotte's built-in PBR/Lambertian
+ * shaders for specialized effects (portals, magic spells, lasers, custom stylised shading)
+ * while still participating in the unified render-state, texture-slot, and pipeline-cache
+ * machinery. Stage strings are resolved through @ref Lotte::Gfx::ShaderLibrary (in-memory,
+ * game-embedded table, `Elv::Io::System`/PhysFS `.spv`, or built-in embedded fallback).
+ */
+struct CustomShaderSpec {
+	/// @brief Optional logical shader program identifier (`shaderProgram`).
+	std::string name;
+	/// @brief Custom vertex shader name or VFS path (`vertexShader`).
+	std::string vertex;
+	/// @brief Custom fragment shader name or VFS path (`fragmentShader`).
+	std::string fragment;
+	/// @brief Custom geometry shader name or VFS path (`geometryShader`).
+	std::string geometry;
+	/// @brief Custom tessellation control shader name or VFS path (`tessControlShader`).
+	std::string tessControl;
+	/// @brief Custom tessellation evaluation shader name or VFS path (`tessEvalShader`).
+	std::string tessEval;
+	/// @brief Custom compute shader name or VFS path (`computeShader`).
+	std::string compute;
+	/// @brief Up to four user-defined `vec4` parameter slots (`shaderParam <0..3> ...`).
+	std::array<glm::fvec4, 4> params {};
+	/// @brief Bitmask (bits `0..3`) marking which entries in @ref params were explicitly authored.
+	std::uint8_t paramMask = 0u;
+
+	/// @brief True when at least one shader stage string is non-empty.
+	[[nodiscard]] bool hasCustomStages() const noexcept
+	{
+		return !vertex.empty() || !fragment.empty() || !geometry.empty()
+			|| !tessControl.empty() || !tessEval.empty() || !compute.empty();
+	}
+
+	/// @brief True when any program name, stage, or parameter slot was authored.
+	[[nodiscard]] bool any() const noexcept
+	{
+		return !name.empty() || hasCustomStages() || paramMask != 0u;
+	}
+
+	/// @brief Value-compares every field.
+	[[nodiscard]] bool operator==(const CustomShaderSpec&) const noexcept = default;
 };
 
 /** @brief Where a material sits in the frame's draw order. */
@@ -771,6 +818,8 @@ struct MaterialStage {
 	std::optional<BlendState> blend;
 	/// @brief Depth-write override, if the stage sets one.
 	std::optional<bool> depthWrite;
+	/// @brief Optional per-stage custom SPIR-V shader override.
+	CustomShaderSpec customShader;
 };
 
 /** @brief Legacy `.lss` compatibility switches that have no `SurfaceFlag` bit left. */
@@ -898,6 +947,8 @@ struct MaterialDescription {
 	float shininessStrength = 1.0f;
 	/// @brief Shading model the asset was authored for.
 	ShadingModel shadingModel = ShadingModel::Pbr;
+	/// @brief Optional custom SPIR-V shader override attached to this material.
+	CustomShaderSpec customShader;
 	/// @brief Parallax/displacement height scale; `0` is a flat surface.
 	///
 	/// Our own input rather than a glTF one: glTF has no height convention, and the two techniques

@@ -161,6 +161,8 @@ struct SurfaceScript {
 	float shininessStrength = 1.0f;
 	/// @brief Shading model the surface was authored for.
 	ShadingModel shadingModel = ShadingModel::Pbr;
+	/// @brief Optional custom SPIR-V shader program/stages for this surface.
+	CustomShaderSpec customShader;
 	/// @brief Clearcoat layer weight; `0` is no layer.
 	float clearcoatFactor = 0.0f;
 	/// @brief Clearcoat layer roughness.

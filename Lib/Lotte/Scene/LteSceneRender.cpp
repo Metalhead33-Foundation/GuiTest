@@ -161,12 +161,47 @@ const SceneMaterialBinding* SceneRenderCache::materialBinding(const SceneMateria
 	return found == materials_.end() ? nullptr : &found->second;
 }
 
+const Gfx::Pipeline* SceneRenderCache::acquireCustomPipeline(
+	const Material::CustomShaderSpec& spec,
+	const Gfx::Pipeline& basePipeline,
+	std::string_view fallbackVertex,
+	std::string_view fallbackFragment)
+{
+	if (shaderLibrary_ == nullptr || !spec.hasCustomStages()) {
+		return nullptr;
+	}
+	std::string key;
+	key.reserve(spec.vertex.size() + spec.fragment.size() + spec.geometry.size()
+				+ spec.tessControl.size() + spec.tessEval.size() + fallbackVertex.size()
+				+ fallbackFragment.size() + 16u);
+	key.append(spec.vertex).push_back('|');
+	key.append(spec.tessControl).push_back('|');
+	key.append(spec.tessEval).push_back('|');
+	key.append(spec.geometry).push_back('|');
+	key.append(spec.fragment).push_back('|');
+	key.append(fallbackVertex).push_back('|');
+	key.append(fallbackFragment);
+
+	if (const auto found = customPipelines_.find(key); found != customPipelines_.end()) {
+		return found->second.get();
+	}
+	const Kld::VertexDescriptor vd = basePipeline.vertexInput();
+	std::vector<Kld::AttributeDescriptor> attrs(vd.descriptors.begin(), vd.descriptors.end());
+	auto built = std::make_unique<Gfx::Pipeline>(shaderLibrary_->buildGraphicsPipeline(
+		spec, std::move(attrs), vd.stride, vd.instanceStride, fallbackVertex, fallbackFragment));
+	const Gfx::Pipeline* ptr = built.get();
+	customPipelines_.emplace(std::move(key), std::move(built));
+	return ptr;
+}
+
 void SceneRenderCache::clear() noexcept
 {
 	meshes_.clear();
 	instances_.clear();
 	morphs_.clear();
 	materials_.clear();
+	customPipelines_.clear();
+	materialPipelineCache_.clear();
 }
 
 SceneRenderAdapter::SceneRenderAdapter(Gfx::ResourceFactory& factory, SceneRenderCache& cache)
@@ -227,10 +262,33 @@ void SceneRenderAdapter::recordForward(Gfx::ForwardPass& pass, const Gfx::Render
 			pass.clearMorphTargets();
 		}
 		pass.setMaterialSurface(Gfx::materialSurfaceUniforms(description));
-		stateCache_.record(factory_->commands(), description.state, frontFace);
+		bool usedCustomPipeline = false;
+		if (description.customShader.hasCustomStages() && cache_.shaderLibrary() != nullptr) {
+			const Kld::VertexDescriptor* vd = uploaded->view(*draw.mesh->mesh).layout;
+			if (vd != nullptr) {
+				std::vector<Kld::AttributeDescriptor> attrs(
+					vd->descriptors.begin(), vd->descriptors.end());
+				const Gfx::Pipeline layoutTemplate({}, std::move(attrs), vd->stride,
+					vd->instanceStride);
+				if (const Gfx::Pipeline* customPipeline =
+						cache_.acquireCustomPipeline(description.customShader, layoutTemplate)) {
+					(void)pass.setCustomPipeline(
+						customPipeline, cache_.materialPipelineCache(), description.state,
+						frontFace);
+					usedCustomPipeline = true;
+				}
+			}
+		}
+		if (!usedCustomPipeline) {
+			pass.clearRenderState();
+			stateCache_.record(factory_->commands(), description.state, frontFace);
+		}
 		pass.record(target, frame, surfaceConstantsFor(description),
 			uploaded->view(*draw.mesh->mesh), range, shadowDepthMaps, textures, samplers,
 			options);
+		if (usedCustomPipeline) {
+			pass.clearRenderState();
+		}
 	}
 }
 

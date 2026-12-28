@@ -198,7 +198,7 @@ constexpr std::array<std::string_view, 29> kTextureSlotContracts { {
 	"RGB tangent-space detail normal, blended into the base normal (0.5, 0.5, 1 is flat)"
 } };
 
-constexpr std::array<NameEntry<ShadingModel>, 11> kShadingModels { {
+constexpr std::array<NameEntry<ShadingModel>, 12> kShadingModels { {
 	{ "flat", ShadingModel::Flat },
 	{ "gouraud", ShadingModel::Gouraud },
 	{ "phong", ShadingModel::Phong },
@@ -209,7 +209,8 @@ constexpr std::array<NameEntry<ShadingModel>, 11> kShadingModels { {
 	{ "cookTorrance", ShadingModel::CookTorrance },
 	{ "unlit", ShadingModel::Unlit },
 	{ "fresnel", ShadingModel::Fresnel },
-	{ "pbr", ShadingModel::Pbr }
+	{ "pbr", ShadingModel::Pbr },
+	{ "custom", ShadingModel::Custom }
 } };
 
 constexpr std::array<NameEntry<TextureOp>, 6> kTextureOps { {

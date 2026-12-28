@@ -133,6 +133,15 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 		std::uint16_t height, ClipSpaceConventions conventions, std::uint8_t layers,
 		Kld::HandleId sharedDepth, WboitTier tier)
 {
+	return WboitPass::create(factory, width, height, WboitShaderOverrides {}, conventions,
+		layers, sharedDepth, tier);
+}
+
+WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
+		std::uint16_t height, const WboitShaderOverrides& shaders,
+		ClipSpaceConventions conventions, std::uint8_t layers,
+		Kld::HandleId sharedDepth, WboitTier tier)
+{
 	if (width == 0 || height == 0)
 		throw std::invalid_argument("WboitPass: the target extent is zero");
 	if (layers == 0 || layers > Material::kWboitMaxLayers)
@@ -154,8 +163,14 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	layout->binding.uniformBufferCount = static_cast<std::uint32_t>(layout->uniforms.size());
 	layout->binding.storageImages = layout->images.data();
 	layout->binding.storageImageCount = static_cast<std::uint32_t>(layout->images.size());
-	const EmbeddedShader& compute = embeddedShader("wboit.resolve");
-	layout->shader = compute.descriptor();
+	if (shaders.resolveCompute) {
+		auto bin = std::make_shared<ShaderBinary>(*shaders.resolveCompute);
+		layout->shader = bin->descriptor();
+		factory.retain(std::move(bin));
+	} else {
+		const EmbeddedShader& compute = embeddedShader("wboit.resolve");
+		layout->shader = compute.descriptor();
+	}
 	factory.retain(layout);
 	pass.pipeline_ = factory.createComputePipeline("LotteWboit", &layout->shader,
 		&layout->binding);
@@ -172,8 +187,14 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	layered->binding.storageImages = layered->images.data();
 	layered->binding.storageImageCount =
 		static_cast<std::uint32_t>(layered->images.size());
-	const EmbeddedShader& layeredCompute = embeddedShader("wboit_resolve_layered.comp");
-	layered->shader = layeredCompute.descriptor();
+	if (shaders.layeredResolveCompute) {
+		auto bin = std::make_shared<ShaderBinary>(*shaders.layeredResolveCompute);
+		layered->shader = bin->descriptor();
+		factory.retain(std::move(bin));
+	} else {
+		const EmbeddedShader& layeredCompute = embeddedShader("wboit_resolve_layered.comp");
+		layered->shader = layeredCompute.descriptor();
+	}
 	factory.retain(layered);
 	pass.layeredPipeline_ = factory.createComputePipeline("LotteWboitLayered",
 		&layered->shader, &layered->binding);
@@ -193,8 +214,14 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 		momentLayout->binding.storageImages = momentLayout->images.data();
 		momentLayout->binding.storageImageCount =
 			static_cast<std::uint32_t>(momentLayout->images.size());
-		const EmbeddedShader& momentCompute = embeddedShader("moment.resolve");
-		momentLayout->shader = momentCompute.descriptor();
+		if (shaders.momentResolveCompute) {
+			auto bin = std::make_shared<ShaderBinary>(*shaders.momentResolveCompute);
+			momentLayout->shader = bin->descriptor();
+			factory.retain(std::move(bin));
+		} else {
+			const EmbeddedShader& momentCompute = embeddedShader("moment.resolve");
+			momentLayout->shader = momentCompute.descriptor();
+		}
 		factory.retain(momentLayout);
 		pass.momentPipeline_ = factory.createComputePipeline("LotteMomentOit",
 			&momentLayout->shader, &momentLayout->binding);
@@ -272,6 +299,19 @@ void WboitPass::setEmitPipeline(const Pipeline& accumulatePipeline)
 		emitWhiteFallback_.emplace(
 			factory_->createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1, white.data()));
 	}
+}
+
+void WboitPass::setEmitPipelineFromShaders(const ShaderLibrary& library,
+											 const Material::CustomShaderSpec& spec,
+											 std::vector<Kld::AttributeDescriptor> attributes,
+											 std::size_t stride)
+{
+	const std::string_view fallbackFrag = layerCount_ > 1
+		? "wboit_accumulate_layered.frag"
+		: "wboit_accumulate.frag";
+	Pipeline pipe = library.buildGraphicsPipeline(
+		spec, std::move(attributes), stride, 0u, "lambert.vert", fallbackFrag);
+	setEmitPipeline(pipe);
 }
 
 void WboitPass::setMomentPipelines(const Pipeline& momentsPipeline,
@@ -409,6 +449,38 @@ void WboitPass::recordEmit(const FrameUniforms& frame, std::span<const WboitEmit
 			static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)),
 			Kld::BUFFER_USAGE_UNIFORM, payload.get(), payload));
 	}
+	// Pre-resolve any per-draw custom emit pipelines BEFORE opening the render pass.
+	perDrawEmitPipelines_.clear();
+	const bool anyCustomPipeline = std::any_of(draws.begin(), draws.end(),
+		[](const WboitEmitDraw& d) { return d.customPipeline != nullptr; });
+	if (anyCustomPipeline) {
+		const std::uint32_t textureCount = tier_ == WboitTier::Moment ? 3u : 2u;
+		auto customLayout = std::make_shared<EmitLayout>();
+		customLayout->binding.uniformBuffers = customLayout->uniformBuffers.data();
+		customLayout->binding.uniformBufferCount =
+			static_cast<std::uint32_t>(customLayout->uniformBuffers.size());
+		customLayout->binding.sampledTextures = customLayout->sampledTextures.data();
+		customLayout->binding.sampledTextureCount = textureCount;
+		customLayout->binding.samplers = customLayout->samplers.data();
+		customLayout->binding.samplerCount =
+			static_cast<std::uint32_t>(customLayout->samplers.size());
+		factory_->retain(customLayout);
+		perDrawEmitPipelines_.reserve(draws.size());
+		for (const WboitEmitDraw& draw : draws) {
+			if (draw.customPipeline != nullptr) {
+				if (draw.pipelineCache == nullptr) {
+					throw std::logic_error(
+						"WboitPass::recordEmit: WboitEmitDraw::customPipeline requires pipelineCache");
+				}
+				perDrawEmitPipelines_.push_back(draw.pipelineCache->acquire(
+					*factory_, "LotteWboitCustomEmit", *draw.customPipeline,
+					&customLayout->binding));
+			} else {
+				perDrawEmitPipelines_.push_back(0u);
+			}
+		}
+	}
+
 	if (tier_ == WboitTier::Moment) {
 		recordMomentEmit(draws, emitSurfaceBuffers_);
 		return;
@@ -490,6 +562,7 @@ void WboitPass::recordEmitDraws(const RenderTarget& target, Kld::HandleId pipeli
 			{ .opBindTexture = { 2, sampledImage, Kld::TextureBindingType::Texture2D } } });
 	}
 	const Kld::HandleId white = emitWhiteFallback_ ? emitWhiteFallback_->id() : Kld::HandleId(0);
+	Kld::HandleId activePipeline = pipeline;
 	Kld::CullMode lastCull = Kld::CullMode::NoCulling;
 	bool hasCull = false;
 	for (std::size_t index = 0; index < draws.size(); ++index) {
@@ -497,6 +570,14 @@ void WboitPass::recordEmitDraws(const RenderTarget& target, Kld::HandleId pipeli
 		if (!draw.mesh.isValid() || draw.range.indexCount == 0
 			|| index >= surfaceBuffers.size()) {
 			continue;
+		}
+		const Kld::HandleId drawPipeline =
+			(index < perDrawEmitPipelines_.size() && perDrawEmitPipelines_[index] != 0u)
+				? perDrawEmitPipelines_[index]
+				: pipeline;
+		if (drawPipeline != activePipeline) {
+			commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { drawPipeline } } });
+			activePipeline = drawPipeline;
 		}
 		if (!hasCull || draw.cull != lastCull) {
 			Kld::OpSetRasterizerState raster {};

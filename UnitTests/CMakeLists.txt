@@ -378,6 +378,7 @@ add_executable(UnitTests
     tests/graphics/shaders/ShaderProvenanceTests.cpp
     tests/graphics/shaders/SpirvAsmModulesTests.cpp
     tests/graphics/shaders/SpirvGraphTests.cpp
+    tests/graphics/CustomShaderTests.cpp
     tests/text/CssStyleTests.cpp
     tests/text/FontRoundTripTests.cpp
     tests/text/TextRenderingTests.cpp
@@ -470,6 +471,7 @@ add_executable(UnitTests
     tests/scripting/ScriptingBinaryAndWasm5ATests.cpp
     tests/scripting/ScriptingWasmSeamsTests.cpp
     tests/scripting/ScriptingWasmDelegateTests.cpp
+    tests/scripting/ScriptingWasiTests.cpp
     tests/meta/DocumentationTests.cpp
     tests/EngineServicesTests.cpp
     tests/EngineRuntimeTests.cpp

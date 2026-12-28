@@ -22,6 +22,7 @@
 #include <Lotte/Scene/LteSceneNode.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
+#include <Lotte/GFX/LteShaderLibrary.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
@@ -90,6 +91,26 @@ public:
 			Gfx::MaterialSamplerDescriptions samplers = {});
 	/** @brief Resolves texture/sampler binding, or null when none was registered. */
 	[[nodiscard]] const SceneMaterialBinding* materialBinding(const SceneMaterial* material) const;
+	/** @brief Sets the @ref Gfx::ShaderLibrary used to resolve material custom shaders. */
+	void setShaderLibrary(const Gfx::ShaderLibrary* library) noexcept { shaderLibrary_ = library; }
+	/** @brief Returns the configured @ref Gfx::ShaderLibrary, or null when unset. */
+	[[nodiscard]] const Gfx::ShaderLibrary* shaderLibrary() const noexcept { return shaderLibrary_; }
+	/**
+	 * @brief Resolves and caches a custom graphics @ref Gfx::Pipeline for @p spec.
+	 *
+	 * Reuses the vertex attribute layout of @p basePipeline and resolves omitted stages
+	 * against @p fallbackVertex / @p fallbackFragment via the configured shader library.
+	 */
+	[[nodiscard]] const Gfx::Pipeline* acquireCustomPipeline(
+		const Material::CustomShaderSpec& spec,
+		const Gfx::Pipeline& basePipeline,
+		std::string_view fallbackVertex = "lambert.vert",
+		std::string_view fallbackFragment = "lambert.frag");
+	/** @brief Returns the cache's internal @ref Gfx::MaterialPipelineCache. */
+	[[nodiscard]] Gfx::MaterialPipelineCache& materialPipelineCache() noexcept
+	{
+		return materialPipelineCache_;
+	}
 	/** @brief Drops all cached GPU resources/bindings. */
 	void clear() noexcept;
 
@@ -102,6 +123,9 @@ private:
 	std::unordered_map<const SceneInstancedMesh*, InstanceEntry> instances_;
 	std::unordered_map<const Gfx::MorphTargetSet*, Gfx::UploadedMorphTargets> morphs_;
 	std::unordered_map<const SceneMaterial*, SceneMaterialBinding> materials_;
+	const Gfx::ShaderLibrary* shaderLibrary_ = nullptr;
+	std::unordered_map<std::string, std::unique_ptr<Gfx::Pipeline>> customPipelines_;
+	Gfx::MaterialPipelineCache materialPipelineCache_;
 };
 
 /** @brief Records a culled scene into existing forward/shadow passes. */

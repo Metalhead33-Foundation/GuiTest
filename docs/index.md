@@ -40,6 +40,7 @@ The notes that live directly in `docs/`:
 | \subpage doc_procedural | Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are |
 | \subpage doc_reuse | The rule against a second copy of what the tree already has |
 | \subpage doc_scripting | The TypeScript sandbox, direct-QuickJS runtime, generated bindings, `Binary` module and `Plugins/Scripting` (`QuickJS` + `WasmJIT`) |
+| \subpage doc_wasi | Sandboxed WASI 0.1, 0.2, and 0.3 host implementation in `Plugins/Scripting` with PhysFS IO, network whitelist, and opt-in terminal sink |
 | \subpage doc_sdk_roadmap | Production-readiness gaps across Elvavena, Euphemy, Sepha, Kaldi and Lotte within the settled engine-versus-game boundary |
 
 A note is one of five kinds, and the kind decides what a sentence in it means. The

@@ -35,6 +35,7 @@ const char* languageName(Language language) noexcept
 	case Language::CppAdapter: return "cpp-adapter";
 	case Language::CppTypedefs: return "cpp-typedefs";
 	case Language::CppSource: return "cpp-source";
+	case Language::CppComponentSignatures: return "cpp-component-signatures";
 	case Language::Wit: return "wit";
 	case Language::Witx: return "witx";
 	}
@@ -51,7 +52,8 @@ bool parseLanguage(std::string_view name, Language& language) noexcept
 			Language::Swift, Language::DLang, Language::Nim,
 			Language::Crystal, Language::Ada, Language::Pascal,
 			Language::Haskell, Language::CppAdapter,
-			Language::CppTypedefs, Language::CppSource, Language::Wit,
+			Language::CppTypedefs, Language::CppSource,
+			Language::CppComponentSignatures, Language::Wit,
 			Language::Witx }) {
 		if (name == languageName(candidate)) {
 			language = candidate;
@@ -91,6 +93,8 @@ std::string emit(const Schema& input, Language language)
 	case Language::CppAdapter: return detail::emitCppAdapterImpl(schema, input);
 	case Language::CppTypedefs: return detail::emitCppTypedefsImpl(schema, input);
 	case Language::CppSource: return detail::emitCppSourceImpl(schema, input);
+	case Language::CppComponentSignatures:
+		return detail::emitCppComponentSignaturesImpl(schema, input);
 	case Language::Wit: return detail::emitWitImpl(schema, input);
 	case Language::Witx: return detail::emitWitxImpl(schema, input);
 	}

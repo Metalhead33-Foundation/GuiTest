@@ -114,6 +114,12 @@ ParticlesPass& ParticlesPass::operator=(ParticlesPass&&) noexcept = default;
 
 ParticlesPass ParticlesPass::create(ResourceFactory& factory, std::uint32_t maxParticles)
 {
+	return ParticlesPass::create(factory, maxParticles, ParticleShaderOverrides {});
+}
+
+ParticlesPass ParticlesPass::create(ResourceFactory& factory, std::uint32_t maxParticles,
+		const ParticleShaderOverrides& shaders)
+{
 	if (maxParticles == 0)
 		throw std::invalid_argument("ParticlesPass: maxParticles must be non-zero");
 	ParticlesPass pass;
@@ -125,8 +131,14 @@ ParticlesPass ParticlesPass::create(ResourceFactory& factory, std::uint32_t maxP
 		* static_cast<std::uint32_t>(sizeof(std::uint32_t));
 
 	auto computeLayout = std::make_shared<ComputeLayout>();
-	const EmbeddedShader& compute = embeddedShader("particles.comp");
-	computeLayout->shader = compute.descriptor();
+	if (shaders.computeShader) {
+		auto bin = std::make_shared<ShaderBinary>(*shaders.computeShader);
+		computeLayout->shader = bin->descriptor();
+		factory.retain(std::move(bin));
+	} else {
+		const EmbeddedShader& compute = embeddedShader("particles.comp");
+		computeLayout->shader = compute.descriptor();
+	}
 	computeLayout->storage[0].size = particleBytes;
 	computeLayout->binding.storageBuffers = computeLayout->storage.data();
 	computeLayout->binding.storageBufferCount =
@@ -136,12 +148,24 @@ ParticlesPass ParticlesPass::create(ResourceFactory& factory, std::uint32_t maxP
 		&computeLayout->shader, &computeLayout->binding);
 
 	auto drawLayout = std::make_shared<DrawLayout>();
-	const EmbeddedShader& vertex = embeddedShader("particles.vert");
-	const EmbeddedShader& fragment = embeddedShader("particles.frag");
-	drawLayout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words,
-		vertex.wordCount };
-	drawLayout->binaries[1] = Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words,
-		fragment.wordCount };
+	if (shaders.vertexShader) {
+		auto bin = std::make_shared<ShaderBinary>(*shaders.vertexShader);
+		drawLayout->binaries[0] = bin->descriptor();
+		factory.retain(std::move(bin));
+	} else {
+		const EmbeddedShader& vertex = embeddedShader("particles.vert");
+		drawLayout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words,
+			vertex.wordCount };
+	}
+	if (shaders.fragmentShader) {
+		auto bin = std::make_shared<ShaderBinary>(*shaders.fragmentShader);
+		drawLayout->binaries[1] = bin->descriptor();
+		factory.retain(std::move(bin));
+	} else {
+		const EmbeddedShader& fragment = embeddedShader("particles.frag");
+		drawLayout->binaries[1] = Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words,
+			fragment.wordCount };
+	}
 	drawLayout->storage[0].size = particleBytes;
 	drawLayout->binding.storageBuffers = drawLayout->storage.data();
 	drawLayout->binding.storageBufferCount =

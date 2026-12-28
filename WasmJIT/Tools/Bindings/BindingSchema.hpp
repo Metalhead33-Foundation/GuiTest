@@ -50,6 +50,7 @@ enum class Language {
 	CppAdapter, //!< A C++ adapter that dispatches through `WASM::callCallable`.
 	CppTypedefs, //!< Host-side `Callable` function-pointer typedefs.
 	CppSource, //!< A C++ source with `Callable::fnPtr` cast helpers.
+	CppComponentSignatures, //!< C++ Component Model interface/function verification header.
 	Wit, //!< A WIT package/world representation.
 	Witx //!< A legacy WITX module representation.
 };

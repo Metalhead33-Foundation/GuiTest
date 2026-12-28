@@ -185,7 +185,8 @@ loader, not the menu modules. \ref mod_scripting (`Plugins/Scripting/`, `MhScrip
 - **`Wasm/`**: all WasmJIT embedder seams (`WasmQuickJsBridge`, `WasmContinuationBridge`,
   `WasmJsBuiltins`, `WasmAgentScheduler`, `WasmComponentExecutorImpl`, `WasmDelegate`,
   header-only `WasmItemModel`, `WasmHostObjectRegistry`, `WasmDiagnosticsBridge`,
-  `WasmRuntimeHostConfig` and PhysFS-only `WasmPhysFsIo`).
+  `WasmRuntimeHostConfig`, PhysFS-only `WasmPhysFsIo`, and sandboxed WASI 0.1/0.2/0.3 under
+  `Wasm/Wasi/`, documented in \ref doc_wasi).
 
 \ref mod_scriptinggen (`Tools/ScriptingGen`) compiles `mh.scripting/1` descriptors (used by
 `Sandbox/JS/Descriptors/{Audio,IO,Localization}.json`) into direct-QuickJS C++ wrappers,

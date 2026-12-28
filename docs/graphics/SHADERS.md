@@ -270,12 +270,31 @@ HLSL / WGSL -> dxc / naga -> Vulkan SPIR-V -> SPIRV-Cross -> GLSL -> driver
 SPIRV-Cross cannot be skipped, and a shader that links can still render garbage—verify
 backend changes by comparing rendered frames (`Sandbox/README.md`).
 
-## 5. Verification and future knobs
+## 5. Custom game shaders (`ShaderLibrary`)
+
+While Lotte's built-in shaders stay embedded in `libLotte.so`, games and mods may supply custom
+precompiled Vulkan 1.0 SPIR-V shaders as first-class citizens via
+`Lotte::Gfx::ShaderLibrary` (`Lib/Lotte/GFX/LteShaderLibrary.hpp`). No runtime shader compiler is
+ever invoked; every custom module is still compiled offline (for example with `ShaderGen
+--spv-only` or `--output-stem`/`--namespace`/`--symbol-prefix`).
+
+Lookup priority in `ShaderLibrary::find()`:
+1. In-memory `ShaderBinary` overrides (`registerShader`).
+2. Game-embedded `EmbeddedShader` tables (`registerEmbeddedTable`, reverse registration order).
+3. Mounted `Elv::Io::System` virtual filesystems (e.g. `PhysFS::System`, cached on load).
+4. Lotte's built-in `embeddedShaders()` table (enabled by default).
+
+Custom shaders plug directly into `SurfaceScript` / `MaterialDescription`
+(`CustomShaderSpec`), `ForwardPass`, `SceneRenderCache`, `DeferredPass`, `WboitPass`,
+`ParticlesPass`, `KaldiGuiRenderer`, and `TextRenderer`.
+
+## 6. Verification and future knobs
 
 | Check | Proves |
 |---|---|
 | `UnitTests "[embedded]"` | every embedded module is valid Vulkan 1.0 SPIR-V, translates to GLSL via SPIRV-Cross, and all expected names exist |
-| `UnitTests "[shader]"` | WGSL assets (when `naga` is installed) cross-compile through SPIRV-Cross |
+| `UnitTests "[shader]"` | WGSL assets (when `naga` is installed) cross-compile through SPIRV-Cross, and `ShaderLibrary` resolves priority order and rejects corrupt SPIR-V |
+| `UnitTests "[shadergen][custom]"` | `ShaderGen` emits standalone `.spv` files and custom-namespace embedded tables |
 | `UnitTests "[docs]"` | the note tree and module pages pass |
 | `Sandbox --headless` | Vulkan, OpenGL, and OpenGL ES frames match |
 

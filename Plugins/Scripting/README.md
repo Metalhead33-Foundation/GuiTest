@@ -43,6 +43,7 @@ The offline `mh.scripting/1` generator lives in `Tools/ScriptingGen` (`\ref mod_
 | QuickJS bindings | `QuickJS/JsBindingCommon.hpp`, `JsBindingRuntime.{hpp,cpp}` | `EnumTraits`/`FlagsTraits`, `LockPolicyLike`, `ConnectionBag`, `QjsValueCodec`, `QjsOptionsReader`, `NativeHolder`, `QjsCallbackRoot`, `qjsCall*` |
 | Binary I/O | `Binary/SandboxIoGuard.hpp`, `BinaryIo.{hpp,cpp}`, `BinaryQuickJs.{hpp,cpp}` | PhysFS guard, endian-aware `BinaryStream`/`SchemaType` over `Elv::Io::DataStream`, QuickJS `Binary` module |
 | Wasm seams & bridges | `Wasm/*` (11 headers, 10 `.cpp` — see §5) | Seams 1–8 plus `WasmDelegate`, header-only `WasmItemModel`, and PhysFS-only `WasmPhysFsIo` (`mh_io`) |
+| WASI 0.1 / 0.2 / 0.3 | `Wasm/Wasi/*` (`wit/preview{1,2,3}/`) | `WasiHost`, `WasiHostCore`, `WasiPolicy` (`PhysFS`-only IO, deny-by-default network whitelist, opt-in terminal sink), `WasiPreview1`, `WasiPreview2`, `WasiPreview3`; see \ref doc_wasi |
 
 ## 1. Architectural mandate: why a plugin, why `WasmJIT + QuickJS`
 
@@ -297,7 +298,7 @@ Phases 0–6 are implemented. Open follow-ups:
 ## 9. References
 
 - [`Tools/ScriptingGen/README.md`](../../Tools/ScriptingGen/README.md) — `mh.scripting/1` generator (`\ref mod_scriptinggen`).
-- [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md), [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md), [`docs/PLUGINS.md`](../../docs/PLUGINS.md), [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md).
+- [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md), [`docs/WASI.md`](../../docs/WASI.md) (`\ref doc_wasi`), [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md), [`docs/PLUGINS.md`](../../docs/PLUGINS.md), [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md).
 - QuickJS & Binary headers: [`JsCore.hpp`](QuickJS/JsCore.hpp), [`JsBindingCommon.hpp`](QuickJS/JsBindingCommon.hpp), [`JsBindingRuntime.hpp`](QuickJS/JsBindingRuntime.hpp), [`JsDelegate.hpp`](QuickJS/JsDelegate.hpp), [`JsException.hpp`](QuickJS/JsException.hpp), [`BinaryIo.hpp`](Binary/BinaryIo.hpp), [`SandboxIoGuard.hpp`](Binary/SandboxIoGuard.hpp).
 - Wasm headers: [`WasmDelegate.hpp`](Wasm/WasmDelegate.hpp), [`WasmItemModel.hpp`](Wasm/WasmItemModel.hpp), [`WasmPhysFsIo.hpp`](Wasm/WasmPhysFsIo.hpp), and Seams 1–8 (`Wasm/Wasm*.hpp`).
 - WasmJIT docs: [`EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md), [`THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md), [`DIAGNOSTICS.md`](../../WasmJIT/docs/DIAGNOSTICS.md), [`BindingModel.hpp`](../../WasmJIT/Tools/Bindings/BindingModel.hpp), and proposals (`JS_INTEGRATION`, `THREADS`, `STACK_SWITCHING`, `SYNTHETIC_OBJECTS`, `COMPONENT_MODEL`, `CONFIGURATION`, `MEMORY_PROVIDER`, `INSTRUMENT_TRACING`).

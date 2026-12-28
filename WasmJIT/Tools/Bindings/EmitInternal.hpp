@@ -98,6 +98,10 @@ std::string emitCppSourceImpl(const nlohmann::ordered_json& schema, const Schema
 //! Emits a compiled C++ adapter.
 std::string emitCppAdapterImpl(const nlohmann::ordered_json& schema, const Schema& typed);
 
+//! Emits a C++ Component Model interface/function verification header from a WIT schema.
+std::string emitCppComponentSignaturesImpl(const nlohmann::ordered_json& schema,
+		const Schema& typed);
+
 //! Emits a WIT package/world representation.
 std::string emitWitImpl(const nlohmann::ordered_json& schema, const Schema& typed);
 

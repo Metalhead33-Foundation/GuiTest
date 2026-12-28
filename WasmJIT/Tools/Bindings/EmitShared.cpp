@@ -185,9 +185,13 @@ void emitWitOpaqueTypes(std::ostringstream& out, const Json& schema, bool cpp)
 		const Json& kind = type.at("kind");
 		if (cpp && kind.contains("enum"))
 			out << "enum class " << name << " : std::uint32_t;\n";
-		else if (cpp && kind.contains("flags"))
-			out << "using " << name << " = std::uint32_t;\n";
-		else {
+		else if (cpp && kind.contains("flags")) {
+			const auto values = kind.at("flags").find("flags");
+			const bool wide = values != kind.at("flags").end()
+					&& values->is_array() && values->size() > 32u;
+			out << "using " << name << " = "
+				<< (wide ? "std::uint64_t" : "std::uint32_t") << ";\n";
+		} else {
 			out << (cpp ? "struct " : "typedef struct ") << name;
 			if (!cpp)
 				out << " " << name;

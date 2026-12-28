@@ -11,7 +11,7 @@ a full PBR HDR 3D scene modeled on `Sandbox/GltfSceneView` and the level scenes
 | Section | What you build |
 |---|---|
 | §2 | Loading a backend with `KaldiContext`, `ResourceFactory`, and `ClipSpaceConventions` |
-| §3 | Building `VertexLayout`, `MeshData`, materials, and offline embedded shaders |
+| §3 | Building `VertexLayout`, `MeshData`, materials, offline embedded shaders, and custom shaders (`ShaderLibrary` and `.lss`) |
 | §4 | Organizing worlds in `SceneGraph` (transforms, skins, animation, paging, physics seam) |
 | §5 | Recording a complete HDR frame (culling, Hi-Z, CSM, IBL, forward/deferred, post-chain) |
 | §6 | Presenting a 3D viewport inside GUI via `RenderSurface` and `TextureView` |
@@ -82,6 +82,68 @@ Geometry arrives through canonical `.lmesh` files (`LteMeshFormat.hpp`), \ref mo
 \ref mod_assimp, or one of the level plugins. Surface shaders map uniformly onto
 `MaterialDescription` (or `.lss` scripts — see \ref doc_materials for the full nine-surface
 walkthrough).
+
+### 3.1 Custom precompiled shaders (`ShaderLibrary` and `.lss`)
+
+Games and mods often need non-PBR effects (magic portals, energy blades, laser bolts, smoke,
+stylized toon shading) or specialized PBR variants without rebuilding `libLotte`. Lotte keeps
+compilation strictly offline via \ref mod_shadergen (`dxc`/`naga` -> Vulkan 1.0 SPIR-V) with two
+delivery options:
+
+- **Loose or archived `.spv` files** (`ShaderGen manifest out/ --spv-only`), loaded at run time
+  through `Elv::Io::System` (for example `PhysFS::System` or an `.epak` archive).
+- **Game-embedded C++ tables** (`ShaderGen manifest out/ --output-stem GameShaders --namespace Game::Shaders --symbol-prefix kGameShader`),
+  compiled into your game binary and exposing an inline `embeddedShaders()` span helper.
+
+`Lotte::Gfx::ShaderLibrary` unifies both behind one thread-safe registry with a strict 4-level
+lookup priority (1. in-memory `registerShader()`, 2. game-embedded `registerEmbeddedTable()` in
+reverse registration order, 3. mounted `Elv::Io::System` roots, 4. built-in `embeddedShaders()`
+fallback):
+
+```cpp
+#include <Lotte/GFX/LteShaderLibrary.hpp>
+#include <Lotte/Scene/LteSceneRender.hpp>
+
+Lotte::Gfx::ShaderLibrary shaderLib;
+shaderLib.addFileSystem(physfs, "shaders", ".spv");         // 3. PhysFS / .epak
+shaderLib.registerEmbeddedTable(Game::Shaders::embeddedShaders()); // 2. game binary
+// Optional runtime override (e.g., mod or debug variant):
+// shaderLib.registerShader("portal.frag", Kld::ShaderStage::Fragment, customWords); // 1.
+
+// Wire into SceneGraph rendering so materials with custom shaders switch automatically.
+Lotte::Scene::SceneRenderCache renderCache;
+renderCache.setShaderLibrary(&shaderLib);
+```
+
+Reference custom SPIR-V modules directly from `.lss` surface scripts (at surface level or per
+`stage`) using `shadingModel custom`:
+
+```lss
+materials/fx/portal
+{
+    shadingModel custom
+    shaderProgram portal_prog
+    vertexShader "shaders/portal.vert.spv"
+    fragmentShader "shaders/portal.frag.spv"
+    shaderParam 0 0.2 0.7 1.0 1.5
+    blend add
+    depthWrite off
+    queue transparent
+}
+```
+
+The same `ShaderLibrary` / `CustomShaderSpec` / override structs work across every 3D pass:
+
+- **`SceneRenderCache` / `SceneRenderAdapter`**: `setShaderLibrary(&shaderLib)` automatically
+  builds and caches custom pipelines for any `MaterialDescription` where
+  `customShader.hasCustomStages()` is true inside `recordForward()`.
+- **`ForwardPass`**: `ForwardPass::createFromShaders(factory, shaderLib, spec, attrs, stride)`
+  or `pass.setCustomPipeline(&pipeline, materialCache, state, frontFace)`.
+- **`DeferredPass`**: `DeferredPass::create(factory, w, h, shaderLib, spec)` or the
+  `DeferredShaderOverrides` overload.
+- **`WboitPass`**: `WboitPass::create(factory, w, h, WboitShaderOverrides)` and
+  `wboit.setEmitPipelineFromShaders(shaderLib, spec, attrs, stride)`.
+- **`ParticlesPass`**: `ParticlesPass::create(factory, maxParticles, ParticleShaderOverrides)`.
 
 ## 4. Populating `SceneGraph`
 

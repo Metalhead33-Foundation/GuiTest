@@ -377,6 +377,12 @@ are indexed below by directory.
   GGX only without area-light shadows/SSAO.
 - **Cursor origin rules.** Anchored corner/edge/center crawls (`Diagonal`, `Vertical`,
   `Horizontal`, `Radial`) stop at the first opaque pixel center (`x + 0.5`, `y + 0.5`).
+- **Custom precompiled shaders (`Gfx::ShaderLibrary`).** `GFX/LteShaderLibrary.hpp` resolves
+  precompiled SPIR-V modules in strict order (in-memory overrides, game-embedded `EmbeddedShader`
+  tables, mounted `Elv::Io::System` directories such as `PhysFS::System`, and built-in
+  `embeddedShaders()`), integrated across `SurfaceScript` / `MaterialDescription`
+  (`CustomShaderSpec`), `ForwardPass`, `SceneRenderCache`, `DeferredPass`, `WboitPass`,
+  `ParticlesPass`, `KaldiGuiRenderer`, and `TextRenderer`. No runtime shader compiler is linked.
 - **Rendering roadmap ownership.** Closed tier 0-5 features and §10.1 items live in
   `docs/graphics/RENDERING_ROADMAP.md` §10 rather than being duplicated here.
 

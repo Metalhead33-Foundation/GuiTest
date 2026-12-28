@@ -254,6 +254,28 @@ bool System::isFile(const char* path)
 	return stats.filetype == PHYSFS_FILETYPE_REGULAR;
 }
 
+bool System::stat(const std::string& path, FileStat& out) const
+{
+	assert(PHYSFS_isInit());
+	PHYSFS_Stat stats {};
+	if (PHYSFS_stat(path.c_str(), &stats) == 0) {
+		out = FileStat {};
+		return false;
+	}
+	out.fileSize = static_cast<std::int64_t>(stats.filesize);
+	out.modTime = static_cast<std::int64_t>(stats.modtime);
+	out.createTime = static_cast<std::int64_t>(stats.createtime);
+	out.accessTime = static_cast<std::int64_t>(stats.accesstime);
+	out.readOnly = stats.readonly != 0;
+	switch (stats.filetype) {
+	case PHYSFS_FILETYPE_REGULAR: out.type = FileType::Regular; break;
+	case PHYSFS_FILETYPE_DIRECTORY: out.type = FileType::Directory; break;
+	case PHYSFS_FILETYPE_SYMLINK: out.type = FileType::Symlink; break;
+	default: out.type = FileType::Other; break;
+	}
+	return true;
+}
+
 bool System::mkdir(const char* dir)
 {
 	assert(PHYSFS_isInit());

@@ -18,12 +18,24 @@ namespace {
  * @param fragmentName Manifest name of the fragment stage.
  * @return Owning binaries ready for a @ref Lotte::Gfx::Pipeline.
  */
-std::vector<Lotte::Gfx::ShaderBinary> stagesOf(const char* vertexName, const char* fragmentName)
+std::vector<Lotte::Gfx::ShaderBinary> stagesOf(const Lotte::Gfx::ShaderLibrary* library,
+												const std::string& vertexOverride,
+												const char* defaultVertex,
+												const std::string& fragmentOverride,
+												const char* defaultFragment)
 {
-	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader(vertexName);
-	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader(fragmentName);
-	return { Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
-			 Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) };
+	const auto resolve = [&](const std::string& overrideName, const char* fallbackName,
+							 Kld::ShaderStage expected) -> Lotte::Gfx::ShaderBinary {
+		const std::string_view chosen = overrideName.empty()
+			? std::string_view(fallbackName) : std::string_view(overrideName);
+		if (library != nullptr) {
+			return library->require(chosen, expected);
+		}
+		const Lotte::Gfx::EmbeddedShader& embedded = Lotte::Gfx::embeddedShader(chosen);
+		return Lotte::Gfx::ShaderBinary(embedded.stage, embedded.wordSpan());
+	};
+	return { resolve(vertexOverride, defaultVertex, Kld::ShaderStage::Vertex),
+			 resolve(fragmentOverride, defaultFragment, Kld::ShaderStage::Fragment) };
 }
 
 /** @brief Copies a Kaldi vertex descriptor's attributes into an owning vector. */
@@ -89,6 +101,7 @@ Kld::OpSetBlendState KaldiGuiRenderer::blendStateFor(GuiBlendMode mode) noexcept
 KaldiGuiRenderer::KaldiGuiRenderer(Gfx::ResourceFactory& factory,
 				   KaldiGuiRendererSettings settings)
 	: factory_(factory)
+	, shaderLibrary_(settings.shaderLibrary)
 {
 	viewportWidth_ = std::max<std::uint16_t>(1, settings.viewportWidth);
 	viewportHeight_ = std::max<std::uint16_t>(1, settings.viewportHeight);
@@ -99,23 +112,30 @@ KaldiGuiRenderer::KaldiGuiRenderer(Gfx::ResourceFactory& factory,
 	blend_ = blendStateFor(GuiBlendMode::Alpha);
 
 	colourShader_ = Lotte::Gfx::Pipeline(
-		stagesOf("gui.colour.vert", "gui.colour.frag"),
+		stagesOf(shaderLibrary_, settings.colourVertex, "gui.colour.vert",
+				 settings.colourFragment, "gui.colour.frag"),
 		attributesOf(ColouredGuiVertex::getVertexDescriptor()),
 		sizeof(ColouredGuiVertex));
 	texturedShader_ = Lotte::Gfx::Pipeline(
-		stagesOf("gui.textured.vert", "gui.textured.frag"),
+		stagesOf(shaderLibrary_, settings.texturedVertex, "gui.textured.vert",
+				 settings.texturedFragment, "gui.textured.frag"),
 		attributesOf(ColouredTexturedGuiVertex::getVertexDescriptor()),
 		sizeof(ColouredTexturedGuiVertex));
 	shapeShader_ = Lotte::Gfx::Pipeline(
-		stagesOf("gui.shape.vert", "gui.shape.frag"),
+		stagesOf(shaderLibrary_, settings.shapeVertex, "gui.shape.vert",
+				 settings.shapeFragment, "gui.shape.frag"),
 		attributesOf(GuiShapeVertex::getVertexDescriptor()),
 		sizeof(GuiShapeVertex));
 	maskedShader_ = Lotte::Gfx::Pipeline(
-		stagesOf("gui.masked.vert", "gui.masked.frag"),
+		stagesOf(shaderLibrary_, settings.maskedVertex, "gui.masked.vert",
+				 settings.maskedFragment, "gui.masked.frag"),
 		attributesOf(GuiMaskedVertex::getVertexDescriptor()),
 		sizeof(GuiMaskedVertex));
+	auto effectStages = stagesOf(shaderLibrary_, settings.effectVertex, "gui.effect.vert",
+								 settings.effectFragment, "gui.effect.frag");
+	defaultEffectVertex_ = effectStages.front();
 	effectShader_ = Lotte::Gfx::Pipeline(
-		stagesOf("gui.effect.vert", "gui.effect.frag"),
+		std::move(effectStages),
 		attributesOf(GuiEffectVertex::getVertexDescriptor()),
 		sizeof(GuiEffectVertex));
 
@@ -198,25 +218,125 @@ KaldiGuiRenderer::KaldiGuiRenderer(Gfx::ResourceFactory& factory,
 
 KaldiGuiRenderer::~KaldiGuiRenderer() = default;
 
-std::uint32_t KaldiGuiRenderer::registerCustomEffect(std::string_view fragmentShaderName)
+std::uint32_t KaldiGuiRenderer::registerCustomEffect(const Gfx::ShaderBinary& vertexShader,
+													const Gfx::ShaderBinary& fragmentShader)
 {
-	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("gui.effect.vert");
-	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader(std::string(fragmentShaderName));
-
-	CustomEffectPipeline entry;
-	entry.shader = Lotte::Gfx::Pipeline(
-		{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
-		  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+	// Heap-allocate and retain before createPipeline() so OpCreatePipeline's raw
+	// pointers never dangle on vector reallocation or before queue submission.
+	auto entry = std::make_shared<CustomEffectPipeline>();
+	entry->shader = Lotte::Gfx::Pipeline(
+		{ vertexShader, fragmentShader },
 		attributesOf(GuiEffectVertex::getVertexDescriptor()),
 		sizeof(GuiEffectVertex));
-	entry.input = entry.shader.vertexInput();
-	entry.descriptors = entry.shader.shaderDescriptors();
-	entry.pipeline = factory_.createPipeline(
-		"LotteGuiCustomEffect", entry.descriptors.data(),
-		static_cast<std::uint32_t>(entry.descriptors.size()),
-		&entry.input, &effectBindings_);
+	entry->input = entry->shader.vertexInput();
+	entry->descriptors = entry->shader.shaderDescriptors();
+	factory_.retain(entry);
+	entry->pipeline = factory_.createPipeline(
+		"LotteGuiCustomEffect", entry->descriptors.data(),
+		static_cast<std::uint32_t>(entry->descriptors.size()),
+		&entry->input, &effectBindings_);
 	customEffectPipelines_.push_back(std::move(entry));
 	return static_cast<std::uint32_t>(customEffectPipelines_.size());
+}
+
+std::uint32_t KaldiGuiRenderer::registerCustomEffect(const Gfx::ShaderBinary& fragmentShader)
+{
+	return registerCustomEffect(defaultEffectVertex_, fragmentShader);
+}
+
+std::uint32_t KaldiGuiRenderer::registerCustomEffect(std::string_view fragmentShaderName)
+{
+	if (shaderLibrary_ != nullptr) {
+		return registerCustomEffect(
+			*shaderLibrary_, fragmentShaderName, "gui.effect.vert");
+	}
+	const Lotte::Gfx::EmbeddedShader& fragment =
+		Lotte::Gfx::embeddedShader(std::string(fragmentShaderName));
+	return registerCustomEffect(
+		defaultEffectVertex_, Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()));
+}
+
+std::uint32_t KaldiGuiRenderer::registerCustomEffect(const Gfx::ShaderLibrary& library,
+													std::string_view fragmentName,
+													std::string_view vertexName)
+{
+	const Gfx::ShaderBinary vs = vertexName.empty()
+		? defaultEffectVertex_
+		: library.require(vertexName, Kld::ShaderStage::Vertex);
+	const Gfx::ShaderBinary fs = library.require(fragmentName, Kld::ShaderStage::Fragment);
+	return registerCustomEffect(vs, fs);
+}
+
+std::uint32_t KaldiGuiRenderer::registerCustomEffect(Elv::Io::System& io,
+													std::string_view fragmentPath,
+													std::string_view vertexPath)
+{
+	const Gfx::ShaderBinary vs = vertexPath.empty()
+		? defaultEffectVertex_
+		: Gfx::loadShaderBinary(Kld::ShaderStage::Vertex, io, vertexPath);
+	const Gfx::ShaderBinary fs =
+		Gfx::loadShaderBinary(Kld::ShaderStage::Fragment, io, fragmentPath);
+	return registerCustomEffect(vs, fs);
+}
+
+std::uint32_t KaldiGuiRenderer::registerNamedCustomEffect(std::string effectName,
+														 const Gfx::ShaderBinary& vertexShader,
+														 const Gfx::ShaderBinary& fragmentShader)
+{
+	auto entry = std::make_shared<CustomEffectPipeline>();
+	entry->shader = Lotte::Gfx::Pipeline(
+		{ vertexShader, fragmentShader },
+		attributesOf(GuiEffectVertex::getVertexDescriptor()),
+		sizeof(GuiEffectVertex));
+	entry->input = entry->shader.vertexInput();
+	entry->descriptors = entry->shader.shaderDescriptors();
+	factory_.retain(entry);
+	entry->pipeline = factory_.createPipeline(
+		effectName.c_str(), entry->descriptors.data(),
+		static_cast<std::uint32_t>(entry->descriptors.size()),
+		&entry->input, &effectBindings_);
+
+	if (const auto found = namedCustomEffects_.find(effectName);
+		found != namedCustomEffects_.end() && found->second > 0u
+		&& found->second <= customEffectPipelines_.size()) {
+		customEffectPipelines_[found->second - 1u] = std::move(entry);
+		return found->second;
+	}
+	customEffectPipelines_.push_back(std::move(entry));
+	const auto id = static_cast<std::uint32_t>(customEffectPipelines_.size());
+	namedCustomEffects_.emplace(std::move(effectName), id);
+	return id;
+}
+
+std::uint32_t KaldiGuiRenderer::registerNamedCustomEffect(std::string effectName,
+														 const Gfx::ShaderLibrary& library,
+														 std::string_view fragmentName,
+														 std::string_view vertexName)
+{
+	const Gfx::ShaderBinary vs = vertexName.empty()
+		? defaultEffectVertex_
+		: library.require(vertexName, Kld::ShaderStage::Vertex);
+	const Gfx::ShaderBinary fs = library.require(fragmentName, Kld::ShaderStage::Fragment);
+	return registerNamedCustomEffect(std::move(effectName), vs, fs);
+}
+
+std::uint32_t KaldiGuiRenderer::registerNamedCustomEffect(std::string effectName,
+														 Elv::Io::System& io,
+														 std::string_view fragmentPath,
+														 std::string_view vertexPath)
+{
+	const Gfx::ShaderBinary vs = vertexPath.empty()
+		? defaultEffectVertex_
+		: Gfx::loadShaderBinary(Kld::ShaderStage::Vertex, io, vertexPath);
+	const Gfx::ShaderBinary fs =
+		Gfx::loadShaderBinary(Kld::ShaderStage::Fragment, io, fragmentPath);
+	return registerNamedCustomEffect(std::move(effectName), vs, fs);
+}
+
+std::uint32_t KaldiGuiRenderer::findCustomEffect(std::string_view name) const noexcept
+{
+	const auto found = namedCustomEffects_.find(std::string(name));
+	return found == namedCustomEffects_.end() ? 0u : found->second;
 }
 
 void KaldiGuiRenderer::setViewportSize(std::uint16_t width, std::uint16_t height) noexcept
@@ -839,8 +959,9 @@ void KaldiGuiRenderer::flushEffects()
 		if (run.customEffectId != boundEffect) {
 			if (run.customEffectId == 0) {
 				effectPipeline_.bind();
-			} else if (run.customEffectId <= customEffectPipelines_.size()) {
-				customEffectPipelines_[run.customEffectId - 1].pipeline.bind();
+			} else if (run.customEffectId <= customEffectPipelines_.size()
+					   && customEffectPipelines_[run.customEffectId - 1] != nullptr) {
+				customEffectPipelines_[run.customEffectId - 1]->pipeline.bind();
 			} else {
 				continue;
 			}

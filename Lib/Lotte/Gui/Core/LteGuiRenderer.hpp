@@ -388,6 +388,12 @@ public:
 	virtual void render(const GuiEffectQuad& target) { (void)target; }
 	/** @brief Submits a custom registered offline UI effect quad. */
 	virtual void render(const CustomEffectQuad& target) { (void)target; }
+	/** @brief Resolves a named custom effect to its 1-based id, or `0` if unknown. */
+	virtual std::uint32_t findCustomEffect(std::string_view name) const noexcept
+	{
+		(void)name;
+		return 0u;
+	}
 
 	/// @name Blend mode, transforms and compositing
 	///@{

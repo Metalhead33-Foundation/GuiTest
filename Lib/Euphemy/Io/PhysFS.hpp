@@ -11,7 +11,27 @@
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
+#include <cstdint>
+#include <string>
 namespace PhysFS {
+
+/** @brief File type reported by @ref PhysFS::System::stat. */
+enum class FileType : std::uint8_t {
+	Regular,   ///< Regular file.
+	Directory, ///< Directory.
+	Symlink,   ///< Symbolic link.
+	Other      ///< Unknown or special entry.
+};
+
+/** @brief Metadata snapshot returned by @ref PhysFS::System::stat. */
+struct FileStat {
+	std::int64_t fileSize = 0;   ///< Size in bytes (`-1` if unknown).
+	std::int64_t modTime = 0;    ///< Last modification time (Unix seconds, `-1` if unknown).
+	std::int64_t createTime = 0; ///< Creation time (Unix seconds, `-1` if unknown).
+	std::int64_t accessTime = 0; ///< Last access time (Unix seconds, `-1` if unknown).
+	FileType type = FileType::Other; ///< Entry filetype.
+	bool readOnly = false;       ///< True when the underlying archive/entry is read-only.
+};
 
 DEFINE_CLASS_WITH_POLYMORPHIC_ALLOCATOR(Device)
 /**
@@ -330,6 +350,14 @@ public:
 	 * @return		 True if the path is a regular file, false otherwise
 	 */
 	bool isFile(const char* path) override;
+
+	/**
+	 * @brief Queries PhysicsFS metadata for a virtual path.
+	 * @param path Virtual path inside PhysicsFS.
+	 * @param out Receives the populated @ref FileStat on success.
+	 * @return True when @p path exists and metadata was retrieved.
+	 */
+	bool stat(const std::string& path, FileStat& out) const;
 
 	/**
 	 * @brief Creates a new directory at the specified path

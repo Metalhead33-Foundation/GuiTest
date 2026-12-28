@@ -78,6 +78,7 @@ add_library(Lotte SHARED
     GFX/LteInstancing.cpp
     GFX/LtePipeline.cpp
     GFX/LtePipelineCache.cpp
+    GFX/LteShaderLibrary.cpp
     GFX/LteResourceFactory.cpp
     GFX/LteMeshData.cpp
     GFX/LteMorphTarget.cpp
