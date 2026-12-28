@@ -97,6 +97,13 @@ jobs:
         if: steps.cache-naga.outputs.cache-hit != 'true'
         run: cargo install --locked naga-cli --version 30.0.2
 
+      - name: Install wasm-tools
+        run: |
+          curl -fsSL https://github.com/bytecodealliance/wasm-tools/releases/download/v1.252.0/wasm-tools-1.252.0-x86_64-linux.tar.gz \
+            | tar -xz -C /tmp
+          sudo install -m 0755 /tmp/wasm-tools-1.252.0-x86_64-linux/wasm-tools /usr/local/bin/wasm-tools
+          wasm-tools --version
+
       - name: Cache simdutf, fastgltf, and highway
         id: cache-deps
         uses: actions/cache@v4
@@ -162,6 +169,7 @@ jobs:
 
       - name: Test
         run: |
+          export PATH="$VULKAN_SDK/bin:$HOME/.cargo/bin:$PATH"
           export LD_LIBRARY_PATH="$VULKAN_SDK/lib:$HOME/ci-prefix/lib:$HOME/ci-prefix/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           ctest --test-dir build/cmake-release --output-on-failure --timeout 120
 
