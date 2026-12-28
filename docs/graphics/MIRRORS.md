@@ -41,19 +41,23 @@ still has to supply its scene callback:
 | Mirror camera | `GFX/LteReflection.hpp` | `PlanarReflection`, `planarReflection(camera, planePoint, planeNormal)`: plane `(n, d)`, world mirror matrix, `virtualView`, `virtualProjection`, `virtualViewProjection`, `virtualEye`, `virtualForward` |
 | Mirror surfaces | `Material/LteMaterialModel.hpp` | `SurfaceFlag::Portal` (`1u << 15`) and `SurfaceFlag::Mirror` (`1u << 16`), parsed from a `.lss` surface script as `portal` / `mirror` |
 | Material to quad | `GFX/LtePortalConsumer.hpp` | `isMirrorSurface()`, `portalSurfaceFromMaterial(material, modelMatrix, halfExtent)` returns a `PortalSurface` whose `kind` is `Mirror` when the flag is set |
-| Child views | `GFX/LteReflection.hpp` | `buildPortalViews(camera, portals, {maxDepth})` returns `PortalChildView` records: `viewProjection` (parent * mirror), split `view`/`projection` plus `depthRange` for clipping, `clipPlane` (kept side = the parent eye's side), `eye`, `depth`, `parent`, `portal`; an ancestor list stops a mirror reflecting itself forever. `portalClipViewProjection` folds the plane into an oblique near plane and `portalViewFrustum`/`portalBoundsVisible` cull against it |
-| Targets | `GFX/LteReflection.hpp` | `PortalViewTargets::create(factory, width, height, levels)`: one `RGBA16F` colour-plus-depth target per view depth, `colorImage(level)` |
-| Binding | `GFX/LtePortalConsumer.hpp` | `PortalConsumerBinding` and `bindPortalConsumers()`: material to `targetLevel`, `viewProjection`, `colourTarget` |
-| Culling and recording | `GFX/LtePortalConsumer.hpp`, `GFX/LteForwardPass.*` | `cullPortalScene` returns the boxes visible to one child view; `recordPortalChildViews` clears `PortalViewTargets::target(depth)` and offers each culled draw a `PortalChildPass` (oblique `viewProjection`, `windingFlipped`); `portalChildFrame` derives the child `FrameUniforms` |
+| Child views | `GFX/LteReflection.hpp` | `buildPortalViews(camera, portals, {maxDepth})` and `buildPortalPairViews(camera, pairs, {maxDepth})` return `PortalChildView` records: `viewProjection`, split `view`/`projection` plus `depthRange`, `clipPlane`, `eye`, `windingFlipped` (odd/even mirror parity; `false` for proper rigid `det = +1` `portalTransform`), `depth`, `parent`, `portal`; an ancestor list stops infinite recursion. `portalClipViewProjection` folds the plane into an oblique near plane and `portalViewFrustum`/`portalBoundsVisible` cull against it |
+| Targets | `GFX/LteReflection.hpp` | `PortalViewTargets::create(factory, width, height, levels, depthFormat)`: one `RGBA16F` colour-plus-depth (or combined depth-stencil) target per slot, `colorImage(level)` |
+| Binding | `GFX/LtePortalConsumer.hpp` | `PortalTargetPolicy` (`PerDepth` default or `PerView` for multiple simultaneous same-depth portals), `PortalConsumerBinding` (`targetLevel`, `targetSlot`, `viewProjection`, `colourTarget`) and `bindPortalConsumers()` |
+| Culling and recording | `GFX/LtePortalConsumer.hpp`, `GFX/LteForwardPass.*` | `cullPortalScene` returns the boxes visible to one child view; `recordPortalChildViews` clears `PortalViewTargets::target(slot)` and offers each culled draw a `PortalChildPass` (oblique `viewProjection`, `targetSlot`, propagated `windingFlipped`); `portalChildFrame` derives the child `FrameUniforms` |
+| General-purpose stencil & active-pass seams | `GFX/LteRenderTarget.hpp`, `GFX/LtePostChain.hpp`, `Material/LteMaterialModel.hpp`, `GFX/LteForwardPass.hpp` | `textureFormatHasStencil`, `depthAttachmentRoleFor`, `RenderTarget::hasStencil`, independent `RenderPassOptions::clearStencil`/`storeStencil`/`clearDepthValue`/`clearStencilValue`, `HdrChainDescription::sceneDepthFormat`, `Material::StencilFaceState`/`StencilState` on `RenderState` (mapped in `pipelineStateFor` and hashed/diffed automatically), and `ForwardPass::prepareBatch`/`recordPreparedBatch` for composing multiple batches inside one open `RenderPassScope` |
 | Forward sampling | `GFX/LteForwardPass.cpp`, `Shaders/lambert.frag.hlsl` | sampled-texture slot 32 is the portal/mirror target (`textures.portal`, white fallback); `materialSurface.portal.x` enables the branch and `.y`/`.z` carry `1/width`, `1/height`; the fragment samples the target at its own screen position and replaces the surface colour |
-| Tests | `UnitTests` | `[reflection][planar]`, `[portal][mirror]`, `[portal][teleport][targets]`, `[portal][clip][cull]`, `[portal][targets][record]`, `[portal][material]`, `[portal][consumer][forward]` |
+| Tests | `UnitTests` | `[reflection][planar]`, `[portal][mirror]`, `[portal][teleport][targets]`, `[portal][clip][cull]`, `[portal][targets][record]`, `[portal][material]`, `[portal][consumer][forward]`, `[portal][consumer][targets]`, `[rendertarget][gfx][stencil]`, `[postchain][stencil]`, `[forwardpass][stencil][batch]` |
 
-So the *math* (the reflected camera), the *description* (a flagged mirror quad), the *views*
-(recursive and clipped), the *culling/recording seam* (`recordPortalChildViews` and the
-`PortalChildPass` callback) and the *sampling* (a per-draw screen-space target on the mirror
-surface) exist and are CPU-tested. The Sandbox still never sets `textures.portal`, and the
-shader's portal branch has never been exercised on a GPU; the host traversal of
-`GltfSceneView` and a capture pair remain the open work.
+So the *math* (the reflected camera and proper rigid teleport), the *description* (a flagged
+mirror/portal quad), the *views* (recursive, clipped, with accurate `windingFlipped`), the
+*culling/recording seam* (`recordPortalChildViews`, `PortalTargetPolicy::PerView`, and the
+`PortalChildPass` callback), the *general-purpose stencil and active-pass composition seams*, and
+the *sampling* (a per-draw screen-space target on the mirror surface) exist and are CPU-tested.
+Warp portals (RTT or stencil) remain an **opt-in special case** for mirrors or non-Euclidean
+pocket spaces—never a required world foundation (see \ref doc_level_formats §5.2). The Sandbox
+still never sets `textures.portal`, and the shader's portal branch has never been exercised on a
+GPU; the host traversal of `GltfSceneView` and a capture pair remain the open work.
 
 ## 3. The shape of the plan
 
@@ -66,12 +70,13 @@ shader's portal branch has never been exercised on a GPU; the host traversal of
    breadth-first: depth 0 is the mirror seen directly from the camera, depth 1 is a mirror
    seen *inside* a mirror, and so on. Each view carries the `viewProjection` to render with
    and the `clipPlane` to clip against.
-3. **Record and bind.** Call `recordPortalChildViews(commands, views, targets, bounds, draw)`.
-   For every view at depth `d`, it clears `PortalViewTargets::target(d)`, culls the scene boxes
-   against `portalClipViewProjection(view)`, and offers each visible draw a `PortalChildPass`
-   (the host records the same forward pass/MRT with `portalChildFrame`, flipping the front face
-   because `windingFlipped` is true). In the main pass, give each mirror draw
-   `textures.portal = targets.colorImage(level)` from its `PortalConsumerBinding::targetLevel`.
+3. **Record and bind.** Call `recordPortalChildViews(commands, views, targets, bounds, draw)`
+   (pass `PortalTargetPolicy::PerView` when multiple portals share the same depth and each needs
+   its own target slot). For every view, it clears `PortalViewTargets::target(slot)`, culls the
+   scene boxes against `portalClipViewProjection(view)`, and offers each visible draw a
+   `PortalChildPass` (the host records the same forward pass/MRT with `portalChildFrame`, flipping
+   the front face when `windingFlipped` is true). In the main pass, give each mirror draw
+   `textures.portal = targets.colorImage(slot)` from its `PortalConsumerBinding::targetSlot`.
 
 The main pass needs no new shader branch: the mirror is an ordinary material draw, and the
 portal branch already replaces its colour with the sampled target.
@@ -93,33 +98,54 @@ reflection: the mirror surface itself, and any geometry between the mirror and t
 - **Not an option: clearing the occluded region.** It only works for the mirror's own quad,
   never for geometry that straddles the plane.
 
-### 3.3 The winding flips with a reflection
+### 3.3 The winding flips with an odd number of reflections
 
-The mirror matrix has determinant `-1`, so a child view rendered with
-`viewProjection * mirror` sees every triangle with its winding reversed. The child pass must
-declare the **opposite** front face — `conventions().frontFace(Kld::FrontFace::Clockwise)`
-where the main pass declares `CounterClockwise` — or draw two-sided. Because a front-face
-declaration now means the same thing on all five backends (`GFX/LteClipSpaceConventions.hpp`),
-one flipped declaration covers OpenGL, OpenGL ES, Vulkan and both Direct3D backends. Getting
-this wrong is invisible on a flat matte mirror and turns a thin two-sided mesh inside out.
+Each mirror matrix has determinant `-1`, so a child view after an odd number of mirror bounces
+(`depth` 0, 2, ...) sees every triangle with its winding reversed (`windingFlipped == true`);
+an even number of bounces (`depth` 1, 3, ...) restores normal winding (`windingFlipped == false`).
+Proper rigid portal-pair teleports (`portalTransform`, determinant `+1`) rotate by 180 degrees
+around the exit bitangent and preserve left-right orientation and winding (`windingFlipped == false`
+at every depth). When `pass.windingFlipped` is true, the child pass must declare the **opposite**
+front face — `conventions().frontFace(Kld::FrontFace::Clockwise)` where the main pass declares
+`CounterClockwise` — or draw two-sided. Because a front-face declaration now means the same thing
+on all five backends (`GFX/LteClipSpaceConventions.hpp`), one flipped declaration covers OpenGL,
+OpenGL ES, Vulkan and both Direct3D backends.
 
-### 3.4 Two conventions the screen-space sampling still owes
+### 3.4 One convention the screen-space sampling still owes
 
 `lambert.frag.hlsl` samples the portal target at `input.position.xy * materialSurface.portal.yz`:
-the fragment's own pixel over the target size. That is exactly the planar-reflection answer,
-because the child view's projection maps the mirror plane to the same pixels. Two details are
-still open and both fit in fields that already exist:
+the fragment's own pixel over the target size. Because the child target and the main target are
+rendered on the same backend, `input.position.xy` already matches the child target's row
+orientation on both OpenGL (Y-up) and Vulkan/Direct3D (Y-down), so no Y-flip is required for
+same-backend sampling. One detail remains open:
 
-- **Origin.** `input.position.xy` is `SV_Position`: top-left on Vulkan and Direct3D,
-  **bottom-left** (`gl_FragCoord`) on OpenGL. The uv needs the same y-up-flag flip the
-  depth-reconstructing post passes do (`texelSize.z` there, `skyParameters.y` on the skybox).
-  `materialSurface.portal.w` is reserved and can carry the flag without touching the block's
-  880-byte layout.
 - **Sampler.** The branch samples with `environmentSampler` (slot 6) rather than
   `materialSampler`. A dedicated clamp-to-edge, non-mipmapped reflection sampler (or a
   one-level target) remains the clean finish for screen-space sampling.
 
-### 3.5 Resolution, recursion and budget
+### 3.5 Opt-in stencil and active-pass composition seams
+
+The same general-purpose seams that make optional stencil portals possible also support
+selection masks, interior masking, decals, and multi-camera or split-viewport composition inside
+one render pass:
+
+1. **Combined depth-stencil targets.** `RenderTarget::create` picks
+   `Kld::FramebufferAttachmentRole::DepthStencil` automatically for `DEPTH24_STENCIL8` and
+   `DEPTH32F_STENCIL8` (and `Stencil` for `STENCIL_INDEX8`), and `HdrChainDescription::sceneDepthFormat`
+   lets callers opt `HdrChain::sceneTarget()` into hardware stencil without replacing the chain.
+2. **Independent clear/store control.** `RenderPassOptions::clearStencil`, `storeStencil`,
+   `clearDepthValue`, and `clearStencilValue` decouple stencil from depth while keeping legacy
+   positional aggregate initializers unchanged when omitted.
+3. **First-class stencil state.** `Material::RenderState::stencil` (`StencilState` /
+   `StencilFaceState`, reusing Kaldi's `StencilOp` and `CompareOp`) maps cleanly through
+   `pipelineStateFor`, `pipelineStateHash`, `RenderStateCache`, and `MaterialPipelineCache`.
+4. **Active-pass batch composition.** `ForwardPass::prepareBatch` resolves pipelines, samplers,
+   fallbacks, and uploads dedicated per-batch uniform buffers outside any render pass, and
+   `ForwardPass::recordPreparedBatch(target, batch, setViewport)` emits only viewport (optional),
+   binds, and draws into the caller's already-open `RenderPassScope` — safe on Vulkan and
+   Direct3D 12. Destroy each `PreparedBatch` outside any active render pass.
+
+### 3.6 Resolution, recursion and budget
 
 - **Resolution.** `PortalViewTargets` takes its own extent. A mirror is usually a fraction of
   the screen; half resolution per level is the plan's default, and it halves the fill cost of
@@ -135,7 +161,7 @@ still open and both fit in fields that already exist:
   transmission resolve or temporal AA history: those are screen-space passes over the main
   view.
 
-### 3.6 Where the passes sit, and what they must not see
+### 3.7 Where the passes sit, and what they must not see
 
 - The mirror passes render the **opaque** scene into the portal target and must not recurse
   into the post chain: the reflection is sampled linearly by the mirror surface and goes
@@ -152,7 +178,7 @@ still open and both fit in fields that already exist:
   resolve; it does not, and that limit belongs in the material notes rather than in a
   workaround.
 
-### 3.7 What the plan explicitly does not do
+### 3.8 What the plan explicitly does not do
 
 - **No ray tracing** (`RENDERING_ROADMAP.md` §8): no BVH, no secondary rays, no hardware ray
   pipeline.
@@ -169,13 +195,14 @@ still open and both fit in fields that already exist:
 | # | Item | Seam | What would pin it |
 |---|---|---|---|
 | 1 | Oblique near-plane projection from `PortalChildView::clipPlane` | `GFX/LteReflection.hpp` | **Done**: `portalClipViewProjection`; pinned by `[portal][clip][cull]` (behind the plane is outside, in front is inside) |
-| 2 | Child-view recording: traverse the scene per view, cull against the child `viewProjection`, draw into `PortalViewTargets::target(depth)` with the winding flipped | `GFX/LtePortalConsumer.*`, `Gfx::ForwardPass`, host (`Sandbox/GltfSceneView.cpp`) | **Seam done**: `cullPortalScene`/`recordPortalChildViews`/`portalChildFrame` (`[portal][targets][record]`); the Sandbox scene traversal and GPU colour comparison remain open |
+| 2 | Child-view recording: traverse the scene per view, cull against the child `viewProjection`, draw into `PortalViewTargets::target(slot)` with `windingFlipped` propagated | `GFX/LtePortalConsumer.*`, `Gfx::ForwardPass`, host (`Sandbox/GltfSceneView.cpp`) | **Seam done**: `cullPortalScene`/`recordPortalChildViews`/`portalChildFrame`/`PortalTargetPolicy::PerView` (`[portal][targets][record]`, `[portal][consumer][targets]`); the Sandbox scene traversal and GPU colour comparison remain open |
 | 3 | Bind `textures.portal` per mirror draw from `PortalConsumerBinding::colourTarget`; the `portal.y/z` scale is already set by `ForwardPass::record` | `Gfx::ForwardPass` | **Recorded, not GPU-pinned**: `[portal][consumer][forward]` records the binding; the GPU half needs a captured frame |
-| 4 | `portal.w` y-up flag and a clamp sampler for the portal branch | `Shaders/lambert.frag.hlsl`, `LteForwardPass.cpp` | the GL/Vulkan capture pair that pins the screen-space passes |
+| 4 | Dedicated clamp-to-edge sampler for the portal branch (same-backend `input.position.xy` already aligns on GL and VK/D3D) | `Shaders/lambert.frag.hlsl`, `LteForwardPass.cpp` | the GL/Vulkan capture pair that pins the screen-space passes |
 | 5 | Host mirror budget: visible mirrors at depth 0, half resolution, fallback to SSR or the environment on bail | host | a `--headless` capture with two facing mirrors |
 | 6 | Document the `mirror` / `portal` surface flags in the `.lss` surface-script notes | `docs/graphics/MATERIALS.md` | the surface-script reference matrix in `MATERIALS.md` |
 
-Item 1 and the library half of item 2 are implemented; items 3-4 need a GPU capture, item 5 is
+Item 1 and the library half of item 2 (plus the general-purpose stencil/active-pass seams of §3.5
+and the proper rigid `portalTransform` fix) are implemented; items 3-4 need a GPU capture, item 5 is
 a host policy choice, and host traversal/capture wiring for item 2 remains.
 
 ## 5. Alternatives considered and refused

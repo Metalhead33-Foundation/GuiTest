@@ -195,12 +195,20 @@ Kld::GraphicsPipelineState pipelineStateFor(const Material::RenderState& state,
 	fixed.depthStencil.depthTestEnabled = state.depth.testEnabled;
 	fixed.depthStencil.depthWriteEnabled = state.depth.writeEnabled;
 	fixed.depthStencil.depthCompare = state.depth.compare;
-	fixed.depthStencil.stencilTestEnabled = false;
-	fixed.depthStencil.front.compareOp = Kld::CompareOp::AlwaysPass;
-	fixed.depthStencil.front.failOp = Kld::StencilOp::Keep;
-	fixed.depthStencil.front.passOp = Kld::StencilOp::Keep;
-	fixed.depthStencil.front.depthFailOp = Kld::StencilOp::Keep;
-	fixed.depthStencil.back = fixed.depthStencil.front;
+	const auto mapStencilFace = [](const Material::StencilFaceState& source) noexcept {
+		Kld::StencilFaceState face {};
+		face.failOp = source.failOp;
+		face.passOp = source.passOp;
+		face.depthFailOp = source.depthFailOp;
+		face.compareOp = source.compare;
+		face.compareMask = source.compareMask;
+		face.writeMask = source.writeMask;
+		face.reference = source.reference;
+		return face;
+	};
+	fixed.depthStencil.stencilTestEnabled = state.stencil.enabled;
+	fixed.depthStencil.front = mapStencilFace(state.stencil.front);
+	fixed.depthStencil.back = mapStencilFace(state.stencil.back);
 	fixed.blend.enabled = state.blend.enabled;
 	fixed.blend.srcColor = state.blend.srcColour;
 	fixed.blend.dstColor = state.blend.dstColour;

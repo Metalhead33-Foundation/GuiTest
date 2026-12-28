@@ -329,6 +329,11 @@ TEST_CASE("Nested mirrors recurse breadth-first without reflecting themselves",
 		+ deep[2].clipPlane.w;
 	CHECK(nestedSide >= 0.0f);
 	CHECK(glm::length(deep[2].eye - deep[0].eye) > 0.0f);
+	// One reflection (depth 0) flips winding; two reflections (depth 1) restore it.
+	CHECK(deep[0].windingFlipped);
+	CHECK(deep[1].windingFlipped);
+	CHECK_FALSE(deep[2].windingFlipped);
+	CHECK_FALSE(deep[3].windingFlipped);
 }
 
 TEST_CASE("Portal child views clip behind the mirror and cull boxes",

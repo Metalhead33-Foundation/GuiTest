@@ -640,6 +640,13 @@ struct HdrChainDescription {
 	 */
 	std::uint8_t sceneSamples = 1;
 	/**
+	 * @brief Depth (or combined depth-stencil) format for @ref HdrChain::sceneTarget().
+	 *
+	 * Defaults to `DEPTH_COMPONENT24`. Select `DEPTH24_STENCIL8` or `DEPTH32F_STENCIL8` when the
+	 * scene pass needs hardware stencil for masks, outlines, decals, or opt-in stencil portals.
+	 */
+	Kld::TextureFormat sceneDepthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	/**
 	 * @brief Texel format of the display-referred LDR target (the AA source); `RGBA8U` by default.
 	 *
 	 * `RGB10A2U` opts the chain's LDR stage into a 10-bit output - the matching choice to a 10-bit

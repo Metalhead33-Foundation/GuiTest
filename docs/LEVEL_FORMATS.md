@@ -155,6 +155,14 @@ For a **moddable** game, **3D sector-portal** beats BSP inside each cell:
   directly to a named portal in `(cx + 1, cz)` when the neighbor is resident, and fall back to an
   impostor/fog wall if not yet streamed in.
 
+For ordinary 1:1 buildings, towns, and continuous dungeons, prefer **shared-space CPU
+portal-frustum visibility culling** over warp portals so shadows, physics, audio, and `HdrChain`
+post-processing stay single-pass and seamless. Keep stencil or render-to-texture warp portals
+strictly as an **opt-in special case** (mirrors, magical doorways, or non-Euclidean "bigger on
+the inside" interiors); Lotte exposes the general-purpose stencil, active-pass composition, and
+multi-portal seams for that case without coupling the engine to any map format
+(\ref doc_mirrors).
+
 ### 5.3 Moddability & engine integration
 - **One cell = one override unit:** Storing each cell as its own `.epak` entry (for example
   `world/cells/c_+012_-004.lcell`) means two mods editing different towns or dungeons never
@@ -175,5 +183,7 @@ For a **moddable** game, **3D sector-portal** beats BSP inside each cell:
 - [`REUSE.md`](REUSE.md) — reuse-before-invention rules followed by all four plugins.
 - [`graphics/CULLING.md`](graphics/CULLING.md) — `Elv::Util::Frustum`, `Aabb`, and the engine's
   culling conventions.
+- [`graphics/MIRRORS.md`](graphics/MIRRORS.md) — opt-in mirror/warp-portal helpers and the
+  general-purpose stencil and active-pass composition seams.
 - \ref mod_bsp, \ref mod_jkl, \ref mod_build, \ref mod_daggerfall — module status pages for the
   four level plugins.

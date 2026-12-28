@@ -223,6 +223,65 @@ TEST_CASE("Portal consumer bindings resolve mirror materials to view targets",
 	CHECK(unbound[0].colourTarget == 0u);
 }
 
+TEST_CASE("PortalTargetPolicy::PerView isolates multiple simultaneous depth-0 portals",
+  "[portal][consumer][targets]")
+{
+	using namespace Lotte::Gfx;
+	using namespace Lotte::Material;
+	MaterialDescription portalA;
+	portalA.surfaceFlags = static_cast<SurfaceFlags>(SurfaceFlag::Portal);
+	MaterialDescription portalB = portalA;
+	const std::array<MaterialDescription, 2> materials { portalA, portalB };
+	const std::array<glm::mat4, 2> models { glm::mat4(1.0f), glm::mat4(1.0f) };
+	const std::array<glm::vec2, 2> extents { glm::vec2(1.0f), glm::vec2(1.0f) };
+
+	PortalChildView viewA;
+	viewA.valid = true;
+	viewA.depth = 0u;
+	viewA.portal = 0u;
+	viewA.windingFlipped = false;
+	viewA.viewProjection = glm::mat4(1.0f);
+
+	PortalChildView viewB = viewA;
+	viewB.portal = 1u;
+	const std::array<PortalChildView, 2> views { viewA, viewB };
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	PortalViewTargets targets = PortalViewTargets::create(factory, 16, 16, 2);
+	REQUIRE(targets.isValid());
+
+	const std::vector<PortalConsumerBinding> bindings = bindPortalConsumers(
+		materials, models, extents, views, targets, PortalTargetPolicy::PerView);
+	REQUIRE(bindings.size() == 2u);
+	CHECK(bindings[0].targetSlot == 0u);
+	CHECK(bindings[1].targetSlot == 1u);
+	CHECK(bindings[0].colourTarget == targets.colorImage(0));
+	CHECK(bindings[1].colourTarget == targets.colorImage(1));
+	CHECK(bindings[0].colourTarget != bindings[1].colourTarget);
+
+	std::vector<std::uint32_t> slots;
+	std::vector<bool> flipped;
+	Elv::Util::Aabb box;
+	box.minimum = glm::vec3(-0.5f);
+	box.maximum = glm::vec3(0.5f);
+	const std::array<Elv::Util::Aabb, 1> bounds { box };
+	const std::uint32_t recorded = recordPortalChildViews(
+		commands, views, targets, bounds,
+		[&](Lotte::CommandBuffer&, const PortalChildPass& pass, std::size_t) {
+			slots.push_back(pass.targetSlot);
+			flipped.push_back(pass.windingFlipped);
+		},
+		false, PortalTargetPolicy::PerView);
+	CHECK(recorded == 2u);
+	REQUIRE(slots.size() == 2u);
+	CHECK(slots[0] == 0u);
+	CHECK(slots[1] == 1u);
+	CHECK_FALSE(flipped[0]);
+	CHECK_FALSE(flipped[1]);
+}
+
+
 TEST_CASE("Platform adapter helpers clamp work areas, parse power and codec clipboard paths",
   "[sepha][platform][adapter]")
 {

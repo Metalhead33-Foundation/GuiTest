@@ -966,3 +966,43 @@ TEST_CASE("The HDR chain inserts the bokeh gather when enabled", "[postchain][do
 		== countOps(plainOps, Kld::Opcode::DispatchCompute) + BokehDofPass::dispatchCount());
 }
 
+TEST_CASE("HdrChainDescription configures scene depth-stencil format", "[postchain][stencil]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+
+	HdrChainDescription defaultDesc;
+	defaultDesc.width = 32;
+	defaultDesc.height = 16;
+	defaultDesc.bloom.mipCount = 2;
+	const HdrChain defaultChain = HdrChain::create(factory, defaultDesc);
+	REQUIRE(defaultChain.isValid());
+	CHECK(defaultChain.sceneTarget().description().depthFormat == Kld::TextureFormat::DEPTH_COMPONENT24);
+	CHECK_FALSE(defaultChain.sceneTarget().hasStencil());
+
+	const std::size_t beforeStencil = writeOps(commands).size();
+	HdrChainDescription stencilDesc = defaultDesc;
+	stencilDesc.sceneDepthFormat = Kld::TextureFormat::DEPTH24_STENCIL8;
+	const HdrChain stencilChain = HdrChain::create(factory, stencilDesc);
+	REQUIRE(stencilChain.isValid());
+	CHECK(stencilChain.sceneTarget().description().depthFormat == Kld::TextureFormat::DEPTH24_STENCIL8);
+	CHECK(stencilChain.sceneTarget().hasStencil());
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	bool sawDepthStencilRole = false;
+	for (std::size_t i = beforeStencil; i < ops.size(); ++i) {
+		const Kld::GfxOp& op = ops[i];
+		if (op.opcode == Kld::Opcode::CreateFramebuffer
+			&& op.opt.opCreateFramebuffer.id == stencilChain.sceneTarget().framebuffer()) {
+			const auto& fb = op.opt.opCreateFramebuffer;
+			for (std::uint32_t a = 0; a < fb.attachmentCount; ++a) {
+				if (fb.attachments[a].role == Kld::FramebufferAttachmentRole::DepthStencil) {
+					sawDepthStencilRole = true;
+				}
+			}
+		}
+	}
+	CHECK(sawDepthStencilRole);
+}
+
+

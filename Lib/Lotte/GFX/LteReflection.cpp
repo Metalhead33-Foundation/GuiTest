@@ -558,6 +558,7 @@ std::vector<PortalChildView> buildPortalViews(const Camera& camera,
 			child.viewProjection = child.projection * child.view;
 			child.clipPlane = (glm::dot(normal, work.eye) + plane.w) >= 0.0f ? plane : -plane;
 			child.eye = reflectAcrossPlane(work.eye, plane);
+			child.windingFlipped = (work.depth % 2u) == 0u;
 			const std::int32_t childIndex = static_cast<std::int32_t>(views.size());
 			views.push_back(child);
 			Work next;
@@ -605,8 +606,10 @@ glm::mat4 portalTransform(const PortalSurface& entry, const PortalSurface& exit)
 	entryFrame[1] = glm::fvec4(entryBitangent, 0.0f);
 	entryFrame[2] = glm::fvec4(entryNormal, 0.0f);
 	entryFrame[3] = glm::fvec4(entry.centre, 1.0f);
+	// Rotate 180 degrees around the exit bitangent (-exitTangent, exitBitangent, -exitNormal) so
+	// det = +1: a proper rigid teleport that preserves left-right orientation and winding.
 	glm::mat4 exitFrame(1.0f);
-	exitFrame[0] = glm::fvec4(exitTangent, 0.0f);
+	exitFrame[0] = glm::fvec4(-exitTangent, 0.0f);
 	exitFrame[1] = glm::fvec4(exitBitangent, 0.0f);
 	exitFrame[2] = glm::fvec4(-exitNormal, 0.0f);
 	exitFrame[3] = glm::fvec4(exit.centre, 1.0f);
@@ -665,7 +668,9 @@ std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
 			child.eye = glm::vec3(transform * glm::fvec4(work.eye, 1.0f));
 			const glm::vec3 exitNormal = glm::normalize(pair.exit.normal);
 			const glm::vec4 plane(exitNormal, -glm::dot(exitNormal, pair.exit.centre));
-			child.clipPlane = (glm::dot(exitNormal, child.eye) + plane.w) >= 0.0f ? plane : -plane;
+			// Keep the half-space beyond the exit portal (opposite the virtual eye).
+			child.clipPlane = (glm::dot(exitNormal, child.eye) + plane.w) <= 0.0f ? plane : -plane;
+			child.windingFlipped = false;
 			const std::int32_t childIndex = static_cast<std::int32_t>(views.size());
 			views.push_back(child);
 			Work next;
@@ -691,7 +696,7 @@ PortalViewTargets::PortalViewTargets(PortalViewTargets&&) noexcept = default;
 PortalViewTargets& PortalViewTargets::operator=(PortalViewTargets&&) noexcept = default;
 
 PortalViewTargets PortalViewTargets::create(ResourceFactory& factory, std::uint16_t width,
-		std::uint16_t height, std::uint32_t levels)
+		std::uint16_t height, std::uint32_t levels, Kld::TextureFormat depthFormat)
 {
 	if (width == 0 || height == 0 || levels == 0)
 		throw std::invalid_argument("PortalViewTargets: extents and levels must be non-zero");
@@ -703,6 +708,7 @@ PortalViewTargets PortalViewTargets::create(ResourceFactory& factory, std::uint1
 		description.height = height;
 		description.colorFormat = Kld::TextureFormat::RGBA16F;
 		description.depth = true;
+		description.depthFormat = depthFormat;
 		description.mipLevels = 1;
 		description.sampleable = true;
 		targets.targets_.push_back(RenderTarget::create(factory, description));

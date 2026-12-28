@@ -551,13 +551,48 @@ struct AlphaTestState {
 	bool operator==(const AlphaTestState&) const = default;
 };
 
+/** @brief Per-face stencil test and update configuration. */
+struct StencilFaceState {
+	/// @brief Operation when the stencil test fails.
+	Kld::StencilOp failOp = Kld::StencilOp::Keep;
+	/// @brief Operation when both stencil and depth tests pass.
+	Kld::StencilOp passOp = Kld::StencilOp::Keep;
+	/// @brief Operation when the stencil test passes and the depth test fails.
+	Kld::StencilOp depthFailOp = Kld::StencilOp::Keep;
+	/// @brief Comparison between @ref reference and the stored stencil value.
+	Kld::CompareOp compare = Kld::CompareOp::AlwaysPass;
+	/// @brief Bit mask applied to both @ref reference and stored stencil values before comparison.
+	std::uint32_t compareMask = 0xFFu;
+	/// @brief Bit mask controlling which stencil bits may be written.
+	std::uint32_t writeMask = 0xFFu;
+	/// @brief Reference value compared against (or written by `Replace`).
+	std::uint32_t reference = 0u;
+
+	/// @brief Value-compares every field.
+	bool operator==(const StencilFaceState&) const = default;
+};
+
+/** @brief Two-sided stencil test and update state. */
+struct StencilState {
+	/// @brief Whether the stencil test is enabled.
+	bool enabled = false;
+	/// @brief Stencil configuration for front-facing triangles.
+	StencilFaceState front;
+	/// @brief Stencil configuration for back-facing triangles.
+	StencilFaceState back;
+
+	/// @brief Value-compares every field.
+	bool operator==(const StencilState&) const = default;
+};
+
 /**
  * @brief The complete fixed-function state one draw with this material needs.
  *
  * One field group per Kaldi state opcode: `cull` is
- * `OpSetRasterizerState::cullMode`, `depth` and `alphaTest` are `OpSetDepthStencilState`,
- * `blend` is `OpSetBlendState`. The remaining fields are the parts of that state Quake
- * scripts tweak and glTF does not express (`polygonOffset`, `colourWriteMask`, `fog`).
+ * `OpSetRasterizerState::cullMode`, `depth`, `alphaTest` and `stencil` are
+ * `OpSetDepthStencilState`, `blend` is `OpSetBlendState`. The remaining fields are the parts of
+ * that state Quake scripts tweak and glTF does not express (`polygonOffset`, `colourWriteMask`,
+ * `fog`).
  */
 struct RenderState {
 	/// @brief Face culling; glTF's `doubleSided` maps to @ref Kld::CullMode::NoCulling.
@@ -584,6 +619,8 @@ struct RenderState {
 	bool fog = true;
 	/// @brief Whether the surface is rasterised as wireframe (`AI_MATKEY_ENABLE_WIREFRAME`).
 	bool wireframe = false;
+	/// @brief Two-sided stencil test and update state (disabled by default).
+	StencilState stencil;
 
 	/// @brief Value-compares every field.
 	bool operator==(const RenderState&) const = default;

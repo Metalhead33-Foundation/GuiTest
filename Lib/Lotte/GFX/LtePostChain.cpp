@@ -1413,7 +1413,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	scene.height = description.height;
 	scene.colorFormat = Kld::TextureFormat::RGBA16F;
 	scene.depth = true;
-	scene.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	scene.depthFormat = description.sceneDepthFormat;
 	scene.sampleable = true;
 	scene.samples = description.sceneSamples;
 	// Attachment 0 is colour, 1 geometric normal, 2 ambient-only, 3 the transmission record and 4

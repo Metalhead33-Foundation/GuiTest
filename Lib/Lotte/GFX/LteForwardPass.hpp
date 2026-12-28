@@ -1178,6 +1178,70 @@ public:
 					 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 					 const RenderPassOptions& options = {});
 
+	/**
+	 * @brief Pre-resolved batch ready to record inside an already-open `RenderPassScope`.
+	 *
+	 * Move-only. Owns the uploaded uniform buffers for one batch so multiple batches (with
+	 * different cameras, lights, object uniforms, or stencil states) can all be prepared before a
+	 * single render pass opens.
+	 * @note Destroy a `PreparedBatch` outside any active render pass (ideally after frame
+	 *       submission), because its buffer handles emit destroy commands when destroyed.
+	 */
+	class MH_LOTTE_API PreparedBatch {
+	public:
+		/// @brief Constructs an empty prepared batch.
+		PreparedBatch();
+		/// @brief Releases the prepared batch's owned GPU buffers.
+		~PreparedBatch();
+		PreparedBatch(const PreparedBatch&) = delete;
+		PreparedBatch& operator=(const PreparedBatch&) = delete;
+		/// @brief Moves a prepared batch.
+		PreparedBatch(PreparedBatch&&) noexcept;
+		/// @brief Move-assigns a prepared batch.
+		PreparedBatch& operator=(PreparedBatch&&) noexcept;
+
+		/// @brief True when the batch contains no drawable items.
+		[[nodiscard]] bool empty() const noexcept;
+		/// @brief Number of drawable items in the batch.
+		[[nodiscard]] std::size_t drawCount() const noexcept;
+
+	private:
+		friend class ForwardPass;
+		struct Data;
+		std::unique_ptr<Data> data_;
+	};
+
+	/**
+	 * @brief Resolves pipelines, samplers, fallbacks, and uploads uniform slabs outside a pass.
+	 * @param target Destination render target used for portal reciprocal extents.
+	 * @param frame Frame constants snapshotted into the returned batch (`b0`).
+	 * @param draws Ordered draws to prepare; the caller need not keep this span alive afterwards.
+	 * @param shadowDepthMaps Up to three directional cascade shadow depth maps.
+	 * @return A move-only @ref PreparedBatch for @ref recordPreparedBatch.
+	 * @throws std::logic_error When the pass is invalid, or a draw uses `customPipeline` without `pipelineCache`.
+	 *
+	 * Call this before opening a `RenderPassScope` so no resource creation or buffer upload
+	 * commands occur inside the active pass (required on Vulkan and Direct3D 12).
+	 */
+	[[nodiscard]] PreparedBatch prepareBatch(const RenderTarget& target, const FrameUniforms& frame,
+											 std::span<const BatchDraw> draws,
+											 const std::array<Kld::HandleId, 3>& shadowDepthMaps);
+
+	/**
+	 * @brief Records a @ref PreparedBatch into the caller's already-open `RenderPassScope`.
+	 * @param target Active render target whose extents define the viewport when @p setViewport is true.
+	 * @param batch Batch returned by @ref prepareBatch.
+	 * @param setViewport When true, emits `SetViewport` covering @p target; when false, preserves
+	 *        the caller's active viewport and scissor.
+	 * @throws std::logic_error When the pass is invalid.
+	 *
+	 * Emits no `BeginRenderPass`/`EndRenderPass` and no resource creation or buffer upload
+	 * commands, making it safe to compose multiple batches with custom stencil masks, depth
+	 * clears, or split viewports inside one render pass.
+	 */
+	void recordPreparedBatch(const RenderTarget& target, const PreparedBatch& batch,
+							 bool setViewport = true);
+
 private:
 	/// @brief The heap block `CreatePipeline` keeps pointers into until submission.
 	struct Layout;

@@ -1565,3 +1565,177 @@ TEST_CASE("ForwardPass::recordBatch emits one render pass and deduplicates state
 	}
 	CHECK(reusedViaUpdate);
 }
+
+TEST_CASE("Material stencil state maps through pipelineStateFor, caches, and RenderStateCache",
+		"[forwardpass][stencil][material]")
+{
+	Lotte::Material::RenderState base;
+	Lotte::Material::RenderState maskWrite = base;
+	maskWrite.stencil.enabled = true;
+	maskWrite.stencil.front.compare = Kld::CompareOp::AlwaysPass;
+	maskWrite.stencil.front.passOp = Kld::StencilOp::Replace;
+	maskWrite.stencil.front.reference = 1u;
+	maskWrite.stencil.front.writeMask = 0xFFu;
+	maskWrite.stencil.back = maskWrite.stencil.front;
+
+	Lotte::Material::RenderState maskTest = maskWrite;
+	maskTest.stencil.front.compare = Kld::CompareOp::Equal;
+	maskTest.stencil.front.passOp = Kld::StencilOp::Keep;
+	maskTest.stencil.front.writeMask = 0u;
+	maskTest.stencil.back = maskTest.stencil.front;
+
+	const Kld::GraphicsPipelineState baseFixed = pipelineStateFor(base, Kld::FrontFace::CounterClockwise);
+	const Kld::GraphicsPipelineState writeFixed = pipelineStateFor(maskWrite, Kld::FrontFace::CounterClockwise);
+	const Kld::GraphicsPipelineState testFixed = pipelineStateFor(maskTest, Kld::FrontFace::CounterClockwise);
+	CHECK_FALSE(baseFixed.depthStencil.stencilTestEnabled);
+	CHECK(writeFixed.depthStencil.stencilTestEnabled);
+	CHECK(writeFixed.depthStencil.front.passOp == Kld::StencilOp::Replace);
+	CHECK(writeFixed.depthStencil.front.compareOp == Kld::CompareOp::AlwaysPass);
+	CHECK(writeFixed.depthStencil.front.reference == 1u);
+	CHECK(writeFixed.depthStencil.back.reference == 1u);
+	CHECK(pipelineStateHash(baseFixed) != pipelineStateHash(writeFixed));
+	CHECK(pipelineStateHash(writeFixed) != pipelineStateHash(testFixed));
+
+	// RenderStateCache emits on first record, coalesces identical state, and re-emits on stencil change.
+	CommandBuffer commands;
+	RenderStateCache stateCache;
+	stateCache.record(commands, maskWrite, Kld::FrontFace::CounterClockwise);
+	const std::size_t afterFirst = writeOps(commands).size();
+	stateCache.record(commands, maskWrite, Kld::FrontFace::CounterClockwise);
+	CHECK(writeOps(commands).size() == afterFirst);
+	stateCache.record(commands, maskTest, Kld::FrontFace::CounterClockwise);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(ops.size() > afterFirst);
+	bool sawEqualOp = false;
+	for (std::size_t i = afterFirst; i < ops.size(); ++i) {
+		if (ops[i].opcode == Kld::Opcode::SetDepthStencilState
+			&& ops[i].opt.opSetDepthStencilState.stencilTestEnabled
+			&& ops[i].opt.opSetDepthStencilState.front.compareOp == Kld::CompareOp::Equal) {
+			sawEqualOp = true;
+		}
+	}
+	CHECK(sawEqualOp);
+
+	// MaterialPipelineCache creates distinct pipelines for distinct stencil states.
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const Pipeline pipe = surfacePipeline(layout);
+	MaterialPipelineCache psoCache;
+	const Kld::HandleId writePso = psoCache.acquire(factory, "StencilWrite", pipe, maskWrite,
+		Kld::FrontFace::CounterClockwise);
+	const Kld::HandleId testPso = psoCache.acquire(factory, "StencilTest", pipe, maskTest,
+		Kld::FrontFace::CounterClockwise);
+	const Kld::HandleId writePsoAgain = psoCache.acquire(factory, "StencilWrite", pipe, maskWrite,
+		Kld::FrontFace::CounterClockwise);
+	CHECK(writePso != testPso);
+	CHECK(writePso == writePsoAgain);
+	CHECK(psoCache.size() == 2u);
+}
+
+TEST_CASE("ForwardPass prepareBatch and recordPreparedBatch compose multiple batches inside one pass",
+		"[forwardpass][stencil][batch]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE(ranges.size() == 1);
+	const MeshDrawRange range = ranges.front();
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	REQUIRE(pass.isValid());
+
+	RenderTargetDescription desc;
+	desc.width = 64;
+	desc.height = 32;
+	desc.depthFormat = Kld::TextureFormat::DEPTH24_STENCIL8;
+	const RenderTarget target = RenderTarget::create(factory, desc);
+	REQUIRE(target.hasStencil());
+
+	MaterialPipelineCache psoCache;
+	ForwardPass::BatchDraw maskDraw;
+	maskDraw.mesh = view;
+	maskDraw.range = range;
+	maskDraw.pipelineCache = &psoCache;
+	maskDraw.state.stencil.enabled = true;
+	maskDraw.state.stencil.front.compare = Kld::CompareOp::AlwaysPass;
+	maskDraw.state.stencil.front.passOp = Kld::StencilOp::Replace;
+	maskDraw.state.stencil.front.reference = 1u;
+	maskDraw.state.stencil.back = maskDraw.state.stencil.front;
+
+	ForwardPass::BatchDraw interiorDraw = maskDraw;
+	interiorDraw.state.stencil.front.compare = Kld::CompareOp::Equal;
+	interiorDraw.state.stencil.front.passOp = Kld::StencilOp::Keep;
+	interiorDraw.state.stencil.front.writeMask = 0u;
+	interiorDraw.state.stencil.back = interiorDraw.state.stencil.front;
+
+	FrameUniforms exteriorFrame = frameFromPlusZ();
+	FrameUniforms interiorFrame = frameFromPlusZ();
+	interiorFrame.cameraPosition = glm::fvec4(10.0f, 0.0f, 0.0f, 0.0f);
+
+	const std::array<ForwardPass::BatchDraw, 1> maskSpan { maskDraw };
+	const std::array<ForwardPass::BatchDraw, 1> interiorSpan { interiorDraw };
+
+	// Empty prepared batch reports empty and emits nothing.
+	const ForwardPass::PreparedBatch emptyBatch = pass.prepareBatch(target, exteriorFrame, {}, {});
+	CHECK(emptyBatch.empty());
+	CHECK(emptyBatch.drawCount() == 0u);
+
+	ForwardPass::PreparedBatch maskBatch = pass.prepareBatch(target, exteriorFrame, maskSpan, {});
+	ForwardPass::PreparedBatch interiorBatch = pass.prepareBatch(target, interiorFrame, interiorSpan, {});
+	REQUIRE(maskBatch.drawCount() == 1u);
+	REQUIRE(interiorBatch.drawCount() == 1u);
+
+	// Open ONE render pass and record both prepared batches inside it.
+	const std::size_t passStart = writeOps(commands).size();
+	{
+		RenderPassOptions options;
+		options.clearColor = true;
+		options.clearDepth = true;
+		options.clearStencil = true;
+		RenderPassScope scope = target.beginPass(commands, options);
+		pass.recordPreparedBatch(target, emptyBatch, true);
+		pass.recordPreparedBatch(target, maskBatch, true);
+		pass.recordPreparedBatch(target, interiorBatch, false);
+	}
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	std::size_t begins = 0, ends = 0, draws = 0, viewports = 0, forbidden = 0;
+	for (std::size_t i = passStart; i < ops.size(); ++i) {
+		switch (ops[i].opcode) {
+			case Kld::Opcode::BeginRenderPass: ++begins; break;
+			case Kld::Opcode::EndRenderPass: ++ends; break;
+			case Kld::Opcode::DrawIndexedTriangles: ++draws; break;
+			case Kld::Opcode::SetViewport: ++viewports; break;
+			case Kld::Opcode::CreateBufferObject:
+			case Kld::Opcode::UpdateBufferObject:
+			case Kld::Opcode::CreateTexture2D:
+			case Kld::Opcode::CreateSampler:
+			case Kld::Opcode::CreatePipeline:
+				++forbidden;
+				break;
+			default: break;
+		}
+	}
+	CHECK(begins == 1u);
+	CHECK(ends == 1u);
+	CHECK(draws == 2u);
+	CHECK(viewports == 1u); // second call passed setViewport = false
+	CHECK(forbidden == 0u);
+
+	// Empty recordBatch with clearStencil = true still opens the clear pass.
+	const std::size_t clearStart = writeOps(commands).size();
+	RenderPassOptions stencilClearOnly;
+	stencilClearOnly.clearColor = false;
+	stencilClearOnly.clearDepth = false;
+	stencilClearOnly.clearStencil = true;
+	pass.recordBatch(target, exteriorFrame, {}, {}, stencilClearOnly);
+	const std::vector<Kld::GfxOp> clearOps = writeOps(commands);
+	std::size_t clearBegins = 0;
+	for (std::size_t i = clearStart; i < clearOps.size(); ++i) {
+		if (clearOps[i].opcode == Kld::Opcode::BeginRenderPass) ++clearBegins;
+	}
+	CHECK(clearBegins == 1u);
+}
+

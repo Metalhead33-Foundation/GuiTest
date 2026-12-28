@@ -5,6 +5,31 @@
 namespace Lotte {
 namespace Gfx {
 
+bool textureFormatHasStencil(Kld::TextureFormat format) noexcept
+{
+	switch (format) {
+		case Kld::TextureFormat::DEPTH24_STENCIL8:
+		case Kld::TextureFormat::DEPTH32F_STENCIL8:
+		case Kld::TextureFormat::STENCIL_INDEX8:
+			return true;
+		default:
+			return false;
+	}
+}
+
+Kld::FramebufferAttachmentRole depthAttachmentRoleFor(Kld::TextureFormat format) noexcept
+{
+	switch (format) {
+		case Kld::TextureFormat::DEPTH24_STENCIL8:
+		case Kld::TextureFormat::DEPTH32F_STENCIL8:
+			return Kld::FramebufferAttachmentRole::DepthStencil;
+		case Kld::TextureFormat::STENCIL_INDEX8:
+			return Kld::FramebufferAttachmentRole::Stencil;
+		default:
+			return Kld::FramebufferAttachmentRole::Depth;
+	}
+}
+
 RenderPassScope::RenderPassScope(CommandBuffer& commands)
 	: commands_(&commands)
 	, open_(true)
@@ -140,7 +165,7 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 			}
 		}
 		target.attachments_->push_back(Kld::FramebufferAttachment {
-			depthHandle, Kld::FramebufferAttachmentRole::Depth, 0
+			depthHandle, depthAttachmentRoleFor(description.depthFormat), 0
 		});
 	}
 	target.attachmentCount_ = static_cast<std::uint32_t>(target.attachments_->size());
@@ -184,17 +209,21 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	descriptor->framebuffer = framebuffer_.id();
 	descriptor->colorAttachments = colorAttachments->data();
 	descriptor->colorAttachmentCount = static_cast<std::uint32_t>(colorAttachments->size());
+	const bool doClearStencil = options.clearStencil.value_or(options.clearDepth);
+	const bool doStoreStencil = options.storeStencil.value_or(options.storeDepth);
 	descriptor->depthStencilAttachment.enabled = description_.depth;
 	descriptor->depthStencilAttachment.depthLoadOp =
 		options.clearDepth ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
 	descriptor->depthStencilAttachment.depthStoreOp =
 		options.storeDepth ? Kld::AttachmentStoreOp::Store : Kld::AttachmentStoreOp::DontCare;
 	descriptor->depthStencilAttachment.stencilLoadOp =
-		options.clearDepth ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
+		doClearStencil ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
 	descriptor->depthStencilAttachment.stencilStoreOp =
-		options.storeDepth ? Kld::AttachmentStoreOp::Store : Kld::AttachmentStoreOp::DontCare;
-	descriptor->depthStencilAttachment.clearDepth = description_.clearDepth;
-	descriptor->depthStencilAttachment.clearStencil = description_.clearStencil;
+		doStoreStencil ? Kld::AttachmentStoreOp::Store : Kld::AttachmentStoreOp::DontCare;
+	descriptor->depthStencilAttachment.clearDepth =
+		options.clearDepthValue.value_or(description_.clearDepth);
+	descriptor->depthStencilAttachment.clearStencil =
+		options.clearStencilValue.value_or(description_.clearStencil);
 
 	// Subpasses: the descriptor only borrows the list, so the entries and the colour/input-index
 	// arrays they point at are retained with it until submission, like the colour attachments above.

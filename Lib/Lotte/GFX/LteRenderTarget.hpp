@@ -53,10 +53,26 @@
 #include <array>
 #include <memory>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace Lotte {
 namespace Gfx {
+
+/**
+ * @brief True when @p format carries a stencil aspect (`DEPTH24_STENCIL8`, `DEPTH32F_STENCIL8`, `STENCIL_INDEX8`).
+ * @param format Texture format to inspect.
+ * @return True if the format contains a stencil component.
+ */
+[[nodiscard]] MH_LOTTE_API bool textureFormatHasStencil(Kld::TextureFormat format) noexcept;
+
+/**
+ * @brief Selects the Kaldi framebuffer attachment role matching @p format.
+ * @param format Depth, stencil, or combined depth-stencil format.
+ * @return `DepthStencil` for combined formats, `Stencil` for stencil-only formats, else `Depth`.
+ */
+[[nodiscard]] MH_LOTTE_API Kld::FramebufferAttachmentRole depthAttachmentRoleFor(
+		Kld::TextureFormat format) noexcept;
 
 /** @brief Everything a render target needs to know at creation time. */
 struct RenderTargetDescription {
@@ -150,6 +166,25 @@ struct RenderPassOptions {
 	 * attachment is reloaded by a following pass, the store has to stay on.
 	 */
 	bool storeDepth = true;
+	/**
+	 * @brief Discard and clear the stencil attachment; when unset, inherits @ref clearDepth.
+	 *
+	 * Decoupling stencil from depth lets callers clear depth while preserving an existing stencil
+	 * mask, or clear stencil once and preserve it across later passes.
+	 */
+	std::optional<bool> clearStencil;
+	/**
+	 * @brief Store the stencil attachment when the pass ends; when unset, inherits @ref storeDepth.
+	 */
+	std::optional<bool> storeStencil;
+	/**
+	 * @brief Per-pass depth clear value override; when unset, uses `RenderTargetDescription::clearDepth`.
+	 */
+	std::optional<float> clearDepthValue;
+	/**
+	 * @brief Per-pass stencil clear value override; when unset, uses `RenderTargetDescription::clearStencil`.
+	 */
+	std::optional<std::uint32_t> clearStencilValue;
 };
 
 /**
@@ -251,6 +286,11 @@ public:
 	[[nodiscard]] std::uint8_t samples() const noexcept { return description_.samples; }
 	/** @brief True when the target renders into multisampled attachments. */
 	[[nodiscard]] bool isMultisampled() const noexcept { return description_.samples > 1; }
+	/** @brief True when the target has a depth/stencil attachment format carrying stencil bits. */
+	[[nodiscard]] bool hasStencil() const noexcept
+	{
+		return description_.depth && textureFormatHasStencil(description_.depthFormat);
+	}
 	/**
 	 * @brief Colour attachment @p index; index 0 is the primary colour image.
 	 *

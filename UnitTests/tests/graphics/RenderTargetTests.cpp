@@ -616,3 +616,122 @@ TEST_CASE("A storage 3D texture records its volume, usage and storage bind",
 	CHECK_FALSE(invalid.isValid());
 	CHECK_THROWS(invalid.bindStorage(0));
 }
+
+TEST_CASE("RenderTarget selects DepthStencil and Stencil roles and tracks hasStencil",
+		"[rendertarget][gfx][stencil]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+
+	CHECK_FALSE(Lotte::Gfx::textureFormatHasStencil(Kld::TextureFormat::DEPTH_COMPONENT24));
+	CHECK(Lotte::Gfx::textureFormatHasStencil(Kld::TextureFormat::DEPTH24_STENCIL8));
+	CHECK(Lotte::Gfx::textureFormatHasStencil(Kld::TextureFormat::DEPTH32F_STENCIL8));
+	CHECK(Lotte::Gfx::textureFormatHasStencil(Kld::TextureFormat::STENCIL_INDEX8));
+	CHECK(Lotte::Gfx::depthAttachmentRoleFor(Kld::TextureFormat::DEPTH_COMPONENT24)
+		== Kld::FramebufferAttachmentRole::Depth);
+	CHECK(Lotte::Gfx::depthAttachmentRoleFor(Kld::TextureFormat::DEPTH24_STENCIL8)
+		== Kld::FramebufferAttachmentRole::DepthStencil);
+	CHECK(Lotte::Gfx::depthAttachmentRoleFor(Kld::TextureFormat::DEPTH32F_STENCIL8)
+		== Kld::FramebufferAttachmentRole::DepthStencil);
+	CHECK(Lotte::Gfx::depthAttachmentRoleFor(Kld::TextureFormat::STENCIL_INDEX8)
+		== Kld::FramebufferAttachmentRole::Stencil);
+
+	const auto checkRole = [&](Kld::TextureFormat format,
+			Kld::FramebufferAttachmentRole expectedRole, bool expectedStencil,
+			Kld::HandleId external = 0) {
+		const std::size_t before = writeOps(commands).size();
+		Lotte::Gfx::RenderTargetDescription desc = descriptionFor(32, 32);
+		desc.depth = external == 0;
+		desc.externalDepth = external;
+		desc.depthFormat = format;
+		const Lotte::Gfx::RenderTarget target = Lotte::Gfx::RenderTarget::create(factory, desc);
+		REQUIRE(target.isValid());
+		CHECK(target.hasStencil() == expectedStencil);
+		const std::vector<Kld::GfxOp> ops = writeOps(commands);
+		const Kld::GfxOp* fb = nullptr;
+		for (std::size_t i = before; i < ops.size(); ++i) {
+			if (ops[i].opcode == Kld::Opcode::CreateFramebuffer) {
+				fb = &ops[i];
+				break;
+			}
+		}
+		REQUIRE(fb != nullptr);
+		REQUIRE(fb->opt.opCreateFramebuffer.attachmentCount == 2u);
+		CHECK(fb->opt.opCreateFramebuffer.attachments[1].role == expectedRole);
+	};
+
+	checkRole(Kld::TextureFormat::DEPTH_COMPONENT24, Kld::FramebufferAttachmentRole::Depth, false);
+	checkRole(Kld::TextureFormat::DEPTH24_STENCIL8, Kld::FramebufferAttachmentRole::DepthStencil, true);
+	checkRole(Kld::TextureFormat::DEPTH32F_STENCIL8, Kld::FramebufferAttachmentRole::DepthStencil, true);
+	checkRole(Kld::TextureFormat::STENCIL_INDEX8, Kld::FramebufferAttachmentRole::Stencil, true);
+	checkRole(Kld::TextureFormat::DEPTH24_STENCIL8, Kld::FramebufferAttachmentRole::DepthStencil, true, 777u);
+}
+
+TEST_CASE("RenderPassOptions decouples stencil clear/store and per-pass clear values",
+		"[rendertarget][gfx][stencil]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription desc = descriptionFor(32, 32);
+	desc.depthFormat = Kld::TextureFormat::DEPTH24_STENCIL8;
+	desc.clearDepth = 0.75f;
+	desc.clearStencil = 3u;
+	const Lotte::Gfx::RenderTarget target = Lotte::Gfx::RenderTarget::create(factory, desc);
+	REQUIRE(target.hasStencil());
+
+	// Default unset optionals inherit clearDepth/storeDepth and target clear values.
+	const std::size_t firstStart = writeOps(commands).size();
+	{
+		Lotte::Gfx::RenderPassOptions defaults;
+		defaults.clearDepth = true;
+		defaults.storeDepth = false;
+		Lotte::Gfx::RenderPassScope scope = target.beginPass(commands, defaults);
+		(void)scope;
+	}
+	const std::vector<Kld::GfxOp> firstOps = writeOps(commands);
+	const Kld::RenderPassDescriptor* firstDesc = nullptr;
+	for (std::size_t i = firstStart; i < firstOps.size(); ++i) {
+		if (firstOps[i].opcode == Kld::Opcode::BeginRenderPass) {
+			firstDesc = firstOps[i].opt.opBeginRenderPass.descriptor;
+			break;
+		}
+	}
+	REQUIRE(firstDesc != nullptr);
+	CHECK(firstDesc->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Clear);
+	CHECK(firstDesc->depthStencilAttachment.stencilLoadOp == Kld::AttachmentLoadOp::Clear);
+	CHECK(firstDesc->depthStencilAttachment.depthStoreOp == Kld::AttachmentStoreOp::DontCare);
+	CHECK(firstDesc->depthStencilAttachment.stencilStoreOp == Kld::AttachmentStoreOp::DontCare);
+	CHECK(firstDesc->depthStencilAttachment.clearDepth == Catch::Approx(0.75f));
+	CHECK(firstDesc->depthStencilAttachment.clearStencil == 3u);
+
+	// Explicit overrides split depth vs. stencil load/store and clear values.
+	const std::size_t secondStart = writeOps(commands).size();
+	{
+		Lotte::Gfx::RenderPassOptions split;
+		split.clearColor = false;
+		split.clearDepth = true;
+		split.storeDepth = false;
+		split.clearStencil = false;
+		split.storeStencil = true;
+		split.clearDepthValue = 0.25f;
+		split.clearStencilValue = 9u;
+		Lotte::Gfx::RenderPassScope scope = target.beginPass(commands, split);
+		(void)scope;
+	}
+	const std::vector<Kld::GfxOp> secondOps = writeOps(commands);
+	const Kld::RenderPassDescriptor* secondDesc = nullptr;
+	for (std::size_t i = secondStart; i < secondOps.size(); ++i) {
+		if (secondOps[i].opcode == Kld::Opcode::BeginRenderPass) {
+			secondDesc = secondOps[i].opt.opBeginRenderPass.descriptor;
+			break;
+		}
+	}
+	REQUIRE(secondDesc != nullptr);
+	CHECK(secondDesc->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Clear);
+	CHECK(secondDesc->depthStencilAttachment.stencilLoadOp == Kld::AttachmentLoadOp::Load);
+	CHECK(secondDesc->depthStencilAttachment.depthStoreOp == Kld::AttachmentStoreOp::DontCare);
+	CHECK(secondDesc->depthStencilAttachment.stencilStoreOp == Kld::AttachmentStoreOp::Store);
+	CHECK(secondDesc->depthStencilAttachment.clearDepth == Catch::Approx(0.25f));
+	CHECK(secondDesc->depthStencilAttachment.clearStencil == 9u);
+}
+

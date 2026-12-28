@@ -44,13 +44,20 @@ const Material::MaterialDescription& material) noexcept;
 const Material::MaterialDescription& material, const glm::mat4& modelMatrix,
 glm::vec2 halfExtent);
 
+/** @brief How portal child views map onto `PortalViewTargets` slots. */
+enum class PortalTargetPolicy : std::uint8_t {
+	PerDepth, ///< Legacy mode: one target slot per recursion depth (`view.depth`).
+	PerView   ///< One target slot per child view index, so same-depth portals never overwrite each other.
+};
+
 /** @brief One resolved portal consumer binding for a forward pass. */
 struct PortalConsumerBinding {
 	std::size_t material = 0;         ///< Material index in the caller's list.
 	std::size_t portal = 0;           ///< Portal surface index.
 	PortalKind kind = PortalKind::Portal; ///< Mirror or portal.
-	std::uint32_t targetLevel = 0;    ///< View target level to sample.
-	glm::mat4 viewProjection { 1.0f }; ///< Reflection view-projection for the target.
+	std::uint32_t targetLevel = 0;    ///< View recursion depth (`view.depth`).
+	std::uint32_t targetSlot = 0;     ///< Target slot selected by `PortalTargetPolicy`.
+	glm::mat4 viewProjection { 1.0f }; ///< Child view-projection for the target.
 	Kld::HandleId colourTarget = 0;   ///< Target colour image handle (0 when none).
 };
 
@@ -59,8 +66,9 @@ struct PortalChildPass {
 	const PortalChildView* view = nullptr; ///< Source child view (eye, clip plane, depth).
 	const RenderTarget* target = nullptr;  ///< Target already cleared for this view.
 	glm::mat4 viewProjection { 1.0f };     ///< Oblique-clipped child view-projection.
-	std::uint32_t depth = 0;               ///< Target level / recursion depth.
-	/** @brief True because a reflection/teleport reverses winding; flip the front face. */
+	std::uint32_t depth = 0;               ///< Recursion depth (`view.depth`).
+	std::uint32_t targetSlot = 0;          ///< Target slot selected by `PortalTargetPolicy`.
+	/** @brief True when triangle winding is reversed (odd number of mirror reflections). */
 	bool windingFlipped = true;
 };
 
@@ -81,10 +89,11 @@ using PortalChildDrawCallback = std::function<void(CommandBuffer&, const PortalC
  * @brief Clears each child target and records its culled child scene passes.
  * @param commands Command buffer to append to.
  * @param views Child views from @ref buildPortalViews / @ref buildPortalPairViews.
- * @param targets One target per view depth.
+ * @param targets Target pool (indexed by depth or view index per @p targetPolicy).
  * @param bounds Scene draw bounds parallel to the callback's item indices.
  * @param draw Callback that records one visible draw with @ref PortalChildPass.
  * @param cull When false, every item in @p bounds is offered to the callback.
+ * @param targetPolicy Slot mapping policy (`PerDepth` default, or `PerView` for multiple portals per depth).
  * @return Number of callback draws recorded.
  *
  * Each view's target is cleared with an explicit colour/depth pass before the callback runs;
@@ -94,7 +103,8 @@ using PortalChildDrawCallback = std::function<void(CommandBuffer&, const PortalC
 [[nodiscard]] MH_LOTTE_API std::uint32_t recordPortalChildViews(
 		CommandBuffer& commands, std::span<const PortalChildView> views,
 		PortalViewTargets& targets, std::span<const Elv::Util::Aabb> bounds,
-		const PortalChildDrawCallback& draw, bool cull = true);
+		const PortalChildDrawCallback& draw, bool cull = true,
+		PortalTargetPolicy targetPolicy = PortalTargetPolicy::PerDepth);
 
 /**
  * @brief Resolves mirror/portal materials to child views and target colour handles.
@@ -102,19 +112,22 @@ using PortalChildDrawCallback = std::function<void(CommandBuffer&, const PortalC
  * @param modelMatrices World transforms matching @p materials.
  * @param halfExtents Quad half-extents matching @p materials.
  * @param views Child views produced by `buildPortalViews`/`buildPortalPairViews`.
- * @param targetColours Colour image handles indexed by view depth/target level.
+ * @param targetColours Colour image handles indexed per @p targetPolicy.
+ * @param targetPolicy Slot mapping policy (`PerDepth` default, or `PerView` for multiple portals per depth).
  * @return One binding per material that has a flagged surface and a matching child view.
  */
 [[nodiscard]] MH_LOTTE_API std::vector<PortalConsumerBinding> bindPortalConsumers(
 		std::span<const Material::MaterialDescription> materials,
 		std::span<const glm::mat4> modelMatrices, std::span<const glm::vec2> halfExtents,
-		std::span<const PortalChildView> views, std::span<const Kld::HandleId> targetColours);
+		std::span<const PortalChildView> views, std::span<const Kld::HandleId> targetColours,
+		PortalTargetPolicy targetPolicy = PortalTargetPolicy::PerDepth);
 
 /// @brief Convenience overload reading target handles from @p targets.
 [[nodiscard]] MH_LOTTE_API std::vector<PortalConsumerBinding> bindPortalConsumers(
 		std::span<const Material::MaterialDescription> materials,
 		std::span<const glm::mat4> modelMatrices, std::span<const glm::vec2> halfExtents,
-		std::span<const PortalChildView> views, const PortalViewTargets& targets);
+		std::span<const PortalChildView> views, const PortalViewTargets& targets,
+		PortalTargetPolicy targetPolicy = PortalTargetPolicy::PerDepth);
 
 } // namespace Gfx
 } // namespace Lotte

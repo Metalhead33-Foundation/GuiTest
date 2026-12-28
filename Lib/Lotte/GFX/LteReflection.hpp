@@ -104,10 +104,12 @@ struct PortalChildView {
 	glm::mat4 projection { 1.0f };
 	/** @brief Clip-depth range of @ref projection; carried for culling and oblique clipping. */
 	Elv::Util::ClipDepthRange depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
-	/** @brief World clip plane `(n, d)`; positive side kept (the side the parent eye was on). */
+	/** @brief World clip plane `(n, d)`; positive side kept. */
 	glm::vec4 clipPlane { 0.0f, 0.0f, 0.0f, 1.0f };
-	/** @brief The virtual eye position (the parent eye reflected across the plane). */
+	/** @brief The virtual eye position (reflected for mirrors, teleported for portal pairs). */
 	glm::vec3 eye { 0.0f };
+	/** @brief True when triangle winding is reversed (odd number of mirror reflections). */
+	bool windingFlipped = true;
 };
 
 /**
@@ -133,9 +135,12 @@ struct PortalPair {
 };
 
 /**
- * @brief Rigid transform mapping the entry frame `(tangent, bitangent, normal, centre)` onto the
- *        exit frame with the normal flipped (the viewer looks back through the exit).
- * @return A world-space matrix; degenerate normals yield the identity.
+ * @brief Proper rigid transform (`det = +1`) mapping the entry frame onto the exit frame rotated
+ *        by 180 degrees around the exit bitangent so the viewer looks out through the exit normal
+ *        without left-right mirroring or triangle-winding reversal.
+ * @param entry Entry portal quad.
+ * @param exit Exit portal quad.
+ * @return A world-space rigid matrix; degenerate normals yield the identity.
  */
 [[nodiscard]] MH_LOTTE_API glm::mat4 portalTransform(const PortalSurface& entry,
 		const PortalSurface& exit) noexcept;
@@ -146,9 +151,10 @@ struct PortalPair {
  * @param pairs Portal pairs in scene order.
  * @param settings Recursion bound; `0` builds nothing.
  * @return Child views breadth-first: `eye = transform * parentEye`,
- *         `viewProjection = parentViewProjection * inverse(transform)`, clip plane = the exit
- *         plane oriented to keep the virtual eye's side; entry visibility and per-path ancestor
- *         exclusion match @ref buildPortalViews.
+ *         `viewProjection = parentViewProjection * inverse(transform)`, `windingFlipped = false`,
+ *         clip plane = the exit plane oriented to keep the side beyond the exit portal (opposite
+ *         the virtual eye); entry visibility and per-path ancestor exclusion match
+ *         @ref buildPortalViews.
  */
 [[nodiscard]] MH_LOTTE_API std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
 		std::span<const PortalPair> pairs, PortalViewSettings settings = {});
@@ -181,7 +187,7 @@ struct PortalPair {
 [[nodiscard]] MH_LOTTE_API bool portalBoundsVisible(const PortalChildView& view,
 		const Elv::Util::Aabb& bounds) noexcept;
 
-/** @brief One RGBA16F colour-plus-depth render target per portal view depth. Move-only. */
+/** @brief One RGBA16F colour-plus-depth render target per portal view slot. Move-only. */
 class MH_LOTTE_API PortalViewTargets {
 public:
 	PortalViewTargets();
@@ -190,9 +196,19 @@ public:
 	PortalViewTargets& operator=(const PortalViewTargets&) = delete;
 	PortalViewTargets(PortalViewTargets&&) noexcept;
 	PortalViewTargets& operator=(PortalViewTargets&&) noexcept;
-	/// @brief Creates @p levels targets; throws for a zero width, height or level count.
+	/**
+	 * @brief Creates @p levels targets with optional depth-stencil format.
+	 * @param factory Resource factory owning the created images and framebuffers.
+	 * @param width Target width in pixels; must be non-zero.
+	 * @param height Target height in pixels; must be non-zero.
+	 * @param levels Number of target slots to allocate; must be non-zero.
+	 * @param depthFormat Depth or combined depth-stencil format (`DEPTH_COMPONENT24` by default).
+	 * @return Allocated target collection.
+	 * @throws std::invalid_argument For a zero width, height, or level count.
+	 */
 	[[nodiscard]] static PortalViewTargets create(ResourceFactory& factory, std::uint16_t width,
-			std::uint16_t height, std::uint32_t levels);
+			std::uint16_t height, std::uint32_t levels,
+			Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24);
 	/// @brief True when at least one target exists and is valid.
 	[[nodiscard]] bool isValid() const noexcept;
 	/// @brief Number of targets.

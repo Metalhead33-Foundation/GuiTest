@@ -713,6 +713,7 @@ TEST_CASE("Portal pairs teleport the view and own per-depth targets", "[portal][
 	pair.exit.normal = glm::vec3(0.0f, 0.0f, 1.0f);
 	pair.exit.halfExtent = glm::vec2(1.0f);
 	const glm::mat4 transform = portalTransform(pair.entry, pair.exit);
+	CHECK(glm::determinant(glm::mat3(transform)) == Catch::Approx(1.0f).margin(1e-4f));
 	const glm::vec3 centre = glm::vec3(transform * glm::fvec4(pair.entry.centre, 1.0f));
 	CHECK(glm::length(centre - pair.exit.centre) < 1e-4f);
 	const glm::vec3 normal = glm::normalize(glm::mat3(transform) * pair.entry.normal);
@@ -727,9 +728,28 @@ PortalViewSettings { 1u });
 	const PortalChildView& child = views.front();
 	CHECK(child.parent == -1);
 	CHECK(child.portal == 0u);
+	CHECK_FALSE(child.windingFlipped);
 	CHECK(glm::length(child.eye - glm::vec3(10.0f, 0.0f, -3.0f)) < 1e-4f);
 	const float side = glm::dot(glm::vec3(child.clipPlane), child.eye) + child.clipPlane.w;
-	CHECK(side >= 0.0f);
+	CHECK(side <= 0.0f);
+	// Geometry beyond the exit portal is kept; geometry behind it (on the virtual eye's side) is clipped.
+	Elv::Util::Aabb beyondExit;
+	beyondExit.minimum = glm::vec3(9.5f, -0.5f, 0.5f);
+	beyondExit.maximum = glm::vec3(10.5f, 0.5f, 1.5f);
+	Elv::Util::Aabb behindExit;
+	behindExit.minimum = glm::vec3(9.5f, -0.5f, -1.5f);
+	behindExit.maximum = glm::vec3(10.5f, 0.5f, -0.5f);
+	CHECK(portalBoundsVisible(child, beyondExit));
+	CHECK_FALSE(portalBoundsVisible(child, behindExit));
+	const glm::mat4 clip = portalClipViewProjection(child);
+	const auto insideClip = [&](const glm::vec3& p) {
+		const glm::vec4 v = clip * glm::fvec4(p, 1.0f);
+		if (!(v.w > 1e-5f)) return false;
+		const glm::vec3 ndc = glm::vec3(v) / v.w;
+		return std::abs(ndc.x) <= 1.0f && std::abs(ndc.y) <= 1.0f && ndc.z >= 0.0f && ndc.z <= 1.0f;
+	};
+	CHECK(insideClip(glm::vec3(10.0f, 0.0f, 1.0f)));
+	CHECK_FALSE(insideClip(glm::vec3(10.0f, 0.0f, -1.0f)));
 	CHECK(buildPortalPairViews(camera, std::array<PortalPair, 1> { pair }, PortalViewSettings { 0u }).empty());
 
 	CommandBuffer commands;
@@ -741,6 +761,11 @@ PortalViewSettings { 1u });
 	CHECK(targets.colorImage(1) != 0u);
 	CHECK(targets.colorImage(2) == 0u);
 	CHECK(targets.target(2u) == nullptr);
+	CHECK_FALSE(targets.target(0u)->hasStencil());
+	PortalViewTargets stencilTargets = PortalViewTargets::create(factory, 16, 16, 1,
+		Kld::TextureFormat::DEPTH24_STENCIL8);
+	REQUIRE(stencilTargets.isValid());
+	CHECK(stencilTargets.target(0u)->hasStencil());
 	CHECK_THROWS(PortalViewTargets::create(factory, 0, 16, 1));
 	CHECK_THROWS(PortalViewTargets::create(factory, 16, 16, 0));
 }
