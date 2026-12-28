@@ -41,7 +41,6 @@ The notes that live directly in `docs/`:
 | \subpage doc_reuse | The rule against a second copy of what the tree already has |
 | \subpage doc_scripting | The TypeScript sandbox, direct-QuickJS runtime, generated bindings, `Binary` module and `Plugins/Scripting` (`QuickJS` + `WasmJIT`) |
 | \subpage doc_wasi | Sandboxed WASI 0.1, 0.2, and 0.3 host implementation in `Plugins/Scripting` with PhysFS IO, network whitelist, and opt-in terminal sink |
-| \subpage doc_scripting_boundary | What to expose above WASI, Quake 3 / industry precedent, the canonical 3-tier model (QuickJS, WasmJIT, opt-in native plugins), and alternative languages via `HostBridge` |
 | \subpage doc_sdk_roadmap | Production-readiness gaps across Elvavena, Euphemy, Sepha, Kaldi and Lotte within the settled engine-versus-game boundary |
 
 A note is one of five kinds, and the kind decides what a sentence in it means. The

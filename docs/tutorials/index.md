@@ -19,7 +19,7 @@ jump into the subsystem guide you need.
 | \subpage doc_tutorial_rendering_3d | `Lotte` 3D above Kaldi: `KaldiContext`, `MeshData`, materials, custom precompiled shaders (`ShaderLibrary` and `.lss`), `SceneGraph`, culling and Hi-Z, cascaded shadows, skybox/IBL, `ForwardPass`/`DeferredPass`, `HdrChain`, and `RenderSurface`. |
 | \subpage doc_tutorial_audio | `Haruka` in practice: pull-based mixing, `SoundClip::conformTo`, SFX and tracker music streamers, `EffectSlot` DSP chains, `AudioScene` 3D sound, `.mhr` HRTF, and `AudioMemoryBudget`. |
 | \subpage doc_tutorial_ingame_gui | Full in-game UI and text stack: MML and `FontRepository`, procedural themes, style classes, custom UI shaders (incl. SDF/MSDF labels), `ScreenStack`, `HudLayout`, `WorldHud`, and in-game controls. |
-| \subpage doc_tutorial_scripting | Dual-runtime scripting with `Plugins/Scripting` and `Tools/ScriptingGen`: `mh.scripting/1` descriptors, QuickJS ES modules, WasmJIT gameplay/models, delegation, and PhysFS-only I/O. |
+| \subpage doc_tutorial_scripting | Enabling scripting in CMake/QMake, authoring `mh.scripting/1` descriptors, auto-generating wrappers with `Tools/ScriptingGen`, QuickJS/WasmJIT/Lua/Ruby/Python embedding, delegation, and an AI coding-agent checklist. |
 | \subpage doc_tutorial_assets_net | Offline `AssetConverter`, `VoiceAnalyser`, and `AssetPacker` `.epak` workflows, CPU/GPU streaming, level plugins (`Bsp`, `Jkl`, `Build`, `Daggerfall`), and `Elv::Net` multiplayer. |
 
 Existing focused tutorials live next to the design notes they teach:

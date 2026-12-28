@@ -27,6 +27,7 @@
 #include <LottePresentationLua.hpp>
 #include <PhysFsIoLua.hpp>
 #include <RandomLua.hpp>
+#include <SephaWindowLua.hpp>
 #include <Scripting/Lua/LuaCore.hpp>
 #include <Scripting/Lua/LuaHostBridge.hpp>
 #endif
@@ -36,6 +37,7 @@
 #include <EuphServicesRuby.hpp>
 #include <HarukaAudioRuby.hpp>
 #include <LottePresentationRuby.hpp>
+#include <SephaWindowRuby.hpp>
 #include <Scripting/Ruby/RubyCore.hpp>
 #include <Scripting/Ruby/RubyHostBridge.hpp>
 #endif
@@ -45,6 +47,7 @@
 #include <EuphServicesPython.hpp>
 #include <HarukaAudioPython.hpp>
 #include <LottePresentationPython.hpp>
+#include <SephaWindowPython.hpp>
 #include <Scripting/Python/PythonCore.hpp>
 #include <Scripting/Python/PythonHostBridge.hpp>
 #endif

@@ -4,12 +4,14 @@
  * @file ElvCoreHost.hpp
  * @brief Thin header-only host facade exposing core `Elvavena` services to scripts and Wasm.
  *
- * Covers logging (`Elv::Util::LogBus`), typed runtime cvars (`Elv::Util::RuntimeSettings`), and
- * read-only action input queries (`Elv::Input::InputMap`). Keeps worker threads, crash handlers,
- * raw sockets, and `DynamicLib` strictly native per `docs/SCRIPTING_BOUNDARY.md`.
+ * Covers logging (`Elv::Util::LogBus`), typed runtime cvars (`Elv::Util::RuntimeSettings`),
+ * read-only action input queries (`Elv::Input::InputMap`), and optional profiler markers
+ * (`Elv::Util::Profiler`). Keeps worker threads, crash handlers, raw sockets, and `DynamicLib`
+ * strictly native per `Plugins/Scripting/README.md`.
  */
 #include <Elvavena/Input/ElvInputMapping.hpp>
 #include <Elvavena/Util/Runtime/ElvLogging.hpp>
+#include <Elvavena/Util/Runtime/ElvProfiler.hpp>
 #include <Elvavena/Util/Runtime/ElvSettings.hpp>
 
 #include <cstdint>
@@ -25,6 +27,8 @@ struct Context {
 	Elv::Util::RuntimeSettings* settings = nullptr;
 	/** @brief Optional input action mapper queried read-only from script. */
 	Elv::Input::InputMap* inputMap = nullptr;
+	/** @brief Optional CPU/frame profiler recording scoped script markers and counters. */
+	Elv::Util::Profiler* profiler = nullptr;
 };
 
 /** @brief Returns a mutable reference to the active `ElvCore` host context pointer. */
@@ -181,6 +185,42 @@ inline std::string inputActiveContext()
 		return {};
 	}
 	return c->inputMap->contexts().back();
+}
+
+/** @brief Returns true when an active `Profiler` is attached and recording. */
+inline bool profilerIsEnabled()
+{
+	const Context* c = activeHost();
+	return c != nullptr && c->profiler != nullptr && c->profiler->isEnabled();
+}
+
+/** @brief Records a completed script timing zone on the active `Profiler` when enabled. */
+inline void profilerRecordZone(std::string name, std::string category, std::int64_t durationNs)
+{
+	Context* c = activeHost();
+	if (c == nullptr || c->profiler == nullptr || !c->profiler->isEnabled()) return;
+	c->profiler->recordZone(
+		std::move(name),
+		std::move(category),
+		Elv::Util::Profiler::steadyNowNs(),
+		durationNs < 0 ? 0 : durationNs,
+		0u);
+}
+
+/** @brief Sets a numeric gauge/counter sample on the active `Profiler`. */
+inline void profilerSetCounter(std::string name, double value, std::string unit)
+{
+	Context* c = activeHost();
+	if (c == nullptr || c->profiler == nullptr || !c->profiler->isEnabled()) return;
+	c->profiler->setCounter(std::move(name), value, std::move(unit));
+}
+
+/** @brief Adds @p delta to a named counter on the active `Profiler`. */
+inline void profilerAddCounter(std::string name, double delta, std::string unit)
+{
+	Context* c = activeHost();
+	if (c == nullptr || c->profiler == nullptr || !c->profiler->isEnabled()) return;
+	c->profiler->addCounter(std::move(name), delta, std::move(unit));
 }
 
 } // namespace Mh::Scripting::Host::ElvCore

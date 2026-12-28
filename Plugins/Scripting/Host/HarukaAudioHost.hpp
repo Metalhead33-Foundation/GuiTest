@@ -12,13 +12,17 @@
 #include <Haruka/Advanced/HrAudioScene.hpp>
 #include <Haruka/Core/HrkMixer.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
+#include <Haruka/FX/HrkEffectSlot.hpp>
 #include <Haruka/IO/HrkModuleStreamer.hpp>
+#include <Haruka/IO/HrkSoundStreamer.hpp>
 #include <Scripting/Binary/SandboxIoGuard.hpp>
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace Mh::Scripting::Host::HarukaAudio {
 
@@ -34,6 +38,10 @@ struct Context {
 	Hrk::AudioScene* audioScene = nullptr;
 	/** @brief Optional mutex wrapper executed around mixer/player mutations. */
 	std::function<void(std::function<void()>)> withAudioLock;
+	/** @brief Optional named `EffectSlot` chains exposed for wet/preset control. */
+	std::map<std::string, Hrk::EffectSlot*> effectSlots;
+	/** @brief Optional host hook applying a named preset to a named `EffectSlot`. */
+	std::function<bool(std::string_view slotName, std::string_view presetName)> onEffectPreset;
 };
 
 /** @brief Returns a mutable reference to the active `HarukaAudio` host context pointer. */
@@ -132,6 +140,38 @@ inline std::int32_t stopActor(std::uint64_t actorId)
 	return static_cast<std::int32_t>(c->audioScene->stopActor(actorId));
 }
 
+/** @brief Returns the number of effect stages in a named `EffectSlot` (`0` if absent). */
+inline std::int32_t effectSlotStageCount(std::string slotName)
+{
+	const Context* c = activeHost();
+	if (c == nullptr) return 0;
+	const auto it = c->effectSlots.find(slotName);
+	if (it == c->effectSlots.end() || it->second == nullptr) return 0;
+	return static_cast<std::int32_t>(it->second->getEffectCount());
+}
+
+/** @brief Updates dry/wet mix of stage @p index on a named `EffectSlot` under the audio lock. */
+inline bool setEffectSlotWet(std::string slotName, std::int32_t index, float wet)
+{
+	Context* c = activeHost();
+	if (c == nullptr || index < 0) return false;
+	const auto it = c->effectSlots.find(slotName);
+	if (it == c->effectSlots.end() || it->second == nullptr) return false;
+	bool ok = false;
+	runLocked(*c, [slot = it->second, index, wet, &ok]() {
+		ok = slot->setWet(static_cast<std::size_t>(index), wet);
+	});
+	return ok;
+}
+
+/** @brief Requests that the host apply named preset @p presetName to @p slotName. */
+inline bool applyEffectPreset(std::string slotName, std::string presetName)
+{
+	Context* c = activeHost();
+	if (c == nullptr || !c->onEffectPreset) return false;
+	return c->onEffectPreset(slotName, presetName);
+}
+
 /** @brief Handle-backed script representation of a sandboxed audio cue reference. */
 class SoundCueHandle {
 public:
@@ -148,6 +188,14 @@ public:
 	float volume() const noexcept { return volume_; }
 	/** @brief Sets the cue's linear gain (clamped to `>= 0`). */
 	void setVolume(float v) noexcept { volume_ = v < 0.0f ? 0.0f : v; }
+	/** @brief Returns the cue's playback pitch multiplier. */
+	float pitch() const noexcept { return pitch_; }
+	/** @brief Sets the cue's playback pitch multiplier (clamped to `>= 0.01`). */
+	void setPitch(float p) noexcept { pitch_ = p < 0.01f ? 0.01f : p; }
+	/** @brief Returns whether the cue loops. */
+	bool loop() const noexcept { return loop_; }
+	/** @brief Enables or disables looping for the cue. */
+	void setLoop(bool l) noexcept { loop_ = l; }
 
 	/** @brief Queues a 3D spatial voice for @p actorId on the active `AudioScene`. */
 	std::uint64_t playAt(std::uint64_t actorId, float x, float y, float z)
@@ -156,6 +204,8 @@ public:
 		if (c == nullptr || c->audioScene == nullptr) return 0u;
 		Hrk::VoiceParameters params;
 		params.gain = volume_;
+		params.pitch = pitch_;
+		params.loop = loop_;
 		const std::uint32_t soundId = static_cast<std::uint32_t>(std::hash<std::string>{}(path_) | 1u);
 		return c->audioScene->playActorVoice(actorId, soundId, glm::vec3(x, y, z), params);
 	}
@@ -163,6 +213,136 @@ public:
 private:
 	std::string path_;
 	float volume_ = 1.0f;
+	float pitch_ = 1.0f;
+	bool loop_ = false;
+};
+
+/** @brief Handle-backed decoded audio file streamer (`Hrk::SoundStreamer`) attached to the mixer. */
+class SoundTrackHandle {
+public:
+	/** @brief Validates @p path and opens a `Hrk::SoundStreamer` from the active filesystem. */
+	explicit SoundTrackHandle(std::string path)
+	{
+		Binary::validateSandboxPath(path);
+		Context* c = activeHost();
+		if (c == nullptr || c->mixer == nullptr || c->fileSystem == nullptr) {
+			throw std::runtime_error("HarukaAudio.SoundTrack: mixer and filesystem are required");
+		}
+		Elv::Io::uDevice file = c->fileSystem->openUnique(path.c_str(), Elv::Io::Mode::READ);
+		if (!file || !file->isValid()) {
+			throw std::runtime_error("HarukaAudio.SoundTrack: could not open '" + path + "'");
+		}
+		streamer_ = Elv::Util::pmr_make_shared<Hrk::SoundStreamer>(
+			std::pmr::get_default_resource(), std::move(file));
+		if (!isValid()) {
+			throw std::runtime_error("HarukaAudio.SoundTrack: could not parse '" + path + "'");
+		}
+	}
+
+	/** @brief Detaches the streamer from the mixer under the host's audio lock. */
+	~SoundTrackHandle()
+	{
+		Context* c = activeHost();
+		if (attached_ && c != nullptr && c->mixer != nullptr && streamer_) {
+			runLocked(*c, [this, c]() {
+				c->mixer->getChildren().erase(streamer_.get());
+			});
+			attached_ = false;
+		}
+	}
+
+	SoundTrackHandle(const SoundTrackHandle&) = delete;
+	SoundTrackHandle& operator=(const SoundTrackHandle&) = delete;
+
+	/** @brief Stores initial gain prior to @ref attachToMixer(). */
+	void setInitialVolume(float v) noexcept { volume_ = v < 0.0f ? 0.0f : v; }
+	/** @brief Stores initial loop flag prior to @ref attachToMixer(). */
+	void setInitialRepeating(bool r) noexcept { initialRepeating_ = r; }
+	/** @brief Stores initial playing flag prior to @ref attachToMixer(). */
+	void setInitialPlaying(bool p) noexcept { initialPlaying_ = p; }
+
+	/** @brief Configures playback state and attaches the streamer to the active mixer. */
+	void attachToMixer()
+	{
+		Context* c = activeHost();
+		if (c == nullptr || c->mixer == nullptr || !streamer_ || attached_) return;
+		runLocked(*c, [this, c]() {
+			streamer_->getState().setCursor(Hrk::FrameIndex(0));
+			streamer_->getState().setRepeat(initialRepeating_);
+			streamer_->getState().setPlayStatus(
+				initialPlaying_ ? Hrk::PlayStatus::PLAYING : Hrk::PlayStatus::PAUSED);
+			c->mixer->getChildren().emplace(streamer_.get(), volume_);
+			attached_ = true;
+		});
+	}
+
+	/** @brief Reports whether the underlying streamer decoded a valid stream header. */
+	bool isValid() const noexcept
+	{
+		return streamer_
+			&& streamer_->getSoundfile().getChannels().var > 0
+			&& streamer_->getSoundfile().getFrameRate().var > 0;
+	}
+	/** @brief Returns whether playback status is `PLAYING`. */
+	bool playing() const { return requireStreamer()->getState().getPlayStatus() == Hrk::PlayStatus::PLAYING; }
+	/** @brief Switches between `PLAYING` and `PAUSED`. */
+	void setPlaying(bool next)
+	{
+		requireStreamer()->getState().setPlayStatus(next ? Hrk::PlayStatus::PLAYING : Hrk::PlayStatus::PAUSED);
+	}
+	/** @brief Returns whether playback status is `PAUSED`. */
+	bool paused() const { return requireStreamer()->getState().getPlayStatus() == Hrk::PlayStatus::PAUSED; }
+	/** @brief Switches between `PAUSED` and `PLAYING`. */
+	void setPaused(bool next)
+	{
+		requireStreamer()->getState().setPlayStatus(next ? Hrk::PlayStatus::PAUSED : Hrk::PlayStatus::PLAYING);
+	}
+	/** @brief Returns the numeric `Hrk::PlayStatus` code. */
+	std::int32_t status() const { return static_cast<std::int32_t>(requireStreamer()->getState().getPlayStatus()); }
+	/** @brief Returns the cached linear mixer gain. */
+	float volume() const noexcept { return volume_; }
+	/** @brief Updates both cached gain and the mixer's child entry. */
+	void setVolume(float next)
+	{
+		volume_ = next < 0.0f ? 0.0f : next;
+		Context* c = activeHost();
+		if (c != nullptr && c->mixer != nullptr && streamer_) {
+			runLocked(*c, [this, c]() {
+				auto& children = c->mixer->getChildren();
+				if (const auto it = children.find(streamer_.get()); it != children.end()) {
+					it->second = volume_;
+				}
+			});
+		}
+	}
+	/** @brief Returns whether repeating is enabled. */
+	bool repeating() const { return requireStreamer()->getState().getRepeat(); }
+	/** @brief Enables or disables repeating. */
+	void setRepeating(bool next) { requireStreamer()->getState().setRepeat(next); }
+	/** @brief Returns the playback cursor in frames. */
+	double cursor() const { return static_cast<double>(requireStreamer()->getState().getCursor().var); }
+	/** @brief Seeks the playback cursor in frames. */
+	void setCursor(double frame)
+	{
+		requireStreamer()->getState().setCursor(Hrk::FrameIndex(static_cast<std::int64_t>(frame)));
+	}
+	/** @brief Stops playback. */
+	void stop() { requireStreamer()->getState().setPlayStatus(Hrk::PlayStatus::STOPPED); }
+
+private:
+	Hrk::SoundStreamer* requireStreamer() const
+	{
+		if (!streamer_) {
+			throw std::runtime_error("HarukaAudio.SoundTrack: streamer is not valid");
+		}
+		return streamer_.get();
+	}
+
+	Hrk::sSoundStreamer streamer_;
+	float volume_ = 0.5f;
+	bool initialRepeating_ = false;
+	bool initialPlaying_ = true;
+	bool attached_ = false;
 };
 
 /** @brief Handle-backed tracker module streamer (`Hrk::ModuleStreamer`) attached to the mixer. */

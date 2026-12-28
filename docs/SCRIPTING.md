@@ -12,14 +12,14 @@ how the files fit together.
 ## 1. What runs, and in which realm
 
 `GameSystem::startScript()` builds a `JS::Core`, registers the native modules (`CONFIG`,
-`System`, `GUI`, `Audio`, `IO`, `Binary`, `Localization`) and calls `Core::run()`. That loads
-`scripts/main.js` as an ES module: `tsc` compiled `Sandbox/scripts/main.ts` into it, and the
+`System`, `GUI`, `Audio`, `IO`, `Binary`, `Localization`, `random`) and calls `Core::run()`. That
+loads `scripts/main.js` as an ES module: `tsc` compiled `Sandbox/scripts/main.ts` into it, and the
 entry point uses the same `import`/`export` path as every other module. The runtime is
 direct QuickJS via \ref mod_scripting (`Plugins/Scripting/QuickJS/JsBindingRuntime.hpp`):
-`Audio`, `IO` and `Localization` are generated at build time from `mh.scripting/1` descriptors
-by \ref mod_scriptinggen (`Tools/ScriptingGen`), `Binary` is the shared endian-aware scalar,
-batch and schema module from `Plugins/Scripting/Binary/`, and the remaining UI/system wrappers
-target `JsBindingRuntime.hpp` directly.
+`Audio`, `GUI`, `IO`, `Localization`, `System`, and `random` are all generated at build time from
+`mh.scripting/1` descriptors by \ref mod_scriptinggen (`Tools/ScriptingGen`), and `Binary` is the
+shared endian-aware scalar, batch and schema module from `Plugins/Scripting/Binary/`. Zero
+hand-written wrapper `.cpp` files remain under `Sandbox/JS/Wrappers/`.
 
 There are two kinds of module in the graph:
 
@@ -189,9 +189,10 @@ loader, not the menu modules. \ref mod_scripting (`Plugins/Scripting/`, `MhScrip
   `Wasm/Wasi/`, documented in \ref doc_wasi).
 
 \ref mod_scriptinggen (`Tools/ScriptingGen`) compiles `mh.scripting/1` descriptors (used by
-`Sandbox/JS/Descriptors/{Audio,IO,Localization}.json`) into direct-QuickJS C++ wrappers,
-TypeScript `.d.ts` declarations, lowered `wasmjit.binding/2` JSON schemas and WasmJIT
-host-glue scaffolds. The broader asset-tooling and editor direction is recorded in
+`Sandbox/JS/Descriptors/{Audio,GUI,IO,Localization,System}.json` and
+`Plugins/Scripting/Descriptors/Random.json`) into direct-QuickJS C++ wrappers, TypeScript `.d.ts`
+declarations, lowered `wasmjit.binding/2` JSON schemas, live WasmJIT host thunks, and optional
+Lua/Ruby/Python bindings. The broader asset-tooling and editor direction is recorded in
 [`ASSET_PIPELINE.md`](ASSET_PIPELINE.md) §4.
 
 ## 6. Verifying a change
@@ -210,7 +211,8 @@ host-glue scaffolds. The broader asset-tooling and editor direction is recorded 
 - \ref mod_sandbox — the sandbox's own manual: build, headless options and feature walkthrough.
 - \ref mod_scripting — `Plugins/Scripting` (`QuickJS/`, `Binary/`, `Wasm/`).
 - \ref doc_wasi — sandboxed WASI 0.1, 0.2, and 0.3 host implementation.
-- \ref doc_scripting_boundary — engine API exposure boundary, Quake 3 precedent, 3-tier modding model, and alternative languages.
+- \ref mod_scripting — `Plugins/Scripting`, 3-tier modding model, WASI boundary, and alternative languages.
+- \ref doc_tutorial_scripting — descriptor authoring, `ScriptingGen` auto-generation, and CMake/QMake setup.
 - \ref mod_scriptinggen — `Tools/ScriptingGen` (`mh.scripting/1` binding generator).
 - [`../Plugins/Scripting/QuickJS/JsCore.cpp`](../Plugins/Scripting/QuickJS/JsCore.cpp) — the QuickJS module loader.
 - [`../Plugins/Scripting/QuickJS/JsBindingRuntime.hpp`](../Plugins/Scripting/QuickJS/JsBindingRuntime.hpp) — the direct-QuickJS binding runtime targeted by generated and hand-written wrappers.

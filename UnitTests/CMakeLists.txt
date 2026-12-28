@@ -29,6 +29,7 @@ set(_ut_engine_binding_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/engine_binding
 set(_ut_engine_descriptors
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/ElvCore.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/EuphServices.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/SephaWindow.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/HarukaAudio.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/LottePresentation.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/PhysFsIo.json"
@@ -120,6 +121,7 @@ set(_ut_conformance_descriptors
     "${CMAKE_SOURCE_DIR}/Sandbox/JS/Descriptors/GUI.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/ElvCore.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/EuphServices.json"
+    "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/SephaWindow.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/HarukaAudio.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/LottePresentation.json"
     "${CMAKE_SOURCE_DIR}/Plugins/Scripting/Descriptors/PhysFsIo.json"

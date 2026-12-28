@@ -1,0 +1,22 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "SephaWindow",
+  "cppNamespace": "Mh::Scripting::Host::SephaWindow",
+  "headers": ["Scripting/Host/SephaWindowHost.hpp"],
+  "functions": [
+    { "name": "viewportWidth", "cppName": "viewportWidth", "params": [], "returns": "i32" },
+    { "name": "viewportHeight", "cppName": "viewportHeight", "params": [], "returns": "i32" },
+    { "name": "dpiScale", "cppName": "dpiScale", "params": [], "returns": "f32" },
+    { "name": "textScale", "cppName": "textScale", "params": [], "returns": "f32" },
+    { "name": "isVisible", "cppName": "isVisible", "params": [], "returns": "bool" },
+    { "name": "isFullscreen", "cppName": "isFullscreen", "params": [], "returns": "bool" },
+    { "name": "isFocused", "cppName": "isFocused", "params": [], "returns": "bool" },
+    { "name": "isRelativePointerLocked", "cppName": "isRelativePointerLocked", "params": [], "returns": "bool" },
+    { "name": "requestRelativePointerLock", "cppName": "requestRelativePointerLock", "params": [{ "name": "enabled", "type": "bool" }], "returns": "bool" },
+    { "name": "requestCursorPreset", "cppName": "requestCursorPreset", "params": [{ "name": "preset", "type": "string" }], "returns": "bool" },
+    { "name": "requestCursorVisible", "cppName": "requestCursorVisible", "params": [{ "name": "visible", "type": "bool" }], "returns": "bool" },
+    { "name": "requestGamepadRumble", "cppName": "requestGamepadRumble", "params": [{ "name": "pad", "type": "u32" }, { "name": "lowFreq", "type": "f32" }, { "name": "highFreq", "type": "f32" }, { "name": "durationMs", "type": "u32" }], "returns": "bool" },
+    { "name": "readClipboardText", "cppName": "readClipboardText", "params": [], "returns": "string" },
+    { "name": "writeClipboardText", "cppName": "writeClipboardText", "params": [{ "name": "text", "type": "string" }], "returns": "bool" }
+  ]
+}

@@ -18,6 +18,10 @@
     { "name": "cvarSetBool", "cppName": "cvarSetBool", "params": [{ "name": "name", "type": "string" }, { "name": "value", "type": "bool" }], "returns": "bool" },
     { "name": "inputActionValue", "cppName": "inputActionValue", "params": [{ "name": "action", "type": "string" }], "returns": "f32" },
     { "name": "inputActionPressed", "cppName": "inputActionPressed", "params": [{ "name": "action", "type": "string" }], "returns": "bool" },
-    { "name": "inputActiveContext", "cppName": "inputActiveContext", "params": [], "returns": "string" }
+    { "name": "inputActiveContext", "cppName": "inputActiveContext", "params": [], "returns": "string" },
+    { "name": "profilerIsEnabled", "cppName": "profilerIsEnabled", "params": [], "returns": "bool" },
+    { "name": "profilerRecordZone", "cppName": "profilerRecordZone", "params": [{ "name": "name", "type": "string" }, { "name": "category", "type": "string" }, { "name": "durationNs", "type": "i64" }], "returns": "void" },
+    { "name": "profilerSetCounter", "cppName": "profilerSetCounter", "params": [{ "name": "name", "type": "string" }, { "name": "value", "type": "f64" }, { "name": "unit", "type": "string" }], "returns": "void" },
+    { "name": "profilerAddCounter", "cppName": "profilerAddCounter", "params": [{ "name": "name", "type": "string" }, { "name": "delta", "type": "f64" }, { "name": "unit", "type": "string" }], "returns": "void" }
   ]
 }

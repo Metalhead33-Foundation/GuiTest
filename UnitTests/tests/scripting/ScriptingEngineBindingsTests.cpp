@@ -10,19 +10,26 @@
 #include <EuphServicesWasmHost.hpp>
 #include <HarukaAudioWasmHost.hpp>
 #include <LottePresentationWasmHost.hpp>
+#include <SephaWindowWasmHost.hpp>
 
 #ifdef MH_SCRIPTING_HAS_QUICKJS
 #include <ElvCoreQuickJs.hpp>
 #include <EuphServicesQuickJs.hpp>
 #include <HarukaAudioQuickJs.hpp>
 #include <LottePresentationQuickJs.hpp>
+#include <SephaWindowQuickJs.hpp>
 #include <Scripting/QuickJS/JsCore.hpp>
 #endif
 
 #include <Elvavena/Io/ElvIoSystem.hpp>
+#include <Elvavena/Util/Runtime/ElvProfiler.hpp>
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <Euphemy/Io/PhysFS.hpp>
+#include <Haruka/FX/HrkEffectSlot.hpp>
 #include <Lotte/Gui/Core/LteKaldiGuiRenderer.hpp>
+#include <Lotte/Scene/LteSceneNode.hpp>
+#include <Sepha/Platform/SphClipboard.hpp>
+#include <Sepha/Platform/SphNullWindow.hpp>
 #include <Scripting/Wasm/Wasi/WasiHost.hpp>
 #include <WasmBase/WasmMemory.hpp>
 #include <WasmBase/WasmModuleInstance.hpp>
@@ -380,6 +387,223 @@ LottePresentation.drawDebugLine(0, 0, 0, 2, 2, 2, 0, 1, 0);
 	js.releaseNativeObjects();
 	Mh::Scripting::Host::ElvCore::clearHost();
 	Mh::Scripting::Host::EuphServices::clearHost();
+	Mh::Scripting::Host::HarukaAudio::clearHost();
+	Mh::Scripting::Host::LottePresentation::clearHost();
+}
+
+TEST_CASE("Expanded exposure matrix: ElvCore profiler, SephaWindow policy, HarukaAudio FX, LottePresentation 2D/3D",
+		  "[scripting][engine-bindings][quickjs]")
+{
+	// 1. ElvCore profiler markers
+	Elv::Util::Profiler profiler(8);
+	profiler.setEnabled(true);
+	profiler.beginFrameAt(1000);
+	Mh::Scripting::Host::ElvCore::Context elvCtx;
+	elvCtx.profiler = &profiler;
+	Mh::Scripting::Host::ElvCore::setHost(elvCtx);
+
+	// 2. SephaWindow read-only metrics + deny-by-default policy
+	Sph::NullWindow window(Sph::WindowDescriptor{ .title = "test", .size = { 1280, 720 } });
+	Sph::ClipboardPayload initClip;
+	initClip.setText("initial");
+	window.clipboard()->write(initClip);
+	Mh::Scripting::Host::SephaWindow::Context sephaCtx;
+	sephaCtx.window = &window;
+	sephaCtx.focused = true;
+	Mh::Scripting::Host::SephaWindow::setHost(sephaCtx);
+
+	// 3. HarukaAudio EffectSlot + SoundCue pitch/loop
+	Hrk::Mixer mixer(Hrk::ChannelCount(2), Hrk::InterleavingType::INTERLEAVED,
+					 Hrk::SampleRate(48000), Hrk::FrameCount(512));
+	Hrk::SoundPlayer player(mixer);
+	Hrk::AudioScene audioScene(8);
+	struct DummyEffect final : Hrk::Effect {
+		void process(const Hrk::ModificationStream&) override {}
+	} dummyEffect;
+	Hrk::EffectSlot reverbSlot(Hrk::ChannelCount(2), Hrk::SampleRate(48000), Hrk::FrameCount(512));
+	reverbSlot.addEffect(&dummyEffect, 0.25f);
+	std::string appliedPreset;
+	Mh::Scripting::Host::HarukaAudio::Context audioCtx;
+	audioCtx.mixer = &mixer;
+	audioCtx.soundPlayer = &player;
+	audioCtx.audioScene = &audioScene;
+	audioCtx.effectSlots["reverb"] = &reverbSlot;
+	audioCtx.onEffectPreset = [&](std::string_view slot, std::string_view preset) {
+		appliedPreset = std::string(slot) + ":" + std::string(preset);
+		return true;
+	};
+	Mh::Scripting::Host::HarukaAudio::setHost(audioCtx);
+
+	// 4. LottePresentation (.lgui, HudLayout, WorldHud, Camera, Picking, Animation, named hooks, DebugDraw)
+	TempDir vfsDir("mh_lotte_exp_vfs");
+	{
+		std::ofstream f(vfsDir.path / "menu.lgui");
+		f << "layout \"demo\" 800 600 {\n  panel \"root\" {\n    pos 0 0\n    size 100 50\n  }\n}\n";
+	}
+	PhysFS::System::init(nullptr);
+	PhysFS::System fs;
+	const std::string vfsPathStr = vfsDir.path.string();
+	fs.mount(vfsPathStr.c_str(), "/", false);
+	struct UnmountGuard {
+		PhysFS::System& s;
+		const char* p;
+		~UnmountGuard() { s.unmount(p); PhysFS::System::deinit(); }
+	} unmountGuard{ fs, vfsPathStr.c_str() };
+	Lotte::Scene::SceneGraph scene;
+	auto pickMesh = std::make_shared<Lotte::Scene::SceneStaticMesh>(nullptr, nullptr, "target_box");
+	pickMesh->setLocalBoundsOverride(Elv::Util::Aabb{ glm::fvec3(-1.0f), glm::fvec3(1.0f) });
+	scene.addChild(pickMesh);
+	Lotte::Scene::updateScene(scene, Lotte::Scene::SceneUpdateContext{});
+	Lotte::Gfx::Camera camera;
+	camera.lookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+	camera.setPerspective(1.0f, 16.0f / 9.0f, 0.1f, 100.0f);
+	Lotte::Gui::GuiViewport viewport;
+	viewport.setResolution(glm::fvec2(1280.0f, 720.0f));
+	Lotte::Scene::SceneAnimationManager animMgr;
+	auto idleClip = std::make_shared<Lotte::Scene::SceneAnimation>();
+	idleClip->name = "idle";
+	animMgr.add(idleClip);
+	Lotte::Gfx::DebugDrawBuffer debugDraw;
+	std::string hookLog;
+	Mh::Scripting::Host::LottePresentation::Context lotteCtx;
+	lotteCtx.fileSystem = &fs;
+	lotteCtx.sceneGraph = &scene;
+	lotteCtx.camera = &camera;
+	lotteCtx.viewport = &viewport;
+	lotteCtx.debugDraw = &debugDraw;
+	lotteCtx.animations = &animMgr;
+	lotteCtx.namedAnimations["idle"] = idleClip;
+	lotteCtx.onCustomEffectParam = [&](std::string_view e, std::string_view p, float v) {
+		hookLog += "fx:" + std::string(e) + "." + std::string(p) + "=" + std::to_string(int(v)) + ";";
+		return true;
+	};
+	lotteCtx.onSetMmlLabelText = [&](std::string_view id, std::string_view) {
+		hookLog += "mml:" + std::string(id) + ";";
+		return true;
+	};
+	lotteCtx.onAssignNodeMesh = [&](std::uint64_t, std::string_view path) {
+		hookLog += "mesh:" + std::string(path) + ";";
+		return true;
+	};
+	lotteCtx.onAssignNodeMaterial = [&](std::uint64_t, std::string_view mat) {
+		hookLog += "mat:" + std::string(mat) + ";";
+		return true;
+	};
+	lotteCtx.onSetSkybox = [&](std::string_view sky) {
+		hookLog += "sky:" + std::string(sky) + ";";
+		return true;
+	};
+	lotteCtx.onSetLightIntensity = [&](std::string_view l, float) {
+		hookLog += "light:" + std::string(l) + ";";
+		return true;
+	};
+	Mh::Scripting::Host::LottePresentation::setHost(lotteCtx);
+
+	// Verify SephaWindow deny-by-default before granting policy.
+	REQUIRE_FALSE(Mh::Scripting::Host::SephaWindow::requestRelativePointerLock(true));
+	REQUIRE_FALSE(Mh::Scripting::Host::SephaWindow::requestCursorPreset("hand"));
+	REQUIRE(Mh::Scripting::Host::SephaWindow::readClipboardText().empty());
+	REQUIRE_FALSE(Mh::Scripting::Host::SephaWindow::writeClipboardText("blocked"));
+
+	sephaCtx.policy.allowPointerLock = true;
+	sephaCtx.policy.allowCursorChange = true;
+	sephaCtx.policy.allowClipboardRead = true;
+	sephaCtx.policy.allowClipboardWrite = true;
+
+	DummyIo io;
+	io.mainScript = R"(
+import * as ElvCore from 'ElvCore';
+import * as SephaWindow from 'SephaWindow';
+import * as HarukaAudio from 'HarukaAudio';
+import * as LottePresentation from 'LottePresentation';
+
+if (!ElvCore.profilerIsEnabled()) throw new Error('profiler');
+ElvCore.profilerRecordZone('tick', 'script', 2500);
+ElvCore.profilerSetCounter('entities', 12, 'count');
+ElvCore.profilerAddCounter('entities', 3, 'count');
+
+if (SephaWindow.viewportWidth() !== 1280 || SephaWindow.viewportHeight() !== 720) throw new Error('vp');
+if (!SephaWindow.isFocused()) throw new Error('focus');
+if (!SephaWindow.requestRelativePointerLock(true) || !SephaWindow.isRelativePointerLocked()) throw new Error('lock');
+if (!SephaWindow.requestCursorPreset('crosshair')) throw new Error('cursor');
+if (SephaWindow.requestCursorPreset('not-a-cursor')) throw new Error('badcursor');
+if (SephaWindow.readClipboardText() !== 'initial') throw new Error('clipr');
+if (!SephaWindow.writeClipboardText('updated')) throw new Error('clipw');
+if (SephaWindow.readClipboardText() !== 'updated') throw new Error('clipr2');
+
+const cue = new HarukaAudio.SoundCue('sfx/laser.wav');
+cue.pitch = 1.5;
+cue.loop = true;
+if (cue.pitch !== 1.5 || !cue.loop) throw new Error('cue');
+cue.playAt(9, 0, 0, 0);
+cue.dispose();
+if (HarukaAudio.effectSlotStageCount('reverb') !== 1) throw new Error('fxcount');
+if (!HarukaAudio.setEffectSlotWet('reverb', 0, 0.75)) throw new Error('fxwet');
+if (!HarukaAudio.applyEffectPreset('reverb', 'cave')) throw new Error('fxpreset');
+
+if (LottePresentation.loadGuiLayoutRootCount('menu.lgui') !== 1) throw new Error('lgui');
+if (!LottePresentation.setCustomGuiEffectParam('portal', 'speed', 2)) throw new Error('fxparam');
+if (!LottePresentation.setMmlLabelText('hud_hp', 'HP 100')) throw new Error('mml');
+const hudX = LottePresentation.resolveHudRectX('topRight', 100, 40, 10, 10);
+if (hudX <= 0) throw new Error('hudx');
+if (!LottePresentation.worldToHudOnScreen(0, 0, 0)) throw new Error('w2h');
+const hitId = LottePresentation.pickRayNodeId(0, 0, 5, 0, 0, -1);
+if (hitId === 0n) throw new Error('pick');
+if (LottePresentation.pickRayDistance(0, 0, 5, 0, 0, -1) <= 0) throw new Error('pickdist');
+if (LottePresentation.animationClipCount() !== 1) throw new Error('animcnt');
+if (!LottePresentation.setAnimationWeight('idle', 0.5)) throw new Error('animw');
+if (!LottePresentation.setAnimationSpeed('idle', 2.0)) throw new Error('anims');
+if (!LottePresentation.setAnimationLoop('idle', false)) throw new Error('animl');
+const node = new LottePresentation.SceneNode('spinner');
+node.setPosition(1, 2, 3);
+node.setRotationEuler(0, 1.57, 0);
+if (node.positionY !== 2) throw new Error('posY');
+if (!LottePresentation.assignNodeMesh(node.nodeId, 'meshes/ship.lmesh')) throw new Error('mesh');
+if (!LottePresentation.assignNodeMaterial(node.nodeId, 'custom/plasma')) throw new Error('mat');
+if (!LottePresentation.setSkybox('nebula')) throw new Error('sky');
+if (!LottePresentation.setLightIntensity('sun', 3.5)) throw new Error('light');
+node.dispose();
+LottePresentation.drawDebugBox(-1, -1, -1, 1, 1, 1, 1, 0, 0);
+if (LottePresentation.rootChildCount() !== 2) throw new Error('roots');
+)";
+
+	JS::Core js(io);
+	js.insertRawModule("ElvCore", [](JSContext* cx, JSValueConst m) {
+		(void)Mh::Scripting::Generated::ElvCore::registerElvCoreQuickJsModule(cx, m);
+	});
+	js.insertRawModule("SephaWindow", [](JSContext* cx, JSValueConst m) {
+		(void)Mh::Scripting::Generated::SephaWindow::registerSephaWindowQuickJsModule(cx, m);
+	});
+	js.insertRawModule("HarukaAudio", [](JSContext* cx, JSValueConst m) {
+		(void)Mh::Scripting::Generated::HarukaAudio::registerHarukaAudioQuickJsModule(cx, m);
+	});
+	js.insertRawModule("LottePresentation", [](JSContext* cx, JSValueConst m) {
+		(void)Mh::Scripting::Generated::LottePresentation::registerLottePresentationQuickJsModule(cx, m);
+	});
+	REQUIRE_NOTHROW(js.run(JS::ModuleFormat::ESModules));
+
+	profiler.endFrameAt(5000);
+	const auto latest = profiler.latestFrame();
+	REQUIRE(latest.has_value());
+	REQUIRE(latest->samples.size() == 1u);
+	REQUIRE(latest->samples[0].name == "tick");
+	REQUIRE(window.cursorShape() == Sph::PointerCursorShape::Crosshair);
+	REQUIRE(appliedPreset == "reverb:cave");
+	REQUIRE(reverbSlot.getEffect(0).wet == Catch::Approx(0.75f));
+	REQUIRE(idleClip->weight == Catch::Approx(0.5f));
+	REQUIRE(idleClip->speed == Catch::Approx(2.0));
+	REQUIRE_FALSE(idleClip->loop);
+	REQUIRE(debugDraw.lineCount() == 12u);
+	REQUIRE(hookLog.find("fx:portal.speed=2;") != std::string::npos);
+	REQUIRE(hookLog.find("mml:hud_hp;") != std::string::npos);
+	REQUIRE(hookLog.find("mesh:meshes/ship.lmesh;") != std::string::npos);
+	REQUIRE(hookLog.find("mat:custom/plasma;") != std::string::npos);
+	REQUIRE(hookLog.find("sky:nebula;") != std::string::npos);
+	REQUIRE(hookLog.find("light:sun;") != std::string::npos);
+
+	js.releaseNativeObjects();
+	Mh::Scripting::Host::ElvCore::clearHost();
+	Mh::Scripting::Host::SephaWindow::clearHost();
 	Mh::Scripting::Host::HarukaAudio::clearHost();
 	Mh::Scripting::Host::LottePresentation::clearHost();
 }
