@@ -488,3 +488,14 @@ TEST_CASE("A right click opens the field's clipboard menu", "[gui][textinput][co
 	TextInput detached;
 	CHECK_FALSE(detached.showContextMenu(glm::fvec2(0.0f)));
 }
+
+TEST_CASE("TextInput rejects DEL (0x7f) control characters", "[gui][textinput][editor]")
+{
+	TextInput field;
+	field.setFocus(true);
+	field.setText("ab");
+	field.insertText(std::string_view("\x7f", 1));
+	CHECK(field.text() == "ab");
+	field.insertText(std::string_view("c\x7f" "d", 3));
+	CHECK(field.text() == "abcd");
+}

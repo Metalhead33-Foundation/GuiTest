@@ -202,6 +202,8 @@ struct XcbWindow::Impl {
 	std::deque<Event> ready;
 	/** @brief Dead-key composition used when XIM is not available. */
 	TextCompose compose;
+	/** @brief Pointer to the owning window's state for XIM callbacks. */
+	WindowState* statePtr = nullptr;
 	/** @brief Screen index the connection was opened on (XIM needs it). */
 	int screenNumber = 0;
 #if defined(MH_SEPHA_HAS_IMDKIT)
@@ -275,10 +277,13 @@ struct XcbWindow::Impl {
 
 	/** @brief Appends every event the server has already queued. */
 	void pump(WindowState& state);
+	/** @brief Filters one raw event through XIM (when active) before translating it. */
+	void handleRawEvent(xcb_generic_event_t& raw, WindowState& state);
 	/** @brief Translates one raw event into zero, one or two Sepha events. */
 	void translate(const xcb_generic_event_t& raw, WindowState& state);
 	/** @brief Translates a key press or release, including the text it would insert. */
-	void translateKey(const xcb_key_press_event_t& event, bool pressed, WindowState& state);
+	void translateKey(const xcb_key_press_event_t& event, bool pressed, WindowState& state,
+			  bool fromXimForward = false);
 	/** @brief Appends one pre-edit event, truncated on a UTF-8 boundary. */
 	void emitPreeditString(std::string_view text, std::int32_t caret);
 	/** @brief Translates a button press or release, including the wheel. */
@@ -304,6 +309,29 @@ void XcbWindow::Impl::pushRelativeMouseMove(const Event& event)
 	}
 }
 
+void XcbWindow::Impl::handleRawEvent(xcb_generic_event_t& raw, WindowState& state)
+{
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	if (xim && xim->isValid()) {
+		// The input method sees every event first; a consumed event (an XIM protocol reply,
+		// a trigger key, or an edit to the pre-edit) never reaches the key translation.
+		if (xim->filterEvent(&raw)) {
+			return;
+		}
+		const std::uint8_t type = raw.response_type & 0x7fu;
+		// Only forward keys when the IM server actually opened and created an input context.
+		// Unconsumed keys bounce back through `callbacks.forward` with `fromXimForward = true`.
+		if (xim->isConnected() && state.textInputEnabled
+		    && (type == XCB_KEY_PRESS || type == XCB_KEY_RELEASE)) {
+			if (xim->forwardEvent(&raw)) {
+				return;
+			}
+		}
+	}
+#endif
+	translate(raw, state);
+}
+
 void XcbWindow::Impl::pump(WindowState& state)
 {
 	constexpr int kMaxEventsPerPump = 4096;
@@ -314,21 +342,7 @@ void XcbWindow::Impl::pump(WindowState& state)
 			break;
 		}
 		++processed;
-#if defined(MH_SEPHA_HAS_IMDKIT)
-		if (xim && xim->isValid()) {
-			// The input method sees every event first; a consumed event (a trigger key, an edit to
-			// the pre-edit) never reaches the key translation. Key events the IM does not consume
-			// are forwarded to it, which is how XIM learns about filter keys.
-			if (xim->filterEvent(raw.get())) {
-				continue;
-			}
-			const std::uint8_t type = raw->response_type & 0x7fu;
-			if (type == XCB_KEY_PRESS || type == XCB_KEY_RELEASE) {
-				xim->forwardEvent(raw.get());
-			}
-		}
-#endif
-		translate(*raw, state);
+		handleRawEvent(*raw, state);
 	}
 	if (pendingPointerWarp && relativePointer && (focused || pointerGrabbed)) {
 		pendingPointerWarp = false;
@@ -347,9 +361,25 @@ void XcbWindow::Impl::ensureXim()
 		return;
 	}
 	XcbXim::Callbacks callbacks;
-	callbacks.commit = [this](std::string_view utf8) { queueText(utf8); };
+	callbacks.commit = [this](std::string_view utf8) {
+		if (statePtr != nullptr && statePtr->textInputEnabled) {
+			queueText(utf8);
+		}
+	};
 	callbacks.preedit = [this](std::string_view utf8, std::int32_t caret) {
-		emitPreeditString(utf8, caret);
+		if (statePtr != nullptr && statePtr->textInputEnabled) {
+			emitPreeditString(utf8, caret);
+		}
+	};
+	callbacks.forward = [this](const void* rawKey) {
+		if (rawKey == nullptr || statePtr == nullptr) {
+			return;
+		}
+		const auto* key = static_cast<const xcb_key_press_event_t*>(rawKey);
+		const std::uint8_t type = key->response_type & 0x7fu;
+		if (type == XCB_KEY_PRESS || type == XCB_KEY_RELEASE) {
+			translateKey(*key, type == XCB_KEY_PRESS, *statePtr, true);
+		}
 	};
 	xim = XcbXim::create(connection, screenNumber, window, std::move(callbacks));
 #endif
@@ -373,6 +403,11 @@ void XcbWindow::Impl::queueText(std::string_view utf8)
 			length = utf8.size() - offset;
 		if (length > maxTextBytes)
 			length = maxTextBytes;
+		// Filter out C0 control characters and DEL while keeping printable UTF-8 intact.
+		if (length == 1 && (lead < 0x20u || lead == 0x7fu)) {
+			offset += length;
+			continue;
+		}
 		Event event;
 		event.kind = EventKind::Text;
 		std::memcpy(event.text.text, utf8.data() + offset, length);
@@ -447,7 +482,7 @@ void XcbWindow::Impl::refreshMonitorScale(WindowState& state)
 }
 
 void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pressed,
-				  WindowState& state)
+				  WindowState& state, bool fromXimForward)
 {
 	// With detectable auto-repeat (which XCB servers implement the same way) a held key sends
 	// repeated presses and no releases, so a repeat is "the previous key event was a press of
@@ -458,19 +493,57 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 	lastWasPress = pressed;
 
 	const KeyModifiers modifiers = x11::modifiersFromState(event.state);
-	// Shift toggles the level and Caps Lock toggles it too for the alphabetic group.
-	const bool shifted = ((event.state & x11::shiftMask) != 0)
-		!= ((event.state & x11::lockMask) != 0);
-	const xcb_keysym_t keysym = symbols != nullptr
-		? xcb_key_symbols_get_keysym(symbols, event.detail, shifted ? 1 : 0)
-		: 0;
-	const x11::X11KeyTranslation key = x11::translateKeysym(static_cast<std::uint32_t>(keysym));
+	const int group = static_cast<int>((event.state >> 13) & 3u);
+	const int groupCol = group * 2;
+	const bool shiftHeld = (event.state & x11::shiftMask) != 0;
+	const bool lockHeld = (event.state & x11::lockMask) != 0;
+	const bool altGrHeld = (event.state & x11::mod5Mask) != 0;
 
-	// The unshifted symbol names the physical position; it is only consulted when the keycode
-	// is not the `evdev + 8` an X server on Linux reports.
-	const xcb_keysym_t unshifted = symbols != nullptr
-		? xcb_key_symbols_get_keysym(symbols, event.detail, 0)
-		: 0;
+	const auto lookupKeysym = [&](int col) -> xcb_keysym_t {
+		return symbols != nullptr
+			? xcb_key_symbols_get_keysym(symbols, event.detail, col)
+			: XCB_NO_SYMBOL;
+	};
+	xcb_keysym_t unshifted = lookupKeysym(groupCol);
+	if (unshifted == XCB_NO_SYMBOL && groupCol != 0) {
+		unshifted = lookupKeysym(0);
+	}
+	bool isAlpha = false;
+#if defined(MH_SEPHA_HAS_XKBCOMMON)
+	isAlpha = unshifted != XCB_NO_SYMBOL
+		&& xkb_keysym_to_upper(static_cast<xkb_keysym_t>(unshifted))
+			!= xkb_keysym_to_lower(static_cast<xkb_keysym_t>(unshifted));
+#else
+	isAlpha = (unshifted >= 'a' && unshifted <= 'z') || (unshifted >= 'A' && unshifted <= 'Z');
+#endif
+	// Caps Lock only inverts the shift level on alphabetic keys.
+	const bool shifted = isAlpha ? (shiftHeld != lockHeld) : shiftHeld;
+	xcb_keysym_t keysym = XCB_NO_SYMBOL;
+	if (altGrHeld) {
+		keysym = lookupKeysym(4 + (shifted ? 1 : 0));
+	}
+	if (keysym == XCB_NO_SYMBOL) {
+		keysym = lookupKeysym(groupCol + (shifted ? 1 : 0));
+	}
+	if (keysym == XCB_NO_SYMBOL && shifted) {
+		keysym = lookupKeysym(groupCol);
+	}
+	if (keysym == XCB_NO_SYMBOL) {
+		keysym = unshifted;
+	}
+	x11::X11KeyTranslation key = x11::translateKeysym(static_cast<std::uint32_t>(keysym));
+#if defined(MH_SEPHA_HAS_XKBCOMMON)
+	// Handle non-Latin-1 keysyms (e.g. Hungarian Latin-2 ő/ű) through xkbcommon.
+	if (key.text == 0 && key.code == KeyCode::Unknown && keysym != XCB_NO_SYMBOL) {
+		const std::uint32_t cp = xkb_keysym_to_utf32(static_cast<xkb_keysym_t>(keysym));
+		if (cp >= 0x20u && cp != 0x7fu) {
+			key.text = static_cast<char32_t>(cp);
+			const std::uint32_t lower = xkb_keysym_to_utf32(
+				xkb_keysym_to_lower(static_cast<xkb_keysym_t>(keysym)));
+			key.character = static_cast<char32_t>(lower != 0 ? lower : cp);
+		}
+	}
+#endif
 
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
@@ -489,11 +562,13 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 		return;
 	}
 #if defined(MH_SEPHA_HAS_IMDKIT)
-	// With the XIM client open the input method delivers the committed text; the xkb characters
-	// and the dead-key compose below would type everything twice.
-	if (xim && xim->isValid()) {
+	// Only suppress local compose/keysym text when an IM server is actually connected and this
+	// key was not already bounced back via `forward_event`.
+	if (!fromXimForward && xim && xim->isConnected()) {
 		return;
 	}
+#else
+	(void)fromXimForward;
 #endif
 	if (compose.available()) {
 		const ComposeStatus status = compose.feed(static_cast<std::uint32_t>(keysym));
@@ -891,7 +966,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			}
 #if defined(MH_SEPHA_HAS_IMDKIT)
 			if (xim) {
-				xim->setFocus(true);
+				xim->setFocus(state.textInputEnabled);
 			}
 #endif
 			Event event;
@@ -1014,6 +1089,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	: impl_(std::make_unique<Impl>()), state_(windowStateFrom(descriptor))
 {
+	impl_->statePtr = &state_;
 	int screenNumber = 0;
 	impl_->connection = xcb_connect(nullptr, &screenNumber);
 	impl_->screenNumber = screenNumber;
@@ -1169,6 +1245,10 @@ XcbWindow::~XcbWindow()
 		return;
 	}
 	impl_->releasePointerCapture();
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	// Tear down the XIM client while the window and XCB connection are still alive.
+	impl_->xim.reset();
+#endif
 	if (impl_->symbols != nullptr) {
 		xcb_key_symbols_free(impl_->symbols);
 	}
@@ -1781,6 +1861,11 @@ void XcbWindow::setTextInputEnabled(bool enabled)
 		} else {
 			impl_->compose.reset();
 		}
+#if defined(MH_SEPHA_HAS_IMDKIT)
+		if (impl_->xim && impl_->focused) {
+			impl_->xim->setFocus(enabled);
+		}
+#endif
 	}
 }
 
@@ -1790,8 +1875,8 @@ bool XcbWindow::supportsTextComposition() const
 		return false;
 	}
 #if defined(MH_SEPHA_HAS_IMDKIT)
-	// An XIM client is a real input method; the dead-key table is the fallback when there is none.
-	if (impl_->xim && impl_->xim->isValid()) {
+	// Only a connected XIM server with an input context counts as a live input method.
+	if (impl_->xim && impl_->xim->isConnected()) {
 		return true;
 	}
 #endif
@@ -1850,9 +1935,9 @@ void XcbWindow::waitForEvents(int timeoutMilliseconds)
 	}
 	if (timeoutMilliseconds < 0) {
 		// Blocking: wait for one event and let pump() collect whatever came with it. The event is
-		// translated by hand because `xcb_wait_for_event` already dequeued it.
+		// filtered and translated through the same path as `pump()`.
 		if (RawEvent raw { xcb_wait_for_event(impl_->connection) }) {
-			impl_->translate(*raw, state_);
+			impl_->handleRawEvent(*raw, state_);
 		}
 		impl_->pump(state_);
 		return;

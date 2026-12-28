@@ -93,6 +93,8 @@ inline constexpr std::uint32_t controlMask = 1u << 2;
 inline constexpr std::uint32_t mod1Mask = 1u << 3;
 /** @brief X11 modifier bit: Mod4, which the desktops bind to the Super/Windows key. */
 inline constexpr std::uint32_t mod4Mask = 1u << 6;
+/** @brief X11 modifier bit: Mod5, bound to ISO_Level3_Shift (AltGr). */
+inline constexpr std::uint32_t mod5Mask = 1u << 7;
 
 /**
  * @brief Translates the server's modifier state into Sepha's bits.

@@ -374,6 +374,12 @@ void X11Window::Impl::openInputMethod()
 	if (ic == nullptr) {
 		XCloseIM(im);
 		im = nullptr;
+		return;
+	}
+	unsigned long filterEvents = 0;
+	if (XGetICValues(ic, XNFilterEvents, &filterEvents, nullptr) == nullptr
+	    && filterEvents != 0) {
+		XSelectInput(display, window, kEventMask | static_cast<long>(filterEvents));
 	}
 }
 
@@ -498,20 +504,56 @@ void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
 	lastWasPress = pressed;
 
 	const KeyModifiers modifiers = x11::modifiersFromState(xevent.xkey.state);
-	// Shift toggles the level and Caps Lock toggles it too for the alphabetic group. That is the
-	// correct answer for every two-level layout, which is all a keysym table can express.
-	const bool shifted = ((xevent.xkey.state & x11::shiftMask) != 0)
-		!= ((xevent.xkey.state & x11::lockMask) != 0);
+	const int group = static_cast<int>((xevent.xkey.state >> 13) & 3u);
+	const bool shiftHeld = (xevent.xkey.state & x11::shiftMask) != 0;
+	const bool lockHeld = (xevent.xkey.state & x11::lockMask) != 0;
+	const bool altGrHeld = (xevent.xkey.state & x11::mod5Mask) != 0;
 	// `::KeyCode` is Xlib's `unsigned char`, which shadows `Sph::KeyCode` in this translation
 	// unit - the exact reason `SphX11Window.hpp` includes no Xlib header.
-	const KeySym keysym = XkbKeycodeToKeysym(display,
-						 static_cast<::KeyCode>(xevent.xkey.keycode), 0,
-						 shifted ? 1 : 0);
-	const x11::X11KeyTranslation key = x11::translateKeysym(static_cast<std::uint32_t>(keysym));
-	// The unshifted symbol names the *position*: level 0 is the same key on every layout, and it
-	// is only consulted when the keycode is not the `evdev + 8` an X server on Linux reports.
-	const KeySym unshifted = XkbKeycodeToKeysym(display,
-						    static_cast<::KeyCode>(xevent.xkey.keycode), 0, 0);
+	const auto lookupKeysym = [&](int targetGroup, int level) -> KeySym {
+		return XkbKeycodeToKeysym(display, static_cast<::KeyCode>(xevent.xkey.keycode),
+					  targetGroup, level);
+	};
+	KeySym unshifted = lookupKeysym(group, 0);
+	if (unshifted == NoSymbol && group != 0) {
+		unshifted = lookupKeysym(0, 0);
+	}
+	bool isAlpha = false;
+#if defined(MH_SEPHA_HAS_XKBCOMMON)
+	isAlpha = unshifted != NoSymbol
+		&& xkb_keysym_to_upper(static_cast<xkb_keysym_t>(unshifted))
+			!= xkb_keysym_to_lower(static_cast<xkb_keysym_t>(unshifted));
+#else
+	isAlpha = (unshifted >= 'a' && unshifted <= 'z') || (unshifted >= 'A' && unshifted <= 'Z');
+#endif
+	// Caps Lock only inverts the shift level on alphabetic keys.
+	const bool shifted = isAlpha ? (shiftHeld != lockHeld) : shiftHeld;
+	KeySym keysym = NoSymbol;
+	if (altGrHeld) {
+		keysym = lookupKeysym(group, 2 + (shifted ? 1 : 0));
+	}
+	if (keysym == NoSymbol) {
+		keysym = lookupKeysym(group, shifted ? 1 : 0);
+	}
+	if (keysym == NoSymbol && shifted) {
+		keysym = lookupKeysym(group, 0);
+	}
+	if (keysym == NoSymbol) {
+		keysym = unshifted;
+	}
+	x11::X11KeyTranslation key = x11::translateKeysym(static_cast<std::uint32_t>(keysym));
+#if defined(MH_SEPHA_HAS_XKBCOMMON)
+	// Handle non-Latin-1 keysyms (e.g. Hungarian Latin-2 ő/ű) through xkbcommon.
+	if (key.text == 0 && key.code == KeyCode::Unknown && keysym != NoSymbol) {
+		const std::uint32_t cp = xkb_keysym_to_utf32(static_cast<xkb_keysym_t>(keysym));
+		if (cp >= 0x20u && cp != 0x7fu) {
+			key.text = static_cast<char32_t>(cp);
+			const std::uint32_t lower = xkb_keysym_to_utf32(
+				xkb_keysym_to_lower(static_cast<xkb_keysym_t>(keysym)));
+			key.character = static_cast<char32_t>(lower != 0 ? lower : cp);
+		}
+	}
+#endif
 
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
@@ -530,9 +572,9 @@ void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
 		return;
 	}
 	if (ic != nullptr) {
-		// An input method is authoritative for text. Its answer is a *string*, not a code point:
-		// a dead key, a Hangul syllable or a whole IME candidate all arrive here, which is why
-		// this bypasses the keysym table entirely while a context exists.
+		// An input method is authoritative for text when it returns characters. When it returns
+		// only a keysym or zero bytes (common under the "C" locale), fall through to the local
+		// compose / keysym translation so ordinary typing is not silently dropped.
 		char composed[maxTextBytes + 1] = {};
 		KeySym composedSym = 0;
 		Status status = 0;
@@ -540,14 +582,19 @@ void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
 						      composed, static_cast<int>(maxTextBytes),
 						      &composedSym, &status);
 		if ((status == XLookupChars || status == XLookupBoth) && written > 0) {
-			Event textEvent;
-			textEvent.kind = EventKind::Text;
-			std::memcpy(textEvent.text.text, composed,
-				    static_cast<std::size_t>(written));
-			textEvent.text.length = static_cast<std::uint8_t>(written);
-			ready.push_back(textEvent);
+			const bool controlOnly = written == 1
+				&& (static_cast<unsigned char>(composed[0]) < 0x20u
+				    || static_cast<unsigned char>(composed[0]) == 0x7fu);
+			if (!controlOnly) {
+				Event textEvent;
+				textEvent.kind = EventKind::Text;
+				std::memcpy(textEvent.text.text, composed,
+					    static_cast<std::size_t>(written));
+				textEvent.text.length = static_cast<std::uint8_t>(written);
+				ready.push_back(textEvent);
+			}
+			return;
 		}
-		return;
 	}
 	if (compose.available()) {
 		const ComposeStatus status = compose.feed(static_cast<std::uint32_t>(keysym));
@@ -729,13 +776,12 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 		return;
 	}
 #endif
-	// An input method gets first refusal on every key event: a composition in progress consumes
-	// the key, and the host must not also see it as a shortcut. Filtering is per-event, so the
-	// rest of the stream is unaffected.
-	if (ic != nullptr && state.textInputEnabled
-	    && (xevent.type == KeyPress || xevent.type == KeyRelease)) {
+	// An input method gets first refusal on all events (using `None` so XIM protocol replies
+	// addressed to internal windows are filtered too): a consumed event never reaches the rest of
+	// the translator.
+	if (ic != nullptr && state.textInputEnabled) {
 		XEvent filtered = xevent;
-		if (XFilterEvent(&filtered, window) != 0) {
+		if (XFilterEvent(&filtered, None) != 0) {
 			return;
 		}
 	}

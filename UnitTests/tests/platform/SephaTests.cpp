@@ -186,6 +186,20 @@ TEST_CASE("An X11 keycode becomes a position, with the keysym as the fallback", 
 	CHECK(Sph::x11::scancodeFromKeyCode(Sph::KeyCode::Unknown) == Sph::Scancode::Unknown);
 }
 
+TEST_CASE("AltGr (Mod5) does not consume text as a shortcut chord", "[sepha][input]")
+{
+	const Sph::KeyModifiers altGr = Sph::x11::modifiersFromState(Sph::x11::mod5Mask);
+	CHECK_FALSE(Sph::x11::chordConsumesText(altGr));
+
+	const Sph::KeyModifiers shiftAltGr =
+		Sph::x11::modifiersFromState(Sph::x11::shiftMask | Sph::x11::mod5Mask);
+	CHECK_FALSE(Sph::x11::chordConsumesText(shiftAltGr));
+
+	const Sph::KeyModifiers ctrlAltGr =
+		Sph::x11::modifiersFromState(Sph::x11::controlMask | Sph::x11::mod5Mask);
+	CHECK(Sph::x11::chordConsumesText(ctrlAltGr));
+}
+
 
 TEST_CASE("A window descriptor has usable defaults", "[sepha][window]")
 {

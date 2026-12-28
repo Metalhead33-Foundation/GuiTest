@@ -47,6 +47,9 @@ struct XcbXim::Impl {
 			void* userData);
 	/** @brief The composition ended; an empty pre-edit tells the host to drop it. */
 	static void onPreeditDone(xcb_xim_t* im, xcb_xic_t ic, void* userData);
+	/** @brief The IM returned an unconsumed key event to the application. */
+	static void onForwardEvent(xcb_xim_t* im, xcb_xic_t ic, xcb_key_press_event_t* event,
+			void* userData);
 	/** @brief The IM connection went away. */
 	static void onDisconnected(xcb_xim_t* im, void* userData);
 	/** @brief The callback table handed to `xcb_xim_set_im_callback`. */
@@ -62,6 +65,7 @@ const xcb_xim_im_callback& XcbXim::Impl::callbackTable() noexcept
 		result.preedit_draw = &XcbXim::Impl::onPreeditDraw;
 		result.preedit_caret = &XcbXim::Impl::onPreeditCaret;
 		result.preedit_done = &XcbXim::Impl::onPreeditDone;
+		result.forward_event = &XcbXim::Impl::onForwardEvent;
 		result.disconnected = &XcbXim::Impl::onDisconnected;
 		return result;
 	}();
@@ -184,6 +188,16 @@ void XcbXim::Impl::onPreeditDone(xcb_xim_t*, xcb_xic_t, void* userData)
 	}
 }
 
+void XcbXim::Impl::onForwardEvent(xcb_xim_t*, xcb_xic_t, xcb_key_press_event_t* event,
+		void* userData)
+{
+	Impl* self = from(userData);
+	if (self == nullptr || event == nullptr || !self->callbacks.forward) {
+		return;
+	}
+	self->callbacks.forward(event);
+}
+
 void XcbXim::Impl::onDisconnected(xcb_xim_t*, void* userData)
 {
 	Impl* self = from(userData);
@@ -201,7 +215,21 @@ struct XcbXim::Impl {};
 #endif
 
 XcbXim::XcbXim() = default;
-XcbXim::~XcbXim() = default;
+XcbXim::~XcbXim()
+{
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	if (impl_ != nullptr && impl_->im != nullptr) {
+		if (impl_->ic != 0) {
+			xcb_xim_destroy_ic(impl_->im, impl_->ic, nullptr, nullptr);
+			impl_->ic = 0;
+		}
+		xcb_xim_close(impl_->im);
+		xcb_xim_destroy(impl_->im);
+		impl_->im = nullptr;
+		impl_->open = false;
+	}
+#endif
+}
 XcbXim::XcbXim(XcbXim&&) noexcept = default;
 XcbXim& XcbXim::operator=(XcbXim&&) noexcept = default;
 
@@ -247,6 +275,15 @@ bool XcbXim::isValid() const noexcept
 #endif
 }
 
+bool XcbXim::isConnected() const noexcept
+{
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	return impl_ != nullptr && impl_->im != nullptr && impl_->open && impl_->ic != 0;
+#else
+	return false;
+#endif
+}
+
 bool XcbXim::filterEvent(void* event)
 {
 #if defined(MH_SEPHA_HAS_IMDKIT)
@@ -260,16 +297,17 @@ bool XcbXim::filterEvent(void* event)
 #endif
 }
 
-void XcbXim::forwardEvent(const void* keyEvent)
+bool XcbXim::forwardEvent(const void* keyEvent)
 {
 #if defined(MH_SEPHA_HAS_IMDKIT)
-	if (!isValid() || keyEvent == nullptr || impl_->ic == 0) {
-		return;
+	if (!isConnected() || keyEvent == nullptr) {
+		return false;
 	}
-	xcb_xim_forward_event(impl_->im, impl_->ic,
+	return xcb_xim_forward_event(impl_->im, impl_->ic,
 			const_cast<xcb_key_press_event_t*>(static_cast<const xcb_key_press_event_t*>(keyEvent)));
 #else
 	(void)keyEvent;
+	return false;
 #endif
 }
 

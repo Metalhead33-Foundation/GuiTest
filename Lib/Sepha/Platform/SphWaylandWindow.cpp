@@ -1135,17 +1135,17 @@ void WaylandWindow::Impl::handleKey(std::uint32_t key, bool pressed)
 	    || x11::chordConsumesText(modifiers) || xkbState == nullptr) {
 		return;
 	}
-#if defined(MH_SEPHA_HAS_TEXT_INPUT)
-	// With `zwp_text_input_v3` bound the compositor's input method delivers the text through
-	// `commit_string`; emitting the xkb characters as well would type everything twice.
-	if (textInput != nullptr)
-		return;
-#endif
-	// The compositor's keymap is what turns a code into text, so xkbcommon is asked directly: that
-	// is what makes a non-Latin layout, a dead key or a compose sequence type correctly.
+	// `zwp_text_input_v3` intercepts IME-consumed keys before `wl_keyboard::key` is delivered,
+	// so any key event reaching this handler was not consumed by an input method and should still
+	// produce UTF-8 text from the compositor's keymap.
 	char utf8[maxTextBytes] = {};
 	const int length = xkb_state_key_get_utf8(xkbState, code, utf8, sizeof(utf8));
 	if (length <= 0) {
+		return;
+	}
+	if (length == 1
+	    && (static_cast<unsigned char>(utf8[0]) < 0x20u
+		|| static_cast<unsigned char>(utf8[0]) == 0x7fu)) {
 		return;
 	}
 	TextEvent text;

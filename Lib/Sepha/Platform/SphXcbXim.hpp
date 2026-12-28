@@ -27,8 +27,10 @@ public:
 struct Callbacks {
 /** @brief UTF-8 text the input method committed. */
 std::function<void(std::string_view utf8)> commit;
-/** @brief The pre-edit string and its caret in bytes; an empty string cancels it. */
-std::function<void(std::string_view utf8, std::int32_t caret)> preedit;
+	/** @brief The pre-edit string and its caret in bytes; an empty string cancels it. */
+	std::function<void(std::string_view utf8, std::int32_t caret)> preedit;
+	/** @brief A key event the input method returned unconsumed (XIM `forward_event`). */
+	std::function<void(const void* keyEvent)> forward;
 };
 
 XcbXim();
@@ -50,12 +52,18 @@ XcbXim& operator=(XcbXim&&) noexcept;
 [[nodiscard]] static std::unique_ptr<XcbXim> create(void* connection, int screenNumber,
 std::uint32_t window, Callbacks callbacks);
 
-/** @brief True when the client exists and the XIM connection was created. */
-[[nodiscard]] bool isValid() const noexcept;
-/** @brief Lets the input method inspect an event; true when it consumed it. */
-[[nodiscard]] bool filterEvent(void* event);
-/** @brief Forwards a key press/release to the IM (XIM's `forward_event`). */
-	void forwardEvent(const void* keyEvent);
+	/** @brief True when the client exists and the XIM connection was created. */
+	[[nodiscard]] bool isValid() const noexcept;
+	/** @brief True only when the XIM server opened the connection and created an input context. */
+	[[nodiscard]] bool isConnected() const noexcept;
+	/** @brief Lets the input method inspect an event; true when it consumed it. */
+	[[nodiscard]] bool filterEvent(void* event);
+	/**
+	 * @brief Forwards a key press/release to the IM (XIM's `forward_event`).
+	 * @param keyEvent Pointer to `xcb_key_press_event_t` (also valid for key release).
+	 * @return True when the event was forwarded to a connected input context, false otherwise.
+	 */
+	[[nodiscard]] bool forwardEvent(const void* keyEvent);
 	/** @brief Tells the IM whether the window has keyboard focus. */
 	void setFocus(bool focused);
 	/** @brief Updates the candidate-window spot anchor in client pixels. */

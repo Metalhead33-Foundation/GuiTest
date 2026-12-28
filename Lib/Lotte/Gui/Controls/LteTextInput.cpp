@@ -31,9 +31,9 @@ bool acceptsCharacter(char character, bool multiline) noexcept
 	if (byte == '\n') {
 		return multiline;
 	}
-	// Other C0 control characters have no place in a text buffer; Tab is the one exception a
-	// caller may legitimately paste.
-	return byte >= 0x20u || byte == '\t';
+	// Other C0 control characters and DEL have no place in a text buffer; Tab is the one exception
+	// a caller may legitimately paste.
+	return (byte >= 0x20u && byte != 0x7fu) || byte == '\t';
 }
 
 /// @brief True when @p text is a prefix-valid number in @p radix.
