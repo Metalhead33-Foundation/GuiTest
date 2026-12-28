@@ -273,9 +273,9 @@ Measured after the change (2026-10-30):
 
 ## 6. What changed in the report set
 
-- [`LF2_S1_C_CPP.md`](LF2_S1_C_CPP.md) §3.5 records the default-flags transcript
+- [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §2 records the default-flags transcript
   and calls the flag a preference; `T05` moved from 🟨 yellow to 🟩 **green**.
-- [`LF2_S4_WASMGC.md`](LF2_S4_WASMGC.md) §2 records that Kotlin/Wasm 2.4.21
+- [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §5 records that Kotlin/Wasm 2.4.21
   emits `try_table`, correcting the `LF-1` premise that it depends on legacy EH.
 - [`LF2_INDEX.md`](LF2_INDEX.md) §4/§5 marks `F2` fixed and `T05` 🟩 green;
   [`LF2_EVIDENCE.md`](LF2_EVIDENCE.md) §5.2 keeps the "before" transcript and
@@ -299,7 +299,7 @@ Measured after the change (2026-10-30):
 - [`LF2_INDEX.md`](LF2_INDEX.md) — the report set and the `F2` finding in context.
 - [`LF2_EVIDENCE.md`](LF2_EVIDENCE.md) — the clang module, the four fixtures and
   the transcripts.
-- [`LF2_S4_WASMGC.md`](LF2_S4_WASMGC.md) — the producer whose legacy EH this
+- [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §5 — the producer whose legacy EH this
   lowering has to accept.
 - [`../proposals/LEGACY_EXCEPTIONS.md`](../proposals/LEGACY_EXCEPTIONS.md) — the
   policy: refuse by default, rewrite only on request.

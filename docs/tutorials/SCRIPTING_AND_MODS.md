@@ -12,9 +12,10 @@ Status: guide - Audience: human developers and AI coding agents integrating
 | §2 | Choosing a runtime, the 3-tier modding model, and what WASI already covers |
 | §3 | Enabling scripting and running `ScriptingGen` in CMake and QMake |
 | §4 | Authoring a header-only host facade and `mh.scripting/1` descriptor |
-| §5 | Embedding QuickJS, WasmJIT + WASI, Lua, Ruby, Python, and Delegation |
-| §6 | Security, layering, and AI coding-agent checklist |
-| §7 | References |
+| §5 | Writing WebAssembly game modules (Quake 3 QVM model, AssemblyScript, polyglot freedom, Components vs. Synthetic Objects) |
+| §6 | Embedding QuickJS, WasmJIT + WASI, Lua, Ruby, Python, and Delegation |
+| §7 | Security, layering, and AI coding-agent checklist |
+| §8 | References |
 
 ## 2. Runtimes, 3-tier modding, and WASI
 
@@ -260,9 +261,87 @@ All seven facades are **header-only** so `libMhScripting*.so` never link `Sepha`
    `lua-hpp`, `lua-cpp`, `ruby-hpp`, `ruby-cpp`, `python-hpp`, `python-cpp`, `conformance-tests`,
    and `all`.
 
-## 5. Embedding runtimes and Delegation
+## 5. Writing WebAssembly game modules
 
-### 5.1 Registering generated modules
+### 5.1 What to write in WebAssembly — the Quake 3 QVM model
+
+When deciding what belongs in Tier-2 WebAssembly versus Tier-1 QuickJS/TypeScript or native C++,
+follow the proven **Quake 3 `QVM` module split**:
+
+| Guest module | Responsibility | Engine seams it consumes |
+|---|---|---|
+| `game` | Authoritative gameplay simulation: entity ticks, AI, combat rules, inventory, quests, deterministic state machines, and optional in-Wasm physics beside C++ `ScenePhysics` raycasts | `ElvCore`, `EuphServices`, `PhysFsIo`, `Random`, WASI 0.1/0.2/0.3 (\ref doc_wasi), game-owned physics/ECS descriptors |
+| `cgame` | Client prediction, camera/view-model logic, VFX triggers, audio cue selection, and feeding `WasmItemModel` / debug overlays | `HarukaAudio`, `LottePresentation` (coarse handles, `DebugDrawBuffer`), `Random` |
+| `ui` | Mod menus, settings screens, server browsers, or HUD data models (`WasmListModel`, `WasmTableModel`, `WasmCompositeWidget` via \ref doc_gui_delegation) — or keep UI in Tier-1 QuickJS/TypeScript | `LottePresentation`, `EuphServices` (`Localization`, `Configuration`), `SephaWindow` |
+
+Native C++ keeps raw GPU command encoding (`Kaldi`), OS window creation, real-time audio callback
+threads, TLS contexts, worker thread pools, and raw engine pointers.
+
+### 5.2 Canonical recommended language: AssemblyScript (with polyglot freedom)
+
+**MhLib recommends AssemblyScript (`asc`) as the canonical source language for WebAssembly game
+modules.** It shares TypeScript syntax with Tier-1 QuickJS scripts (`Sandbox/scripts/`), requires
+zero WASI boilerplate with `--runtime stub` (or bundles a guest-side TLSF heap and incremental GC
+with `--runtime incremental`), and is 🟩 Green in \ref lf2_clusters (`S3`):
+
+```ts
+// game.ts — minimal QVM-style simulation module in AssemblyScript
+@external("MyGame", "addScore")
+declare function addScore(delta: i32): i32;
+
+let elapsedMs: i32 = 0;
+
+export function tick(dtMs: i32): i32 {
+    elapsedMs += dtMs;
+    if (elapsedMs >= 1000) {
+        elapsedMs -= 1000;
+        return addScore(10);
+    }
+    return 0;
+}
+```
+
+```sh
+# Minimal zero-allocator module (144 B baseline in LF-2 S3), or use --runtime incremental for GC/TLSF
+asc game.ts -o build/game.wasm --optimize --runtime incremental
+```
+
+That recommendation is a **default, not a lock-in**: WebAssembly's defining advantage is that
+authors and modders can write `game`, `cgame`, or `ui` in **any** language that compiles to a
+standalone Wasm module or component. See \ref doc_language_feasibility and \ref languages_index
+for the full feasibility criteria, engine findings, and ABI rules (\ref lf2_abi):
+
+| Language | Core (`LF-2`, \ref lf2_clusters) | Component (`LF-4`, \ref lf4_arms) | When to pick it / notes |
+|---|---|---|---|
+| **AssemblyScript** *(recommended)* | 🟩 Green (`S3`) | — | Default choice; TypeScript-like ergonomics, tiny core modules |
+| **C / C++** (`clang`, `wasi-sdk`, Emscripten) | 🟩 Green (`S1`) | 🟩 Green (`S2`) | Existing native gameplay code; prefer reactor (`-mexec-model=reactor` / `--no-entry`) |
+| **Rust** | 🟩 Green (`S2`) | 🟩 Green (`S4`) | Memory safety, zero-cost abstractions; native `wasm32-wasip2` target |
+| **Zig** | 🟩 Green (`S2`) | — | Tiny freestanding modules (`-rdynamic` preserves exports) |
+| **TinyGo / Go** | 🟩 Green (`S2`, `T09`) | 🟩 Green (`S3`) | Go ergonomics; call `_initialize` before `//go:wasmexport` (Go ~2.5 MB, TinyGo ~22 KB) |
+| **MoonBit** | 🟩 Green (`S4`) | 🟩 Green (`S5`) | Smallest WasmGC / component artifacts (359 B core, 3,236 B component) |
+| **C#** | Untested (`L7`) | 🟩 Green (`S1`) | .NET / RimWorld-style mods via `componentize-dotnet` (uses WASI 0.2 host) |
+| **Kotlin/Wasm** | 🟩 Green (`wasmWasi`) | — | Use `wasmWasi`; avoid `wasmJs` (696 JS-host imports) |
+| **Java** | Untested (`L7`) | — | Standalone `TeaVM` or `JWebAssembly` (`TOOLCHAINS.md`); avoid JS-hosted wrappers |
+| **Dart** | 🟨 Yellow (`S4`) | — | `--standalone` currently blocked by canonical-type-ref issue + `dart:*` JS glue |
+| **Lua 5.4 (guest VM)** | 🟩 Green (`S5`) | — | Embedding a sandboxed Lua runtime inside Wasm via `wasi-sdk` |
+
+### 5.3 Core modules + Synthetic Objects vs. WIT Component Model
+
+Choose the boundary shape that matches your guest language and mod ecosystem:
+
+- **Core modules + Synthetic Objects (\ref prop_synthetic_objects):** Best for tight QVM-style
+  `game`/`cgame`/`ui` modules written in AssemblyScript, C, C++, Rust, or Zig. Engine objects stay
+  behind canonical `struct`/`array` `TypeId` identities with dual `(ref $T)` / `i64` handle
+  spellings managed by `HostHandleTable` and generated from `mh.scripting/1` -> `wasmjit.binding/2`
+  descriptors — no C++ layout, vtable, or `sizeof(T)` ever crosses the boundary.
+- **WIT and the Component Model (\ref prop_component_model):** Best for multi-language mod packs
+  ("JARs / DLLs in WebAssembly") targeting C#, Go, TinyGo, Rust, MoonBit, or C/C++ with
+  `wit-bindgen`. The Canonical ABI marshals strings, records, lists, resources, and WASI 0.2/0.3
+  async streams/futures cleanly without custom host-side allocator conventions.
+
+## 6. Embedding runtimes and Delegation
+
+### 6.1 Registering generated modules
 
 ```cpp
 // QuickJS (ES modules)
@@ -285,7 +364,7 @@ js.run(JS::ModuleFormat::ESModules, "/scripts/main.js");
 - **Lua / Ruby / Python:** Include `MyGame{Lua,Ruby,Python}.hpp` and call
   `registerMyGame{Lua,Ruby,Python}Module(core)`.
 
-### 5.2 Reverse callbacks (Delegation and Composition)
+### 6.2 Reverse callbacks (Delegation and Composition)
 
 Every scripting runtime ships matching Delegation and Composition primitives with header-only
 `Lotte::Gui` adapters (documented in \ref doc_gui_delegation):
@@ -306,7 +385,7 @@ opts.selfHandle = modelHandle;
 Mh::Scripting::Wasm::WasmTableModel model(moduleInstance, /*fallbackColumns*/ 4, opts);
 ```
 
-## 6. Security, layering, and AI coding-agent checklist
+## 7. Security, layering, and AI coding-agent checklist
 
 When adding or modifying a script binding, verify every item in order:
 
@@ -337,7 +416,7 @@ When adding or modifying a script binding, verify every item in order:
     - `timeout 60 ./build/cmake-release/UnitTests/UnitTests "[docs]"`
     - `doxygen Doxyfile` (0 warnings in created/modified files)
 
-## 7. References
+## 8. References
 
 - \ref mod_scripting — `Plugins/Scripting` architecture, 3-tier modding model, WASI boundary, and `mh.scripting/1` schema (§7–§8).
 - \ref mod_scriptinggen — `Tools/ScriptingGen` CLI flags and emitters.
@@ -345,4 +424,8 @@ When adding or modifying a script binding, verify every item in order:
 - \ref doc_wasi — sandboxed WASI 0.1, 0.2, and 0.3 host implementation.
 - \ref doc_gui_delegation — reverse C++ -> script Delegation and Composition contracts.
 - \ref doc_embedding_surface — engine/embedder/tool/language ownership rules (`EN-8`/`EN-9`).
+- \ref prop_component_model — WIT, Canonical ABI, and multi-language Component Model design.
+- \ref prop_synthetic_objects — host-registered Synthetic Objects (`TypeId` + `(ref $T)` / `i64` handles).
+- \ref doc_language_feasibility — WasmJIT language feasibility criteria and study protocol.
+- \ref languages_index — quick language reference, \ref lf2_clusters (`S1`–`S5`, `T09`), \ref lf4_arms (Component Model arms), and \ref lf2_abi (cross-language A/B/C interop matrix).
 - \ref docs_wasmjit_index — WasmJIT core, proposals, and \ref prop_js_integration.

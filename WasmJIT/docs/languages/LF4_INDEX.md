@@ -48,12 +48,12 @@ engine to run its output.
 
 | Report | Arms | Verdicts |
 |---|---|---|
-| \subpage lf4_s1 | `S1` — **C#** through `componentize-dotnet` (NativeAOT-LLVM) | 1 🟩 Green |
-| \subpage lf4_s2 | `S2` — **C** and **C++** through wasi-sdk 34 and `wit-bindgen c`/`cpp` | 3 🟩 Green |
-| \subpage lf4_s3 | `S3` — **Go** through `componentize-go` and **TinyGo** `-target=wasip2` | 2 🟩 Green |
-| \subpage lf4_s4 | `S4` — **Rust** through `wasm32-wasip2` and `wit-bindgen` | 1 🟩 Green |
-| \subpage lf4_s5 | `S5` — **MoonBit** through `wit-bindgen moonbit` and `wasm-tools` | 1 🟩 Green |
-| \subpage lf4_evidence | Toolchains, artifacts, hashes, commands, transcripts, the finding's reproduction, and what was not verified | — |
+| [`LF4_ARMS.md`](LF4_ARMS.md) §3 | `S1` — **C#** through `componentize-dotnet` (NativeAOT-LLVM) | 1 🟩 Green |
+| [`LF4_ARMS.md`](LF4_ARMS.md) §4 | `S2` — **C** and **C++** through wasi-sdk 34 and `wit-bindgen c`/`cpp` | 3 🟩 Green |
+| [`LF4_ARMS.md`](LF4_ARMS.md) §5 | `S3` — **Go** through `componentize-go` and **TinyGo** `-target=wasip2` | 2 🟩 Green |
+| [`LF4_ARMS.md`](LF4_ARMS.md) §6 | `S4` — **Rust** through `wasm32-wasip2` and `wit-bindgen` | 1 🟩 Green |
+| [`LF4_ARMS.md`](LF4_ARMS.md) §7 | `S5` — **MoonBit** through `wit-bindgen moonbit` and `wasm-tools` | 1 🟩 Green |
+| [`LF4_EVIDENCE.md`](LF4_EVIDENCE.md) | Toolchains, artifacts, hashes, commands, transcripts, the finding's reproduction, and what was not verified | — |
 
 Reading order for a decision: this page's §4 → the arm's report → §5 here and
 [`LF4_EVIDENCE.md`](LF4_EVIDENCE.md) §5 when the finding is about to be relied

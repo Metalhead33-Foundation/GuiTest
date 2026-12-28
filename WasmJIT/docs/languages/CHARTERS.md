@@ -166,11 +166,11 @@ each is a first-week item inside whichever charter runs first.
 
 | Charter | Cluster | `T1` | `T2` | `T3` | Status |
 |---|---|---|---|---|---|
-| `S1` | `L1` | ✅ | ⚠ | ✅ | **Run** — 5 arms, all 🟩 green ([`LF2_S1_C_CPP.md`](LF2_S1_C_CPP.md)) |
-| `S2` | `L2` | ✅ | ⚠ | ✅ | **Run** — 4 arms, all 🟩 green ([`LF2_S2_LLVM.md`](LF2_S2_LLVM.md)) |
-| `S3` | `L3` | ✅ | ✅ | ✅ | **Run** — 1 arm, 🟩 green ([`LF2_S3_AS.md`](LF2_S3_AS.md)) |
-| `S4` | `L4` | ⚠ | ⚠ | ✅ | **Run** — 4 arms; 2 🟩 green, 1 🟨 yellow, 1 🟥 red ([`LF2_S4_WASMGC.md`](LF2_S4_WASMGC.md)) |
-| `S5` | `L5` | ✅ | ⚠ | ✅ | **Run** — 1 arm, 🟩 green ([`LF2_S5_GUEST_VMS.md`](LF2_S5_GUEST_VMS.md)) |
+| `S1` | `L1` | ✅ | ⚠ | ✅ | **Run** — 5 arms, all 🟩 green ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §2) |
+| `S2` | `L2` | ✅ | ⚠ | ✅ | **Run** — 4 arms, all 🟩 green ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §3) |
+| `S3` | `L3` | ✅ | ✅ | ✅ | **Run** — 1 arm, 🟩 green ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §4) |
+| `S4` | `L4` | ⚠ | ⚠ | ✅ | **Run** — 4 arms; 2 🟩 green, 1 🟨 yellow, 1 🟥 red ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §5) |
+| `S5` | `L5` | ✅ | ⚠ | ✅ | **Run** — 1 arm, 🟩 green ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §6) |
 
 **How `T3` was met.** The requester is the repository owner, who commissioned
 "all the language feasibility studies for the non-killed languages, including
@@ -183,7 +183,7 @@ and the answer was an engine defect (`F3`).
 **What is still open.** `LF-3` has not started: no verdict in the reports is a
 support promise, and `F1`–`F3` are the engine work it has to sequence (or
 reject). The 83 non-killed rows with no arm are listed in
-[`LF2_L6_L12.md`](LF2_L6_L12.md) §5 with the condition that would start each.
+[`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.3 with the condition that would start each.
 
 **What approving one required.** A milestone decision that named the requester,
 copied the cap into a hard cap, assigned an owner, and fixed the versions

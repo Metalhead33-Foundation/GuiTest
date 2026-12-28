@@ -59,8 +59,11 @@ middleware stack without forcing a script VM onto C++-only consumers:
 
 - **QuickJS** executes TypeScript-compiled native ES modules for UI composition, menus,
   hot-reloaded tooling, and high-level glue.
-- **WasmJIT** (`\ref mod_wasmjit`) provides sandboxed, near-native compiled gameplay, physics
-  hooks, and mod logic written in C, C++, Rust, Zig, or AssemblyScript.
+- **WasmJIT** (`\ref mod_wasmjit`) provides sandboxed, near-native compiled gameplay (`game`,
+  `cgame`, `ui` following the Quake 3 QVM precedent), physics hooks, and mod logic.
+  **AssemblyScript** is the canonical recommended source language (matching Tier-1 TypeScript
+  syntax), alongside full polyglot support for C/C++, Rust, Zig, Go, TinyGo, MoonBit, Kotlin/Wasm,
+  C#, Java, and Dart (\ref doc_language_feasibility, \ref languages_index).
 
 ## 2. Descriptor-driven binding strategy
 
@@ -336,7 +339,7 @@ Per \ref doc_sdk_roadmap §2.1, MhLib does **not** own genre-specific simulation
 | Tier | Runtime | Typical workload | Trust & sandbox | Performance & portability |
 |---|---|---|---|---|
 | **Tier 1 — High-level scripting** | **QuickJS** (TypeScript / ES modules) | Menus, HUD glue, quests, dialogue, tools, hot-reloadable UI | Sandboxed, GC-managed, PhysFS-only I/O, no raw OS/GPU access | Fast iteration; portable everywhere |
-| **Tier 2 — Sandboxed bytecode** | **WasmJIT** + WASI 0.1/0.2/0.3 | Gameplay ticks, AI, physics hooks, data models, community mods (C, C++, Rust, Zig, AssemblyScript) | Linear-memory isolation, PhysFS-only VFS, deny-by-default network whitelist, opt-in terminal sink | Near-native JIT speed; single cross-platform binary |
+| **Tier 2 — Sandboxed bytecode** | **WasmJIT** + WASI 0.1/0.2/0.3 | QVM-style `game`/`cgame`/`ui` ticks, AI, physics hooks, data models, community mods (**AssemblyScript** recommended; also C, C++, Rust, Zig, Go, TinyGo, MoonBit, Kotlin/Wasm, C#, Java, Dart — see \ref languages_index) | Linear-memory isolation, PhysFS-only VFS, deny-by-default network whitelist, opt-in terminal sink | Near-native JIT speed; single cross-platform binary |
 | **Tier 3 — Trusted native extensions** | Game-owned **`.so` / `.dll` loader** (`Elv::Util::DynamicLib` + versioned C ABI) | SKSE/F4SE/OBSE-style deep engine hooks, native C/C++ libraries | **Unsandboxed** — full process access; accepts crash, ABI-break, and arbitrary-code risks | Full native speed; platform/ABI-specific |
 
 **Security rule for Tier 3:** MhLib never mandates a native mod loader. Any game offering one must
@@ -387,4 +390,4 @@ Phases 0–6 are implemented. Open follow-ups:
 - [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md), [`docs/WASI.md`](../../docs/WASI.md) (`\ref doc_wasi`), [`docs/tutorials/SCRIPTING_AND_MODS.md`](../../docs/tutorials/SCRIPTING_AND_MODS.md) (`\ref doc_tutorial_scripting`), [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md), [`docs/PLUGINS.md`](../../docs/PLUGINS.md), [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md).
 - QuickJS & Binary headers: [`JsCore.hpp`](QuickJS/JsCore.hpp), [`JsBindingCommon.hpp`](QuickJS/JsBindingCommon.hpp), [`JsBindingRuntime.hpp`](QuickJS/JsBindingRuntime.hpp), [`JsDelegate.hpp`](QuickJS/JsDelegate.hpp), [`JsException.hpp`](QuickJS/JsException.hpp), [`BinaryIo.hpp`](Binary/BinaryIo.hpp), [`SandboxIoGuard.hpp`](Binary/SandboxIoGuard.hpp).
 - Wasm headers: [`WasmDelegate.hpp`](Wasm/WasmDelegate.hpp), [`WasmItemModel.hpp`](Wasm/WasmItemModel.hpp), [`WasmPhysFsIo.hpp`](Wasm/WasmPhysFsIo.hpp), and Seams 1–8 (`Wasm/Wasm*.hpp`).
-- WasmJIT docs: [`EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md), [`THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md), [`DIAGNOSTICS.md`](../../WasmJIT/docs/DIAGNOSTICS.md), [`BindingModel.hpp`](../../WasmJIT/Tools/Bindings/BindingModel.hpp), and proposals (`JS_INTEGRATION`, `THREADS`, `STACK_SWITCHING`, `SYNTHETIC_OBJECTS`, `COMPONENT_MODEL`, `CONFIGURATION`, `MEMORY_PROVIDER`, `INSTRUMENT_TRACING`).
+- WasmJIT docs: [`EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md), [`THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md), [`DIAGNOSTICS.md`](../../WasmJIT/docs/DIAGNOSTICS.md), [`BindingModel.hpp`](../../WasmJIT/Tools/Bindings/BindingModel.hpp), [`LANGUAGE_FEASIBILITY.md`](../../WasmJIT/docs/LANGUAGE_FEASIBILITY.md) (\ref doc_language_feasibility), [`languages/index.md`](../../WasmJIT/docs/languages/index.md) (\ref languages_index, \ref lf2_clusters, \ref lf4_arms, \ref lf2_abi), [`COMPONENT_MODEL.md`](../../WasmJIT/docs/proposals/COMPONENT_MODEL.md) (\ref prop_component_model), [`SYNTHETIC_OBJECTS.md`](../../WasmJIT/docs/proposals/SYNTHETIC_OBJECTS.md) (\ref prop_synthetic_objects), and sibling proposals (`JS_INTEGRATION`, `THREADS`, `STACK_SWITCHING`, `CONFIGURATION`, `MEMORY_PROVIDER`, `INSTRUMENT_TRACING`).

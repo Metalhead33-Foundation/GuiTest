@@ -62,7 +62,7 @@ Two version notes that matter for a re-run:
   The generated interface/impl names in wit-bindgen 0.58.0 are
   `IAddExports`/`AddExportsImpl` (the guide shows `IAdd`/`AddImpl`) and the
   `Wit` item must name `World="example"`. The source was adjusted to the
-  generated names; see [`LF4_S1_DOTNET.md`](LF4_S1_DOTNET.md) §3.
+  generated names; see [`LF4_ARMS.md`](LF4_ARMS.md) §3.
 
 ## 3. The artifacts
 

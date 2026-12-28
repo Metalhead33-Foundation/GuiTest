@@ -42,7 +42,23 @@ Single-file `.witx`/`.wit` specifications keep `wasm-tools component wit --json`
 `WasiPreview2Host::verifyBindings()` and `WasiPreview3Host::verifyBindings()` call each generated
 header's `verifyInterfaceBindings()` helper to guarantee every declared function is registered.
 
-## 4. Verification
+## 4. Guest Languages and the Component Model
+
+WASI Preview 1 (`wasi_snapshot_preview1`) targets core linear-memory modules, while Preview 2 and
+Preview 3 target WIT components (\ref prop_component_model). **AssemblyScript** is MhLib's
+canonical recommended language for game modules, though any Wasm-targeting toolchain works
+(\ref doc_language_feasibility, \ref languages_index):
+
+| WASI target | Recommended / verified guest toolchains | Evidence |
+|---|---|---|
+| Preview 1 (core) | AssemblyScript (recommended), C/C++ (`clang`, `wasi-sdk`, Emscripten), Rust (`wasm32-wasip1`), TinyGo, Go (`-buildmode=c-shared`), Zig (freestanding), Kotlin/Wasm (`wasmWasi`), Lua 5.4 | \ref lf2_clusters |
+| Preview 2 / 3 (component) | Rust (`wasm32-wasip2`), C/C++ (`wit-bindgen`), C# (`componentize-dotnet`), Go (`componentize-go`), TinyGo (`-target=wasip2`), MoonBit (`wit-bindgen moonbit`) | \ref lf4_arms |
+
+For engine concepts WASI does not cover (GUI, audio, scenes, input, cvars), pair WASI with
+`mh.scripting/1` descriptors and host-registered Synthetic Objects (\ref prop_synthetic_objects);
+see \ref doc_tutorial_scripting §5 for the Quake 3 QVM (`game` / `cgame` / `ui`) split.
+
+## 5. Verification
 
 `UnitTests/tests/scripting/ScriptingWasiTests.cpp` covers:
 
@@ -59,10 +75,13 @@ header's `verifyInterfaceBindings()` helper to guarantee every declared function
 
 ## References
 
-- \ref mod_scripting — `Plugins/Scripting` (`QuickJS/`, `Binary/`, `Wasm/`, `Wasm/Wasi/`).
-- \ref doc_scripting — scripting architecture and verification commands.
 - \ref mod_scripting — `Plugins/Scripting` (`QuickJS/`, `Binary/`, `Wasm/`, `Wasm/Wasi/`), 3-tier modding model, WASI boundary, and language-agnostic `HostBridge`.
+- \ref doc_tutorial_scripting — QVM module split, AssemblyScript + polyglot Wasm guide, and `ScriptingGen` setup.
+- \ref doc_scripting — scripting architecture and verification commands.
 - \ref mod_wasmjit — WasmJIT runtime, Component Model engine, and `wasmjit-bindings`.
+- \ref prop_component_model — WIT, Canonical ABI, and Component Model design.
+- \ref prop_synthetic_objects — host-registered Synthetic Objects for non-WASI engine APIs.
+- \ref doc_language_feasibility and \ref languages_index — feasibility charter, core studies (\ref lf2_clusters), and component arms (\ref lf4_arms).
 - [`../Plugins/Scripting/Wasm/Wasi/WasiHost.hpp`](../Plugins/Scripting/Wasm/Wasi/WasiHost.hpp) —
   unified WASI host facade.
 - [`../Plugins/Scripting/Wasm/Wasi/WasiPolicy.hpp`](../Plugins/Scripting/Wasm/Wasi/WasiPolicy.hpp) —

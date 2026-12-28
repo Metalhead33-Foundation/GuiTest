@@ -41,7 +41,7 @@ changed.
 | AssemblyScript | 0.28.19 | `Test/node_modules` | `--optimize --runtime stub --noAssert --initialMemory 1` |
 | Dart | 3.13.7 | SDK zip | `dart compile wasm --standalone` |
 | Kotlin | 2.4.21 + Gradle 9.1.0 (JDK 25) | compiler zip + Gradle distribution | `wasmJs { nodejs() }`, `wasmWasi` |
-| Lua | 5.4.8 | source tarball | see [`LF2_S5_GUEST_VMS.md`](LF2_S5_GUEST_VMS.md) §2 |
+| Lua | 5.4.8 | source tarball | see [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §6 |
 | wasm-tools | 1.252.0 | present | `print`, `validate --features all`, `parse` |
 
 Two installs are worth recording because they are not obvious: rustc's wasm
@@ -164,7 +164,7 @@ default recovery policy), with the `LE-8` message; adding
 ran, guest exceptions included.
 
 **Reproduce.** `poc/src/cpp/hello.cpp`, two builds as in
-[`LF2_S1_C_CPP.md`](LF2_S1_C_CPP.md) §3.5.
+[`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §2.
 
 **After the fix** (`LE-8`, escape block; same binary, same hash):
 
@@ -249,7 +249,7 @@ rewrites `argv[0]`, so compilers and `qmake` had to be started with `exec -a`
 | Cross-module linking for every arm | proven once (`T02`); the mechanism is the engine's, and no other arm needed a second copy. |
 | String/aggregate marshalling through the runner | it has no string argument mode; the AssemblyScript harness covers that direction, and no other arm needed it to pass the bar. |
 | Performance, memory ceilings, start-up time | out of scope ([`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §10). |
-| The 83 rows listed in [`LF2_L6_L12.md`](LF2_L6_L12.md) | no toolchain was installed for them; their `LF-1` dispositions stand. |
+| The 82 rows listed in [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.2 | no toolchain was installed for them; their `LF-1` dispositions stand. |
 | Any product change | none was made: no `WasmBase/`, backend, header or build file changed, and `git status` shows only `docs/` (plus the ignored `build/` workspace). |
 
 ## 8. After the fixes: re-run evidence

@@ -109,7 +109,7 @@ init fit `Single` and the 2 GiB budget ([`SAFETY.md`](../SAFETY.md) §2.3)?
 ## 5. The untested members of the chartered clusters
 
 These rows belong to `S1`, `S2`, `S4` or `S5` and were skipped for the reason
-[`LF2_L6_L12.md`](LF2_L6_L12.md) §3 records — almost always "no toolchain in
+[`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.2 records — almost always "no toolchain in
 this environment". The site column answers that, with one exception: `T38`
 (Crystal) has no released producer at all, so there is nothing to install.
 
@@ -131,7 +131,7 @@ this environment". The site column answers that, with one exception: `T38`
 
 `T35`, `T43` and `T67` are the three cheapest arms in the whole map: they are C
 sources compiled with the **wasi-sdk already used by `T03`**, so the arm is
-"build it, then run the `S5` recipe" — which is what `LF2_L6_L12.md` §3 estimates
+"build it, then run the `S5` recipe" — which is what `LF2_CLUSTERS.md` §7.2 estimates
 at about a day each. `T60` is the exception in that group: its port targets
 Emscripten, so it is a `wasmJs`-shaped artifact unless the port's glue is
 replaced.
@@ -263,7 +263,7 @@ acquisition makes them runnable; `T95`–`T102` are unmaintained, which is the
 ## 11. Counts, `T30`, and the three cheapest next arms
 
 The row arithmetic reconciles as follows, and it exposes one gap in
-[`LF2_L6_L12.md`](LF2_L6_L12.md):
+[`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.2:
 
 | Count | Rows |
 |---:|---|
@@ -274,7 +274,7 @@ The row arithmetic reconciles as follows, and it exposes one gap in
 | 1 | **`T30` (TypeScript)** — not a separate arm: `LF2_INDEX.md` §4 records it as inherited from `T15` (AssemblyScript), which is 🟩 green |
 
 So `T30` is the missing row: it is not untested, it is *tested by inheritance*,
-and [`LF2_L6_L12.md`](LF2_L6_L12.md) §5's "82" is right while its lists add up
+and [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.3's "82" is right while its lists add up
 to 81. That note now carries the sentence naming `T30`; the count is repeated
 here because the map's completeness rests on it.
 
@@ -294,12 +294,12 @@ map: **the remaining work is acquisition and shims, not `WasmBase`.**
 
 ## 12. References
 
-- [`LF2_L6_L12.md`](LF2_L6_L12.md) — the dispositions this note is the
+- [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) — the dispositions this note is the
   acquisition appendix to, and the `T30` correction.
 - [`TRIAGE.md`](TRIAGE.md) §5 — the row table, the producer column and the
   `K2` kills; [`CLUSTERING.md`](CLUSTERING.md) §3 — the clusters.
 - [`LF2_INDEX.md`](LF2_INDEX.md) §4 — the verdicts, and the `T30` inheritance.
-- [`LF2_S1_C_CPP.md`](LF2_S1_C_CPP.md), [`LF2_S5_GUEST_VMS.md`](LF2_S5_GUEST_VMS.md)
+- [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §2, §6
   — the `wasi-sdk`/Emscripten recipes the `wasip1` rows reuse.
 - [`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §5.1 — the bar the
   three shapes in §2 are judged against; [`SAFETY.md`](../SAFETY.md) §2.3 — the
