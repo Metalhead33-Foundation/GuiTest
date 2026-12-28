@@ -21,19 +21,6 @@ std::mutex g_holderMutex;
 std::unordered_map<void*, std::vector<PythonHolderBase*>> g_holdersByCore;
 thread_local Core* t_activeAuditCore = nullptr;
 
-struct SandboxAuditGuard {
-	Core* prev = nullptr;
-	explicit SandboxAuditGuard(Core* core) noexcept
-		: prev(t_activeAuditCore)
-	{
-		t_activeAuditCore = core;
-	}
-	~SandboxAuditGuard() noexcept
-	{
-		t_activeAuditCore = prev;
-	}
-};
-
 bool isBlockedAuditEvent(std::string_view event)
 {
 	if (event == "open" || event == "exec" || event == "eval") {
@@ -512,12 +499,28 @@ PyObject* Core::importModule(const std::string& name)
 	return mod;
 }
 
+void Core::setActiveAuditCore(Core* core) noexcept
+{
+	t_activeAuditCore = core;
+}
+
+AuditScope::AuditScope(Core* core) noexcept
+	: prev_(Core::activeAuditCore())
+{
+	Core::setActiveAuditCore(core);
+}
+
+AuditScope::~AuditScope() noexcept
+{
+	Core::setActiveAuditCore(prev_);
+}
+
 void Core::eval(std::string_view code, std::string_view filename)
 {
 	validateSource(code);
 	const std::string src(code);
 	const std::string file(filename);
-	SandboxAuditGuard guard(this);
+	AuditScope guard(this);
 	PyObject* codeObj = Py_CompileString(src.c_str(), file.c_str(), Py_file_input);
 	if (codeObj == nullptr) {
 		throw std::runtime_error(takePythonErrorString());
@@ -535,7 +538,7 @@ PyObject* Core::evalExpr(std::string_view expr, std::string_view filename)
 	validateSource(expr);
 	const std::string src(expr);
 	const std::string file(filename);
-	SandboxAuditGuard guard(this);
+	AuditScope guard(this);
 	PyObject* codeObj = Py_CompileString(src.c_str(), file.c_str(), Py_eval_input);
 	if (codeObj == nullptr) {
 		throw std::runtime_error(takePythonErrorString());

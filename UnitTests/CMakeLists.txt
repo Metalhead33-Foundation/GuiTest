@@ -574,6 +574,7 @@ add_executable(UnitTests
     tests/scripting/ScriptingWasiTests.cpp
     tests/scripting/ScriptingEngineBindingsTests.cpp
     tests/scripting/ScriptingAltLanguagesTests.cpp
+    tests/scripting/ScriptingAltDelegationTests.cpp
     tests/meta/DocumentationTests.cpp
     tests/EngineServicesTests.cpp
     tests/EngineRuntimeTests.cpp

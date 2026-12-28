@@ -179,6 +179,7 @@ if(MHLIB_SCRIPTING_LUA AND PkgConfig_FOUND)
         target_compile_definitions(MhScriptingWasm PRIVATE MH_SCRIPTING_BUILD_HAS_LUA)
         add_library(MhScriptingLua SHARED
             Lua/LuaCore.cpp
+            Lua/LuaDelegate.cpp
             Lua/LuaHostBridge.cpp
         )
         add_library(MhLib::ScriptingLua ALIAS MhScriptingLua)
@@ -213,6 +214,7 @@ if(MHLIB_SCRIPTING_RUBY AND PkgConfig_FOUND)
         target_compile_definitions(MhScriptingWasm PRIVATE MH_SCRIPTING_BUILD_HAS_RUBY)
         add_library(MhScriptingRuby SHARED
             Ruby/RubyCore.cpp
+            Ruby/RubyDelegate.cpp
             Ruby/RubyHostBridge.cpp
         )
         add_library(MhLib::ScriptingRuby ALIAS MhScriptingRuby)
@@ -244,6 +246,7 @@ if(MHLIB_SCRIPTING_PYTHON AND PkgConfig_FOUND)
         target_compile_definitions(MhScriptingWasm PRIVATE MH_SCRIPTING_BUILD_HAS_PYTHON)
         add_library(MhScriptingPython SHARED
             Python/PythonCore.cpp
+            Python/PythonDelegate.cpp
             Python/PythonHostBridge.cpp
         )
         add_library(MhLib::ScriptingPython ALIAS MhScriptingPython)

@@ -175,6 +175,9 @@ public:
 	static Core* activeAuditCore() noexcept;
 
 private:
+	friend class AuditScope;
+	static void setActiveAuditCore(Core* core) noexcept;
+
 	std::string readScriptFile(const std::string& virtualPath) const;
 	void buildRestrictedBuiltins();
 
@@ -187,6 +190,32 @@ private:
 	std::map<std::string, PyObject*> nativeModules_;
 	std::map<std::string, PyObject*> loadedModules_;
 	std::set<std::string> allowedImports_;
+};
+
+/**
+ * @brief RAII guard activating @ref Core's sandbox audit hook on the current thread.
+ *
+ * Used by `Core::eval()`, `Core::evalExpr()`, and `Python::Delegate` callbacks so
+ * reverse C++ -> Python calls remain subject to the owning sandbox's audit policy.
+ */
+class MH_SCRIPTING_PYTHON_API AuditScope {
+public:
+	/**
+	 * @brief Saves the previous active audit core and installs @p core for this scope.
+	 * @param core Sandbox core to activate (may be null to leave unchanged/cleared).
+	 */
+	explicit AuditScope(Core* core) noexcept;
+
+	/** @brief Restores the previously active audit core. */
+	~AuditScope() noexcept;
+
+	AuditScope(const AuditScope&) = delete;
+	AuditScope& operator=(const AuditScope&) = delete;
+	AuditScope(AuditScope&&) = delete;
+	AuditScope& operator=(AuditScope&&) = delete;
+
+private:
+	Core* prev_ = nullptr;
 };
 
 } // namespace Mh::Scripting::Python

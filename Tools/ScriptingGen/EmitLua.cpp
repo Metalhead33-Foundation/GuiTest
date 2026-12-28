@@ -223,6 +223,10 @@ std::string emitLuaHeader(const ModuleDescriptor& desc)
 	out << "#ifndef " << guard << "\n";
 	out << "#define " << guard << "\n\n";
 	out << "#include <Scripting/Lua/LuaBindingRuntime.hpp>\n";
+	if (!desc.delegates.empty()) {
+		out << "#include <Scripting/Lua/LuaDelegate.hpp>\n";
+		out << "#include <stdexcept>\n";
+	}
 	for (const auto& header : desc.headers) {
 		out << "#include \"" << header << "\"\n";
 	}
@@ -289,6 +293,48 @@ std::string emitLuaHeader(const ModuleDescriptor& desc)
 	}
 
 	out << "namespace Mh::Scripting::Generated::" << modIdent << " {\n";
+	for (const auto& d : desc.delegates) {
+		const std::string clsName = sanitizeIdent(d.name) + "LuaAdapter";
+		out << "\nclass " << clsName << " final : public " << ensureGlobalCpp(d.cppInterface) << " {\n";
+		out << "public:\n";
+		out << "\t" << clsName << "(lua_State* L, int targetIdx) : delegate_(L, targetIdx) {}\n";
+		out << "\tvoid release() noexcept { delegate_.release(); }\n";
+		out << "\tbool alive() const noexcept { return delegate_.alive(); }\n\n";
+		for (const auto& m : d.methods) {
+			const std::string retCpp = cppTypeFor(m.returnType, desc);
+			out << "\t" << retCpp << " " << m.name << "(";
+			for (std::size_t i = 0; i < m.params.size(); ++i) {
+				if (i > 0) out << ", ";
+				out << cppTypeFor(m.params[i].type, desc) << " " << sanitizeIdent(m.params[i].name);
+			}
+			out << ") override {\n";
+			if (m.returnType.kind == TypeKind::Void) {
+				out << "\t\tif (!delegate_.alive()) return;\n";
+				out << "\t\tif (!delegate_.tryCallVoid(" << cppEscapeString(m.name);
+				for (const auto& p : m.params) out << ", " << sanitizeIdent(p.name);
+				out << ")) {\n";
+				if (!m.optional) {
+					out << "\t\t\tthrow std::runtime_error(\"Missing required delegate method '" << m.name << "'\");\n";
+				}
+				out << "\t\t}\n";
+			} else {
+				out << "\t\tif (!delegate_.alive()) return " << cppDefaultLiteral(m.defaultReturn, m.returnType, desc) << ";\n";
+				out << "\t\tauto _res = delegate_.tryCall<" << retCpp << ">(" << cppEscapeString(m.name);
+				for (const auto& p : m.params) out << ", " << sanitizeIdent(p.name);
+				out << ");\n";
+				out << "\t\tif (_res.has_value()) return *_res;\n";
+				if (m.optional) {
+					out << "\t\treturn " << cppDefaultLiteral(m.defaultReturn, m.returnType, desc) << ";\n";
+				} else {
+					out << "\t\tthrow std::runtime_error(\"Missing required delegate method '" << m.name << "'\");\n";
+				}
+			}
+			out << "\t}\n\n";
+		}
+		out << "private:\n";
+		out << "\tMh::Scripting::Lua::Delegate delegate_;\n";
+		out << "};\n\n";
+	}
 	out << "void register" << modIdent << "LuaModule(Mh::Scripting::Lua::Core& core);\n";
 	out << "} // namespace Mh::Scripting::Generated::" << modIdent << "\n\n";
 	out << "#endif // " << guard << "\n";

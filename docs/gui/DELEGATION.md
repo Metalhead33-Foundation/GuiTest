@@ -22,12 +22,15 @@ does not need a painting callback.
 
 ## 2. How the bridge works
 
-Two sibling bridges implement the same call-and-fallback contract for the two scripting
+Five sibling bridges implement the same call-and-fallback contract across the scripting
 runtimes in `Plugins/Scripting/`:
 
 - **QuickJS:** `Plugins/Scripting/QuickJS/JsDelegate.hpp` (`JS::Delegate`)
 - **WasmJIT:** `Plugins/Scripting/Wasm/WasmDelegate.hpp` (`Mh::Scripting::Wasm::Delegate`
   and `ComponentDelegate`)
+- **Lua / LuaJIT:** `Plugins/Scripting/Lua/LuaDelegate.hpp` (`Mh::Scripting::Lua::Delegate`)
+- **CRuby:** `Plugins/Scripting/Ruby/RubyDelegate.hpp` (`Mh::Scripting::Ruby::Delegate`)
+- **CPython:** `Plugins/Scripting/Python/PythonDelegate.hpp` (`Mh::Scripting::Python::Delegate`)
 
 In `JS::Delegate`:
 
@@ -53,13 +56,16 @@ linear memory:
   (`Plugins/Scripting/Wasm/WasmItemModel.hpp`) catches `std::exception`, forwards it to
   an optional `onError` callback, and returns a safe default.
 
-Both delegates **must not outlive their runtime/context**. For QuickJS,
+Both delegates **must not outlive their runtime/context** (and the same rule applies to Lua,
+Ruby, and Python delegates). For QuickJS,
 `GameSystem::stopScript` destroys `guiScene` *before* calling `jsCore->releaseNativeObjects()`
 and tearing down `jsCore`, so every `NativeHolder` attached via `JS_SetOpaque` and every
 model or composite child releases its `JS_DupValue` root while the context is still usable.
-For Wasm, call `release()` (or `releaseDelegate()` on the model adapters) before unloading
-or destroying the `WASM::ModuleInstance`. A new delegate must be owned by the scene (or by a
-wrapper object the scene keeps alive) to inherit that rule.
+For Wasm, call `release()` (or `releaseDelegate()` on the model/composite adapters) before unloading
+or destroying the `WASM::ModuleInstance`. For Lua, Ruby, and Python, call `release()` /
+`releaseDelegate()` before closing the `lua_State*` or destroying the owning sandbox. A new
+delegate must be owned by the scene (or by a wrapper object the scene keeps alive) to inherit
+that rule.
 
 The QuickJS loader gives every module the same `JSContext` (see [`../SCRIPTING.md`](../SCRIPTING.md) §1),
 so a wrapper object created in one module is an ordinary object in another, with its
@@ -205,7 +211,24 @@ The broader tooling, canonical-format and Qt form-editor ideas remain recorded i
 [`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); wiring a Wasm-hosted UI loop directly into
 the Sandbox application stays optional game/application concern.
 
-## 7. References
+## 7. Lua, Ruby, and Python delegation
+
+The optional Tier-1 scripting plugins (`MhScriptingLua`, `MhScriptingRuby`, and
+`MhScriptingPython`) ship the exact same delegation and composition surface with zero `Lotte`
+link dependency (all `Lotte::Gui` adapters are header-only, matching `WasmItemModel.hpp`):
+
+| Runtime | Bridge | Header-only models | Header-only composite | Rooting and safety |
+|---|---|---|---|---|
+| **Lua / LuaJIT** | `Lua/LuaDelegate.{hpp,cpp}` | `Lua/LuaItemModel.hpp` | `Lua/LuaCompositeWidget.hpp` | `LUA_REGISTRYINDEX` via `luaL_ref`, colon `self` calls via `lua_pcall`, portable Lua 5.1/5.4 stack hygiene |
+| **CRuby** | `Ruby/RubyDelegate.{hpp,cpp}` | `Ruby/RubyItemModel.hpp` | `Ruby/RubyCompositeWidget.hpp` | Heap-stable `VALUE*` registered with `rb_gc_register_address`, object or `Hash` receivers, `rb_protect` wrapper (`runProtected`) |
+| **CPython** | `Python/PythonDelegate.{hpp,cpp}` | `Python/PythonItemModel.hpp` | `Python/PythonCompositeWidget.hpp` | Strong `Py_INCREF` reference, object or `dict` receivers, `PyObject_Vectorcall` inside the owning `Core`'s `AuditScope` |
+| **WasmJIT** | `Wasm/WasmDelegate.{hpp,cpp}` | `Wasm/WasmItemModel.hpp` | `Wasm/WasmCompositeWidget.hpp` | `WASM::ModuleCallCache` / `ComponentCallCache`, optional `selfHandle` and prefix, trap containment |
+
+`Tools/ScriptingGen` emits matching `<Name>LuaAdapter`, `<Name>RubyAdapter`, and
+`<Name>PythonAdapter` classes for descriptor `delegates[]` alongside `<Name>QuickJsAdapter`
+and WasmJIT `DelegateEntry` tables.
+
+## 8. References
 
 - [`../SCRIPTING.md`](../SCRIPTING.md) — the module layout and the TypeScript build.
 - [`CONTROL_MODEL.md`](CONTROL_MODEL.md) — the widget tree, z-order, focus and pop-up rules.
@@ -213,10 +236,11 @@ the Sandbox application stays optional game/application concern.
 - [`../../Plugins/Scripting/QuickJS/JsDelegate.hpp`](../../Plugins/Scripting/QuickJS/JsDelegate.hpp) — the QuickJS rooted call.
 - [`../../Plugins/Scripting/Wasm/WasmDelegate.hpp`](../../Plugins/Scripting/Wasm/WasmDelegate.hpp) — the WasmJIT core and component delegate bridges.
 - [`../../Plugins/Scripting/Wasm/WasmItemModel.hpp`](../../Plugins/Scripting/Wasm/WasmItemModel.hpp) — header-only Wasm-backed `AbstractListModel` / `AbstractTableModel` / `AbstractItemModel` adapters.
-- [`../../Sandbox/JS/Wrappers/GUI/JsGuiModels.cpp`](../../Sandbox/JS/Wrappers/GUI/JsGuiModels.cpp) —
-  the three JS models and the list box.
-- [`../../Sandbox/JS/Wrappers/GUI/JsGuiWidget.cpp`](../../Sandbox/JS/Wrappers/GUI/JsGuiWidget.cpp) —
-  the composite and its click forwarding.
+- [`../../Plugins/Scripting/Lua/LuaDelegate.hpp`](../../Plugins/Scripting/Lua/LuaDelegate.hpp) — the Lua/LuaJIT registry-rooted delegate bridge.
+- [`../../Plugins/Scripting/Ruby/RubyDelegate.hpp`](../../Plugins/Scripting/Ruby/RubyDelegate.hpp) — the CRuby GC-rooted delegate bridge.
+- [`../../Plugins/Scripting/Python/PythonDelegate.hpp`](../../Plugins/Scripting/Python/PythonDelegate.hpp) — the CPython audit-scoped delegate bridge.
+- [`../../Sandbox/JS/Wrappers/GUI/GuiHost.hpp`](../../Sandbox/JS/Wrappers/GUI/GuiHost.hpp) —
+  the descriptor-driven JS models, list box, and composite widget.
 - [`../DOCUMENTATION.md`](../DOCUMENTATION.md) — the note tree and the checks that keep this
   page listed.
 
