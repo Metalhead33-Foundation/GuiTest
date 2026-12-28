@@ -55,6 +55,14 @@ void Slider::grooveRect(glm::fvec2& topLeft, glm::fvec2& bottomRight) const
 	const glm::fvec2 extent = glm::max(size(), glm::fvec2(0.0f));
 	const float thickness = std::max(style.grooveThickness, 0.0f);
 	if (sliderOrientation == SliderOrientation::Horizontal) {
+		if (trackElement == ThemeElement::SliderTrackWedge) {
+			// The wedge slab art encodes its own recessed groove (58..86% height, centred at 0.72)
+			// and wedge headroom (12..58%), so stretch it across the full widget rect instead of
+			// squashing it into a thin ribbon.
+			topLeft = origin;
+			bottomRight = origin + extent;
+			return;
+		}
 		const float half = extent.y * thickness * 0.5f;
 		const float mid = origin.y + extent.y * 0.5f;
 		topLeft = glm::fvec2(origin.x, mid - half);

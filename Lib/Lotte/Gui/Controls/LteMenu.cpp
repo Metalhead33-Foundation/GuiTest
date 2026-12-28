@@ -75,14 +75,17 @@ void underlineMnemonic(GuiRenderer& renderer, const ParsedCaption& caption,
 	if (!measurer || caption.mnemonic == 0 || caption.mnemonicLength == 0) {
 		return;
 	}
+	const glm::fvec2 full = measurer(caption.display, attributes);
 	const float offset =
 		measurer(caption.display.substr(0, caption.mnemonicByte), attributes).x;
 	const float width =
 		measurer(caption.display.substr(caption.mnemonicByte, caption.mnemonicLength),
 				 attributes).x;
-	const float thickness = std::max(1.0f, attributes.size * 0.08f);
-	const float y = textTopLeft.y + std::max(rowHeight - std::max(attributes.size * 0.25f, 3.0f),
-											attributes.size);
+	const float textHeight = full.y > 0.0f ? full.y : attributes.size;
+	const float thickness = std::max(1.0f, textHeight * 0.06f);
+	const float textTop = textTopLeft.y + (rowHeight - textHeight) * 0.5f;
+	const float y = std::min(textTop + textHeight * 0.88f,
+							 textTopLeft.y + rowHeight - thickness - 1.0f);
 	ColouredQuad line;
 	line.topLeft = glm::fvec2(textTopLeft.x + offset, y);
 	line.bottomRight = glm::fvec2(textTopLeft.x + offset + std::max(width, 1.0f),
@@ -973,8 +976,30 @@ void MenuBar::prepareMenu(Menu& menu) const
 	menu.setTextPainter(textPainter);
 	menu.setTextMeasurer(measurer);
 	menu.setTheme(themedTheme);
+	if (hasSubmenuStyle) {
+		menu.setMenuStyle(submenuStyle);
+	}
 	if (host != nullptr) {
 		menu.setPopupHost(host);
+	}
+	for (const MenuItem& item : menu.items()) {
+		if (item.submenu) {
+			prepareMenu(*item.submenu);
+		}
+	}
+}
+
+void MenuBar::setSubmenuStyle(const MenuStyle& value)
+{
+	submenuStyle = value;
+	hasSubmenuStyle = true;
+	for (Entry& entry : entries) {
+		if (entry.menu) {
+			prepareMenu(*entry.menu);
+		}
+	}
+	if (overflow) {
+		prepareMenu(*overflow);
 	}
 }
 

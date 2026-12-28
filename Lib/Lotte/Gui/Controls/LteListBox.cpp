@@ -749,6 +749,10 @@ bool ListBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_
 
 void ListBox::onPointerMove(const glm::fvec2& offset)
 {
+	if (!getFlag(WidgetStateFlag::InMouseFocus) && !getFlag(WidgetStateFlag::Clicked)) {
+		hover = -1;
+		return;
+	}
 	const int row = indexAt(offset);
 	hover = row;
 	if (!getFlag(WidgetStateFlag::Clicked) || row < 0) {
@@ -973,15 +977,17 @@ void ListBox::render(GuiRenderer& renderer)
 	const float viewport = std::max(innerBottom - innerTop, 0.0f);
 	if (overflow != ListOverflow::Truncate && style.scrollIndicator > 0.0f && !multiColumnMode
 		&& total > viewport && maximumTopIndex() > 0) {
-		const float trackLeft = maximum.x - edges.z - padding.x - style.scrollIndicator;
-		quad(glm::fvec2(trackLeft, innerTop), glm::fvec2(maximum.x - edges.z - padding.x, innerBottom),
-			 style.frame * glm::fvec4(1.0f, 1.0f, 1.0f, 0.35f));
+		const float trackRight = maximum.x - edges.z - padding.x - 2.0f;
+		const float trackLeft = trackRight - style.scrollIndicator;
+		quad(glm::fvec2(trackLeft, innerTop), glm::fvec2(trackRight, innerBottom),
+			 glm::fvec4(0.05f, 0.06f, 0.09f, 0.65f));
 		const float thumbHeight = std::max(12.0f, viewport * viewport / total);
 		const float travel = viewport - thumbHeight;
 		const float fraction = total > 0.0f ? std::clamp(rowOffset(top) / total, 0.0f, 1.0f) : 0.0f;
 		const float thumbTop = innerTop + travel * fraction;
 		quad(glm::fvec2(trackLeft, thumbTop),
-			 glm::fvec2(maximum.x - edges.z - padding.x, thumbTop + thumbHeight), style.frame);
+			 glm::fvec2(trackRight, thumbTop + thumbHeight),
+			 glm::fvec4(0.88f, 0.80f, 0.52f, 0.90f));
 	}
 	if (clipSupported) {
 		renderer.popClip();

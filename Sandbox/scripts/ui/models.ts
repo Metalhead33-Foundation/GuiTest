@@ -17,18 +17,19 @@ let rows = initialRows.slice();
 let model: GUI.ListModel;
 let editor: GUI.TextInput;
 let stepper: GUI.Widget;
-let plusButton: GUI.CheckBox;
+let plusButton: GUI.Button;
+let plusLabel: GUI.Label;
 let value = 0;
 
 function renderValue(): void {
     editor.text = `${value}`;
 }
 
-/** Adds a small value readout next to a control. */
+/** Adds a small value readout next to or underneath a control. */
 function readout(x: number, y: number, width: number, height: number,
-                 text: string): GUI.Label {
+                 text: string, align: 'left' | 'centre' | 'right' = 'left'): GUI.Label {
     return addLabel(screens.models, {
-        text, role: 'label', align: 'left', x, y, width, height
+        text, role: 'label', align, x, y, width, height
     });
 }
 
@@ -68,7 +69,7 @@ export function build(): void {
         flags: () => GUI.ItemFlag.Selectable | GUI.ItemFlag.Enabled
     });
     const listBox = new GUI.ListBox({
-        x: 48, y: 144, width: 360, height: 140, model
+        x: 48, y: 144, width: 360, height: 136, model
     });
     screen.widgets.push(listBox);
 
@@ -101,17 +102,17 @@ export function build(): void {
         x: 440, y: 144, width: 40, height: 120, orientation: 'vertical',
         min: 0, max: 1, step: 0.01, value: 0.25, look: 'gold'
     });
-    const floatVerticalOut = readout(488, 268, 72, 24, format(0.25, 2));
+    const floatVerticalOut = readout(424, 268, 72, 24, format(0.25, 2), 'centre');
     floatVertical.onChange = (value: number) => {
         floatVerticalOut.text = format(value, 2);
     };
     screen.widgets.push(floatVertical);
 
     const intVertical = new GUI.Slider({
-        x: 500, y: 144, width: 40, height: 120, orientation: 'vertical',
+        x: 516, y: 144, width: 40, height: 120, orientation: 'vertical',
         values: [1, 5, 15, 100], value: 15, look: 'plain'
     });
-    const intVerticalOut = readout(548, 268, 44, 24, format(15));
+    const intVerticalOut = readout(500, 268, 72, 24, format(15), 'centre');
     intVertical.onChange = (value: number) => {
         intVerticalOut.text = format(value);
     };
@@ -123,7 +124,7 @@ export function build(): void {
         x: 600, y: 144, width: 140, height: 140, min: 0, max: 100,
         step: 1, value: 50, ticks: 9
     });
-    const floatDialOut = readout(600, 288, 140, 24, format(50));
+    const floatDialOut = readout(600, 288, 140, 24, format(50), 'centre');
     floatDial.onChange = (value: number) => {
         floatDialOut.text = format(value);
     };
@@ -133,7 +134,7 @@ export function build(): void {
         x: 600, y: 320, width: 140, height: 140, values: [1, 5, 15, 100],
         value: 15, ticks: 4
     });
-    const stoppedDialOut = readout(600, 464, 140, 24, format(15));
+    const stoppedDialOut = readout(600, 464, 140, 24, format(15), 'centre');
     stoppedDial.onChange = (value: number) => {
         stoppedDialOut.text = format(value);
     };
@@ -152,7 +153,7 @@ export function build(): void {
 
     // A numeric stepper built from existing controls. The readout is a `TextInput` with an
     // integer input mode, so it accepts digits and a sign but rejects ordinary text; the two
-    // steps are check boxes used as captioned buttons.
+    // steps are push buttons with centred labels.
     editor = new GUI.TextInput({
         x: 48, y: 352, width: 120, height: 36, text: `${value}`, attach: false,
         inputMode: 'integer'
@@ -163,24 +164,26 @@ export function build(): void {
             value = parsed;
         }
     };
-    const minus = new GUI.CheckBox({
-        x: 180, y: 352, width: 48, height: 36, text: '-', attach: false
+    const minus = new GUI.Button({
+        x: 180, y: 352, width: 48, height: 36, attach: false
     });
-    const plus = new GUI.CheckBox({
-        x: 236, y: 352, width: 48, height: 36, text: '+', attach: false
+    addLabel(screen, {
+        text: '-', role: 'label', align: 'centre', x: 180, y: 352, width: 48, height: 36
+    });
+    const plus = new GUI.Button({
+        x: 236, y: 352, width: 48, height: 36, attach: false
+    });
+    plusLabel = addLabel(screen, {
+        text: '+', role: 'label', align: 'centre', x: 236, y: 352, width: 48, height: 36
     });
     plusButton = plus;
-    minus.onChange = (checked: boolean) => {
-        if (!checked) return;
+    minus.onClick = () => {
         value -= 1;
         renderValue();
-        minus.checked = false;
     };
-    plus.onChange = (checked: boolean) => {
-        if (!checked) return;
+    plus.onClick = () => {
         value += 1;
         renderValue();
-        plus.checked = false;
     };
     const stepperWidget = new GUI.Widget({
         x: 48, y: 352, width: 236, height: 36,
@@ -199,7 +202,9 @@ export function build(): void {
         { x: 48, y: 476, width: 280, height: 30 },
         { enabled: true, onClick: () => {
             // Exercises the dynamic child list: the composite keeps working with one fewer
-            // child, and the removed check box is no longer part of its hit-test path.
-            stepper.removeChild(plusButton);
+            // child, and the removed button is no longer part of its hit-test path.
+            if (stepper.removeChild(plusButton)) {
+                plusLabel.hidden = true;
+            }
         } });
 }

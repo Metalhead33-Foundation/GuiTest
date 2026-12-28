@@ -130,9 +130,9 @@ struct TextRendererSettings {
 	 * The SDF stores a contour at the 0.5 level; the shader shifts the sampling
 	 * threshold by `params.w` pixels, so a positive value thickens the glyph. 2.5% of
 	 * the em per weight step keeps `bold` recognizable without the counters of a heavy
-	 * display face filling in - the 4% it used to be melted a 34 px title into blobs.
+	 * display face filling in - the higher values melted display titles into blobs.
 	 */
-	float boldStrength = 0.025f;
+	float boldStrength = 0.016f;
 	/**
 	 * @brief Constant threshold shift applied to every glyph, as a fraction of the em.
 	 *
@@ -143,7 +143,7 @@ struct TextRendererSettings {
 	 * @ref boldStrength, so it scales with the size instead of vanishing at 14 px and
 	 * dominating at 64 px.
 	 */
-	float weightBias = -0.010f;
+	float weightBias = -0.004f;
 	/** @brief Optional shader library used to resolve custom default or registered text shaders. */
 	const Gfx::ShaderLibrary* shaderLibrary = nullptr;
 	/** @brief Optional vertex shader name overriding `"text.vert"`. */

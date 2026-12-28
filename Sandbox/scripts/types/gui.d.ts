@@ -251,6 +251,7 @@ export interface MenuDefinition {
 export interface MenuBarOptions extends CanvasRect {
     titleWidth?: number;
     hidden?: boolean;
+    fullWidth?: boolean;
     menus?: MenuDefinition[];
 }
 

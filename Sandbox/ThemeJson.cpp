@@ -184,6 +184,21 @@ Lotte::Gui::ThemeTextStyleDefinition readTextStyle(const json& value)
 	if (value.contains("italic")) style.italic = value["italic"].get<bool>();
 	if (value.contains("underline")) style.underline = value["underline"].get<bool>();
 	if (value.contains("strikethrough")) style.strikethrough = value["strikethrough"].get<bool>();
+	if (value.contains("shadow_colour")) {
+		style.shadowColour = readColour(value["shadow_colour"], style.shadowColour);
+	}
+	if (value.contains("shadow_offset")) {
+		style.shadowOffset = readVector2(value["shadow_offset"], style.shadowOffset);
+	}
+	if (value.contains("shadow_softness")) {
+		style.shadowSoftness = value["shadow_softness"].get<float>();
+	}
+	if (value.contains("outline_colour")) {
+		style.outlineColour = readColour(value["outline_colour"], style.outlineColour);
+	}
+	if (value.contains("outline_width")) {
+		style.outlineWidth = value["outline_width"].get<float>();
+	}
 	// A declaration block is carried verbatim: libcss, not the loader, decides what it
 	// means, and the resolved values replace the explicit fields above.
 	if (value.contains("css") && value["css"].is_string()) {

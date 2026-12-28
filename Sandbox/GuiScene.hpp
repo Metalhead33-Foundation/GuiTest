@@ -39,7 +39,9 @@
 #include <Lotte/Gui/Controls/LteDial.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
+#include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <Lotte/Gui/Controls/LtePopupHost.hpp>
+#include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include <Lotte/Gui/Controls/LteToolTip.hpp>
 #include <Lotte/Gui/Controls/LteSlider.hpp>
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
@@ -915,6 +917,9 @@ private:
 	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::ComboBoxStyle> baseComboBoxStyles;
 	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::TextInputStyle> baseTextInputStyles;
 	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::DialStyle> baseDialStyles;
+	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::MenuBarStyle> baseMenuBarStyles;
+	std::unordered_map<const Lotte::Gui::Menu*, Lotte::Gui::MenuStyle> baseMenuStyles;
+	std::unordered_map<const Lotte::Gui::Widget*, Lotte::Gui::SplitterStyle> baseSplitterStyles;
 	/** @brief Blocks painted during the frame that is currently being rendered. */
 	std::vector<PaintedText> paintedText;
 	/** @brief What the last completed frame painted, kept for the headless state dump. */

@@ -24,6 +24,11 @@ style.colour = attributes.colour;
 style.italic = attributes.italic;
 style.underline = attributes.underline;
 style.strikethrough = attributes.strikethrough;
+style.shadowColour = attributes.shadowColour;
+style.shadowOffset = attributes.shadowOffset;
+style.shadowSoftness = attributes.shadowSoftness;
+style.outlineColour = attributes.outlineColour;
+style.outlineWidth = attributes.outlineWidth;
 return style;
 }
 
@@ -39,6 +44,11 @@ Text::TextAttributes toAttributes(const ThemeTextStyleDefinition& style)
 	attributes.italic = style.italic;
 	attributes.underline = style.underline;
 	attributes.strikethrough = style.strikethrough;
+	attributes.shadowColour = style.shadowColour;
+	attributes.shadowOffset = style.shadowOffset;
+	attributes.shadowSoftness = style.shadowSoftness;
+	attributes.outlineColour = style.outlineColour;
+	attributes.outlineWidth = style.outlineWidth;
 	return attributes;
 }
 #endif

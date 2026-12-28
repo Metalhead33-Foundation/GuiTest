@@ -233,6 +233,16 @@ struct ThemeTextStyleDefinition {
 	bool underline = false;
 	/** @brief Strikethrough request. */
 	bool strikethrough = false;
+	/** @brief Drop shadow colour; transparent alpha disables the shadow. */
+	Text::Colour shadowColour = Text::Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Drop shadow offset in canvas pixels. */
+	glm::fvec2 shadowOffset = glm::fvec2(0.0f);
+	/** @brief Drop shadow edge softness in canvas pixels. */
+	float shadowSoftness = 0.0f;
+	/** @brief Outline/stroke colour; transparent alpha disables the outline. */
+	Text::Colour outlineColour = Text::Colour(0.0f, 0.0f, 0.0f, 0.0f);
+	/** @brief Outline/stroke width in canvas pixels. */
+	float outlineWidth = 0.0f;
 	/**
 	 * @brief Optional CSS declaration block that styles this text.
 	 *

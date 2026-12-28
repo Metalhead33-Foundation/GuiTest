@@ -116,7 +116,15 @@
 				"face": "Vinque",
 				"weight": 400,
 				"size": 20,
-				"colour": "#ffeec0",
+				"colour": "#fff4d6",
+				"shadow_colour": "#000000d8",
+				"shadow_offset": [
+					1.5,
+					1.5
+				],
+				"shadow_softness": 0.6,
+				"outline_colour": "#141822cc",
+				"outline_width": 0.75,
 				"css": "font-size: 20px; font-weight: bold; color: #fff4d6"
 			}
 		},
@@ -317,7 +325,13 @@
 		},
 		"slider_wedge_track": {
 			"recipe": "slider_wedge_track",
-			"material": "stone_deep"
+			"material": "stone_deep",
+			"slice": [
+				10,
+				0,
+				10,
+				0
+			]
 		},
 		"slider_fill": {
 			"recipe": "slider_wedge_fill",
@@ -531,40 +545,80 @@
 			"face": "Vinque",
 			"weight": 400,
 			"size": 24,
-			"colour": "#ffffff"
+			"colour": "#ffffff",
+			"shadow_colour": "#000000d0",
+			"shadow_offset": [
+				1.5,
+				1.5
+			],
+			"shadow_softness": 0.6
 		},
 		"label": {
 			"face": "Vinque",
 			"weight": 400,
 			"size": 20,
-			"colour": "#ffeec0"
+			"colour": "#ffeec0",
+			"shadow_colour": "#000000d0",
+			"shadow_offset": [
+				1.5,
+				1.5
+			],
+			"shadow_softness": 0.6,
+			"outline_colour": "#10141ecc",
+			"outline_width": 0.6
 		},
 		"heading": {
 			"face": "Vinque",
 			"weight": 700,
 			"size": 32,
 			"colour": "#ffd166",
+			"shadow_colour": "#000000e0",
+			"shadow_offset": [
+				2.0,
+				2.0
+			],
+			"shadow_softness": 1.0,
+			"outline_colour": "#241808cc",
+			"outline_width": 0.8,
 			"css": "font-size: 34px; letter-spacing: 1px; text-decoration: underline; color: #ffd166"
 		},
 		"window_title": {
 			"face": "Vinque",
 			"weight": 700,
 			"size": 26,
-			"colour": "#ffe9a8"
+			"colour": "#ffe9a8",
+			"shadow_colour": "#000000d8",
+			"shadow_offset": [
+				1.5,
+				1.5
+			],
+			"shadow_softness": 0.7
 		},
 		"placeholder": {
 			"face": "Vinque",
 			"weight": 400,
 			"size": 20,
-			"colour": "#8a8fa8",
+			"colour": "#b4bad6",
 			"italic": true,
-			"css": "font-size: 19px; font-style: italic; color: #8a8fa8"
+			"shadow_colour": "#000000c8",
+			"shadow_offset": [
+				1.2,
+				1.2
+			],
+			"shadow_softness": 0.5,
+			"css": "font-size: 19px; font-style: italic; color: #b4bad6"
 		},
 		"tool_tip": {
 			"face": "Vinque",
 			"weight": 400,
 			"size": 18,
-			"colour": "#d8c98a"
+			"colour": "#d8c98a",
+			"shadow_colour": "#000000c8",
+			"shadow_offset": [
+				1.2,
+				1.2
+			],
+			"shadow_softness": 0.5
 		}
 	}
 }

@@ -96,7 +96,7 @@ export function build(): void {
         const renderer = new GUI.ComboBox({
             x: Layout.SLIDER_X,
             y: rendererY,
-            width: Layout.SLIDER_WIDTH,
+            width: Layout.SLIDER_WIDTH + 36,
             items: RENDERERS.map(choice => Localization.t(choice.key)),
             selected: rendererIndex()
         });
@@ -128,7 +128,7 @@ export function build(): void {
         const texture = new GUI.ComboBox({
             x: Layout.SLIDER_X,
             y: textureY,
-            width: Layout.SLIDER_WIDTH,
+            width: Layout.SLIDER_WIDTH + 36,
             items: TEXTURE_CHOICES.map(choice => Localization.t(choice.key)),
             selected: textureIndex()
         });
@@ -160,7 +160,7 @@ export function build(): void {
         const antialias = new GUI.ComboBox({
             x: Layout.SLIDER_X,
             y: antialiasY,
-            width: Layout.SLIDER_WIDTH,
+            width: Layout.SLIDER_WIDTH + 36,
             items: ANTIALIAS_CHOICES.map(choice => Localization.t(choice.key)),
             selected: antialiasIndex()
         });

@@ -2292,8 +2292,13 @@ void GameSystem::rebuildFpsLayout()
 	if (bounds.empty)
 		return;
 	const float margin = 16.0f;
+	const auto viewport = guiScene ? guiScene->viewport() : nullptr;
+	const float uiScale = viewport ? std::max(viewport->scale(), 0.01f) : 1.0f;
+	const float barHeight = 30.0f * uiScale;
+	const float textHeight = bounds.max.y - bounds.min.y;
+	const float topY = textHeight < barHeight ? (barHeight - textHeight) * 0.5f : margin;
 	fpsLayout_.translate(glm::fvec2(float(windowPixels.x) - margin - bounds.max.x,
-		margin - bounds.min.y));
+		topY - bounds.min.y));
 }
 
 void GameSystem::showSceneStatus()

@@ -111,6 +111,20 @@ struct SplitterStyle {
 	float gripSpread = 12.0f;
 	/** @brief Pixels one arrow key moves the divider. */
 	float keyboardStep = 8.0f;
+
+	/** @brief Returns a copy with pixel dimensions scaled by @p uiScale. */
+	[[nodiscard]] SplitterStyle scaled(float uiScale) const noexcept
+	{
+		const float k = uiScale > 0.0f ? uiScale : 1.0f;
+		SplitterStyle out = *this;
+		out.dividerThickness = std::max(1.0f, dividerThickness * k);
+		out.minSize *= k;
+		out.minExtra *= k;
+		out.gripThickness = std::max(1.0f, gripThickness * k);
+		out.gripSpread *= k;
+		out.keyboardStep = std::max(1.0f, keyboardStep * k);
+		return out;
+	}
 };
 
 /**

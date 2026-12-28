@@ -36,9 +36,9 @@
  *   Faces assembled by hand may only carry the float metric box
  *   (`horiBearingX`/`horiBearingY`/`metricWidth`/`metricHeight`); that is the
  *   fallback. See @ref lte_text_layout_padding for the padding expansion.
- * - Italic runs are sheared by shifting the bottom edge right by half the glyph
- *   height (`italicMagicNumber = 0.5` in the original). The shear is stored per
- *   glyph so the vertex stage can apply it.
+ * - Italic runs are sheared by shifting the top edge right by `ItalicShear` of the glyph
+ *   height (in Y-down screen coordinates, that leans glyphs forward as `/`). The shear is
+ *   stored per glyph so the vertex stage can apply it.
  * - Bold is a weight request, not a separate atlas. The repository may resolve it
  *   to a real face registered with a matching @ref Lotte::Text::FontWeight; otherwise the
  *   regular face is kept and the text shader dilates the SDF contour, which keeps
@@ -178,14 +178,14 @@
 namespace Lotte {
 namespace Text {
 
-/** @brief Horizontal shear applied to the bottom edge of an italic glyph. */
-inline constexpr float ItalicShear = 0.5f;
+/** @brief Horizontal shear applied to the top edge of an italic glyph (Y-down forward slant). */
+inline constexpr float ItalicShear = 0.22f;
 
 /** @brief Strikethrough offset from the baseline, as a fraction of the line height (negative = above). */
 inline constexpr float StrikethroughOffset = -0.4f;
 
 /** @brief Underline offset from the baseline, as a fraction of the line height (positive = below). */
-inline constexpr float UnderlineOffset = 0.1f;
+inline constexpr float UnderlineOffset = 0.28f;
 
 /** @brief Layout-resolved styling referenced by glyphs and decoration lines. */
 struct TextStyle {

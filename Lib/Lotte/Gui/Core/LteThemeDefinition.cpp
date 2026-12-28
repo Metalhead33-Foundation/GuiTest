@@ -387,6 +387,11 @@ Text::TextAttributes toTextAttributes(const ThemeTextStyleDefinition& style)
 	attributes.italic = style.italic;
 	attributes.underline = style.underline;
 	attributes.strikethrough = style.strikethrough;
+	attributes.shadowColour = style.shadowColour;
+	attributes.shadowOffset = style.shadowOffset;
+	attributes.shadowSoftness = style.shadowSoftness;
+	attributes.outlineColour = style.outlineColour;
+	attributes.outlineWidth = style.outlineWidth;
 	return attributes;
 }
 

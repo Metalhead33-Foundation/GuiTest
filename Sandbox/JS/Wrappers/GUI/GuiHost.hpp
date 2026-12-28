@@ -976,6 +976,7 @@ public:
 	void setOptTitleWidth(double v) noexcept { titleWidth_ = v; }
 	void setOptHidden(bool v) noexcept { hidden_ = v; }
 	void setOptAttach(bool v) noexcept { attach_ = v; }
+	void setOptFullWidth(bool v) noexcept { fullWidth_ = v; }
 	void setOptMenus(std::optional<std::vector<MenuDef>> v) { if (v.has_value()) menus_ = std::move(*v); }
 
 	void finalizeInit()
@@ -1000,10 +1001,19 @@ public:
 			}
 		}
 
-		Sandbox::CanvasRect rect;
-		rect.origin = glm::fvec2(float(x_), float(y_));
-		rect.size = glm::fvec2(float(width_), float(height_));
-		gui.setCanvasRect(*bar_, rect);
+		if (fullWidth_) {
+			Lotte::Gui::HudPlacement hud;
+			hud.anchor = Lotte::Gui::ViewportAnchor::TopStretch;
+			hud.size = glm::fvec2(0.0f, float(height_));
+			hud.scaleWithViewport = true;
+			hud.respectSafeArea = false;
+			gui.setHudPlacement(*bar_, hud);
+		} else {
+			Sandbox::CanvasRect rect;
+			rect.origin = glm::fvec2(float(x_), float(y_));
+			rect.size = glm::fvec2(float(width_), float(height_));
+			gui.setCanvasRect(*bar_, rect);
+		}
 		bar_->setHidden(hidden_);
 		if (attach_) gui.addWidget(bar_);
 	}
@@ -1081,7 +1091,7 @@ private:
 	std::shared_ptr<Lotte::Gui::MenuBar> bar_;
 	Mh::Scripting::ConnectionBag menuConns_;
 	double x_ = 0.0, y_ = 0.0, width_ = 800.0, height_ = 30.0, titleWidth_ = 0.0;
-	bool hidden_ = false, attach_ = true;
+	bool hidden_ = false, attach_ = true, fullWidth_ = false;
 	std::vector<MenuDef> menus_;
 };
 

@@ -452,6 +452,7 @@
               { "name": "titleWidth", "type": "f64", "default": 0.0, "cppSetter": "setOptTitleWidth" },
               { "name": "hidden", "type": "bool", "default": false, "cppSetter": "setOptHidden" },
               { "name": "attach", "type": "bool", "default": true, "cppSetter": "setOptAttach" },
+              { "name": "fullWidth", "type": "bool", "default": false, "cppSetter": "setOptFullWidth" },
               { "name": "menus", "type": "optional<vector<value:MenuDef>>", "default": null, "cppSetter": "setOptMenus" }
             ]
           },
