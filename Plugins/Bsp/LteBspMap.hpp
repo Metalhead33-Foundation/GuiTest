@@ -211,6 +211,8 @@ struct BspModel {
 
 /** @brief One entry of the shader table: a name and the two flag words. */
 struct BspTexture {
+	/// @brief IBSP/Quake 3 `CONTENTS_WATER` flag bit (`0x20`).
+	static constexpr std::uint32_t kContentsWater = 0x20u;
 	/// @brief The shader path the surface names, without an extension, for example
 	///        `textures/example/wall01`; empty for a nameless entry.
 	std::string name;

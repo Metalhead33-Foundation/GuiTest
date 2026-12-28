@@ -80,6 +80,82 @@ std::shared_ptr<WaterPipelineLayout> makeWaterLayout(ResourceFactory& factory,
 	return layout;
 }
 
+/// @brief Heap layout block for the four-stage distance-tessellated water pipeline.
+struct WaterTessPipelineLayout {
+	std::array<Kld::ShaderBinaryDescriptor, 4> binaries {};
+	std::vector<Kld::AttributeDescriptor> attributes;
+	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::UniformBufferBindingLayout, 6> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+			Kld::ShaderStage::TessControl },
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+			Kld::ShaderStage::TessEvaluation },
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+			Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(WaterConstants)),
+			Kld::ShaderStage::TessControl },
+		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(WaterConstants)),
+			Kld::ShaderStage::TessEvaluation },
+		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(WaterConstants)),
+			Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SampledTextureBindingLayout, 11> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 7, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 8, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 9, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 10, Kld::TextureBindingType::TextureCube, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::ArrayTexture2D, 1,
+			Kld::ShaderStage::TessEvaluation },
+		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::ArrayTexture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 15, Kld::TextureBindingType::ArrayTexture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 16, Kld::TextureBindingType::ArrayTexture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 17, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 4> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::TessEvaluation },
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 6, 1, Kld::ShaderStage::Fragment },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+/// @brief Builds one tessellated pipeline layout for @p fragmentShader.
+std::shared_ptr<WaterTessPipelineLayout> makeWaterTessLayout(ResourceFactory& factory,
+	const char* fragmentShader)
+{
+	auto layout = std::make_shared<WaterTessPipelineLayout>();
+	layout->binaries[0] = embeddedShader("water_tess.vert").descriptor();
+	layout->binaries[1] = embeddedShader("water_tess.hull").descriptor();
+	layout->binaries[2] = embeddedShader("water_tess.domain").descriptor();
+	layout->binaries[3] = embeddedShader(fragmentShader).descriptor();
+	const VertexLayout vertexLayout =
+		VertexLayoutBuilder {}.with(VertexChannel::Position).build();
+	layout->attributes.assign(vertexLayout.attributes().begin(), vertexLayout.attributes().end());
+	layout->vertexInput.stride = vertexLayout.stride();
+	layout->vertexInput.descriptors = layout->attributes;
+	layout->binding.uniformBuffers = layout->uniformBuffers.data();
+	layout->binding.uniformBufferCount = 6u;
+	layout->binding.sampledTextures = layout->textures.data();
+	layout->binding.sampledTextureCount = 11u;
+	layout->binding.samplers = layout->samplers.data();
+	layout->binding.samplerCount = 4u;
+	factory.retain(layout);
+	return layout;
+}
+
 } // namespace
 
 MeshData waterGridMesh(std::uint32_t divisions, float extent)
@@ -139,6 +215,18 @@ WaterPass WaterPass::create(ResourceFactory& factory)
 	const auto surfaceLayout = makeWaterLayout(factory, "water_surface.frag");
 	pass.surfacePipeline_ = factory.createPipeline("LotteWaterSurface",
 		surfaceLayout->binaries.data(), 2u, &surfaceLayout->vertexInput, &surfaceLayout->binding);
+	const bool canTessellate = (factory.device() == nullptr)
+		|| factory.device()->capabilities().supportsTessellation;
+	if (canTessellate) {
+		const auto tessLayout = makeWaterTessLayout(factory, "water.frag");
+		pass.tessPipeline_ = factory.createPipeline("LotteWaterTess",
+			tessLayout->binaries.data(), 4u, &tessLayout->vertexInput, &tessLayout->binding,
+			nullptr, 3u);
+		const auto tessSurfaceLayout = makeWaterTessLayout(factory, "water_surface.frag");
+		pass.tessSurfacePipeline_ = factory.createPipeline("LotteWaterTessSurface",
+			tessSurfaceLayout->binaries.data(), 4u, &tessSurfaceLayout->vertexInput,
+			&tessSurfaceLayout->binding, nullptr, 3u);
+	}
 	pass.frameData_ = std::make_shared<FrameUniforms>();
 	pass.frameBuffer_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.frameData_.get(), pass.frameData_);
@@ -236,12 +324,14 @@ void WaterPass::recordWater(const RenderTarget& target, const FrameUniforms& fra
 		settings.foamRoughness, options.reflectionStrength);
 	constantsData_->scatterColour = glm::fvec4(settings.scatterColour, 0.0f);
 	constantsData_->bubbleColour = glm::fvec4(settings.bubbleColour, 0.0f);
-	constantsData_->foamColour = glm::fvec4(settings.foamColour, 0.0f);
+	constantsData_->foamColour = glm::fvec4(settings.foamColour,
+		std::clamp(options.tessMaxFactor, 1.0f, 64.0f));
 	constantsData_->counts = glm::uvec4(cascades, options.foamTexture != 0u ? 1u : 0u, 0u, 0u);
 	constantsData_->texelSize = glm::fvec4(
 		target.width() > 0 ? 1.0f / static_cast<float>(target.width()) : 0.0f,
 		target.height() > 0 ? 1.0f / static_cast<float>(target.height()) : 0.0f,
-		0.0f, 0.0f);
+		std::max(options.tessMinEdgeLength, 1.0e-3f),
+		std::max(options.tessDistanceScale, 0.0f));
 	*frameData_ = frame;
 	frameBuffer_.update(0, static_cast<std::uint32_t>(sizeof(FrameUniforms)), frameData_.get());
 	constantsBuffer_.update(0, static_cast<std::uint32_t>(sizeof(WaterConstants)),
@@ -255,11 +345,19 @@ void WaterPass::recordWater(const RenderTarget& target, const FrameUniforms& fra
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 		0.0f, 1.0f);
 	Material::RenderState state;
+	if (options.doubleSided) {
+		state.cull = Kld::CullMode::NoCulling;
+	}
+	const bool useTess = options.dynamicTessellation && supportsTessellation()
+		&& range.indexCount >= 3u;
 	stateCache_.reset();
 	stateCache_.record(commands, state,
 		factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise));
+	const Kld::HandleId activePipeline = useTess
+		? (surface ? tessSurfacePipeline_ : tessPipeline_).id()
+		: (surface ? surfacePipeline_ : pipeline_).id();
 	commands.push({ Kld::Opcode::BindPipeline,
-		{ .opBindPipeline = { (surface ? surfacePipeline_ : pipeline_).id() } } });
+		{ .opBindPipeline = { activePipeline } } });
 	recordBind(commands, mesh);
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, frameBuffer_.id(), 0,
@@ -307,7 +405,13 @@ void WaterPass::recordWater(const RenderTarget& target, const FrameUniforms& fra
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 6, environmentSampler_.id() } } });
 	MeshDrawRange draw = range;
 	draw.instanceCount = 1u;
-	recordDraw(commands, mesh, draw);
+	if (useTess) {
+		commands.push({ Kld::Opcode::DrawPatches, { .opDrawPatches = {
+			mesh.indexBuffer, draw.indexOffset, static_cast<std::int32_t>(draw.vertexOffset),
+			0u, draw.indexCount / 3u, 3u } } });
+	} else {
+		recordDraw(commands, mesh, draw);
+	}
 }
 
 } // namespace Gfx

@@ -10,7 +10,7 @@ namespace JS {
 /**
  * @brief C++ exception carrier for QuickJS pending errors or explicit JS error values.
  */
-class MH_SCRIPTING_API Exception : public std::exception
+class MH_SCRIPTING_QUICKJS_API Exception : public std::exception
 {
 private:
 	std::string err_str;

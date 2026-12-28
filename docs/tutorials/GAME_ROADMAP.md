@@ -79,9 +79,11 @@ invariants:
   `libKaldiGL.so`, `libKaldiGLES.so`, `libKaldiD3D11.so`, `libKaldiD3D12.so`) are loaded at run
   time via `dlopen`, from the executable's directory first (`Elv::Util::resolveModulePath`).
 - **Run compilers offline.** Shaders are compiled at build time by \ref mod_shadergen (`dxc`/`naga`)
-  and embedded into `libLotte` (\ref doc_shaders, \ref doc_offline_shaders). Script bindings are
-  generated at build time by \ref mod_scriptinggen from `mh.scripting/1` JSON descriptors
-  (\ref mod_scripting).
+  and embedded into `libLotte` (\ref doc_shaders, \ref doc_offline_shaders). Games can ship custom
+  precompiled SPIR-V shaders either as `.spv` files (`ShaderGen --spv-only`, loaded from
+  `PhysFS::System` / `.epak`) or as custom-namespace embedded C++ tables registered in
+  `Lotte::Gfx::ShaderLibrary`. Script bindings are generated at build time by \ref mod_scriptinggen
+  from `mh.scripting/1` JSON descriptors (\ref mod_scripting).
 
 At process startup in `main()`, follow `Sandbox/main.cpp`: install an address-space cap with
 `RLIMIT_AS` (default 6 GiB, overridable via `--memory-limit=MiB`) so driver reservations fit while
@@ -133,7 +135,10 @@ Stand up the renderer in the order `GameSystem` and the scene views (`GltfSceneV
 
 1. Load the configured Kaldi backend into `Lotte::Gfx::KaldiContext` and obtain its
    `ResourceFactory` and `ClipSpaceConventions` (never hardcode y-flip or depth polarity).
-2. Compile no shaders at run time: fetch embedded SPIR-V via `Lotte::Gfx::embeddedShader(name)`.
+2. Compile no shaders at run time: resolve built-in or custom precompiled SPIR-V through
+   `Lotte::Gfx::ShaderLibrary` (in-memory overrides, game-embedded tables, mounted
+   `Elv::Io::System`/`PhysFS` roots, and built-in `embeddedShader(name)` fallback), author custom
+   materials in `.lss` with `shadingModel custom`, and call `SceneRenderCache::setShaderLibrary()`.
    To drop down to raw `Kld::GfxOp` or OOP proxies, follow \ref doc_kaldi_tutorial.
 3. Build a `Lotte::Scene::SceneGraph` holding your transforms (double-precision with
    `FloatingOrigin` for large worlds), `SceneStaticMesh`, `SceneLight`, `SceneCamera`,
@@ -185,7 +190,10 @@ Lotte's GUI is built for real in-game interfaces rather than debug overlays:
    `WorldHud`, and rich UI controls (`ResourceBar`, `ItemSlot`, `RadialMenu`, `CompassStrip`,
    `TacticalMap`, `DialogueView`, `ModelPreview`, `GameOptions`, `NodeGraphCanvas`).
 5. Use `CustomShaderEffect` for stylized widgets — the poster child is an SDF/MSDF/MSDFA label
-   driven by a custom shader for glowing, metallic, or flame typography.
+   driven by a custom shader for glowing, metallic, or flame typography. Load custom UI/text SPIR-V
+   shaders through `ShaderLibrary` or `Elv::Io::System` via
+   `KaldiGuiRenderer::registerNamedCustomEffect()` and `TextRenderer::registerCustomShader()` +
+   `pushCustomShader()`/`popCustomShader()`.
 6. Wire `AtSpiBridge` if your game ships screen-reader accessibility.
 
 See \ref doc_tutorial_ingame_gui for the C++ in-game toolkit and \ref doc_gui_tutorial for your

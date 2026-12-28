@@ -171,11 +171,32 @@ bool JklCuller::build(const JklMap& map, std::span<const glm::uvec2> materialSiz
 		drawable.firstIndex = firstIndex;
 		drawable.indexCount = static_cast<std::uint32_t>(triangleIndices_.size()) - firstIndex;
 		drawable.translucent = surf.isTranslucent();
+		drawable.water = [&]() {
+			if (surf.material >= 0
+				&& static_cast<std::size_t>(surf.material) < map.materials.size()) {
+				std::string lower = map.materials[static_cast<std::size_t>(surf.material)].name;
+				for (char& ch : lower) {
+					if (ch >= 'A' && ch <= 'Z')
+						ch = static_cast<char>(ch - 'A' + 'a');
+				}
+				if (lower.find("water") != std::string::npos || lower.rfind("wat", 0) == 0)
+					return true;
+			}
+			return false;
+		}();
 		drawable.surfaceIndex = static_cast<std::uint32_t>(surfIdx);
 		if (surf.adjoin >= 0 && static_cast<std::size_t>(surf.adjoin) < map.adjoins.size()) {
 			const JklAdjoin& adj = map.adjoins[static_cast<std::size_t>(surf.adjoin)];
 			if (adj.mirror >= 0 && static_cast<std::size_t>(adj.mirror) < map.adjoins.size()) {
 				const JklAdjoin& mirrorAdj = map.adjoins[static_cast<std::size_t>(adj.mirror)];
+				if (surf.sector >= 0 && static_cast<std::size_t>(surf.sector) < map.sectors.size()
+					&& mirrorAdj.sector >= 0
+					&& static_cast<std::size_t>(mirrorAdj.sector) < map.sectors.size()) {
+					if (map.sectors[static_cast<std::size_t>(surf.sector)].isUnderwater()
+						!= map.sectors[static_cast<std::size_t>(mirrorAdj.sector)].isUnderwater()) {
+						drawable.water = true;
+					}
+				}
 				if (mirrorAdj.surface >= 0 &&
 					mirrorAdj.surface != static_cast<std::int32_t>(surfIdx) &&
 					mirrorAdj.sector >= 0 &&
@@ -229,6 +250,8 @@ bool JklCuller::build(const JklMap& map, std::span<const glm::uvec2> materialSiz
 	std::vector<std::uint32_t> order(drawables_.size());
 	std::iota(order.begin(), order.end(), 0u);
 	std::stable_sort(order.begin(), order.end(), [this](std::uint32_t a, std::uint32_t b) {
+		if (drawables_[a].water != drawables_[b].water)
+			return !drawables_[a].water;
 		if (drawables_[a].translucent != drawables_[b].translucent)
 			return !drawables_[a].translucent;
 		return drawables_[a].material < drawables_[b].material;
@@ -385,13 +408,15 @@ void JklCuller::cull(const Elv::Util::Frustum& frustum, const glm::vec3& eye,
 				continue;
 		}
 		if (!out.batches.empty() && out.batches.back().material == d.material &&
-			out.batches.back().translucent == d.translucent) {
+			out.batches.back().translucent == d.translucent &&
+			out.batches.back().water == d.water) {
 			out.batches.back().indexCount += d.indexCount;
 		} else {
 			out.batches.push_back(JklBatch { d.material,
 											 static_cast<std::uint32_t>(out.indices.size()),
 											 d.indexCount,
-											 d.translucent });
+											 d.translucent,
+											 d.water });
 		}
 		out.indices.insert(out.indices.end(), triangleIndices_.begin() + d.firstIndex,
 						   triangleIndices_.begin() + d.firstIndex + d.indexCount);

@@ -27,7 +27,7 @@ float4 main(VsOutput input) : SV_Target {
     }
     float4 raw = textTexture.Sample(textSampler, input.uv);
     float distance = (input.params.x < 0.5) ? raw.r : median3(raw.r, raw.g, raw.b);
-    float pxRange = max(max(input.params.y, input.params.z), 1.0);
+    float pxRange = max(sqrt(max(input.params.y, 1.0) * max(input.params.z, 1.0)), 1.0);
     // params.w is the weight threshold offset *in pixels*, so it belongs in the
     // distance domain, not in the alpha domain: adding it after the pxRange
     // conversion made a 1.4 px dilation saturate the whole glyph quad (the padding

@@ -623,12 +623,25 @@ TEST_CASE("Glyph layout applies the SDF padding runway", "[font][layout]")
 	CHECK(layout.endOffset.y == Catch::Approx(80.0f));
 	CHECK(layout.height == Catch::Approx(88.0f)); // last baseline + descender
 
-	// Italic shear follows the unpadded glyph height.
+	// Italic shear follows the unpadded glyph height and tilts the top edge forward in Y-down space.
 	TextAttributes italic = attributes;
 	italic.italic = true;
 	const TextLayout italicLayout = layoutRuns({ TextRun{ U"A", italic } }, lookup, options);
 	REQUIRE(italicLayout.glyphs.size() == 1);
-	CHECK(italicLayout.glyphs.front().shear == Catch::Approx(5.0f));
+	CHECK(italicLayout.glyphs.front().shear == Catch::Approx(10.0f * ItalicShear));
+	struct MockMapping {
+		bool mapGlyph(char32_t, glm::fvec2& uv0, glm::fvec2& uv1) const
+		{
+			uv0 = glm::fvec2(0.0f);
+			uv1 = glm::fvec2(1.0f);
+			return true;
+		}
+		std::uint32_t pageForGlyph(char32_t) const { return 0u; }
+	};
+	GlyphQuad italicQuad;
+	REQUIRE(buildGlyphQuad(italicLayout.glyphs.front(), MockMapping{}, italicQuad));
+	CHECK(italicQuad.position[0].x > italicQuad.position[2].x);
+	CHECK(italicQuad.position[1].x > italicQuad.position[3].x);
 }
 
 TEST_CASE("SVG-backed faces scale against the viewport, and hand-built faces fall back", "[font][layout]")

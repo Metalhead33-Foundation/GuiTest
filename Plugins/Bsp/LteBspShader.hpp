@@ -76,6 +76,8 @@ struct BspShaderInfo {
 	bool sortDecal = false;
 	/// @brief True when the shader declares `surfaceparm trans`, `water`, `slime`, `lava` or `alphashadow`.
 	bool translucent = false;
+	/// @brief True when the shader declares `surfaceparm water`.
+	bool water = false;
 	/// @brief True when stage 0 explicitly specified `depthWrite`.
 	bool hasExplicitDepthWrite = false;
 	/// @brief Whether the surface writes depth (defaults to true for opaque, false for blended).

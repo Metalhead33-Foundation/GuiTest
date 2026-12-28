@@ -219,13 +219,15 @@ public:
 	 * @param state Optional fixed-function state the pipeline carries from creation
 	 *        (`Kld::GraphicsPipelineState`, `OpCreatePipeline::state`); null keeps the dynamic
 	 *        state every `OpSet*State` records. Must stay alive until @ref submit().
+	 * @param patchControlPoints Control points per patch for tessellation pipelines (`0` for non-tessellating).
 	 */
 	Lotte::Pipeline createPipeline(const char* name,
 				      const Kld::ShaderBinaryDescriptor* shaderBinaries,
 				      std::uint32_t shaderBinaryCount,
 				      const Kld::VertexDescriptor* vertexInput,
 				      const Kld::PipelineBindingLayout* bindingLayout = nullptr,
-				      const Kld::GraphicsPipelineState* state = nullptr);
+				      const Kld::GraphicsPipelineState* state = nullptr,
+				      std::uint32_t patchControlPoints = 0);
 
 	/**
 	 * @brief Records a compute pipeline creation.

@@ -18,7 +18,15 @@ deleted with it.
 ```text
 ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] [--debug-info]
           [--baseline <stats-file>] [--write-stats <stats-file>]
+          [--spv-only] [--output-stem <name>]
+          [--namespace <ns>] [--symbol-prefix <prefix>]
 ```
+
+For custom game shaders, `--spv-only` emits standalone `.spv` files suitable for loading through
+`Elv::Io::System` (`PhysFS::System`) and `Lotte::Gfx::ShaderLibrary`, while `--output-stem`,
+`--namespace`, and `--symbol-prefix` emit a standalone C++ table with an inline
+`embeddedShaders()` helper that games can register via
+`ShaderLibrary::registerEmbeddedTable()`.
 
 ## 2. What it owns
 

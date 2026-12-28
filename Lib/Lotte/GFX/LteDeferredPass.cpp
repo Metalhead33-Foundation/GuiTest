@@ -119,6 +119,7 @@ glm::vec3 shadeDeferredSample(const GBufferSample& sample,
 }
 
 struct DeferredPass::GBufferLayout {
+	Pipeline shaderProgram;
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
 	std::array<Kld::UniformBufferBindingLayout, 3> uniformBuffers { {
@@ -143,6 +144,7 @@ struct DeferredPass::GBufferLayout {
 };
 
 struct DeferredPass::LightingLayout {
+	ShaderBinary computeBinary;
 	Kld::ShaderBinaryDescriptor shader {};
 	std::array<Kld::SampledTextureBindingLayout, 5> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
@@ -177,6 +179,38 @@ DeferredPass& DeferredPass::operator=(DeferredPass&&) noexcept = default;
 DeferredPass DeferredPass::create(ResourceFactory& factory,
 								  std::uint16_t width,
 								  std::uint16_t height,
+								  Kld::TextureFormat hdrFormat,
+								  Kld::TextureFormat depthFormat)
+{
+	return DeferredPass::create(factory, width, height, DeferredShaderOverrides {}, hdrFormat,
+								depthFormat);
+}
+
+DeferredPass DeferredPass::create(ResourceFactory& factory,
+								  std::uint16_t width,
+								  std::uint16_t height,
+								  const ShaderLibrary& library,
+								  const Material::CustomShaderSpec& spec,
+								  Kld::TextureFormat hdrFormat,
+								  Kld::TextureFormat depthFormat)
+{
+	DeferredShaderOverrides overrides;
+	if (!spec.vertex.empty()) {
+		overrides.gbufferVertex = library.require(spec.vertex, Kld::ShaderStage::Vertex);
+	}
+	if (!spec.fragment.empty()) {
+		overrides.gbufferFragment = library.require(spec.fragment, Kld::ShaderStage::Fragment);
+	}
+	if (!spec.compute.empty()) {
+		overrides.lightingCompute = library.require(spec.compute, Kld::ShaderStage::Compute);
+	}
+	return DeferredPass::create(factory, width, height, overrides, hdrFormat, depthFormat);
+}
+
+DeferredPass DeferredPass::create(ResourceFactory& factory,
+								  std::uint16_t width,
+								  std::uint16_t height,
+								  const DeferredShaderOverrides& shaders,
 								  Kld::TextureFormat hdrFormat,
 								  Kld::TextureFormat depthFormat)
 {
@@ -218,14 +252,21 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 
 	const EmbeddedShader& vert = embeddedShader("lambert.vert");
 	const EmbeddedShader& frag = embeddedShader("gbuffer.frag");
-	Pipeline shaderProgram(
-		{ ShaderBinary(vert.stage, vert.wordSpan()),
-		  ShaderBinary(frag.stage, frag.wordSpan()) },
-		canonicalAttributes(), sizeof(CanonicalDeferredVertex));
+	ShaderBinary vertBin = shaders.gbufferVertex
+		? *shaders.gbufferVertex
+		: ShaderBinary(vert.stage, vert.wordSpan());
+	ShaderBinary fragBin = shaders.gbufferFragment
+		? *shaders.gbufferFragment
+		: ShaderBinary(frag.stage, frag.wordSpan());
 
+	// Keep the owning Pipeline and descriptors inside the retained shared_ptr so
+	// OpCreatePipeline's raw pointers stay valid until queue submission.
 	auto gLayout = std::make_shared<GBufferLayout>();
-	gLayout->binaries = shaderProgram.shaderDescriptors();
-	gLayout->vertexInput = shaderProgram.vertexInput();
+	gLayout->shaderProgram = Pipeline(
+		{ std::move(vertBin), std::move(fragBin) },
+		canonicalAttributes(), sizeof(CanonicalDeferredVertex));
+	gLayout->binaries = gLayout->shaderProgram.shaderDescriptors();
+	gLayout->vertexInput = gLayout->shaderProgram.vertexInput();
 	gLayout->binding.uniformBuffers = gLayout->uniformBuffers.data();
 	gLayout->binding.uniformBufferCount = static_cast<std::uint32_t>(gLayout->uniformBuffers.size());
 	gLayout->binding.sampledTextures = gLayout->sampledTextures.data();
@@ -233,6 +274,7 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 	gLayout->binding.samplers = gLayout->samplers.data();
 	gLayout->binding.samplerCount = static_cast<std::uint32_t>(gLayout->samplers.size());
 	factory.retain(gLayout);
+	pass.gbufferLayout_ = gLayout;
 	pass.gbufferPipeline_ = factory.createPipeline(
 		"LotteDeferredGBuffer",
 		gLayout->binaries.data(),
@@ -242,7 +284,10 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 
 	const EmbeddedShader& comp = embeddedShader("deferred_lighting.comp");
 	auto lLayout = std::make_shared<LightingLayout>();
-	lLayout->shader = comp.descriptor();
+	lLayout->computeBinary = shaders.lightingCompute
+		? *shaders.lightingCompute
+		: ShaderBinary(comp.stage, comp.wordSpan());
+	lLayout->shader = lLayout->computeBinary.descriptor();
 	lLayout->binding.sampledTextures = lLayout->sampledTextures.data();
 	lLayout->binding.sampledTextureCount = static_cast<std::uint32_t>(lLayout->sampledTextures.size());
 	lLayout->binding.samplers = lLayout->samplers.data();
@@ -284,9 +329,11 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 	struct DrawBuffers {
 		Buffer object;
 		Buffer surface;
+		Kld::HandleId pipelineId = 0;
 	};
 	std::vector<DrawBuffers> perDraw;
 	perDraw.reserve(draws.size());
+	const Kld::HandleId defaultPipelineId = gbufferPipeline_.id();
 	for (const DeferredDraw& draw : draws) {
 		auto objData = std::make_shared<ObjectUniforms>();
 		objData->model = draw.model;
@@ -305,6 +352,18 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		buffers.surface = factory_->createBuffer(
 			static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
 			Kld::BUFFER_USAGE_UNIFORM, surfPtr);
+		buffers.pipelineId = defaultPipelineId;
+		if (draw.customPipeline != nullptr) {
+			if (draw.pipelineCache == nullptr) {
+				throw std::logic_error(
+					"DeferredPass::recordGeometry: DeferredDraw::customPipeline requires pipelineCache");
+			}
+			Material::RenderState state {};
+			state.cull = draw.cull;
+			buffers.pipelineId = draw.pipelineCache->acquire(
+				*factory_, "LotteDeferredGBufferCustom", *draw.customPipeline, state,
+				Kld::FrontFace::CounterClockwise, &gbufferLayout_->binding);
+		}
 		perDraw.push_back(std::move(buffers));
 	}
 
@@ -336,6 +395,7 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 	blendState.colorWriteMask = static_cast<std::uint8_t>(Kld::COLOR_WRITE_ALL);
 	KldOopDetail::setBlendState(commands, blendState);
 
+	Kld::HandleId activePipeline = defaultPipelineId;
 	gbufferPipeline_.bind();
 	linearSampler_.bind(1);
 	commands.push({ Kld::Opcode::BindUniformBuffer,
@@ -344,6 +404,11 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 
 	for (std::size_t i = 0; i < draws.size(); ++i) {
 		const DeferredDraw& draw = draws[i];
+		if (perDraw[i].pipelineId != activePipeline) {
+			commands.push({ Kld::Opcode::BindPipeline,
+				{ .opBindPipeline = { perDraw[i].pipelineId } } });
+			activePipeline = perDraw[i].pipelineId;
+		}
 		Kld::OpSetRasterizerState raster {};
 		raster.cullMode = draw.cull;
 		raster.frontFace = Kld::FrontFace::CounterClockwise;

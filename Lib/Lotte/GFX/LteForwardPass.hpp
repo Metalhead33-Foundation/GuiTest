@@ -125,6 +125,7 @@
 #include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
+#include <Lotte/GFX/LteShaderLibrary.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
@@ -547,6 +548,21 @@ public:
 							  GraphicsPipelineCache* cache = nullptr);
 
 	/**
+	 * @brief Creates a forward pass by resolving custom stages through @p library.
+	 *
+	 * Falls back to @p fallbackVertex / @p fallbackFragment for stages omitted by @p spec.
+	 */
+	static ForwardPass createFromShaders(ResourceFactory& factory,
+										 const ShaderLibrary& library,
+										 const Material::CustomShaderSpec& spec,
+										 std::vector<Kld::AttributeDescriptor> attributes,
+										 std::size_t stride,
+										 bool skinned = false,
+										 GraphicsPipelineCache* cache = nullptr,
+										 std::string_view fallbackVertex = "lambert.vert",
+										 std::string_view fallbackFragment = "lambert.frag");
+
+	/**
 	 * @brief Creates the instanced pipeline: the per-instance SSBO at slot 1 of set 3.
 	 * @param factory Factory that records every create/destroy command.
 	 * @param pipeline The shader binaries and vertex input; the vertex module is
@@ -855,6 +871,19 @@ public:
 						   Kld::FrontFace frontFace);
 	/** @brief Drops a state-baked pipeline; the pass binds the pipeline it was built with again. */
 	void clearRenderState() noexcept;
+	/**
+	 * @brief Temporarily binds a custom @ref Pipeline (with @p state baked via @p cache).
+	 * @param customPipeline Custom graphics pipeline sharing this pass's binding layout, or null
+	 *        to fall back to the pass's own pipeline.
+	 * @param cache Material-to-pipeline cache owning the resulting handle.
+	 * @param state Material render state to bake in.
+	 * @param frontFace Front-face winding paired with @p state.
+	 * @return The active pipeline handle.
+	 */
+	[[nodiscard]] Kld::HandleId setCustomPipeline(const Pipeline* customPipeline,
+												  MaterialPipelineCache& cache,
+												  const Material::RenderState& state,
+												  Kld::FrontFace frontFace);
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -1118,6 +1147,8 @@ public:
 		Kld::FrontFace frontFace = Kld::FrontFace::CounterClockwise;
 		/** @brief Optional cache supplying state-baked pipelines; null uses the pass pipeline. */
 		MaterialPipelineCache* pipelineCache = nullptr;
+		/** @brief Optional per-draw custom graphics pipeline overriding the pass pipeline. */
+		const Pipeline* customPipeline = nullptr;
 		/** @brief Per-instance storage buffer handle (instanced passes only). */
 		Kld::HandleId instanceBuffer = 0u;
 		/** @brief Number of instances in @ref instanceBuffer (instanced passes only). */

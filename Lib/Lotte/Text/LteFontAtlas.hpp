@@ -440,10 +440,9 @@ bool buildGlyphQuad(const PlacedGlyph& glyph, const Mapping& mapping, GlyphQuad&
 	quad.position[2] = glm::fvec2(topLeft.x, bottomRight.y);
 	quad.position[3] = bottomRight;
 	if (glyph.shear != 0.0f) {
-		// Italic shear shifts the bottom edge only; the original applied `xdiff`
-		// to the two vertices with the larger `y`.
-		quad.position[2].x += glyph.shear;
-		quad.position[3].x += glyph.shear;
+		// Y grows downwards, so shifting the top edge right tilts glyphs forward (`/`).
+		quad.position[0].x += glyph.shear;
+		quad.position[1].x += glyph.shear;
 	}
 	quad.uv[0] = uv0;
 	quad.uv[1] = glm::fvec2(uv1.x, uv0.y);

@@ -44,25 +44,33 @@ the next person who is tempted to answer the question from a blog post.
 | \subpage lf_charters | **The commissionable units.** One charter per shortlisted cluster: scope, pinned candidates, questions, the bar for "feasible", the budget cap, the deliverable, the stop conditions, owner and date. |
 | \subpage lf_evidence | **The receipts.** Every external source with its retrieval date and tier, the in-repo evidence it leans on, and — explicitly — what was *not* verified. |
 | \subpage lf2_index | **The `LF-2` set.** The commissioned full studies: the verdict table, the three engine findings, the budget, and the reading order for the reports below. |
+| \subpage lf2_clusters | **The `LF-2` cluster reports (`S1`–`S5`, `L6`–`L12`).** Consolidated core-module reports for C/C++, Rust/TinyGo/Zig, AssemblyScript, Kotlin/Dart/MoonBit, Lua, and Go (`T09`), plus untested dispositions. |
 | \subpage lf2_abi | **Cross-language ABI amendment.** The two call directions, synthetic host modules, core `Callable` versus component Canonical ABI, and the scalar-to-GC difficulty matrix per language. |
-| \subpage lf2_s1 | `S1` — C/C++ toolchain and ABI: five arms, all 🟩 green (the last one after the `LE-8` translation). |
-| \subpage lf2_s2 | `S2` — the LLVM-family languages: Rust (two targets), TinyGo and Zig, all 🟩 green. |
-| \subpage lf2_s3 | `S3` — AssemblyScript (and TypeScript by inheritance): 🟩 green, building on the harness evidence. |
-| \subpage lf2_s4 | `S4` — the WasmGC languages: Kotlin/Wasm in two target forms, Dart and MoonBit; the `F3` engine finding and its fix. |
-| \subpage lf2_s5 | `S5` — a guest scripting VM: Lua 5.4.8 built with wasi-sdk, 🟩 green. |
-| \subpage lf2_l6_l12 | The coverage note: every untested non-killed row, with the reason and the condition that would start it (and the `T09` Go arm). |
 | \subpage lf2_toolchains | The acquisition map: the producer that emits a module and where it is obtained, with the three module shapes (`wasip1`, `bare`, `js-host`). |
 | \subpage lf2_evidence | The `LF-2` evidence log: toolchains, module hashes, transcripts, and `F1`–`F3` with their reproductions. |
 | \subpage lf2_deep_f1 | `F1` deep study: the libjit optimizer bug, the minimal repro, and the backend fix (`WASM.COMPILE.FUNCTION_FAILED`, level-0 default, context poisoning). |
 | \subpage lf2_deep_f2 | `F2` deep study: the `delegate`-skips-a-catch shape, the verified `wasm-opt --translate-to-exnref` workaround, and the escape-block translation that made the workaround optional. |
 | \subpage lf2_deep_f3 | `F3` deep study and fix: the bottom-type rule, the three defects it exposed, and the one still open (`F3d`). |
 | \subpage lf4_index | **The `LF-4` set.** The component-model counterpart of `LF-2`: the arms, the bar, the four verdict tables, the `GAP-20`–`GAP-25` findings, and the reading order. |
-| \subpage lf4_s1 | `S1` — C# through `componentize-dotnet`: 🟨 Yellow, stopped at the host-import seam by the missing WASI 0.2 shim (`GAP-20`/`GAP-21` blocked load, both closed). |
-| \subpage lf4_s2 | `S2` — C and C++ through wasi-sdk: two 🟩 Green (import-free) and one 🟨 Yellow (the same source with one libc call). |
-| \subpage lf4_s3 | `S3` — Go and TinyGo: two 🟨 Yellow, 2.5 MB and 22 KB, the same kind of blocker (`GAP-20` and, for Go, `GAP-22` closed; the WASI shim remains). |
-| \subpage lf4_s4 | `S4` — Rust `wasm32-wasip2`: 🟩 Green. |
-| \subpage lf4_s5 | `S5` — MoonBit: 🟩 Green, 3,236 bytes. |
+| \subpage lf4_arms | **The `LF-4` component arm reports (`S1`–`S5`).** Consolidated component reports for C#, C/C++, Go, TinyGo, Rust, and MoonBit — all 🟩 Green after `GAP-20`–`GAP-25`. |
 | \subpage lf4_evidence | The `LF-4` evidence log: toolchains, hashes, transcripts from all four runs, the findings' reproductions, the reference-host cross-check, and what wasi-sdk 34.0 contains. |
+
+### Quick Language Reference
+
+| Language | Core (`LF-2`) | Component (`LF-4`) | Runtime / WASI shape | Notes |
+|---|---|---|---|---|
+| **AssemblyScript** *(recommended)* | 🟩 Green (`S3`) | — | Linear memory (`--runtime stub` or `incremental`) | MhLib's canonical Wasm game language; TypeScript syntax matching Tier-1 QuickJS |
+| **C / C++** (`clang`, `wasi-sdk`, Emscripten) | 🟩 Green (`S1`) | 🟩 Green (`S2`) | Bare, reactor `wasip1`, or `wasip2` | Use reactor (`-mexec-model=reactor` / `--no-entry`); `F1` & `F2`/`LE-8` fixed |
+| **Rust** | 🟩 Green (`S2`) | 🟩 Green (`S4`) | `unknown-unknown`, `wasip1`, or `wasip2` | Native `wasm32-wasip2` component target; `panic=abort` tested |
+| **Zig** | 🟩 Green (`S2`) | — | `wasm32-freestanding` (108 B) | Pass `-rdynamic` to keep exports |
+| **TinyGo** | 🟩 Green (`S2`) | 🟩 Green (`S3`) | `wasip1` or `wasip2` (22 KB, 4 imports) | Upstream marks component tooling unmaintained |
+| **Go** | 🟩 Green (`L8` `T09`) | 🟩 Green (`S3`) | `wasip1` (`-buildmode=c-shared`) or `componentize-go` | Call `_initialize` before `//go:wasmexport`; ~2.5–2.9 MB runtime |
+| **MoonBit** | 🟩 Green (`S4`) | 🟩 Green (`S5`) | `wasm-gc` (359 B) or component (3,236 B) | Smallest component artifact in the study |
+| **C#** | Untested (`L7`) | 🟩 Green (`S1`) | `componentize-dotnet` (2.2 MB, 18 WASI 0.2 imports) | Requires WASI 0.2 host (`\ref doc_wasi` in MhLib) |
+| **Kotlin/Wasm** | 🟩 Green (`wasmWasi`) / 🟥 Red (`wasmJs`) | — | `wasmWasi` (3 WASI imports) | Avoid `wasmJs` (696 JS-host imports) |
+| **Dart** | 🟨 Yellow (`S4`) | — | `--standalone` (`dart:*` JS glue) | Canonical-type-ref issue + JS-glue imports |
+| **Java** | Untested (`L7`) | — | `TeaVM` / `JWebAssembly` (standalone) | Avoid JS-hosted wrappers (GraalVM Web Image, CheerpJ) — see [`TOOLCHAINS.md`](TOOLCHAINS.md) |
+| **Lua 5.4** | 🟩 Green (`S5`) | — | Guest VM via `wasi-sdk` (17 WASI imports) | `setjmp`/`longjmp` handled by legacy-EH rewrite |
 
 Reading order for a decision: `TRIAGE.md` §5 (is my language on the list, and
 what is its blocker?) → `CLUSTERING.md` §3/§6 (which study would answer it?) →
@@ -135,7 +143,7 @@ imports the engine does not ship.
 | `LF-0` — define the studies and the gate | `✅` [`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) |
 | `LF-0a` — entry-gate readiness audit | `✅` 2026-10-30, [`READINESS_AUDIT.md`](../READINESS_AUDIT.md) |
 | `LF-1` — pre-feasibility / scoping study | `✅` **this folder**, 2026-10-30, and **re-screened** the same day after `LE-1`…`LE-6` landed ([`TRIAGE.md`](TRIAGE.md) §6.9) |
-| `LF-2` — full feasibility studies | `✅` **run** 2026-10-30 by the repository owner's commission (`T3` recorded in [`LF2_INDEX.md`](LF2_INDEX.md)): five chartered clusters, **15 arms** built and run, three engine findings (`F1`–`F3`); **not exhaustive** — 83 non-killed rows remain untested with a named condition ([`LF2_L6_L12.md`](LF2_L6_L12.md) §5) |
+| `LF-2` — full feasibility studies | `✅` **run** 2026-10-30 by the repository owner's commission (`T3` recorded in [`LF2_INDEX.md`](LF2_INDEX.md)): five chartered clusters, **16 arms** built and run, three engine findings (`F1`–`F3`); **not exhaustive** — 82 non-killed rows remain untested or inherited with a named condition ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.3) |
 | `LF-4` — component-model feasibility | `✅` **run** 2026-11-16 by the same owner's commission: **7 arms** over C#, C/C++, Go, TinyGo, Rust and MoonBit, run four times; **every arm 🟩 Green** after `GAP-20`–`GAP-25` were closed (the last one found only because a 🟥 Red that blamed Go's toolchain did not reproduce on wasmtime); [`LF4_INDEX.md`](LF4_INDEX.md) |
 | `LF-3` — the support decision | **Not started.** `F1`–`F3` and the WASI 0.2 shim question are its input; it may reject every verdict. |
 

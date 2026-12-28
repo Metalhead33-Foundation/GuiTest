@@ -43,6 +43,7 @@ INCLUDEPATH += $$PWD/..
 isEmpty(SCRIPTING_GEN_CLI): SCRIPTING_GEN_CLI = $$MHLIB_BUILD_DIR/Tools/ScriptingGen/ScriptingGen
 SCRIPTING_GEN_DIR = $$OUT_PWD/generated
 SCRIPTING_DESCRIPTORS = $$files($$PWD/JS/Descriptors/*.json)
+SCRIPTING_DESCRIPTORS += $$PWD/../Plugins/Scripting/Descriptors/Random.json
 INCLUDEPATH += $$SCRIPTING_GEN_DIR
 
 scriptinggen_hpp.name = ScriptingGen header $$QMAKE_FILE_IN
@@ -70,6 +71,7 @@ SOURCES += main.cpp sandbox.cpp \
     JklScene.cpp \
     BuildScene.cpp \
     DaggerfallScene.cpp \
+    FancyWaterOverlay.cpp \
     RenderSurfaceView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
@@ -83,21 +85,7 @@ SOURCES += main.cpp sandbox.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
-    ThemeHotReloader.cpp \
-    JS/Wrappers/GUI/JsGuiCheckBox.cpp \
-    JS/Wrappers/GUI/JsGuiComboBox.cpp \
-    JS/Wrappers/GUI/JsGuiMenuBar.cpp \
-    JS/Wrappers/GUI/JsGuiModels.cpp \
-    JS/Wrappers/GUI/JsGuiSplitter.cpp \
-    JS/Wrappers/GUI/JsGuiLabel.cpp \
-    JS/Wrappers/GUI/JsGuiTextInput.cpp \
-    JS/Wrappers/GUI/JsGuiWidget.cpp \
-    JS/Wrappers/GUI/JsGuiLayout.cpp \
-    JS/Wrappers/GUI/JsGuiSlider.cpp \
-    JS/Wrappers/GUI/JsGuiDial.cpp \
-    JS/Wrappers/GUI/JsGuiWrappers.cpp \
-    JS/Wrappers/System/JsSystem.cpp \
-    JS/Wrappers/Util/JsRandom.cpp
+    ThemeHotReloader.cpp
 HEADERS += sandbox.hpp \
     AppSystem.hpp \
     SceneView.hpp \
@@ -107,6 +95,7 @@ HEADERS += sandbox.hpp \
     JklScene.hpp \
     BuildScene.hpp \
     DaggerfallScene.hpp \
+    FancyWaterOverlay.hpp \
     RenderSurfaceView.hpp \
     AudioLock.hpp \
     SoundPrepare.hpp \
@@ -125,23 +114,11 @@ HEADERS += sandbox.hpp \
     ThemeHotReloader.hpp \
     ScriptHost.hpp \
     JS/Wrappers/Audio/AudioHost.hpp \
+    JS/Wrappers/GUI/GuiHost.hpp \
     JS/Wrappers/GUI/GuiWidgetBridge.hpp \
-    JS/Wrappers/GUI/JsGuiCheckBox.hpp \
-    JS/Wrappers/GUI/JsGuiComboBox.hpp \
-    JS/Wrappers/GUI/JsGuiMenuBar.hpp \
-    JS/Wrappers/GUI/JsGuiModels.hpp \
-    JS/Wrappers/GUI/JsGuiSplitter.hpp \
-    JS/Wrappers/GUI/JsGuiLabel.hpp \
-    JS/Wrappers/GUI/JsGuiTextInput.hpp \
-    JS/Wrappers/GUI/JsGuiWidget.hpp \
-    JS/Wrappers/GUI/JsGuiLayout.hpp \
-    JS/Wrappers/GUI/JsGuiSlider.hpp \
-    JS/Wrappers/GUI/JsGuiDial.hpp \
-    JS/Wrappers/GUI/JsGuiWrappers.hpp \
     JS/Wrappers/Io/IoHost.hpp \
     JS/Wrappers/Localization/LocalizationHost.hpp \
-    JS/Wrappers/System/JsSystem.hpp \
-    JS/Wrappers/Util/JsRandom.hpp
+    JS/Wrappers/System/SystemHost.hpp
 
 # The Sandbox renders its cursor images from `cursors/`; qmake's file_copies
 # feature mirrors them into the build directory next to the executable, so the
@@ -189,6 +166,15 @@ gfx_fld.files = $$files($$PWD/gfx/*)
 gfx_fld.path = $$OUT_PWD/gfx
 COPIES += gfx_fld
 
+# Co-locate all built runtime shared libraries (core, plugins, WasmJIT backends,
+# and every built Kaldi renderer backend) beside the Sandbox executable so runtime
+# discovery matches the shipped-game layout.
+!isEmpty(MHLIB_RUNTIME_LIBS) {
+    runtime_libs.files = $$MHLIB_RUNTIME_LIBS
+    runtime_libs.path = $$OUT_PWD
+    COPIES += runtime_libs
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Offline shader compilation
 #
@@ -213,8 +199,10 @@ QMAKE_EXTRA_COMPILERS += sandbox_shader
 DISTFILES += \
     README.md \
     JS/Descriptors/Audio.json \
+    JS/Descriptors/GUI.json \
     JS/Descriptors/IO.json \
     JS/Descriptors/Localization.json \
+    JS/Descriptors/System.json \
     package.json \
     scripts/main.ts \
     scripts/tsconfig.json \

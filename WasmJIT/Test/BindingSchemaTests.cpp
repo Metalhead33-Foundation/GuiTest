@@ -3730,3 +3730,109 @@ int main()
 	INFO(readText(witLogPath));
 	REQUIRE(std::system(command.c_str()) == 0);
 }
+
+TEST_CASE("WITX Preview 1 ABI lowering handles repr, lists, expected retptrs, and nested comments",
+		"[bindings][witx]")
+{
+	const std::string source = R"(
+(; outer comment (; nested comment ;) still outer ;)
+(module $wasi_abi_probe
+  (typename $errno (enum (@witx tag u16) $success $inval))
+  (typename $filesize (@witx repr u64) u64)
+  (typename $bytes (list u8))
+  (typename $pair (tuple $filesize $filesize))
+  (@interface func (export "probe_read")
+    (param $len $filesize)
+    (param $buf $bytes)
+    (param $label string)
+    (result $error (expected $pair (error $errno)))
+  )
+)
+)";
+	const std::filesystem::path path = std::filesystem::temp_directory_path()
+			/ "wasmjit-test-witx-abi.witx";
+	writeTextFile(path, source);
+	std::string error;
+	const auto schema = WASM::Bindings::witxSchemaFromFile(
+			path, WASM::Bindings::Direction::GuestToHost, "", error);
+	std::filesystem::remove(path);
+	REQUIRE(error.empty());
+	REQUIRE(schema.module == "wasi_abi_probe");
+	REQUIRE(schema.imports.size() == 1u);
+
+	const auto& entry = schema.imports[0];
+	REQUIRE(entry.name == "probe_read");
+	// Expected Core ABI params:
+	// len (i64), buf_ptr (i32), buf_len (i32), label_ptr (i32), label_len (i32),
+	// retptr0 (i32), retptr1 (i32) -> 7 params, 1 i32 result ($errno).
+	REQUIRE(entry.function.params.size() == 7u);
+	REQUIRE(entry.function.params[0].kind == WASM::Bindings::ValueKind::I64);
+	REQUIRE(entry.function.params[1].kind == WASM::Bindings::ValueKind::I32);
+	REQUIRE(entry.function.params[2].kind == WASM::Bindings::ValueKind::I32);
+	REQUIRE(entry.function.params[3].kind == WASM::Bindings::ValueKind::I32);
+	REQUIRE(entry.function.params[4].kind == WASM::Bindings::ValueKind::I32);
+	REQUIRE(entry.function.params[5].kind == WASM::Bindings::ValueKind::I32);
+	REQUIRE(entry.function.params[6].kind == WASM::Bindings::ValueKind::I32);
+	REQUIRE(entry.function.results.size() == 1u);
+	REQUIRE(entry.function.results[0].kind == WASM::Bindings::ValueKind::I32);
+	REQUIRE(entry.argNames.size() == 7u);
+	REQUIRE(entry.argNames[5] == "retptr0");
+	REQUIRE(entry.argNames[6] == "retptr1");
+}
+
+TEST_CASE("WIT C++ component signatures emit async flags, wide flags, and escaped keywords",
+		"[bindings][wit]")
+{
+	if (!haveTool("command -v wasm-tools > /dev/null 2>&1")) {
+		WARN("wasm-tools not found; skipped cpp-component-signatures test");
+		return;
+	}
+	const std::string wit = R"(
+package test:sig@0.3.0;
+
+interface api {
+  resource handle {
+    constructor(seed: u32);
+  }
+  enum method {
+    get,
+    delete,
+  }
+  flags wide-perms {
+    b0, b1, b2, b3, b4, b5, b6, b7, b8, b9,
+    b10, b11, b12, b13, b14, b15, b16, b17, b18, b19,
+    b20, b21, b22, b23, b24, b25, b26, b27, b28, b29,
+    b30, b31, b32,
+  }
+  sync-op: func(m: method, p: wide-perms) -> handle;
+  async-op: async func(data: list<u8>) -> result<u32, string>;
+}
+
+world host-world {
+  import api;
+}
+)";
+	const std::filesystem::path witPath = std::filesystem::temp_directory_path()
+			/ "wasmjit-test-comp-sig.wit";
+	writeTextFile(witPath, wit);
+	std::string error;
+	const auto schema = WASM::Bindings::witSchemaFromFile(
+			witPath, WASM::Bindings::Direction::GuestToHost, "test_sig",
+			"host-world", false, error);
+	std::filesystem::remove(witPath);
+	REQUIRE(error.empty());
+
+	const std::string header = WASM::Bindings::emit(
+			schema, WASM::Bindings::Language::CppComponentSignatures);
+	REQUIRE(header.find("kInterfaces") != std::string::npos);
+	REQUIRE(header.find("kResources") != std::string::npos);
+	REQUIRE(header.find("kFunctions") != std::string::npos);
+	REQUIRE(header.find("verifyInterfaceBindings") != std::string::npos);
+	REQUIRE(header.find("delete_ = 1,") != std::string::npos);
+	REQUIRE(header.find("std::uint64_t;") != std::string::npos);
+	REQUIRE(header.find("1ULL << 32") != std::string::npos);
+	REQUIRE(header.find("instIt->second.kind != WASM::ComponentImport::Kind::Instance")
+			!= std::string::npos);
+	REQUIRE(header.find("\"async-op\", true") != std::string::npos);
+	REQUIRE(header.find("\"sync-op\", false") != std::string::npos);
+}

@@ -55,6 +55,8 @@ struct JklBatch {
 	std::uint32_t indexCount = 0;
 	/// @brief True when every surface in this batch carries the translucent face flag (`0x2`).
 	bool translucent = false;
+	/// @brief True when this batch represents a water surface.
+	bool water = false;
 };
 
 /** @brief Per-frame output of @ref JklCuller::cull. */
@@ -172,6 +174,7 @@ private:
 		std::uint32_t indexCount = 0;
 		std::uint32_t rank = 0;
 		bool translucent = false;
+		bool water = false;
 		bool hasDrawableMirror = false;
 		std::uint32_t surfaceIndex = 0;
 		std::uint32_t mirrorSurfaceIndex = 0;

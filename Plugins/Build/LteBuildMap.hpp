@@ -59,6 +59,10 @@ struct BuildSector {
 	std::int16_t hiTag = 0;
 	std::int16_t extra = -1;
 
+	/** @brief Build `loTag` marking a sector whose floor is the surface of water (Duke3D). */
+	static constexpr std::int16_t kLoTagAboveWater = 1;
+	/** @brief Build `loTag` marking an underwater sector whose ceiling is the water surface. */
+	static constexpr std::int16_t kLoTagUnderwater = 2;
 	/** @brief True when the ceiling is a parallax sky surface. */
 	[[nodiscard]] bool isCeilingParallax() const noexcept
 	{

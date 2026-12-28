@@ -1148,10 +1148,27 @@ exposes `bProceduralMaterial` / `sProceduralRecipe` / `uProceduralSize`, `bIconC
 motion-blur velocity producer. See [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §10.1 for
 remaining open rendering items.
 
-## 10. What is tested
+## 10. Custom precompiled SPIR-V shaders in `.lss`
+
+Both surface blocks and `stage` blocks accept optional custom shader references mapped onto
+`Lotte::Material::CustomShaderSpec` (and `ShadingModel::Custom` via `shadingModel custom`):
+
+- `shaderProgram <name>` — logical program name.
+- `vertexShader`, `fragmentShader`, `geometryShader`, `tessControlShader`, `tessEvalShader`,
+  `computeShader <path-or-name>` — precompiled SPIR-V modules resolved through
+  `Lotte::Gfx::ShaderLibrary`.
+- `shaderParam <0..3> <x> [y [z [w]]]` — up to four `vec4` user parameters tracked by
+  `paramMask`.
+
+`writeSurfaceScripts()` emits the canonical spellings, `toMaterial()` preserves `customShader`,
+and `AssetConvert::surfaceScriptFromMaterial()` round-trips it back to `.lss`.
+
+## 11. What is tested
 
 Key Catch2 suites and tags (see \ref mod_unittests for full layout):
 `SurfaceScriptTests.cpp` (`[material][script]`, including the nine `.lss` blocks in §3.3),
+`CustomShaderTests.cpp` (`[shader][custom]`, `[material][custom-shader]`, and 3D/2D/ShaderGen
+custom-shader checks),
 `VertexFormatTests.cpp`, `MeshDataTests.cpp`, `MeshFormatTests.cpp`, `MeshUploadTests.cpp`,
 `SkinPaletteTests.cpp`, `MorphTargetTests.cpp`, `ShadowMapTests.cpp`,
 `AssimpMeshTests.cpp`, `AssimpMaterialTests.cpp` (`Plugins/Assimp`), and

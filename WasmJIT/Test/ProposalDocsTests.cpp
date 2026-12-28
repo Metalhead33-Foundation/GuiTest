@@ -303,7 +303,7 @@ TEST_CASE("the documentation tree is hierarchical", "[docs]")
 	// A new note must be counted, so the check cannot pass by grading nothing.
 	REQUIRE(docsNotes >= 19);
 	REQUIRE(proposalNotes >= 39);
-	REQUIRE(languageNotes >= 17);
+	REQUIRE(languageNotes >= 15);
 	REQUIRE(backendNotes >= 1);
 
 	// Every `\subpage` must resolve: a mistyped id silently drops the note from

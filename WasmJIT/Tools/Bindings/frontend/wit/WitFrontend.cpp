@@ -89,6 +89,17 @@ std::string witTypeOwnerPrefix(const Json& definition, const Json& document)
 			|| !definition.at("owner").is_object())
 		return {};
 	const Json& owner = definition.at("owner");
+	if (owner.contains("world") && owner.at("world").is_number_integer()) {
+		const int worldId = owner.at("world").get<int>();
+		const auto worlds = document.find("worlds");
+		if (worldId >= 0 && worlds != document.end() && worlds->is_array()
+				&& static_cast<std::size_t>(worldId) < worlds->size()) {
+			const Json& worldEntry = worlds->at(static_cast<std::size_t>(worldId));
+			const std::string worldName = stringAt(worldEntry, "name");
+			if (!worldName.empty())
+				return witNamePart(worldName);
+		}
+	}
 	if (!owner.contains("interface") || !owner.at("interface").is_number_integer())
 		return {};
 	const int interfaceId = owner.at("interface").get<int>();
@@ -1205,8 +1216,30 @@ private:
 				continue;
 			}
 			if (text_[pos_] == ';') {
-				while (pos_ < text_.size() && text_[pos_] != '\n')
-					++pos_;
+				if (pos_ + 1 < text_.size() && text_[pos_ + 1] == ';') {
+					while (pos_ < text_.size() && text_[pos_] != '\n')
+						++pos_;
+				} else {
+					while (pos_ < text_.size() && text_[pos_] != '\n')
+						++pos_;
+				}
+				continue;
+			}
+			if (text_[pos_] == '(' && pos_ + 1 < text_.size() && text_[pos_ + 1] == ';') {
+				// Nested WebAssembly/WITX block comment `(; ... ;)`.
+				pos_ += 2;
+				unsigned depth = 1;
+				while (pos_ < text_.size() && depth > 0) {
+					if (text_[pos_] == '(' && pos_ + 1 < text_.size() && text_[pos_ + 1] == ';') {
+						++depth;
+						pos_ += 2;
+					} else if (text_[pos_] == ';' && pos_ + 1 < text_.size() && text_[pos_ + 1] == ')') {
+						--depth;
+						pos_ += 2;
+					} else {
+						++pos_;
+					}
+				}
 				continue;
 			}
 			break;
@@ -1300,6 +1333,54 @@ std::string witxText(const WitxNode& node)
 	return out;
 }
 
+std::string witxReprType(const WitxNode& node)
+{
+	if (!node.list)
+		return {};
+	for (std::size_t i = 1; i < node.items.size(); ++i) {
+		const WitxNode& child = node.items[i];
+		if (!child.list || child.items.size() < 3)
+			continue;
+		if (witxAtom(child.items[0]) == "@witx"
+				&& witxAtom(child.items[1]) == "repr") {
+			const std::string repr = witxAtom(child.items[2]);
+			if (repr == "u64" || repr == "s64")
+				return "i64";
+			if (repr == "u8" || repr == "s8" || repr == "u16" || repr == "s16"
+					|| repr == "u32" || repr == "s32")
+				return "i32";
+		}
+	}
+	return {};
+}
+
+const WitxNode* witxResolveAlias(const WitxNode& node,
+		const std::map<std::string, const WitxNode*>& definitions,
+		unsigned depth = 0)
+{
+	if (depth > 32)
+		return &node;
+	if (!node.list) {
+		const std::string name = witxStrip(node.atom);
+		const auto found = definitions.find(name);
+		if (found != definitions.end())
+			return witxResolveAlias(*found->second, definitions, depth + 1);
+	}
+	return &node;
+}
+
+bool witxIsFatPointer(const WitxNode& node,
+		const std::map<std::string, const WitxNode*>& definitions)
+{
+	const WitxNode* resolved = witxResolveAlias(node, definitions);
+	if (!resolved->list)
+		return witxStrip(resolved->atom) == "string";
+	if (resolved->items.empty())
+		return false;
+	const std::string head = witxAtom(resolved->items[0]);
+	return head == "list" || head == "array";
+}
+
 Json witxValueType(const WitxNode& node,
 		const std::map<std::string, const WitxNode*>& definitions,
 		unsigned depth)
@@ -1331,11 +1412,33 @@ Json witxValueType(const WitxNode& node,
 				? witxAtom(node.items[1]) : std::string();
 		if (op == "pointer" || op == "const_pointer")
 			return Json{ { "type", "i32" } };
+		if (op == "tag" && node.items.size() > 2)
+			return witxValueType(node.items[2], definitions, depth + 1);
+		if (op == "repr" && node.items.size() > 2)
+			return witxValueType(node.items[2], definitions, depth + 1);
 	}
-	if (head == "handle" || head == "array" || head == "list")
+	if (head == "enum" || head == "flags") {
+		const std::string repr = witxReprType(node);
+		if (!repr.empty())
+			return Json{ { "type", repr } };
 		return Json{ { "type", "i32" } };
-	if (head == "struct" || head == "union" || head == "enum" || head == "flags")
+	}
+	if (head == "handle" || head == "array" || head == "list"
+			|| head == "record" || head == "struct" || head == "union"
+			|| head == "tuple")
 		return Json{ { "type", "i32" } };
+	return Json{ { "type", "i32" } };
+}
+
+Json witxCoreScalarType(const Json& semantic)
+{
+	const std::string t = semantic.value("type", "i32");
+	if (t == "i64" || t == "u64" || t == "s64")
+		return Json{ { "type", "i64" } };
+	if (t == "f32")
+		return Json{ { "type", "f32" } };
+	if (t == "f64")
+		return Json{ { "type", "f64" } };
 	return Json{ { "type", "i32" } };
 }
 
@@ -1408,10 +1511,17 @@ Schema witxSchemaFromFile(const std::filesystem::path& path, Direction direction
 		if (!node.list || node.items.empty())
 			continue;
 		const std::string head = witxAtom(node.items[0]);
-		if (head == "typename" && node.items.size() >= 3)
+		if (head == "typename" && node.items.size() >= 3) {
 			definitions[witxStrip(witxAtom(node.items[1]))] = &node.items[2];
-		else if (head == "module")
+		} else if (head == "module") {
 			modules.push_back(&node);
+			for (const WitxNode& child : node.items) {
+				if (child.list && child.items.size() >= 3
+						&& witxAtom(child.items[0]) == "typename") {
+					definitions[witxStrip(witxAtom(child.items[1]))] = &child.items[2];
+				}
+			}
+		}
 	}
 
 	Schema schema;
@@ -1453,6 +1563,7 @@ Schema witxSchemaFromFile(const std::filesystem::path& path, Direction direction
 			Json params = Json::array();
 			Json results = Json::array();
 			Json resultNames = Json::array();
+			std::size_t retPtrIndex = 0;
 			for (std::size_t i = 3; i < item.items.size(); ++i) {
 				const WitxNode& field = item.items[i];
 				if (!field.list || field.items.size() < 3)
@@ -1461,13 +1572,58 @@ Schema witxSchemaFromFile(const std::filesystem::path& path, Direction direction
 				if (kind != "param" && kind != "result")
 					continue;
 				const std::string name = witxStrip(witxAtom(field.items[1]));
-				const Json type = witxValueType(field.items[2], definitions, 0);
+				const WitxNode& typeNode = field.items[2];
 				if (kind == "param") {
-					params.push_back(type);
-					entry.argNames.push_back(name);
+					if (witxIsFatPointer(typeNode, definitions)) {
+						const Json ptrType = Json{ { "type", "i32" } };
+						const Json lenType = Json{ { "type", "i32" } };
+						params.push_back(ptrType);
+						params.push_back(lenType);
+						entry.argNames.push_back(name + "_ptr");
+						entry.argNames.push_back(name + "_len");
+						entry.function.params.push_back(ValueType::fromJson(ptrType));
+						entry.function.params.push_back(ValueType::fromJson(lenType));
+					} else {
+						const Json type = witxCoreScalarType(
+								witxValueType(typeNode, definitions, 0));
+						params.push_back(type);
+						entry.argNames.push_back(name);
+						entry.function.params.push_back(ValueType::fromJson(type));
+					}
 				} else {
-					results.push_back(type);
-					resultNames.push_back(name);
+					if (typeNode.list && !typeNode.items.empty()
+							&& witxAtom(typeNode.items[0]) == "expected") {
+						// Preview 1 `(expected <ok> (error $errno))`:
+						// ok value(s) become trailing i32 out-pointer params; errno is the i32 result.
+						if (typeNode.items.size() >= 3) {
+							const WitxNode& okNode = typeNode.items[1];
+							const WitxNode* resolvedOk = witxResolveAlias(okNode, definitions);
+							if (resolvedOk->list && !resolvedOk->items.empty()
+									&& witxAtom(resolvedOk->items[0]) == "tuple") {
+								for (std::size_t k = 1; k < resolvedOk->items.size(); ++k) {
+									const Json ptrType = Json{ { "type", "i32" } };
+									params.push_back(ptrType);
+									entry.argNames.push_back("retptr" + std::to_string(retPtrIndex++));
+									entry.function.params.push_back(ValueType::fromJson(ptrType));
+								}
+							} else {
+								const Json ptrType = Json{ { "type", "i32" } };
+								params.push_back(ptrType);
+								entry.argNames.push_back("retptr" + std::to_string(retPtrIndex++));
+								entry.function.params.push_back(ValueType::fromJson(ptrType));
+							}
+						}
+						const Json errType = Json{ { "type", "i32" } };
+						results.push_back(errType);
+						resultNames.push_back(name);
+						entry.function.results.push_back(ValueType::fromJson(errType));
+					} else {
+						const Json type = witxCoreScalarType(
+								witxValueType(typeNode, definitions, 0));
+						results.push_back(type);
+						resultNames.push_back(name);
+						entry.function.results.push_back(ValueType::fromJson(type));
+					}
 				}
 			}
 			if (entry.name.empty())

@@ -52,6 +52,41 @@ Themes decouple look from layout so one screen works across wildly different gam
 
 ## 4. Custom UI shaders and SDF/MSDF/MSDFA labels
 
+Both `KaldiGuiRenderer` and `TextRenderer` accept precompiled SPIR-V shaders from
+`Lotte::Gfx::ShaderLibrary`, `Elv::Io::System` (`PhysFS::System` / `.epak`), or in-memory
+`ShaderBinary` objects — no runtime compiler is ever needed (\ref doc_shaders, \ref mod_shadergen).
+
+```cpp
+#include <Lotte/Gui/Core/LteKaldiGuiRenderer.hpp>
+#include <Lotte/Text/LteTextRenderer.hpp>
+
+Lotte::Gui::KaldiGuiRendererSettings guiSettings { width, height };
+guiSettings.shaderLibrary = &shaderLib;
+// Optional overrides for the built-in 2D pipelines (e.g. guiSettings.texturedFragment = "ui_tex.frag").
+Lotte::Gui::KaldiGuiRenderer gui(factory, guiSettings);
+
+// Register named custom effects from ShaderLibrary or directly from Elv::Io::System.
+const std::uint32_t flameId =
+    gui.registerNamedCustomEffect("flame_label", shaderLib, "flame.frag");
+// Or load loose/archived SPIR-V directly:
+// const std::uint32_t fxId = gui.registerNamedCustomEffect("portal_ui", physfs, "shaders/portal_ui.frag.spv");
+const std::uint32_t resolved = gui.findCustomEffect("flame_label"); // returns flameId (0 if unknown)
+
+// TextRenderer supports custom shaders over TextGuiVertex with scoped run splitting.
+Lotte::Text::TextRendererSettings textSettings { width, height };
+textSettings.shaderLibrary = &shaderLib;
+Lotte::Text::TextRenderer text(factory, fontRepo, textSettings);
+
+const std::uint32_t glowTextId =
+    text.registerCustomShader(shaderLib, "glow_text.frag");
+// Or from PhysFS:
+// const std::uint32_t glowTextId = text.registerCustomShader(physfs, "shaders/glow_text.frag.spv");
+
+text.pushCustomShader(glowTextId);
+text.render(bossBannerLayout);
+text.popCustomShader();
+```
+
 `CustomShaderEffect` lets any widget bind an offline-compiled SPIR-V fragment shader and
 per-widget parameter block directly inside the GUI pass.
 
@@ -132,4 +167,5 @@ tree to `Sph::AtSpiServer` through the host adapter (modeled on `Sandbox/AtSpiBr
 - \ref doc_gui_roadmap — reference-game analysis and completed Tiers 0–5 summary.
 - \ref doc_text_font_shaping, \ref doc_mml — shaping, bidi, breaking, and MML specification.
 - \ref doc_procedural — procedural themes, noise, and GUI forge design.
+- \ref doc_shaders, \ref mod_shadergen — offline SPIR-V compilation and custom shader tables.
 - \ref mod_lotte — complete header index and deferred items.

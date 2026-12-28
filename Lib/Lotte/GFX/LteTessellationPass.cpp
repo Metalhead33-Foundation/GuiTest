@@ -48,7 +48,7 @@ TessellationPass TessellationPass::create(ResourceFactory& factory)
 	};
 	factory.retain(layout);
 	pass.pipeline_ = factory.createPipeline("LotteBezierTessellation", binaries.data(), 4,
-		&layout->vertexInput, &layout->binding);
+		&layout->vertexInput, &layout->binding, nullptr, 16u);
 	pass.uniformData_ = std::make_shared<Uniforms>();
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);

@@ -22,6 +22,10 @@ MHLIB_VERSION    = @PROJECT_VERSION@
 
 isEmpty(MHLIB_MODULES): MHLIB_MODULES = Lotte Haruka Sepha
 MHLIB_MODULES += Euphemy Elvavena
+contains(MHLIB_MODULES, MhScripting) {
+    MHLIB_MODULES -= MhScripting
+    MHLIB_MODULES += @MHLIB_INSTALLED_SCRIPTING_LIBS@
+}
 MHLIB_MODULES = $$unique(MHLIB_MODULES)
 
 CONFIG += c++2a
@@ -29,10 +33,13 @@ INCLUDEPATH += $$MHLIB_INCLUDEDIR
 LIBS += -L$$MHLIB_LIBDIR
 for(module, MHLIB_MODULES): LIBS += -l$$module
 
-contains(MHLIB_MODULES, WasmBase|MhScripting): INCLUDEPATH += $$MHLIB_INCLUDEDIR/WasmBase
-contains(MHLIB_MODULES, MhScripting) {
-    DEFINES += @MHLIB_CONSUMER_DEFINES@
+contains(MHLIB_MODULES, WasmBase|MhScriptingWasm|MhScriptingQuickJs): INCLUDEPATH += $$MHLIB_INCLUDEDIR/WasmBase
+contains(MHLIB_MODULES, MhScriptingWasm|MhScriptingQuickJs) {
+    DEFINES += MH_SCRIPTING_HAS_WASMJIT
     SCRIPTING_GEN_CLI = $$MHLIB_BINDIR/ScriptingGen
+}
+contains(MHLIB_MODULES, MhScriptingQuickJs) {
+    DEFINES += @MHLIB_QUICKJS_CONSUMER_DEFINES@
 @MHLIB_CONSUMER_QUICKJS_BLOCK@
 }
 

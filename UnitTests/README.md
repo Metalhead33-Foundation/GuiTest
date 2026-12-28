@@ -38,6 +38,9 @@ needed. `KaldiVK` is linked for Vulkan translation tables (`VkUtil`) without cre
   - `Sandbox/JS/Descriptors/Localization.json`
   - `Sandbox/JS/Descriptors/IO.json`
   - `Sandbox/JS/Descriptors/Audio.json`
+  - `Sandbox/JS/Descriptors/System.json`
+  - `Sandbox/JS/Descriptors/GUI.json`
+  - `Plugins/Scripting/Descriptors/{ElvCore,EuphServices,HarukaAudio,LottePresentation,PhysFsIo,Random}.json`
 - **Catch2 dependency:** System Catch2 v3 discovered via `find_package(Catch2 3)` with a
   `pkg-config` (`catch2-with-main`) fallback. Nothing is vendored.
 

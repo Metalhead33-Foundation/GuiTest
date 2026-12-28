@@ -11,7 +11,7 @@ against the five charter clusters of [`CHARTERS.md`](CHARTERS.md) plus a
 documented-only sweep of the clusters that have no charter. It **does carry
 colour verdicts** — that is what separates it from [`TRIAGE.md`](TRIAGE.md) —
 and every verdict is scoped to the toolchain version, flags and engine commit
-named in [`LF2_EVIDENCE.md`](LF2_EVIDENCE.md.
+named in [`LF2_EVIDENCE.md`](LF2_EVIDENCE.md).
 
 **Commissioning.** `LF-2` requires a charter, a named requester (`T3`) and a
 budget ([`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §8.1). All three
@@ -25,7 +25,7 @@ inspected and executed through the documented embedding recipe: C and C++ throug
 four toolchains, Rust through two targets, Go, TinyGo, Zig, AssemblyScript, Lua,
 Kotlin/Wasm in two target forms, Dart, and MoonBit. Every non-killed triage row
 has a disposition in this set: a verdict where an arm was run, and a named *"not
-run — condition to run it"* row otherwise ([`LF2_L6_L12.md`](LF2_L6_L12.md) §5 is
+run — condition to run it"* row otherwise ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.3 is
 the roll-up). **The three deep studies led to three engine fixes** (`F1`,
 `F3a`–`F3c`); the rest of the findings are written down and classified, which is
 `LF-3` work.
@@ -50,18 +50,18 @@ honest.
 
 | Report | Cluster | Arms run | Verdicts |
 |---|---|---|---|
-| \subpage lf2_s1 | `L1` — C/C++ toolchain and ABI | 5 (`T01`–`T05`) | 5 🟩 green |
-| \subpage lf2_s2 | `L2` — LLVM-family languages | 4 (`T06`, `T07`, `T10`, `T33`) | 4 🟩 green |
-| \subpage lf2_s3 | `L3` — AssemblyScript / TypeScript | 1 (`T15`, and `T30` by inheritance) | 1 🟩 green |
-| \subpage lf2_s4 | `L4` — WasmGC languages | 4 (`T20`, `T53` in two target forms, `T86`) | 2 🟩 green, 1 🟨 yellow, 1 🟥 red arm |
-| \subpage lf2_s5 | `L5` — guest scripting VMs | 1 (`T26`) | 1 🟩 green |
-| \subpage lf2_l6_l12 | `L6`–`L12` — everything else | 1 (`T09`, `L8`) | 1 🟩 green |
-| \subpage lf2_toolchains | **Acquisition map** — for every row that was not run: the producer, its site, and the module shape it emits | — | 81 rows mapped (`T30` inherited) |
-| \subpage lf2_evidence | — | — | toolchains, hashes, commands, transcripts |
-| \subpage lf2_deep_f1 | **Deep study** — `F1`: why libjit refused the module, and the backend fix | — | `T01`/`T04` unblocked |
-| \subpage lf2_deep_f2 | **Deep study** — `F2` (`LE-8`): the workarounds, and the escape-block translation that made them optional | — | `T05` 🟩 green |
-| \subpage lf2_deep_f3 | **Deep study + fix** — `F3`: the GC subtyping gap, its four sub-findings and what is still open | — | `T20`/`T53` unblocked to validation |
-| \subpage lf2_abi | **Cross-language ABI amendment** — the two call directions, synthetic modules, core versus component ABI and the scalar-to-GC/reference matrix | — | not a verdict; links to `EMBEDDING_SURFACE.md` §11 |
+| [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §2 | `L1` — C/C++ toolchain and ABI | 5 (`T01`–`T05`) | 5 🟩 green |
+| [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §3 | `L2` — LLVM-family languages | 4 (`T06`, `T07`, `T10`, `T33`) | 4 🟩 green |
+| [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §4 | `L3` — AssemblyScript / TypeScript | 1 (`T15`, and `T30` by inheritance) | 1 🟩 green |
+| [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §5 | `L4` — WasmGC languages | 4 (`T20`, `T53` in two target forms, `T86`) | 2 🟩 green, 1 🟨 yellow, 1 🟥 red arm |
+| [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §6 | `L5` — guest scripting VMs | 1 (`T26`) | 1 🟩 green |
+| [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7 | `L6`–`L12` — everything else | 1 (`T09`, `L8`) | 1 🟩 green |
+| [`TOOLCHAINS.md`](TOOLCHAINS.md) | **Acquisition map** — for every row that was not run: the producer, its site, and the module shape it emits | — | 81 rows mapped (`T30` inherited) |
+| [`LF2_EVIDENCE.md`](LF2_EVIDENCE.md) | — | — | toolchains, hashes, commands, transcripts |
+| [`LF2_DEEP_F1_BACKEND.md`](LF2_DEEP_F1_BACKEND.md) | **Deep study** — `F1`: why libjit refused the module, and the backend fix | — | `T01`/`T04` unblocked |
+| [`LF2_DEEP_F2_EH.md`](LF2_DEEP_F2_EH.md) | **Deep study** — `F2` (`LE-8`): the workarounds, and the escape-block translation that made them optional | — | `T05` 🟩 green |
+| [`LF2_DEEP_F3_GC.md`](LF2_DEEP_F3_GC.md) | **Deep study + fix** — `F3`: the GC subtyping gap, its four sub-findings and what is still open | — | `T20`/`T53` unblocked to validation |
+| [`LF2_ABI_INTEROP.md`](LF2_ABI_INTEROP.md) | **Cross-language ABI amendment** — the two call directions, synthetic modules, core versus component ABI and the scalar-to-GC/reference matrix | — | not a verdict; links to `EMBEDDING_SURFACE.md` §11 |
 
 Reading order for a decision: this page's §4 → the report for the cluster → the
 cross-language ABI amendment (`LF2_ABI_INTEROP.md`) for the value/reference
@@ -134,7 +134,7 @@ disproportionately expensive ([`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILIT
 `T30` (TypeScript) has no separate arm: its only documented path is
 AssemblyScript, whose row `T15` is 🟩 green. `T36` (c4wa) and `T94` (xcc) are
 fixture generators for `S1`, not toolchains an embedder would use; they were not
-run ([`LF2_L6_L12.md`](LF2_L6_L12.md) §5).
+run ([`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.3).
 
 ## 5. What the engine got wrong
 
@@ -185,7 +185,7 @@ analysis thought it impossible, and the measurements are in
 - **Not a support list.** A 🟩 green verdict means "this arm passed the bar at this
   version on this engine"; support is `LF-3`, which may accept none of them.
 - **Not exhaustive.** Fifteen arms of the ninety-seven non-killed rows were run.
-  [`LF2_L6_L12.md`](LF2_L6_L12.md) says so row by row and names what would
+  [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7 says so row by row and names what would
   start each remaining arm. A missing row is neither "unsupported" nor "fine".
 - **Not a performance study.** Nothing here measures speed; a 🟩 green row that is
   slow is still 🟩 green ([`LANGUAGE_FEASIBILITY.md`](../LANGUAGE_FEASIBILITY.md) §10).
@@ -211,7 +211,7 @@ recorded in [`LF2_EVIDENCE.md`](LF2_EVIDENCE.md) §2, against caps of 4–8 sess
 per cluster; the `S5` arm used a `C3` band on a `C2`-sized build because Lua was
 compiled from source. The stop rule was not hit: every arm that was attempted
 produced a verdict. The arms that were **not** attempted are a scope decision,
-not a cap hit, and [`LF2_L6_L12.md`](LF2_L6_L12.md) §5 says which.
+not a cap hit, and [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §7.3 says which.
 
 ## 8. References
 

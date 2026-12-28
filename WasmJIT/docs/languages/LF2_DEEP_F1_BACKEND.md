@@ -6,7 +6,7 @@ Status: deep-study note. It investigates `F1` of
 [`LF2_INDEX.md`](LF2_INDEX.md) §5 — the LibJIT abort on an Emscripten `-O2`
 module — down to a five-line reproducer and a libjit-internal cause, and it
 records the remedies chosen and the ones left open. The verdicts it corrects are
-[`LF2_S1_C_CPP.md`](LF2_S1_C_CPP.md) (`T01`, `T04`).
+[`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) §2 (`T01`, `T04`).
 
 **Headline.** The module is fine, the dispatcher is fine, and the IR is fine.
 **libjit's optimizer at level 1 cannot compile a block graph that contains a

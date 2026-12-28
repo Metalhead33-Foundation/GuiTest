@@ -329,6 +329,152 @@ std::optional<Elv::Net::Endpoint> Socket::resolveEndpoint(AddressFamily family,
 	return endpoint;
 }
 
+std::vector<Elv::Net::Endpoint> Socket::resolveEndpoints(AddressFamily family,
+	SocketType sockType, const std::string& host, std::uint16_t port, bool passive)
+{
+	std::vector<Elv::Net::Endpoint> out;
+	if (!init) {
+		init = std::shared_ptr<SocketSystemInitializer>(new SocketSystemInitializer(2, 2));
+	}
+	addrinfo hints {};
+	hints.ai_family = static_cast<int>(family);
+	hints.ai_flags = passive ? AI_PASSIVE : 0;
+	switch (sockType) {
+	case SocketType::TCP: hints.ai_socktype = SOCK_STREAM; hints.ai_protocol = IPPROTO_TCP; break;
+	case SocketType::UDP: hints.ai_socktype = SOCK_DGRAM; hints.ai_protocol = IPPROTO_UDP; break;
+	}
+	const std::string portStr = std::to_string(port);
+	const char* node = host.empty() ? nullptr : host.c_str();
+	addrinfo* result = nullptr;
+	if (getaddrinfo(node, portStr.c_str(), &hints, &result) != 0) {
+		return out;
+	}
+	for (addrinfo* cur = result; cur != nullptr; cur = cur->ai_next) {
+		Elv::Net::Endpoint ep = endpointFromSockaddr(cur->ai_addr, cur->ai_addrlen);
+		if (ep.isValid()) {
+			out.push_back(ep);
+		}
+	}
+	freeaddrinfo(result);
+	return out;
+}
+
+bool Socket::endpointToIpPort(const Elv::Net::Endpoint& endpoint,
+	std::string& ipOut, std::uint16_t& portOut)
+{
+	ipOut.clear();
+	portOut = 0;
+	if (!endpoint.isValid()) {
+		return false;
+	}
+	if (endpoint.family == AF_INET) {
+		char buf[INET_ADDRSTRLEN] {};
+		const auto* in4 = reinterpret_cast<const sockaddr_in*>(endpoint.storage.data());
+		if (inet_ntop(AF_INET, &in4->sin_addr, buf, sizeof(buf)) == nullptr) {
+			return false;
+		}
+		ipOut = buf;
+		portOut = ntohs(in4->sin_port);
+		return true;
+	}
+	if (endpoint.family == AF_INET6) {
+		char buf[INET6_ADDRSTRLEN] {};
+		const auto* in6 = reinterpret_cast<const sockaddr_in6*>(endpoint.storage.data());
+		if (inet_ntop(AF_INET6, &in6->sin6_addr, buf, sizeof(buf)) == nullptr) {
+			return false;
+		}
+		ipOut = buf;
+		portOut = ntohs(in6->sin6_port);
+		return true;
+	}
+	return false;
+}
+
+std::optional<Elv::Net::Endpoint> Socket::endpointFromIpPort(
+	const std::string& ip, std::uint16_t port)
+{
+	if (!init) {
+		init = std::shared_ptr<SocketSystemInitializer>(new SocketSystemInitializer(2, 2));
+	}
+	sockaddr_in in4 {};
+	if (inet_pton(AF_INET, ip.c_str(), &in4.sin_addr) == 1) {
+		in4.sin_family = AF_INET;
+		in4.sin_port = htons(port);
+		return endpointFromSockaddr(reinterpret_cast<const sockaddr*>(&in4), sizeof(in4));
+	}
+	sockaddr_in6 in6 {};
+	if (inet_pton(AF_INET6, ip.c_str(), &in6.sin6_addr) == 1) {
+		in6.sin6_family = AF_INET6;
+		in6.sin6_port = htons(port);
+		return endpointFromSockaddr(reinterpret_cast<const sockaddr*>(&in6), sizeof(in6));
+	}
+	return std::nullopt;
+}
+
+bool Socket::shutdown(bool shutRead, bool shutWrite)
+{
+	if (!isValid() || (!shutRead && !shutWrite)) {
+		return false;
+	}
+#ifdef _WIN32
+	const int how = (shutRead && shutWrite) ? SD_BOTH : (shutRead ? SD_RECEIVE : SD_SEND);
+#else
+	const int how = (shutRead && shutWrite) ? SHUT_RDWR : (shutRead ? SHUT_RD : SHUT_WR);
+#endif
+	return ::shutdown(sockfd_, how) == 0;
+}
+
+std::optional<Elv::Net::Endpoint> Socket::peerEndpoint() const
+{
+	if (!isValid()) {
+		return std::nullopt;
+	}
+	sockaddr_storage storage {};
+	SocketLength length = sizeof(storage);
+	if (::getpeername(sockfd_, reinterpret_cast<sockaddr*>(&storage), &length) != 0) {
+		return std::nullopt;
+	}
+	return endpointFromSockaddr(reinterpret_cast<const sockaddr*>(&storage), length);
+}
+
+bool Socket::setNoDelay(bool enable)
+{
+	if (!isValid()) {
+		return false;
+	}
+	int val = enable ? 1 : 0;
+	return setsockopt(sockfd_, IPPROTO_TCP, TCP_NODELAY,
+		reinterpret_cast<const char*>(&val), sizeof(val)) == 0;
+}
+
+bool Socket::getNoDelay() const
+{
+	if (!isValid()) {
+		return false;
+	}
+	int val = 0;
+	SocketLength len = sizeof(val);
+	if (getsockopt(sockfd_, IPPROTO_TCP, TCP_NODELAY,
+		reinterpret_cast<char*>(&val), &len) != 0) {
+		return false;
+	}
+	return val != 0;
+}
+
+int Socket::getPendingError() const
+{
+	if (!isValid()) {
+		return -1;
+	}
+	int err = 0;
+	SocketLength len = sizeof(err);
+	if (getsockopt(sockfd_, SOL_SOCKET, SO_ERROR,
+		reinterpret_cast<char*>(&err), &len) != 0) {
+		return -1;
+	}
+	return err;
+}
+
 bool Socket::bindTo(const Elv::Net::Endpoint& endpoint)
 {
 	if (!isValid() || !endpoint.isValid()) return false;

@@ -1,0 +1,143 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "Random",
+  "cppNamespace": "Mh::Scripting::Host::Random",
+  "headers": ["Scripting/Host/RandomHost.hpp"],
+  "objects": [
+    {
+      "name": "minstd_rand0",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::MinstdRand0",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "minstd_rand",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::MinstdRand",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "mt19937",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::Mt19937",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "mt19937_64",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::Mt19937_64",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "ranlux24_base",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::Ranlux24Base",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "ranlux48_base",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::Ranlux48Base",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "ranlux24",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::Ranlux24",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "ranlux48",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::Ranlux48",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    },
+    {
+      "name": "knuth_b",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::Random::KnuthB",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [{ "name": "create", "params": [{ "name": "seed", "type": "optional<i32>", "default": null }] }],
+      "methods": [
+        { "name": "generate", "cppName": "generate", "params": [], "returns": "f64" },
+        { "name": "discard", "cppName": "discard", "params": [{ "name": "count", "type": "i64", "default": 1 }], "returns": "void" },
+        { "name": "min", "cppName": "min", "const": true, "params": [], "returns": "f64" },
+        { "name": "max", "cppName": "max", "const": true, "params": [], "returns": "f64" }
+      ]
+    }
+  ]
+}

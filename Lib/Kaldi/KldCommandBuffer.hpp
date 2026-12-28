@@ -756,9 +756,9 @@ OOP_DETAIL_HEADER struct oop_detail {
 		d.push({ Opcode::CreateFramebuffer, { .opCreateFramebuffer = { id, width, height, attachments, attachmentCount } } });
 		return Framebuffer(id, &d);
 	}
-	static inline Pipeline createPipeline(Dispatcher& d, const char* name, const ShaderBinaryDescriptor* shaderBinaries, uint32_t shaderBinaryCount, const VertexDescriptor* vertexInput, const PipelineBindingLayout* bindingLayout = nullptr, const GraphicsPipelineState* state = nullptr) {
+	static inline Pipeline createPipeline(Dispatcher& d, const char* name, const ShaderBinaryDescriptor* shaderBinaries, uint32_t shaderBinaryCount, const VertexDescriptor* vertexInput, const PipelineBindingLayout* bindingLayout = nullptr, const GraphicsPipelineState* state = nullptr, uint32_t patchControlPoints = 0) {
 		const HandleId id = d.acquireId(ResourceHandleKind::Pipeline);
-		d.push({ Opcode::CreatePipeline, { .opCreatePipeline = { .id = id, .name = name, .shaderBinaries = shaderBinaries, .shaderBinaryCount = shaderBinaryCount, .vertexInput = vertexInput, .bindingLayout = bindingLayout, .state = state } } });
+		d.push({ Opcode::CreatePipeline, { .opCreatePipeline = { .id = id, .name = name, .shaderBinaries = shaderBinaries, .shaderBinaryCount = shaderBinaryCount, .vertexInput = vertexInput, .bindingLayout = bindingLayout, .patchControlPoints = patchControlPoints, .state = state } } });
 		return Pipeline(id, &d);
 	}
 	static inline ComputePipeline createComputePipeline(Dispatcher& d, const char* name, const ShaderBinaryDescriptor* shader, const PipelineBindingLayout* bindingLayout = nullptr) {

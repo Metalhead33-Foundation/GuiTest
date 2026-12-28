@@ -28,6 +28,12 @@ export interface Viewport {
     readonly height: number;
 }
 
+export interface BackendInfo {
+    readonly fileName: string;
+    readonly name: string;
+    readonly version: string;
+}
+
 /** Decodes and uploads a PNG once; the same path returns the same texture. */
 export function loadTexture(path: string): Texture;
 export function setRichText(mml: string, options?: RichTextOptions): void;
@@ -43,4 +49,8 @@ export function setBackground(alias: string): void;
 export function quit(): void;
 export function setConfig(section: string, key: string, value: string | number | boolean): void;
 export function setFullscreen(value: boolean): void;
+/** Dynamically discovers Kaldi renderer backend libraries next to the executable. */
+export function kaldiBackends(): BackendInfo[];
+/** Dynamically discovers WasmJIT backend plugins and registered backends. */
+export function wasmBackends(): BackendInfo[];
 export const viewport: Viewport;

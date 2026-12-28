@@ -97,7 +97,7 @@ BspScene::~BspScene() = default;
 
 std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, Elv::Io::System& io,
 		const std::string& levelPath, const std::string& textureRoot, std::uint16_t width,
-		std::uint16_t height)
+		std::uint16_t height, bool fancyWater)
 {
 	auto view = std::unique_ptr<BspScene>(new BspScene());
 	view->context_ = &context;
@@ -218,6 +218,41 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 			unsigned(view->culler_.drawableSurfaceCount()),
 			unsigned(view->culler_.submodelCount()),
 			view->shaders_.size(), view->unresolvedTextures_);
+	view->textureIsWater_.assign(view->map_.textures.size(), false);
+	for (std::size_t i = 0u; i < view->map_.textures.size(); ++i) {
+		const Lotte::Bsp::BspTexture& tex = view->map_.textures[i];
+		const std::optional<Lotte::Bsp::BspShaderInfo> info = view->shaders_.resolve(tex.name);
+		std::string lower = tex.name;
+		for (char& ch : lower) {
+			if (ch >= 'A' && ch <= 'Z')
+				ch = static_cast<char>(ch - 'A' + 'a');
+		}
+		const bool nameIsWater = lower.find("water") != std::string::npos;
+		view->textureIsWater_[i] =
+			(tex.contentsFlags & Lotte::Bsp::BspTexture::kContentsWater) != 0u
+			|| (info.has_value() && (info->water || (info->translucent && nameIsWater)));
+	}
+	if (fancyWater) {
+		FancyWaterConfig wc;
+		wc.unitsPerMeter = 32.0f;
+		wc.patchSize = 2048.0f;
+		wc.displacementScale = 0.35f;
+		wc.displacementFadeDistance = 4000.0f;
+		wc.tessMinEdgeLength = 16.0f;
+		wc.tessDistanceScale = 0.06f;
+		wc.tessMaxFactor = 16.0f;
+		view->fancyWater_ = FancyWaterOverlay::create(*view->factory_, width, height, wc);
+		if (view->fancyWater_ && view->fancyWater_->isValid()) {
+			view->waterPositions_.reserve(
+				view->map_.vertices.size() + view->culler_.extraVertices().size());
+			for (const Lotte::Bsp::BspVertex& v : view->map_.vertices)
+				view->waterPositions_.push_back(toEngine(v.position));
+			for (const Lotte::Bsp::BspVertex& v : view->culler_.extraVertices())
+				view->waterPositions_.push_back(toEngine(v.position));
+		} else {
+			view->fancyWater_.reset();
+		}
+	}
 	view->ready_ = true;
 	view->progress_.ready = true;
 	view->progress_.fraction = 1.0f;
@@ -654,6 +689,9 @@ void BspScene::resize(glm::uvec2 targetSize)
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
+	if (fancyWater_)
+		fancyWater_->resize(static_cast<std::uint16_t>(targetSize.x),
+			static_cast<std::uint16_t>(targetSize.y));
 	if (hiZConsumer_)
 		hiZConsumer_->clearVerdicts();
 	previousOcclusionPoseValid_ = false;
@@ -662,7 +700,8 @@ void BspScene::resize(glm::uvec2 targetSize)
 
 void BspScene::update(float deltaSeconds)
 {
-	(void)deltaSeconds;
+	if (fancyWater_)
+		fancyWater_->update(deltaSeconds);
 }
 
 ScenePickResult BspScene::select(glm::fvec2 pixel, glm::fvec2 viewport)
@@ -872,9 +911,19 @@ void BspScene::render()
 		options.clearDepth = false;
 		// Sync active BSP batches into SceneGraph and cull via SceneCullVisitor + live Hi-Z.
 		std::vector<std::vector<Lotte::Gfx::MeshDrawRange>> rangesPerSlot(batchNodes_.size());
+		std::vector<std::uint32_t> waterIndices;
 		for (const Lotte::Bsp::BspBatch& batch : drawList_.batches) {
 			const std::size_t slot = batch.texture < map_.textures.size()
 				? batch.texture : map_.textures.size();
+			if (fancyWater_ && batch.texture < textureIsWater_.size()
+				&& textureIsWater_[batch.texture]) {
+				const std::size_t begin = batch.firstIndex;
+				const std::size_t end = std::min<std::size_t>(
+					begin + batch.indexCount, drawList_.indices.size());
+				for (std::size_t idx = begin; idx < end; ++idx)
+					waterIndices.push_back(drawList_.indices[idx]);
+				continue;
+			}
 			if (slot < rangesPerSlot.size()) {
 				Lotte::Gfx::MeshDrawRange range;
 				range.indexOffset = batch.firstIndex;
@@ -1051,6 +1100,12 @@ void BspScene::render()
 				}
 				emitDraw(item);
 			}
+		}
+		if (fancyWater_ && waterIndices.size() >= 3u) {
+			fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
+				waterPositions_, waterIndices, skyCube_.id(),
+				shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
+			++recorded;
 		}
 	}
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()

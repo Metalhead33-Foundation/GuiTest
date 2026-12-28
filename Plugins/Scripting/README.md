@@ -26,9 +26,10 @@ The offline `mh.scripting/1` generator lives in `Tools/ScriptingGen` (`\ref mod_
 
 | Item | Value |
 |---|---|
-| CMake target | `MhScripting` (`MhLib::Scripting`, `SHARED`, C++20, no Qt) |
-| Export macro | `MH_SCRIPTING_EXPORT` while building, `MH_SCRIPTING_API` for consumers |
-| Consumer link | `target_link_libraries(<app> PRIVATE MhLib::Scripting)` (pulls `MhLib::Elvavena`, `MhLib::Euphemy`, `WasmJIT::WasmBase`, and QuickJS) |
+| CMake targets | `MhScriptingWasm` (`MhLib::ScriptingWasm`, `SHARED`, zero QuickJS/Lua/Ruby/Python dependency), `MhScriptingQuickJs` (`MhLib::ScriptingQuickJs`, `SHARED`, optional when QuickJS is found), backwards-compatible `MhScripting` (`MhLib::Scripting`, `INTERFACE` umbrella combining Wasm + QuickJS), plus optional non-JS Tier-1 plugins `MhScriptingLua` (`MhLib::ScriptingLua`), `MhScriptingRuby` (`MhLib::ScriptingRuby`), and `MhScriptingPython` (`MhLib::ScriptingPython`) |
+| Export macros | `MH_SCRIPTING_EXPORT` / `MH_SCRIPTING_API` for `MhScriptingWasm`; `MH_SCRIPTING_QUICKJS_API`, `MH_SCRIPTING_LUA_API`, `MH_SCRIPTING_RUBY_API`, `MH_SCRIPTING_PYTHON_API` for each language plugin |
+| Consumer link | `MhLib::ScriptingWasm` for WasmJIT/WASI-only; `MhLib::ScriptingQuickJs` or `MhLib::Scripting` for the canonical `WasmJIT + QuickJS` stack; `MhLib::ScriptingLua`, `MhLib::ScriptingRuby`, or `MhLib::ScriptingPython` for opt-in alternative Tier-1 VMs |
+| Optional toggles | `MHLIB_SCRIPTING_LUA=ON` (`MHLIB_LUA_FLAVOR`: `auto`, `luajit`, or `lua5.4`), `MHLIB_SCRIPTING_RUBY=ON` (system CRuby; `mruby` requires vendoring), `MHLIB_SCRIPTING_PYTHON=ON` (restricted CPython 3.x embed) |
 | QuickJS detection | Prefers `pkg-config quickjs-ng` (shared `libqjs.so`, defines `MH_SCRIPTING_HAS_QUICKJS` + `MH_SCRIPTING_QUICKJS_NG`); falls back to `-DMHLIB_QUICKJS_PREFIX=...` (`/usr/local`) |
 | Link dependencies | `MhLib::Elvavena`, `MhLib::Euphemy`, `WasmJIT::WasmBase`, plus optional `quickjs-ng` (`-lqjs`) or `MHLIB_QUICKJS_PREFIX` (`-lquickjs`) |
 | Build wiring | `Plugins/CMakeLists.txt` (`MHLIB_PLUGIN_SCRIPTING=ON`) |
@@ -42,7 +43,12 @@ The offline `mh.scripting/1` generator lives in `Tools/ScriptingGen` (`\ref mod_
 | QuickJS core | `QuickJS/JsCore.{hpp,cpp}`, `JsException.{hpp,cpp}`, `JsDelegate.hpp` | `JS::Core` (ES/CommonJS loader, `insertRawModule()`, `releaseNativeObjects()`), `JS::Exception`, `JS::Delegate` |
 | QuickJS bindings | `QuickJS/JsBindingCommon.hpp`, `JsBindingRuntime.{hpp,cpp}` | `EnumTraits`/`FlagsTraits`, `LockPolicyLike`, `ConnectionBag`, `QjsValueCodec`, `QjsOptionsReader`, `NativeHolder`, `QjsCallbackRoot`, `qjsCall*` |
 | Binary I/O | `Binary/SandboxIoGuard.hpp`, `BinaryIo.{hpp,cpp}`, `BinaryQuickJs.{hpp,cpp}` | PhysFS guard, endian-aware `BinaryStream`/`SchemaType` over `Elv::Io::DataStream`, QuickJS `Binary` module |
-| Wasm seams & bridges | `Wasm/*` (11 headers, 10 `.cpp` — see §5) | Seams 1–8 plus `WasmDelegate`, header-only `WasmItemModel`, and PhysFS-only `WasmPhysFsIo` (`mh_io`) |
+| Wasm seams & bridges | `Wasm/*` (12 headers, 10 `.cpp` — see §5) | Seams 1–8 plus `WasmDelegate`, header-only `WasmItemModel` and `WasmCompositeWidget`, and PhysFS-only `WasmPhysFsIo` (`mh_io`) |
+| Shared engine descriptors | `Host/*.hpp`, `Descriptors/*.json` | Header-only facades and `mh.scripting/1` descriptors for `ElvCore` (logs, cvars, input, profiler), `EuphServices` (localization, config, saves, noise), `SephaWindow` (metrics + policy-gated pointer lock, cursor, rumble, clipboard), `HarukaAudio` (cues, `ModuleTrack`, `SoundTrack`, `EffectSlot`), `LottePresentation` (`.lgui`, `ScreenStack`, `HudLayout`, `WorldHud`, `SceneNode`, `Camera`, picking, animation, named assets, debug draw), `PhysFsIo`, and `Random` |
+| WASI 0.1 / 0.2 / 0.3 | `Wasm/Wasi/*` (`wit/preview{1,2,3}/`) | `WasiHost`, `WasiHostCore`, `WasiPolicy` (`PhysFS`-only IO, deny-by-default network whitelist, opt-in terminal sink), `WasiPreview1`, `WasiPreview2`, `WasiPreview3`; see \ref doc_wasi |
+| Optional Lua / LuaJIT | `Lua/*` (`LuaCompat.hpp`, `LuaCore.{hpp,cpp}`, `LuaDelegate.{hpp,cpp}`, `LuaItemModel.hpp`, `LuaCompositeWidget.hpp`, `LuaBindingRuntime.hpp`, `LuaHostBridge.{hpp,cpp}`) | Sandboxed `Lua::Core` (LuaJIT 2.1 or Lua 5.4 via one C-API shim; no `io`/`os`/`package`/`debug`/`ffi`/`jit`, bytecode rejected, PhysFS `require()`), `LuaValueCodec`/`LuaNativeHolder`, `Lua::Delegate`, header-only GUI item models & composite widget, and `LuaHostBridge` |
+| Optional CRuby | `Ruby/*` (`RubyCompat.hpp`, `RubyCore.{hpp,cpp}`, `RubyDelegate.{hpp,cpp}`, `RubyItemModel.hpp`, `RubyCompositeWidget.hpp`, `RubyBindingRuntime.hpp`, `RubyHostBridge.{hpp,cpp}`) | Process-global CRuby initialized once, isolated anonymous `Module` sandbox with shadowed `Kernel` methods & PhysFS `mh_require()`, `RubyValueCodec`/`RubyNativeHolder`, `Ruby::Delegate`, header-only GUI item models & composite widget, and `RubyHostBridge` (`mruby` noted as optional vendored drop-in) |
+| Optional CPython | `Python/*` (`PythonCompat.hpp`, `PythonCore.{hpp,cpp}`, `PythonDelegate.{hpp,cpp}`, `PythonItemModel.hpp`, `PythonCompositeWidget.hpp`, `PythonBindingRuntime.hpp`, `PythonHostBridge.{hpp,cpp}`) | Isolated `PyConfig`, `sys.addaudithook`, restricted `__builtins__`, PhysFS `__import__` allow-list, dunder escape pre-check, `PythonValueCodec`/`PythonNativeHolder`, audit-scoped `Python::Delegate`, header-only GUI item models & composite widget, and `PythonHostBridge` (see caveat below: weaker than QuickJS/WasmJIT/Lua for adversarial untrusted mods) |
 
 ## 1. Architectural mandate: why a plugin, why `WasmJIT + QuickJS`
 
@@ -53,8 +59,11 @@ middleware stack without forcing a script VM onto C++-only consumers:
 
 - **QuickJS** executes TypeScript-compiled native ES modules for UI composition, menus,
   hot-reloaded tooling, and high-level glue.
-- **WasmJIT** (`\ref mod_wasmjit`) provides sandboxed, near-native compiled gameplay, physics
-  hooks, and mod logic written in C, C++, Rust, Zig, or AssemblyScript.
+- **WasmJIT** (`\ref mod_wasmjit`) provides sandboxed, near-native compiled gameplay (`game`,
+  `cgame`, `ui` following the Quake 3 QVM precedent), physics hooks, and mod logic.
+  **AssemblyScript** is the canonical recommended source language (matching Tier-1 TypeScript
+  syntax), alongside full polyglot support for C/C++, Rust, Zig, Go, TinyGo, MoonBit, Kotlin/Wasm,
+  C#, Java, and Dart (\ref doc_language_feasibility, \ref languages_index).
 
 ## 2. Descriptor-driven binding strategy
 
@@ -278,26 +287,107 @@ inline here:
 - [`Sandbox/JS/Descriptors/Audio.json`](../../Sandbox/JS/Descriptors/Audio.json) —
   `unique` handle ownership with `lockPolicy: "AudioLock"` (`Sound`, `Module`).
 
-## 8. Remaining TODOs
+## 8. 3-tier modding model, WASI boundary, and alternative languages
+
+### 8.1 What WASI already covers (do not duplicate)
+
+Treat \ref doc_wasi (`Plugins/Scripting/Wasm/Wasi/`) as the baseline capability layer. Do **not**
+invent parallel `mh_*` imports for capabilities WASI 0.1, 0.2, or 0.3 already express:
+
+| Capability | Already covered by | Notes |
+|---|---|---|
+| Virtual filesystem & preopens | WASI `filesystem` / `fd_*` / `path_*` | Routed exclusively through `PhysFS::System` with traversal rejection and per-preopen `readOnly`. |
+| Monotonic & wall clocks, timezone | WASI `clocks` / `clock_*` | Preview 3 adds async `wait-for` / `wait-until` and `timezone`. |
+| CSPRNG & insecure PRNG | WASI `random` / `random_get` | Backed by `Euph::Io::RandomDevice` and seeded `Elv::Util::Rng`. |
+| CLI args, env vars, exit | WASI `cli/environment`, `cli/exit`, `args_*`, `environ_*`, `proc_exit` | Trapped cleanly at the host boundary. |
+| Opt-in terminal / stdio | WASI `cli/stdin,stdout,stderr,terminal-*` | Disabled by default (`nullptr`); opt-in via `WasiTerminalSink`. |
+| Networking (DNS, TCP, UDP, HTTP) | WASI `sockets` / `http` / `sock_*` | Deny-by-default; explicit `WasiNetworkPolicy` allow-list with DNS-rebinding IP checks. |
+| Endian-aware binary codecs | `Plugins/Scripting/Binary/` (`Binary` module) | Already shipped for QuickJS over `Elv::Io::DataStream`; guest WASM uses its own linear memory. |
+
+Engine-specific concepts WASI cannot express live in the seven shared `mh.scripting/1` descriptors
+under `Plugins/Scripting/Descriptors/`: `ElvCore`, `EuphServices`, `SephaWindow`, `HarukaAudio`,
+`LottePresentation`, `PhysFsIo`, and `Random`. Raw GPU commands (`Kaldi`), native OS window
+handles, real-time audio callback threads, TLS contexts, worker thread pools, `CrashReporter`, and
+`DynamicLib` remain strictly native C++.
+
+### 8.2 Industry and historical precedent
+
+- **Quake 3 / id Tech 3 (`QVM` and `trap_*` syscalls):** Split gameplay/client/UI bytecode
+  (`qagame`, `cgame`, `ui`) from the native renderer/mixer/OS core using coarse integer handles
+  (`trap_R_RegisterModel`, `trap_S_StartSound`, `trap_Trace`) rather than draw calls or pointers.
+- **UnrealScript, Lua/LuaJIT (WoW, Factorio, GMod), Luau (Roblox), ZScript / QuakeC, MSFS WASM:**
+  All expose coarse handles, value records, events, and declarative assets while keeping hot inner
+  loops, GPU encoding, OS handles, and raw pointers strictly native C++.
+- **Creation Engine (Skyrim, Fallout 4, Oblivion):** Pairs a safe VM (`Papyrus`) with an opt-in,
+  unsandboxed native DLL extender (`SKSE`/`F4SE`/`OBSE`) for modders who knowingly accept crash
+  and security risks.
+
+### 8.3 Engine-vs-game seams
+
+Per \ref doc_sdk_roadmap §2.1, MhLib does **not** own genre-specific simulation:
+
+- **Physics & collision:** `Lotte::Scene::ScenePhysics`
+  ([`Lib/Lotte/Scene/LteScenePhysics.hpp`](../../Lib/Lotte/Scene/LteScenePhysics.hpp)) is an
+  abstract embedder seam. Exposing rigid bodies, raycasts, triggers, or character controllers is
+  the game developer's job using MhLib's shared binding toolchain.
+- **World formats, ECS, AI, navmeshes, save schemas, gameplay netcode:** Owned by the game or
+  optional plugins (`Plugins/`). A game may also run deterministic physics/gameplay inside Tier 2
+  WASM (mirroring Quake 3's `qagame`) and cross into C++ only for coarse traces and transform sync.
+
+### 8.4 Canonical 3-tier scripting and modding architecture
+
+| Tier | Runtime | Typical workload | Trust & sandbox | Performance & portability |
+|---|---|---|---|---|
+| **Tier 1 — High-level scripting** | **QuickJS** (TypeScript / ES modules) | Menus, HUD glue, quests, dialogue, tools, hot-reloadable UI | Sandboxed, GC-managed, PhysFS-only I/O, no raw OS/GPU access | Fast iteration; portable everywhere |
+| **Tier 2 — Sandboxed bytecode** | **WasmJIT** + WASI 0.1/0.2/0.3 | QVM-style `game`/`cgame`/`ui` ticks, AI, physics hooks, data models, community mods (**AssemblyScript** recommended; also C, C++, Rust, Zig, Go, TinyGo, MoonBit, Kotlin/Wasm, C#, Java, Dart — see \ref languages_index) | Linear-memory isolation, PhysFS-only VFS, deny-by-default network whitelist, opt-in terminal sink | Near-native JIT speed; single cross-platform binary |
+| **Tier 3 — Trusted native extensions** | Game-owned **`.so` / `.dll` loader** (`Elv::Util::DynamicLib` + versioned C ABI) | SKSE/F4SE/OBSE-style deep engine hooks, native C/C++ libraries | **Unsandboxed** — full process access; accepts crash, ABI-break, and arbitrary-code risks | Full native speed; platform/ABI-specific |
+
+**Security rule for Tier 3:** MhLib never mandates a native mod loader. Any game offering one must
+version its C ABI struct (size + magic + API version), make Tier 3 opt-in and disabled by default,
+label third-party native plugins as unsandboxed, and never load untrusted remote/server-pushed mods
+into Tier 3.
+
+### 8.5 Alternative Tier-1 languages and WasmJIT's `HostBridge`
+
+**`QuickJS + WasmJIT` (`MhLib::Scripting`) is the canonically recommended and officially supported
+stack.** It is also 100% opt-in: no core library links a script VM, and WasmJIT's `WASM::HostBridge`
+and `WASM::HostContinuationScheduler` are language-agnostic (see \ref prop_js_integration §6.4, §6.8):
+
+| Seam callback | QuickJS | Lua / LuaJIT | CPython | Ruby / MuJS |
+|---|---|---|---|---|
+| `references.retain` | `JS_DupValue` | `luaL_ref` | `Py_INCREF` | VM handle ref / root |
+| `references.release` | `JS_FreeValue` | `luaL_unref` | `Py_DECREF` | VM handle unref |
+| `references.equals` | `SameValue` | `rawequal` | pointer / `is` | object identity |
+| Thunk dispatch | `JS_Call` | `lua_pcall` | `PyObject_Vectorcall` | VM protected call |
+| `HostContinuationScheduler` | `Promise` microtask queue | coroutine resume loop | `asyncio` / task queue | Fiber / event loop |
+
+The optional plugins `MhScriptingLua` (`Plugins/Scripting/Lua/`), `MhScriptingRuby`
+(`Plugins/Scripting/Ruby/`), and `MhScriptingPython` (`Plugins/Scripting/Python/`) build on
+`MhLib::ScriptingWasm` directly and reuse the same `mh.scripting/1` descriptors via
+`Tools/ScriptingGen`. (Caveat: CPython is not an adversarial sandbox; prefer QuickJS, WasmJIT, or
+sandboxed Lua for untrusted downloadable mods.)
+
+## 9. Remaining TODOs
 
 Phases 0–6 are implemented. Open follow-ups:
 
-- [ ] Expand `Tools/ScriptingGen`'s `emitWasmJitHostGlue()` from object metadata and
-      `Wasm::Delegate` factory emission into live `HostObjectRegistry` / `RegistryImportResolver`
-      thunk bodies.
+- [x] Expand `Tools/ScriptingGen`'s `emitWasmJitHostGlue()` from object metadata and
+      `Wasm::Delegate` factory emission into live callable `WASM::nativeImport` thunk bodies.
 - [ ] Optional `libclang` or SWIG/Glue cross-check mode validating `mh.scripting/1` signatures
       against real C++ headers.
-- [ ] Migrate the remaining hand-written `Sandbox/JS/Wrappers/{GUI,System,Util}/*` direct-QuickJS
-      wrappers onto `mh.scripting/1` descriptors as needed.
+- [x] Migrate the remaining hand-written `Sandbox/JS/Wrappers/{GUI,System,Util}/*` direct-QuickJS
+      wrappers onto `mh.scripting/1` descriptors (`GUI.json`, `System.json`, `Random.json`) and
+      shared host facades (`PhysFsIoHost.hpp`, `RandomHost.hpp`, `HarukaAudioHost.hpp`).
 - [ ] Optional standalone plugin test binary (currently tests live in `UnitTests` under
       `[scripting][*]`).
-- [ ] Optional `Haruka`/`Sepha`/`Lotte` convenience adapter sub-headers beyond header-only
-      `WasmItemModel.hpp`.
+- [x] Shared engine host facades and descriptors (`ElvCore`, `EuphServices`, `SephaWindow`,
+      `HarukaAudio`, `LottePresentation`, `PhysFsIo`, `Random`) plus header-only Delegation and
+      Composition adapters across WasmJIT, Lua, Ruby, and Python.
 
-## 9. References
+## 10. References
 
 - [`Tools/ScriptingGen/README.md`](../../Tools/ScriptingGen/README.md) — `mh.scripting/1` generator (`\ref mod_scriptinggen`).
-- [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md), [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md), [`docs/PLUGINS.md`](../../docs/PLUGINS.md), [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md).
+- [`docs/SCRIPTING.md`](../../docs/SCRIPTING.md), [`docs/WASI.md`](../../docs/WASI.md) (`\ref doc_wasi`), [`docs/tutorials/SCRIPTING_AND_MODS.md`](../../docs/tutorials/SCRIPTING_AND_MODS.md) (`\ref doc_tutorial_scripting`), [`docs/gui/DELEGATION.md`](../../docs/gui/DELEGATION.md), [`docs/PLUGINS.md`](../../docs/PLUGINS.md), [`docs/SDK_ROADMAP.md`](../../docs/SDK_ROADMAP.md).
 - QuickJS & Binary headers: [`JsCore.hpp`](QuickJS/JsCore.hpp), [`JsBindingCommon.hpp`](QuickJS/JsBindingCommon.hpp), [`JsBindingRuntime.hpp`](QuickJS/JsBindingRuntime.hpp), [`JsDelegate.hpp`](QuickJS/JsDelegate.hpp), [`JsException.hpp`](QuickJS/JsException.hpp), [`BinaryIo.hpp`](Binary/BinaryIo.hpp), [`SandboxIoGuard.hpp`](Binary/SandboxIoGuard.hpp).
 - Wasm headers: [`WasmDelegate.hpp`](Wasm/WasmDelegate.hpp), [`WasmItemModel.hpp`](Wasm/WasmItemModel.hpp), [`WasmPhysFsIo.hpp`](Wasm/WasmPhysFsIo.hpp), and Seams 1–8 (`Wasm/Wasm*.hpp`).
-- WasmJIT docs: [`EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md), [`THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md), [`DIAGNOSTICS.md`](../../WasmJIT/docs/DIAGNOSTICS.md), [`BindingModel.hpp`](../../WasmJIT/Tools/Bindings/BindingModel.hpp), and proposals (`JS_INTEGRATION`, `THREADS`, `STACK_SWITCHING`, `SYNTHETIC_OBJECTS`, `COMPONENT_MODEL`, `CONFIGURATION`, `MEMORY_PROVIDER`, `INSTRUMENT_TRACING`).
+- WasmJIT docs: [`EMBEDDING_SURFACE.md`](../../WasmJIT/docs/EMBEDDING_SURFACE.md), [`THREADSAFETY.md`](../../WasmJIT/docs/THREADSAFETY.md), [`DIAGNOSTICS.md`](../../WasmJIT/docs/DIAGNOSTICS.md), [`BindingModel.hpp`](../../WasmJIT/Tools/Bindings/BindingModel.hpp), [`LANGUAGE_FEASIBILITY.md`](../../WasmJIT/docs/LANGUAGE_FEASIBILITY.md) (\ref doc_language_feasibility), [`languages/index.md`](../../WasmJIT/docs/languages/index.md) (\ref languages_index, \ref lf2_clusters, \ref lf4_arms, \ref lf2_abi), [`COMPONENT_MODEL.md`](../../WasmJIT/docs/proposals/COMPONENT_MODEL.md) (\ref prop_component_model), [`SYNTHETIC_OBJECTS.md`](../../WasmJIT/docs/proposals/SYNTHETIC_OBJECTS.md) (\ref prop_synthetic_objects), and sibling proposals (`JS_INTEGRATION`, `THREADS`, `STACK_SWITCHING`, `CONFIGURATION`, `MEMORY_PROVIDER`, `INSTRUMENT_TRACING`).

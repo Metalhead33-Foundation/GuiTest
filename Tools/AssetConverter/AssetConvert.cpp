@@ -93,6 +93,7 @@ Lotte::Material::SurfaceScript surfaceScriptFromMaterial(
 	script.shininess = material.shininess;
 	script.shininessStrength = material.shininessStrength;
 	script.shadingModel = material.shadingModel;
+	script.customShader = material.customShader;
 	script.clearcoatFactor = material.clearcoatFactor;
 	script.clearcoatRoughness = material.clearcoatRoughness;
 	script.clearcoatNormalScale = material.clearcoatNormalScale;

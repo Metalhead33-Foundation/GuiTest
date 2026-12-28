@@ -64,8 +64,10 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShaderLibrary.hpp>
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
 #include <glm/glm.hpp>
@@ -77,6 +79,16 @@
 
 namespace Lotte {
 namespace Gfx {
+
+/** @brief Optional precompiled SPIR-V resolve-shader overrides for @ref WboitPass. */
+struct WboitShaderOverrides {
+	/** @brief Optional single-layer resolve compute shader (defaults to `"wboit.resolve"`). */
+	std::optional<ShaderBinary> resolveCompute;
+	/** @brief Optional layered resolve compute shader (defaults to `"wboit_resolve_layered.comp"`). */
+	std::optional<ShaderBinary> layeredResolveCompute;
+	/** @brief Optional moment resolve compute shader (defaults to `"moment.resolve"`). */
+	std::optional<ShaderBinary> momentResolveCompute;
+};
 
 /** @brief One transparent draw submitted to the WBOIT emit stage. */
 struct WboitEmitDraw {
@@ -92,6 +104,10 @@ struct WboitEmitDraw {
 	Kld::HandleId metallicRoughnessTexture = 0;
 	/// @brief Face culling for this draw; transparent sheets default to two-sided.
 	Kld::CullMode cull = Kld::CullMode::NoCulling;
+	/// @brief Optional per-draw custom emit graphics pipeline (portals, lasers, spells).
+	const Pipeline* customPipeline = nullptr;
+	/// @brief Pipeline cache used when @ref customPipeline is non-null.
+	GraphicsPipelineCache* pipelineCache = nullptr;
 };
 
 /** @brief Which order-independent transparency tier a @ref WboitPass runs (§5.6). */
@@ -144,6 +160,13 @@ public:
 			std::uint8_t layers = 1, Kld::HandleId sharedDepth = 0,
 			WboitTier tier = WboitTier::Weighted);
 
+	/** @brief Creates a @ref WboitPass with custom precompiled resolve compute shaders. */
+	[[nodiscard]] static WboitPass create(ResourceFactory& factory, std::uint16_t width,
+			std::uint16_t height, const WboitShaderOverrides& shaders,
+			ClipSpaceConventions conventions = {},
+			std::uint8_t layers = 1, Kld::HandleId sharedDepth = 0,
+			WboitTier tier = WboitTier::Weighted);
+
 	[[nodiscard]] bool isValid() const noexcept
 	{
 		const bool targetsValid = accumulation_.size() == static_cast<std::size_t>(layerCount_)
@@ -186,6 +209,17 @@ public:
 	 * map at slot 1 and one sampler at slot 0.
 	 */
 	void setEmitPipeline(const Pipeline& accumulatePipeline);
+
+	/**
+	 * @brief Resolves and installs a custom emit pipeline from @p library and @p spec.
+	 *
+	 * Falls back to `"lambert.vert"` and `"wboit_accumulate.frag"` (or
+	 * `"wboit_accumulate_layered.frag"` when layered) for omitted stages.
+	 */
+	void setEmitPipelineFromShaders(const ShaderLibrary& library,
+									const Material::CustomShaderSpec& spec,
+									std::vector<Kld::AttributeDescriptor> attributes,
+									std::size_t stride);
 
 	/**
 	 * @brief Installs the moment tier's two emit pipelines.
@@ -360,6 +394,8 @@ private:
 	std::shared_ptr<FrameUniforms> emitFrameData_;
 	/// @brief Per-draw surface blocks for the last @ref recordEmit, kept alive until submission.
 	std::vector<Buffer> emitSurfaceBuffers_;
+	/// @brief Per-draw custom emit pipeline handles resolved before opening render passes.
+	std::vector<Kld::HandleId> perDrawEmitPipelines_;
 	/// @brief One emit info block per layer for the last @ref recordEmit.
 	std::vector<Buffer> emitInfoBuffers_;
 };

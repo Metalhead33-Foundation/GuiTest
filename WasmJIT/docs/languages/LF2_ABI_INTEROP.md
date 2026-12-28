@@ -468,8 +468,5 @@ system, which is host-side/tooling, not a language capability.
   component values, function metadata and host imports.
 - [`WasmBase/WasmModule.hpp`](../../WasmBase/WasmModule.hpp) — import/export
   descriptors and structural type views.
-- [`LF2_S1_C_CPP.md`](LF2_S1_C_CPP.md), [`LF2_S2_LLVM.md`](LF2_S2_LLVM.md),
-  [`LF2_S3_AS.md`](LF2_S3_AS.md), [`LF2_S4_WASMGC.md`](LF2_S4_WASMGC.md),
-  [`LF2_S5_GUEST_VMS.md`](LF2_S5_GUEST_VMS.md) and
-  [`LF2_L6_L12.md`](LF2_L6_L12.md) — the measured language arms.
+- [`LF2_CLUSTERS.md`](LF2_CLUSTERS.md) — the measured language arms (`S1`–`S5` and `L6`–`L12`).
 - [`LF2_INDEX.md`](LF2_INDEX.md) — the verdict table and reading order.

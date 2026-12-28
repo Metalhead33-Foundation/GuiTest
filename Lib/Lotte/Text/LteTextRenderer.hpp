@@ -52,6 +52,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShaderLibrary.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderCache.hpp>
 #include <Lotte/Text/LteFontAtlas.hpp>
@@ -61,7 +62,10 @@
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Lotte {
@@ -126,9 +130,9 @@ struct TextRendererSettings {
 	 * The SDF stores a contour at the 0.5 level; the shader shifts the sampling
 	 * threshold by `params.w` pixels, so a positive value thickens the glyph. 2.5% of
 	 * the em per weight step keeps `bold` recognizable without the counters of a heavy
-	 * display face filling in - the 4% it used to be melted a 34 px title into blobs.
+	 * display face filling in - the higher values melted display titles into blobs.
 	 */
-	float boldStrength = 0.025f;
+	float boldStrength = 0.016f;
 	/**
 	 * @brief Constant threshold shift applied to every glyph, as a fraction of the em.
 	 *
@@ -139,7 +143,17 @@ struct TextRendererSettings {
 	 * @ref boldStrength, so it scales with the size instead of vanishing at 14 px and
 	 * dominating at 64 px.
 	 */
-	float weightBias = -0.010f;
+	float weightBias = -0.004f;
+	/** @brief Optional shader library used to resolve custom default or registered text shaders. */
+	const Gfx::ShaderLibrary* shaderLibrary = nullptr;
+	/** @brief Optional vertex shader name overriding `"text.vert"`. */
+	std::string vertexShader;
+	/** @brief Optional fragment shader name overriding `"text.frag"`. */
+	std::string fragmentShader;
+	/** @brief Optional preloaded vertex shader binary overriding @ref vertexShader. */
+	std::optional<Gfx::ShaderBinary> customVertexShader;
+	/** @brief Optional preloaded fragment shader binary overriding @ref fragmentShader. */
+	std::optional<Gfx::ShaderBinary> customFragmentShader;
 };
 
 /**
@@ -199,6 +213,29 @@ public:
 	/** @brief Ends the most recent @ref pushOpacity call. */
 	void popOpacity() { popTint(); }
 
+	/** @brief Registers a custom fragment shader paired with the default text vertex shader. */
+	std::uint32_t registerCustomShader(const Gfx::ShaderBinary& fragmentShader);
+	/** @brief Registers a custom vertex/fragment shader pair over @ref TextGuiVertex. */
+	std::uint32_t registerCustomShader(const Gfx::ShaderBinary& vertexShader,
+									   const Gfx::ShaderBinary& fragmentShader);
+	/** @brief Registers a custom text shader pair resolved from @p library. */
+	std::uint32_t registerCustomShader(const Gfx::ShaderLibrary& library,
+									   std::string_view fragmentName,
+									   std::string_view vertexName = "text.vert");
+	/** @brief Loads a custom text shader from `.spv` file(s) via `Elv::Io::System`. */
+	std::uint32_t registerCustomShader(Elv::Io::System& io,
+									   std::string_view fragmentPath,
+									   std::string_view vertexPath = "");
+	/** @brief Pushes a 1-based custom text shader id (`0` selects the default pipeline). */
+	void pushCustomShader(std::uint32_t shaderId);
+	/** @brief Pops the innermost custom text shader override. */
+	void popCustomShader();
+	/** @brief Returns the active custom text shader id (`0` for the default pipeline). */
+	[[nodiscard]] std::uint32_t activeCustomShader() const noexcept
+	{
+		return customShaderStack_.empty() ? 0u : customShaderStack_.back();
+	}
+
 	/** @brief Resets the per-frame CPU caches, clip stack and run list. */
 	void beginFrame();
 
@@ -243,16 +280,26 @@ public:
 	std::size_t queuedRunCount() const noexcept { return runs_.size(); }
 
 private:
-	/** @brief One atlas page (or the white texture), its clip rect and its index range. */
+	/** @brief One atlas page (or the white texture), its clip rect, shader id, and index range. */
 	struct PageRun {
 		/** @brief Texture bound for the run. */
 		Kld::HandleId texture = 0;
 		/** @brief Scissor clip rectangle in top-left pixels. */
 		Gfx::PixelRect scissor {};
+		/** @brief 1-based custom shader id, or `0` for the default pipeline. */
+		std::uint32_t customShaderId = 0;
 		/** @brief First index of the run. */
 		std::uint32_t indexBegin = 0;
 		/** @brief Number of indices in the run. */
 		std::uint32_t indexCount = 0;
+	};
+
+	/** @brief Retained storage for one registered custom text shader pipeline. */
+	struct CustomShaderPipeline {
+		Gfx::Pipeline shader;
+		std::vector<Kld::ShaderBinaryDescriptor> descriptors;
+		Kld::VertexDescriptor input {};
+		Lotte::Pipeline pipeline;
 	};
 
 	/** @brief Pixel position to the backend's clip space. */
@@ -280,6 +327,7 @@ private:
 	FontRepository* repository_ = nullptr;
 
 	/** @brief Owning shader container and its descriptors. */
+	Gfx::ShaderBinary defaultVertexShader_;
 	Gfx::Pipeline shader_;
 	std::vector<Kld::ShaderBinaryDescriptor> descriptors_;
 	Kld::VertexDescriptor input_ {};
@@ -287,6 +335,10 @@ private:
 	Kld::SamplerBindingLayout samplerLayout_ {};
 	Kld::PipelineBindingLayout bindings_ {};
 	Lotte::Pipeline pipeline_;
+	/** @brief Custom text pipelines retained in stable shared allocations. */
+	std::vector<std::shared_ptr<CustomShaderPipeline>> customShaders_;
+	/** @brief Stack of active 1-based custom text shader ids. */
+	std::vector<std::uint32_t> customShaderStack_;
 	Lotte::Sampler sampler_;
 	Kld::OpSetBlendState blend_ {};
 	/** @brief 1x1 opaque texture used by solid decoration quads. */

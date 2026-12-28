@@ -578,11 +578,20 @@ void ComboBox::render(GuiRenderer& renderer)
 	block.attributes = attributes;
 	// The caption lives inside the frame: past the band plus the style's air, and stopping before the
 	// marker so the two can never overlap.
+	const float captionRight =
+		std::max(arrowMinimum.x - std::max(style.captionPadding, 4.0f), contentLeft);
 	block.topLeft = glm::fvec2(contentLeft, contentTop);
-	block.bottomRight = glm::fvec2(std::max(arrowMinimum.x - style.captionPadding, contentLeft),
-								   contentBottom);
+	block.bottomRight = glm::fvec2(captionRight, contentBottom);
 	block.align = LabelAlign::Left;
-	textPainter(block, renderer);
+	if (renderer.supportsClipping()) {
+		renderer.pushClip(Gfx::PixelRect{ contentLeft, minimum.y + bands.y,
+										  std::max(captionRight - contentLeft, 0.0f),
+										  std::max(extent.y - bands.y - bands.w, 0.0f) });
+		textPainter(block, renderer);
+		renderer.popClip();
+	} else {
+		textPainter(block, renderer);
+	}
 	if (style.mode == ComboBoxMode::Simple) {
 		layoutSimpleList();
 		listWidget->render(renderer);

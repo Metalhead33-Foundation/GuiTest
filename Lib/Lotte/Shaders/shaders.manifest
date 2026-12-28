@@ -173,6 +173,9 @@ grass_shadow.frag   hlsl      fragment   main   grass_shadow.frag.hlsl
 water.vert          hlsl      vertex     main   water.vert.hlsl
 water.frag          hlsl      fragment   main   water.frag.hlsl
 water_surface.frag  hlsl      fragment   main   water_surface.frag.hlsl
+water_tess.vert     hlsl      vertex     main   water_tess.vert.hlsl
+water_tess.hull     hlsl      tess-control main water_tess.hull.hlsl
+water_tess.domain   hlsl      tess-evaluation main water_tess.domain.hlsl
 depth_hierarchy.comp hlsl     compute    main   depth_hierarchy.comp.hlsl
 debug_line.vert     hlsl      vertex     main   debug_line.vert.hlsl
 debug_line.frag     hlsl      fragment   main   debug_line.frag.hlsl

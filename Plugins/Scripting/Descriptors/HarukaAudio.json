@@ -1,0 +1,120 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "HarukaAudio",
+  "cppNamespace": "Mh::Scripting::Host::HarukaAudio",
+  "headers": ["Scripting/Host/HarukaAudioHost.hpp"],
+  "objects": [
+    {
+      "name": "SoundCue",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::HarukaAudio::SoundCueHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }]
+        }
+      ],
+      "properties": [
+        { "name": "path", "type": "string", "cppGet": "path" },
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" },
+        { "name": "pitch", "type": "f32", "cppGet": "pitch", "cppSet": "setPitch" },
+        { "name": "loop", "type": "bool", "cppGet": "loop", "cppSet": "setLoop" }
+      ],
+      "methods": [
+        {
+          "name": "playAt",
+          "cppName": "playAt",
+          "params": [
+            { "name": "actorId", "type": "u64" },
+            { "name": "x", "type": "f32" },
+            { "name": "y", "type": "f32" },
+            { "name": "z", "type": "f32" }
+          ],
+          "returns": "u64"
+        }
+      ]
+    },
+    {
+      "name": "ModuleTrack",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::HarukaAudio::ModuleTrackHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }],
+          "optionsBag": {
+            "fields": [
+              { "name": "volume", "type": "f32", "default": 0.5, "cppSetter": "setInitialVolume" },
+              { "name": "repeating", "type": "bool", "default": false, "cppSetter": "setInitialRepeating" },
+              { "name": "playing", "type": "bool", "default": true, "cppSetter": "setInitialPlaying" }
+            ]
+          },
+          "postInit": "attachToMixer"
+        }
+      ],
+      "properties": [
+        { "name": "playing", "type": "bool", "cppGet": "playing", "cppSet": "setPlaying" },
+        { "name": "paused", "type": "bool", "cppGet": "paused", "cppSet": "setPaused" },
+        { "name": "status", "type": "i32", "cppGet": "status" },
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" },
+        { "name": "repeating", "type": "bool", "cppGet": "repeating", "cppSet": "setRepeating" },
+        { "name": "cursor", "type": "f64", "cppGet": "cursor", "cppSet": "setCursor" }
+      ],
+      "methods": [
+        { "name": "stop", "cppName": "stop", "params": [], "returns": "void" }
+      ]
+    },
+    {
+      "name": "SoundTrack",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::HarukaAudio::SoundTrackHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "path", "type": "string" }],
+          "optionsBag": {
+            "fields": [
+              { "name": "volume", "type": "f32", "default": 0.5, "cppSetter": "setInitialVolume" },
+              { "name": "repeating", "type": "bool", "default": false, "cppSetter": "setInitialRepeating" },
+              { "name": "playing", "type": "bool", "default": true, "cppSetter": "setInitialPlaying" }
+            ]
+          },
+          "postInit": "attachToMixer"
+        }
+      ],
+      "properties": [
+        { "name": "playing", "type": "bool", "cppGet": "playing", "cppSet": "setPlaying" },
+        { "name": "paused", "type": "bool", "cppGet": "paused", "cppSet": "setPaused" },
+        { "name": "status", "type": "i32", "cppGet": "status" },
+        { "name": "volume", "type": "f32", "cppGet": "volume", "cppSet": "setVolume" },
+        { "name": "repeating", "type": "bool", "cppGet": "repeating", "cppSet": "setRepeating" },
+        { "name": "cursor", "type": "f64", "cppGet": "cursor", "cppSet": "setCursor" }
+      ],
+      "methods": [
+        { "name": "stop", "cppName": "stop", "params": [], "returns": "void" }
+      ]
+    }
+  ],
+  "functions": [
+    { "name": "setMasterVolume", "cppName": "setMasterVolume", "params": [{ "name": "volume", "type": "f32" }], "returns": "void" },
+    { "name": "masterVolume", "cppName": "masterVolume", "params": [], "returns": "f32" },
+    { "name": "setMuted", "cppName": "setMuted", "params": [{ "name": "muted", "type": "bool" }], "returns": "void" },
+    { "name": "isMuted", "cppName": "isMuted", "params": [], "returns": "bool" },
+    { "name": "setListenerPosition", "cppName": "setListenerPosition", "params": [{ "name": "x", "type": "f32" }, { "name": "y", "type": "f32" }, { "name": "z", "type": "f32" }], "returns": "void" },
+    { "name": "setListenerForwardUp", "cppName": "setListenerForwardUp", "params": [{ "name": "fx", "type": "f32" }, { "name": "fy", "type": "f32" }, { "name": "fz", "type": "f32" }, { "name": "ux", "type": "f32" }, { "name": "uy", "type": "f32" }, { "name": "uz", "type": "f32" }], "returns": "void" },
+    { "name": "activeVoiceCount", "cppName": "activeVoiceCount", "params": [], "returns": "i32" },
+    { "name": "stopActor", "cppName": "stopActor", "params": [{ "name": "actorId", "type": "u64" }], "returns": "i32" },
+    { "name": "effectSlotStageCount", "cppName": "effectSlotStageCount", "params": [{ "name": "slotName", "type": "string" }], "returns": "i32" },
+    { "name": "setEffectSlotWet", "cppName": "setEffectSlotWet", "params": [{ "name": "slotName", "type": "string" }, { "name": "index", "type": "i32" }, { "name": "wet", "type": "f32" }], "returns": "bool" },
+    { "name": "applyEffectPreset", "cppName": "applyEffectPreset", "params": [{ "name": "slotName", "type": "string" }, { "name": "presetName", "type": "string" }], "returns": "bool" }
+  ]
+}

@@ -12,7 +12,9 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <optional>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -81,6 +83,16 @@ struct ParticlePool {
 	return glm::clamp(difference / fadeDistance, 0.0f, 1.0f);
 }
 
+/** @brief Optional precompiled SPIR-V overrides for @ref ParticlesPass. */
+struct ParticleShaderOverrides {
+	/** @brief Optional custom compute simulation shader (defaults to `"particles.comp"`). */
+	std::optional<ShaderBinary> computeShader;
+	/** @brief Optional custom billboard vertex shader (defaults to `"particles.vert"`). */
+	std::optional<ShaderBinary> vertexShader;
+	/** @brief Optional custom billboard fragment shader (defaults to `"particles.frag"`). */
+	std::optional<ShaderBinary> fragmentShader;
+};
+
 /** @brief Records the particle compute update and the indirect billboard draw. */
 class MH_LOTTE_API ParticlesPass {
 public:
@@ -93,6 +105,9 @@ public:
 
 	[[nodiscard]] static ParticlesPass create(ResourceFactory& factory,
 			std::uint32_t maxParticles = 1024);
+	/** @brief Creates a @ref ParticlesPass with custom precompiled SPIR-V shader overrides. */
+	[[nodiscard]] static ParticlesPass create(ResourceFactory& factory,
+			std::uint32_t maxParticles, const ParticleShaderOverrides& shaders);
 	[[nodiscard]] bool isValid() const noexcept { return computePipeline_.id() != 0; }
 	[[nodiscard]] std::uint32_t maxParticles() const noexcept { return maxParticles_; }
 	[[nodiscard]] Kld::HandleId particleBuffer() const noexcept { return particles_.id(); }

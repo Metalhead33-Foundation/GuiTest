@@ -93,7 +93,7 @@ JklScene::~JklScene() = default;
 std::unique_ptr<JklScene> JklScene::create(Lotte::Gfx::KaldiContext& context, Elv::Io::System& io,
 		const std::string& levelArchive, const std::string& levelEntry,
 		const std::vector<std::string>& resourceArchives,
-		std::uint16_t width, std::uint16_t height)
+		std::uint16_t width, std::uint16_t height, bool fancyWater)
 {
 	auto view = std::unique_ptr<JklScene>(new JklScene());
 	view->context_ = &context;
@@ -274,6 +274,24 @@ std::unique_ptr<JklScene> JklScene::create(Lotte::Gfx::KaldiContext& context, El
 			view->culler_.drawableSurfaceCount(),
 			view->map_.materials.size() - view->unresolvedTextures_,
 			view->map_.materials.size());
+	if (fancyWater) {
+		FancyWaterConfig wc;
+		wc.unitsPerMeter = 0.1f;
+		wc.patchSize = 10.0f;
+		wc.displacementScale = 0.35f;
+		wc.displacementFadeDistance = 60.0f;
+		wc.tessMinEdgeLength = 0.12f;
+		wc.tessDistanceScale = 0.05f;
+		wc.tessMaxFactor = 16.0f;
+		view->fancyWater_ = FancyWaterOverlay::create(*view->factory_, width, height, wc);
+		if (view->fancyWater_ && view->fancyWater_->isValid()) {
+			view->waterPositions_.reserve(view->culler_.vertices().size());
+			for (const Lotte::Jkl::JklVertex& v : view->culler_.vertices())
+				view->waterPositions_.push_back(toEngine(v.position));
+		} else {
+			view->fancyWater_.reset();
+		}
+	}
 	view->ready_ = true;
 	view->progress_.ready = true;
 	view->progress_.fraction = 1.0f;
@@ -566,6 +584,9 @@ void JklScene::resize(glm::uvec2 targetSize)
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
+	if (fancyWater_)
+		fancyWater_->resize(static_cast<std::uint16_t>(targetSize.x),
+			static_cast<std::uint16_t>(targetSize.y));
 	if (hiZConsumer_)
 		hiZConsumer_->clearVerdicts();
 	previousOcclusionPoseValid_ = false;
@@ -574,7 +595,8 @@ void JklScene::resize(glm::uvec2 targetSize)
 
 void JklScene::update(float deltaSeconds)
 {
-	(void)deltaSeconds;
+	if (fancyWater_)
+		fancyWater_->update(deltaSeconds);
 }
 
 ScenePickResult JklScene::select(glm::fvec2 pixel, glm::fvec2 viewport)
@@ -779,7 +801,16 @@ void JklScene::render()
 		options.clearDepth = false;
 		const std::size_t materialSlotCount = map_.materials.size() + 1u;
 		std::vector<std::vector<Lotte::Gfx::MeshDrawRange>> rangesPerSlot(batchNodes_.size());
+		std::vector<std::uint32_t> waterIndices;
 		for (const Lotte::Jkl::JklBatch& batch : drawList_.batches) {
+			if (fancyWater_ && batch.water) {
+				const std::size_t begin = batch.firstIndex;
+				const std::size_t end = std::min<std::size_t>(
+					begin + batch.indexCount, drawList_.indices.size());
+				for (std::size_t idx = begin; idx < end; ++idx)
+					waterIndices.push_back(drawList_.indices[idx]);
+				continue;
+			}
 			const std::size_t matSlot = (batch.material >= 0
 				&& static_cast<std::size_t>(batch.material) < map_.materials.size())
 				? static_cast<std::size_t>(batch.material) : map_.materials.size();
@@ -868,6 +899,12 @@ void JklScene::render()
 					shadowAtlasHandles, textures, options);
 				++recorded;
 			}
+		}
+		if (fancyWater_ && waterIndices.size() >= 3u) {
+			fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
+				waterPositions_, waterIndices, skyCube_.id(),
+				shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
+			++recorded;
 		}
 	}
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()

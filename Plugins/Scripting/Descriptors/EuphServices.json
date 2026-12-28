@@ -1,0 +1,26 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "EuphServices",
+  "cppNamespace": "Mh::Scripting::Host::EuphServices",
+  "headers": ["Scripting/Host/EuphServicesHost.hpp"],
+  "functions": [
+    { "name": "locTranslate", "cppName": "locTranslate", "params": [{ "name": "key", "type": "string" }], "returns": "string" },
+    { "name": "locHasKey", "cppName": "locHasKey", "params": [{ "name": "key", "type": "string" }], "returns": "bool" },
+    { "name": "locLanguage", "cppName": "locLanguage", "params": [], "returns": "string" },
+    { "name": "cfgGetString", "cppName": "cfgGetString", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "fallback", "type": "string" }], "returns": "string" },
+    { "name": "cfgSetString", "cppName": "cfgSetString", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "value", "type": "string" }], "returns": "bool" },
+    { "name": "cfgGetInt", "cppName": "cfgGetInt", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "fallback", "type": "i32" }], "returns": "i32" },
+    { "name": "cfgSetInt", "cppName": "cfgSetInt", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "value", "type": "i32" }], "returns": "bool" },
+    { "name": "cfgGetFloat", "cppName": "cfgGetFloat", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "fallback", "type": "f32" }], "returns": "f32" },
+    { "name": "cfgSetFloat", "cppName": "cfgSetFloat", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "value", "type": "f32" }], "returns": "bool" },
+    { "name": "cfgGetBool", "cppName": "cfgGetBool", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "fallback", "type": "bool" }], "returns": "bool" },
+    { "name": "cfgSetBool", "cppName": "cfgSetBool", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }, { "name": "value", "type": "bool" }], "returns": "bool" },
+    { "name": "cfgHasKey", "cppName": "cfgHasKey", "params": [{ "name": "section", "type": "string" }, { "name": "key", "type": "string" }], "returns": "bool" },
+    { "name": "saveWriteText", "cppName": "saveWriteText", "params": [{ "name": "slotName", "type": "string" }, { "name": "text", "type": "string" }], "returns": "bool" },
+    { "name": "saveReadText", "cppName": "saveReadText", "params": [{ "name": "slotName", "type": "string" }], "returns": "string" },
+    { "name": "saveHasSlot", "cppName": "saveHasSlot", "params": [{ "name": "slotName", "type": "string" }], "returns": "bool" },
+    { "name": "saveDeleteSlot", "cppName": "saveDeleteSlot", "params": [{ "name": "slotName", "type": "string" }], "returns": "bool" },
+    { "name": "noiseSimplex2D", "cppName": "noiseSimplex2D", "params": [{ "name": "seed", "type": "u32" }, { "name": "x", "type": "f32" }, { "name": "y", "type": "f32" }], "returns": "f32" },
+    { "name": "noiseFbm2D", "cppName": "noiseFbm2D", "params": [{ "name": "seed", "type": "u32" }, { "name": "x", "type": "f32" }, { "name": "y", "type": "f32" }, { "name": "octaves", "type": "i32" }], "returns": "f32" }
+  ]
+}

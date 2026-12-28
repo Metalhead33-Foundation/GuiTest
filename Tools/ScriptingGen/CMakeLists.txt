@@ -7,6 +7,9 @@ add_executable(ScriptingGen
     main.cpp
     DescriptorIr.cpp
     EmitQuickJs.cpp
+    EmitLua.cpp
+    EmitRuby.cpp
+    EmitPython.cpp
     EmitTypeScript.cpp
     EmitWasmJit.cpp
     EmitConformanceTests.cpp

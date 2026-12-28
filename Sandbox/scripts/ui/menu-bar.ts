@@ -21,6 +21,7 @@ export function build(): void {
         const menuBar = new GUI.MenuBar({
             x: 0, y: 0, width: Layout.UI.width, height: 30,
             titleWidth: 120,
+            fullWidth: true,
             menus: [
                 {
                     title: Localization.mnemonic('menu_game'),

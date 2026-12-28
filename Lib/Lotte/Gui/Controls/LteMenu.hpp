@@ -222,6 +222,25 @@ struct MenuStyle {
 	float arrowSize = 7.0f;
 	/** @brief Width used when the host has no measurer, in pixels. */
 	float minimumWidth = 160.0f;
+
+	/** @brief Returns a copy with pixel dimensions scaled by @p uiScale (and row height by @p rowScale). */
+	[[nodiscard]] MenuStyle scaled(float uiScale, float rowScale = 0.0f) const noexcept
+	{
+		const float k = uiScale > 0.0f ? uiScale : 1.0f;
+		const float rk = rowScale > 0.0f ? rowScale : k;
+		MenuStyle out = *this;
+		out.frameWidth = std::max(1.0f, frameWidth * k);
+		out.rowHeight = std::max(1.0f, rowHeight * rk);
+		out.separatorHeight = std::max(1.0f, separatorHeight * rk);
+		out.contentPadding *= k;
+		out.textPadding *= k;
+		out.leadingWidth *= k;
+		out.leadingGap *= k;
+		out.submenuWidth *= k;
+		out.arrowSize = std::max(1.0f, arrowSize * k);
+		out.minimumWidth *= k;
+		return out;
+	}
 };
 
 /**
@@ -432,6 +451,21 @@ struct MenuBarStyle {
 	std::string overflowCaption = "\xC2\xBB";
 	/** @brief Default bar height, in pixels (a scene still owns the rectangle). */
 	float barHeight = 28.0f;
+
+	/** @brief Returns a copy with pixel dimensions scaled by @p uiScale. */
+	[[nodiscard]] MenuBarStyle scaled(float uiScale) const noexcept
+	{
+		const float k = uiScale > 0.0f ? uiScale : 1.0f;
+		MenuBarStyle out = *this;
+		out.titlePadding *= k;
+		if (titleWidth > 0.0f) {
+			out.titleWidth *= k;
+		}
+		out.minimumTitleWidth *= k;
+		out.overflowWidth *= k;
+		out.barHeight *= k;
+		return out;
+	}
 };
 
 /**
@@ -534,6 +568,8 @@ public:
 		style = value;
 		overflowFirst = -1;
 	}
+	/** @brief Applies @p value to the bar's overflow menu and to every submenu prepared by the bar. */
+	void setSubmenuStyle(const MenuStyle& value);
 	/** @brief Installs the caption painter on the bar and every menu it owns. */
 	void setTextPainter(TextPainter value);
 	/** @brief The bar's caption painter. */
@@ -628,6 +664,10 @@ private:
 	Elv::Util::ScopedConnection<Menu*, int> overflowLink;
 	/** @brief Fallback look. */
 	MenuBarStyle style;
+	/** @brief Optional scaled style applied to owned popup menus and the overflow menu. */
+	MenuStyle submenuStyle {};
+	/** @brief True when @ref setSubmenuStyle has been called. */
+	bool hasSubmenuStyle = false;
 	/** @brief Caption painter, applied to titles and menus. */
 	TextPainter textPainter;
 	/** @brief Host measurer, applied to titles and menus. */

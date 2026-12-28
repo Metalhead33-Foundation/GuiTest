@@ -1,0 +1,106 @@
+{
+  "schema": "mh.scripting/1",
+  "module": "LottePresentation",
+  "cppNamespace": "Mh::Scripting::Host::LottePresentation",
+  "headers": ["Scripting/Host/LottePresentationHost.hpp"],
+  "objects": [
+    {
+      "name": "SceneNode",
+      "version": 1,
+      "cppType": "Mh::Scripting::Host::LottePresentation::SceneNodeHandle",
+      "ownership": "unique",
+      "wasmSelf": "handle",
+      "finalize": "foreground",
+      "constructors": [
+        {
+          "name": "create",
+          "params": [{ "name": "name", "type": "string" }]
+        }
+      ],
+      "properties": [
+        { "name": "nodeId", "type": "u64", "cppGet": "nodeId" },
+        { "name": "name", "type": "string", "cppGet": "name" },
+        { "name": "visible", "type": "bool", "cppGet": "visible", "cppSet": "setVisible" },
+        { "name": "positionX", "type": "f64", "cppGet": "positionX" },
+        { "name": "positionY", "type": "f64", "cppGet": "positionY" },
+        { "name": "positionZ", "type": "f64", "cppGet": "positionZ" }
+      ],
+      "methods": [
+        {
+          "name": "setPosition",
+          "cppName": "setPosition",
+          "params": [
+            { "name": "x", "type": "f64" },
+            { "name": "y", "type": "f64" },
+            { "name": "z", "type": "f64" }
+          ],
+          "returns": "void"
+        },
+        {
+          "name": "setRotationEuler",
+          "cppName": "setRotationEuler",
+          "params": [
+            { "name": "pitch", "type": "f64" },
+            { "name": "yaw", "type": "f64" },
+            { "name": "roll", "type": "f64" }
+          ],
+          "returns": "void"
+        },
+        {
+          "name": "setRotationQuat",
+          "cppName": "setRotationQuat",
+          "params": [
+            { "name": "x", "type": "f64" },
+            { "name": "y", "type": "f64" },
+            { "name": "z", "type": "f64" },
+            { "name": "w", "type": "f64" }
+          ],
+          "returns": "void"
+        },
+        {
+          "name": "setScale",
+          "cppName": "setScale",
+          "params": [
+            { "name": "x", "type": "f64" },
+            { "name": "y", "type": "f64" },
+            { "name": "z", "type": "f64" }
+          ],
+          "returns": "void"
+        }
+      ]
+    }
+  ],
+  "functions": [
+    { "name": "loadGuiLayoutRootCount", "cppName": "loadGuiLayoutRootCount", "params": [{ "name": "virtualPath", "type": "string" }], "returns": "i32" },
+    { "name": "findCustomGuiEffect", "cppName": "findCustomGuiEffect", "params": [{ "name": "name", "type": "string" }], "returns": "u32" },
+    { "name": "setCustomGuiEffectParam", "cppName": "setCustomGuiEffectParam", "params": [{ "name": "effectName", "type": "string" }, { "name": "paramName", "type": "string" }, { "name": "value", "type": "f32" }], "returns": "bool" },
+    { "name": "setMmlLabelText", "cppName": "setMmlLabelText", "params": [{ "name": "labelId", "type": "string" }, { "name": "mmlText", "type": "string" }], "returns": "bool" },
+    { "name": "activeScreenId", "cppName": "activeScreenId", "params": [], "returns": "string" },
+    { "name": "screenDepth", "cppName": "screenDepth", "params": [], "returns": "i32" },
+    { "name": "popScreen", "cppName": "popScreen", "params": [], "returns": "bool" },
+    { "name": "resolveHudRectX", "cppName": "resolveHudRectX", "params": [{ "name": "anchor", "type": "string" }, { "name": "width", "type": "f32" }, { "name": "height", "type": "f32" }, { "name": "offsetX", "type": "f32" }, { "name": "offsetY", "type": "f32" }], "returns": "f32" },
+    { "name": "resolveHudRectY", "cppName": "resolveHudRectY", "params": [{ "name": "anchor", "type": "string" }, { "name": "width", "type": "f32" }, { "name": "height", "type": "f32" }, { "name": "offsetX", "type": "f32" }, { "name": "offsetY", "type": "f32" }], "returns": "f32" },
+    { "name": "resolveHudRectWidth", "cppName": "resolveHudRectWidth", "params": [{ "name": "anchor", "type": "string" }, { "name": "width", "type": "f32" }, { "name": "height", "type": "f32" }, { "name": "offsetX", "type": "f32" }, { "name": "offsetY", "type": "f32" }], "returns": "f32" },
+    { "name": "resolveHudRectHeight", "cppName": "resolveHudRectHeight", "params": [{ "name": "anchor", "type": "string" }, { "name": "width", "type": "f32" }, { "name": "height", "type": "f32" }, { "name": "offsetX", "type": "f32" }, { "name": "offsetY", "type": "f32" }], "returns": "f32" },
+    { "name": "worldToHudOnScreen", "cppName": "worldToHudOnScreen", "params": [{ "name": "wx", "type": "f32" }, { "name": "wy", "type": "f32" }, { "name": "wz", "type": "f32" }], "returns": "bool" },
+    { "name": "worldToHudX", "cppName": "worldToHudX", "params": [{ "name": "wx", "type": "f32" }, { "name": "wy", "type": "f32" }, { "name": "wz", "type": "f32" }], "returns": "f32" },
+    { "name": "worldToHudY", "cppName": "worldToHudY", "params": [{ "name": "wx", "type": "f32" }, { "name": "wy", "type": "f32" }, { "name": "wz", "type": "f32" }], "returns": "f32" },
+    { "name": "relativeBearingRadians", "cppName": "relativeBearingRadians", "params": [{ "name": "camX", "type": "f32" }, { "name": "camY", "type": "f32" }, { "name": "camZ", "type": "f32" }, { "name": "fwdX", "type": "f32" }, { "name": "fwdY", "type": "f32" }, { "name": "fwdZ", "type": "f32" }, { "name": "tgtX", "type": "f32" }, { "name": "tgtY", "type": "f32" }, { "name": "tgtZ", "type": "f32" }], "returns": "f32" },
+    { "name": "rootChildCount", "cppName": "rootChildCount", "params": [], "returns": "i32" },
+    { "name": "setCameraLookAt", "cppName": "setCameraLookAt", "params": [{ "name": "ex", "type": "f32" }, { "name": "ey", "type": "f32" }, { "name": "ez", "type": "f32" }, { "name": "tx", "type": "f32" }, { "name": "ty", "type": "f32" }, { "name": "tz", "type": "f32" }], "returns": "void" },
+    { "name": "setCameraPerspective", "cppName": "setCameraPerspective", "params": [{ "name": "fovYRad", "type": "f32" }, { "name": "aspect", "type": "f32" }, { "name": "nearPlane", "type": "f32" }, { "name": "farPlane", "type": "f32" }], "returns": "void" },
+    { "name": "pickRayNodeId", "cppName": "pickRayNodeId", "params": [{ "name": "ox", "type": "f32" }, { "name": "oy", "type": "f32" }, { "name": "oz", "type": "f32" }, { "name": "dx", "type": "f32" }, { "name": "dy", "type": "f32" }, { "name": "dz", "type": "f32" }], "returns": "u64" },
+    { "name": "pickRayDistance", "cppName": "pickRayDistance", "params": [{ "name": "ox", "type": "f32" }, { "name": "oy", "type": "f32" }, { "name": "oz", "type": "f32" }, { "name": "dx", "type": "f32" }, { "name": "dy", "type": "f32" }, { "name": "dz", "type": "f32" }], "returns": "f32" },
+    { "name": "animationClipCount", "cppName": "animationClipCount", "params": [], "returns": "i32" },
+    { "name": "setAnimationWeight", "cppName": "setAnimationWeight", "params": [{ "name": "name", "type": "string" }, { "name": "weight", "type": "f32" }], "returns": "bool" },
+    { "name": "setAnimationSpeed", "cppName": "setAnimationSpeed", "params": [{ "name": "name", "type": "string" }, { "name": "speed", "type": "f32" }], "returns": "bool" },
+    { "name": "setAnimationLoop", "cppName": "setAnimationLoop", "params": [{ "name": "name", "type": "string" }, { "name": "loop", "type": "bool" }], "returns": "bool" },
+    { "name": "assignNodeMesh", "cppName": "assignNodeMesh", "params": [{ "name": "nodeId", "type": "u64" }, { "name": "virtualPath", "type": "string" }], "returns": "bool" },
+    { "name": "assignNodeMaterial", "cppName": "assignNodeMaterial", "params": [{ "name": "nodeId", "type": "u64" }, { "name": "materialOrShaderName", "type": "string" }], "returns": "bool" },
+    { "name": "setSkybox", "cppName": "setSkybox", "params": [{ "name": "skyboxName", "type": "string" }], "returns": "bool" },
+    { "name": "setLightIntensity", "cppName": "setLightIntensity", "params": [{ "name": "lightName", "type": "string" }, { "name": "intensity", "type": "f32" }], "returns": "bool" },
+    { "name": "drawDebugLine", "cppName": "drawDebugLine", "params": [{ "name": "x0", "type": "f32" }, { "name": "y0", "type": "f32" }, { "name": "z0", "type": "f32" }, { "name": "x1", "type": "f32" }, { "name": "y1", "type": "f32" }, { "name": "z1", "type": "f32" }, { "name": "r", "type": "f32" }, { "name": "g", "type": "f32" }, { "name": "b", "type": "f32" }], "returns": "void" },
+    { "name": "drawDebugBox", "cppName": "drawDebugBox", "params": [{ "name": "minX", "type": "f32" }, { "name": "minY", "type": "f32" }, { "name": "minZ", "type": "f32" }, { "name": "maxX", "type": "f32" }, { "name": "maxY", "type": "f32" }, { "name": "maxZ", "type": "f32" }, { "name": "r", "type": "f32" }, { "name": "g", "type": "f32" }, { "name": "b", "type": "f32" }], "returns": "void" },
+    { "name": "clearDebugDraw", "cppName": "clearDebugDraw", "params": [], "returns": "void" }
+  ]
+}

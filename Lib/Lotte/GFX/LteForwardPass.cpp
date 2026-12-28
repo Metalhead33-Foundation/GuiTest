@@ -684,6 +684,21 @@ void ForwardPass::setMaterialSurface(const MaterialSurfaceUniforms& materialSurf
 	uploadMaterialSurface(materialSurface);
 }
 
+ForwardPass ForwardPass::createFromShaders(ResourceFactory& factory,
+											const ShaderLibrary& library,
+											const Material::CustomShaderSpec& spec,
+											std::vector<Kld::AttributeDescriptor> attributes,
+											std::size_t stride,
+											bool skinned,
+											GraphicsPipelineCache* cache,
+											std::string_view fallbackVertex,
+											std::string_view fallbackFragment)
+{
+	Pipeline pipeline = library.buildGraphicsPipeline(
+		spec, std::move(attributes), stride, 0u, fallbackVertex, fallbackFragment);
+	return ForwardPass::create(factory, pipeline, skinned, cache);
+}
+
 Kld::HandleId ForwardPass::setRenderState(MaterialPipelineCache& cache,
 					  const Material::RenderState& state,
 					  Kld::FrontFace frontFace)
@@ -701,6 +716,20 @@ Kld::HandleId ForwardPass::setRenderState(MaterialPipelineCache& cache,
 void ForwardPass::clearRenderState() noexcept
 {
 	cachedPipeline_ = borrowedPipeline_;
+}
+
+Kld::HandleId ForwardPass::setCustomPipeline(const Pipeline* customPipeline,
+											 MaterialPipelineCache& cache,
+											 const Material::RenderState& state,
+											 Kld::FrontFace frontFace)
+{
+	if (!isValid() || layout_ == nullptr || factory_ == nullptr) {
+		throw std::logic_error("ForwardPass: the pass is invalid");
+	}
+	const Pipeline& active = customPipeline != nullptr ? *customPipeline : pipeline_;
+	cachedPipeline_ = cache.acquire(*factory_, "LotteForwardPassCustom", active, state, frontFace,
+									&layout_->binding, 0, skinning_);
+	return cachedPipeline_;
 }
 
 void ForwardPass::setObjectUniforms(const ObjectUniforms& object)
@@ -1455,12 +1484,25 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 		}
 		ResolvedDraw r;
 		r.sourceIndex = idx;
-		r.pipelineId = draw.pipelineCache != nullptr
-			? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
-													  batchPipelineKey_,
-													  pipelineStateFor(draw.state, draw.frontFace),
-													  &layout_->binding)
-			: defaultPipeline;
+		if (draw.customPipeline != nullptr) {
+			if (draw.pipelineCache != nullptr) {
+				const PipelineKey customKey = pipelineKeyFor(
+					*draw.customPipeline, &layout_->binding, 0, skinning_);
+				r.pipelineId = draw.pipelineCache->acquireFixedWithKey(
+					*factory_, "LotteForwardPassCustom", *draw.customPipeline, customKey,
+					pipelineStateFor(draw.state, draw.frontFace), &layout_->binding);
+			} else {
+				throw std::logic_error(
+					"ForwardPass::recordBatch: BatchDraw::customPipeline requires pipelineCache");
+			}
+		} else {
+			r.pipelineId = draw.pipelineCache != nullptr
+				? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
+														  batchPipelineKey_,
+														  pipelineStateFor(draw.state, draw.frontFace),
+														  &layout_->binding)
+				: defaultPipeline;
+		}
 
 		if (!uniqueSurfaces.empty() && sameSurface(uniqueSurfaces.back(), draw.surface)) {
 			r.surfaceOffset = static_cast<std::uint32_t>(uniqueSurfaces.size() - 1u) * kSurfaceStride;

@@ -69,34 +69,78 @@ export function build(): void {
         key: 'graphics_title',
         role: 'heading',
         x: Layout.COLUMN_X,
-        y: 56,
+        y: 44,
         width: Layout.BUTTON_WIDTH,
-        height: 64
+        height: 56
     });
     Screens.addLabel(screen, {
         key: 'graphics_hint',
         role: 'placeholder',
         x: Layout.MARGIN,
-        y: 126,
+        y: 102,
         width: Layout.UI.width - 2 * Layout.MARGIN,
-        height: 32
+        height: 28
     });
 
-    const rendererY = 190;
+    const labelWidth = Math.max(Layout.SLIDER_X - 2 * Layout.MARGIN, 120);
+    const comboWidth = Layout.SLIDER_WIDTH + 60;
+    const rowPitch = 54;
+
+    // Runtime-discovered Kaldi backend selector (no hardcoded backend list).
+    const backendY = 148;
+    Screens.addLabel(screen, {
+        key: 'graphics_backend',
+        role: 'label',
+        align: 'right',
+        x: Layout.MARGIN,
+        y: backendY,
+        width: labelWidth,
+        height: Layout.ROW_HEIGHT
+    });
+    try {
+        const backends = System.kaldiBackends();
+        const configured = CONFIG.Graphics?.sBackendLibrary ?? 'libKaldiGL.so';
+        let selectedBackend = backends.findIndex(entry => entry.fileName === configured);
+        if (selectedBackend < 0 && backends.length > 0) {
+            selectedBackend = 0;
+        }
+        const backendPicker = new GUI.ComboBox({
+            x: Layout.SLIDER_X,
+            y: backendY,
+            width: comboWidth,
+            items: backends.map(entry => entry.name),
+            selected: selectedBackend,
+            enabled: backends.length > 0
+        });
+        backendPicker.onChange = function (index: number) {
+            const choice = backends[index];
+            if (choice === undefined) return;
+            try {
+                System.setConfig('Graphics', 'sBackendLibrary', choice.fileName);
+            } catch (error) {
+                print(`Could not store the graphics backend: ${error}`);
+            }
+        };
+        screen.widgets.push(backendPicker);
+    } catch (error) {
+        print(`Graphics backend picker unavailable: ${error}`);
+    }
+
+    const rendererY = backendY + rowPitch;
     Screens.addLabel(screen, {
         key: 'graphics_renderer',
         role: 'label',
         align: 'right',
         x: Layout.MARGIN,
         y: rendererY,
-        width: Math.max(Layout.SLIDER_X - 2 * Layout.MARGIN, 120),
+        width: labelWidth,
         height: Layout.ROW_HEIGHT
     });
     try {
         const renderer = new GUI.ComboBox({
             x: Layout.SLIDER_X,
             y: rendererY,
-            width: Layout.SLIDER_WIDTH,
+            width: comboWidth,
             items: RENDERERS.map(choice => Localization.t(choice.key)),
             selected: rendererIndex()
         });
@@ -114,21 +158,21 @@ export function build(): void {
         print(`Renderer picker unavailable: ${error}`);
     }
 
-    const textureY = rendererY + 70;
+    const textureY = rendererY + rowPitch;
     Screens.addLabel(screen, {
         key: 'graphics_texture_quality',
         role: 'label',
         align: 'right',
         x: Layout.MARGIN,
         y: textureY,
-        width: Math.max(Layout.SLIDER_X - 2 * Layout.MARGIN, 120),
+        width: labelWidth,
         height: Layout.ROW_HEIGHT
     });
     try {
         const texture = new GUI.ComboBox({
             x: Layout.SLIDER_X,
             y: textureY,
-            width: Layout.SLIDER_WIDTH,
+            width: comboWidth,
             items: TEXTURE_CHOICES.map(choice => Localization.t(choice.key)),
             selected: textureIndex()
         });
@@ -146,21 +190,21 @@ export function build(): void {
         print(`Texture quality picker unavailable: ${error}`);
     }
 
-    const antialiasY = textureY + 70;
+    const antialiasY = textureY + rowPitch;
     Screens.addLabel(screen, {
         key: 'graphics_antialiasing',
         role: 'label',
         align: 'right',
         x: Layout.MARGIN,
         y: antialiasY,
-        width: Math.max(Layout.SLIDER_X - 2 * Layout.MARGIN, 120),
+        width: labelWidth,
         height: Layout.ROW_HEIGHT
     });
     try {
         const antialias = new GUI.ComboBox({
             x: Layout.SLIDER_X,
             y: antialiasY,
-            width: Layout.SLIDER_WIDTH,
+            width: comboWidth,
             items: ANTIALIAS_CHOICES.map(choice => Localization.t(choice.key)),
             selected: antialiasIndex()
         });
@@ -178,16 +222,38 @@ export function build(): void {
         print(`Anti-aliasing picker unavailable: ${error}`);
     }
 
+    const waterY = antialiasY + rowPitch;
+    try {
+        const fancyWater = new GUI.CheckBox({
+            x: 180,
+            y: waterY,
+            width: Layout.UI.width - 2 * 180,
+            height: 32,
+            text: Localization.t('graphics_fancy_water'),
+            checked: Boolean(CONFIG.Graphics?.bFancyWater ?? false)
+        });
+        fancyWater.onChange = function (checked: boolean) {
+            try {
+                System.setConfig('Graphics', 'bFancyWater', checked);
+            } catch (error) {
+                print(`Could not store the water option: ${error}`);
+            }
+        };
+        screen.widgets.push(fancyWater);
+    } catch (error) {
+        print(`Water toggle unavailable: ${error}`);
+    }
+
     Screens.addLabel(screen, {
         key: 'graphics_note',
         role: 'placeholder',
         x: Layout.MARGIN,
-        y: antialiasY + 62,
+        y: waterY + 46,
         width: Layout.UI.width - 2 * Layout.MARGIN,
-        height: 48
+        height: 44
     });
     Screens.addButton(screen, 'menu_back',
-        { x: Layout.COLUMN_X, y: antialiasY + 132, width: Layout.BUTTON_WIDTH,
+        { x: Layout.COLUMN_X, y: waterY + 104, width: Layout.BUTTON_WIDTH,
           height: Layout.BUTTON_HEIGHT },
         { enabled: true, onClick: () => Screens.showScreen('settings') });
 }

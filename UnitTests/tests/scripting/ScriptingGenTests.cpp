@@ -190,10 +190,12 @@ TEST_CASE("ScriptingGen emits deterministic direct-QuickJS, TypeScript and wasmj
 	REQUIRE(eObj.at("self") == "externref");
 	REQUIRE(eObj.at("destructor") == "dispose");
 
-	// WasmJIT host glue scaffold
+	// WasmJIT host glue with live WASM::nativeImport thunks
 	const std::string host = emitWasmJitHostGlue(desc, WasmSelfPreference::Handle);
 	REQUIRE(host.find("DemoWasmHostBindings") != std::string::npos);
 	REQUIRE(host.find("CheckBoxEntry") != std::string::npos);
+	REQUIRE(host.find("registerImports(") != std::string::npos);
+	REQUIRE(host.find("WASM::nativeImport<&thunk_") != std::string::npos);
 }
 
 TEST_CASE("ScriptingGen emits deterministic Catch2 conformance tests for sample and Sandbox descriptors", "[scripting][generator][phase6]")
@@ -312,5 +314,5 @@ TEST_CASE("Sandboxed script IO enforces PhysFS-only backend and rejects path tra
 	REQUIRE_THROWS_AS(Sandbox::JsIo::isDirectory("localization"), std::runtime_error);
 	REQUIRE_THROWS_AS(Sandbox::JsIo::FileHandle("localization/english/ui.yml"), std::runtime_error);
 	REQUIRE_THROWS_AS(Sandbox::JsIo::requirePhysFs(nullptr), std::runtime_error);
-	Sandbox::JsIo::activeHost() = nullptr;
+	Mh::Scripting::Host::PhysFsIo::clearHost();
 }

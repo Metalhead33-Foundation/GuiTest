@@ -1338,9 +1338,9 @@ void TextInput::render(GuiRenderer& renderer)
 		TextBlock view = painted;
 		view.topLeft.x -= scrollOffset;
 		view.bottomRight.x -= scrollOffset;
-		const Gfx::PixelRect clip { painted.topLeft.x, painted.topLeft.y,
+		const Gfx::PixelRect clip { painted.topLeft.x, minimum.y + bands.y,
 			std::max(painted.bottomRight.x - painted.topLeft.x, 0.0f),
-			std::max(painted.bottomRight.y - painted.topLeft.y, 0.0f) };
+			std::max(extent.y - bands.y - bands.w, 0.0f) };
 		renderer.pushClip(clip);
 		painter(view, renderer);
 		renderer.popClip();

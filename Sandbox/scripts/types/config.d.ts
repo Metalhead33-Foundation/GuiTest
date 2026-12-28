@@ -21,8 +21,10 @@ export interface GameSection {
 
 export interface GraphicsSection {
     readonly sRenderer?: string;
+    readonly sBackendLibrary?: string;
     readonly uTextureSize?: number;
     readonly sAntiAliasing?: string;
+    readonly bFancyWater?: boolean;
 }
 
 export interface Configuration {

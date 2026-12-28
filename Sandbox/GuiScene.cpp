@@ -694,6 +694,16 @@ void GuiScene::applyViewport()
 	if (toolTipWidget) {
 		toolTipWidget->hide();
 	}
+	std::vector<std::pair<Lotte::Gui::Splitter*, float>> savedSplitterRatios;
+	for (const WidgetPlacement& entry : widgetPlacements) {
+		if (auto* splitter = dynamic_cast<Lotte::Gui::Splitter*>(entry.widget)) {
+			const Lotte::Gfx::PixelRect first = splitter->paneRect(0);
+			const Lotte::Gfx::PixelRect second = splitter->paneRect(1);
+			if (first.width + second.width > 0.0f || first.height + second.height > 0.0f) {
+				savedSplitterRatios.emplace_back(splitter, splitter->splitRatio());
+			}
+		}
+	}
 	for (const WidgetPlacement& entry : widgetPlacements) {
 		if (entry.widget != nullptr) {
 			applyWidgetRect(*entry.widget, entry.rect);
@@ -725,6 +735,11 @@ void GuiScene::applyViewport()
 		}
 	}
 	applyScaledStyles();
+	for (const auto& [splitter, ratio] : savedSplitterRatios) {
+		if (splitter != nullptr) {
+			splitter->setSplitRatio(ratio);
+		}
+	}
 	// The popup surface's bounds are the window: a drop-down asks them to decide whether it opens
 	// downwards or upwards, so they have to follow every resolution change.
 	if (canvasViewport) {
@@ -740,6 +755,14 @@ void GuiScene::applyViewport()
 
 void GuiScene::captureBaseStyles(Lotte::Gui::Renderable& node)
 {
+	std::function<void(Lotte::Gui::Menu&)> captureMenu = [&](Lotte::Gui::Menu& menu) {
+		baseMenuStyles.try_emplace(&menu, menu.menuStyle());
+		for (const Lotte::Gui::MenuItem& item : menu.items()) {
+			if (item.submenu) {
+				captureMenu(*item.submenu);
+			}
+		}
+	};
 	if (auto* combo = dynamic_cast<Lotte::Gui::ComboBox*>(&node)) {
 		baseComboBoxStyles.try_emplace(combo, combo->comboBoxStyle());
 	} else if (auto* list = dynamic_cast<Lotte::Gui::ListBox*>(&node)) {
@@ -748,6 +771,15 @@ void GuiScene::captureBaseStyles(Lotte::Gui::Renderable& node)
 		baseTextInputStyles.try_emplace(input, input->textInputStyle());
 	} else if (auto* dial = dynamic_cast<Lotte::Gui::Dial*>(&node)) {
 		baseDialStyles.try_emplace(dial, dial->dialStyle());
+	} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(&node)) {
+		baseMenuBarStyles.try_emplace(bar, bar->menuBarStyle());
+		for (std::size_t i = 0; i < bar->menuCount(); ++i) {
+			if (Lotte::Gui::Menu* menu = bar->menuAt(int(i))) {
+				captureMenu(*menu);
+			}
+		}
+	} else if (auto* splitter = dynamic_cast<Lotte::Gui::Splitter*>(&node)) {
+		baseSplitterStyles.try_emplace(splitter, splitter->splitterStyle());
 	}
 	node.iterateOverChildren([this](Lotte::Gui::Renderable& child) { captureBaseStyles(child); });
 }
@@ -799,6 +831,35 @@ void GuiScene::applyScaledStyles()
 			const auto [it, inserted] = baseDialStyles.try_emplace(dial, dial->dialStyle());
 			(void)inserted;
 			dial->setDialStyle(it->second.scaled(uiScale));
+		} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(&node)) {
+			const auto [it, inserted] = baseMenuBarStyles.try_emplace(bar, bar->menuBarStyle());
+			(void)inserted;
+			bar->setMenuBarStyle(it->second.scaled(uiScale));
+			const Lotte::Gui::MenuStyle fallbackMenu {};
+			Lotte::Gui::MenuStyle scaledMenu = fallbackMenu.scaled(uiScale, rowScale);
+			scaledMenu.rowHeight = std::max(scaledMenu.rowHeight, minRowHeight);
+			bar->setSubmenuStyle(scaledMenu);
+			std::function<void(Lotte::Gui::Menu&)> scaleMenu = [&](Lotte::Gui::Menu& menu) {
+				const auto [mit, minserted] = baseMenuStyles.try_emplace(&menu, menu.menuStyle());
+				(void)minserted;
+				Lotte::Gui::MenuStyle ms = mit->second.scaled(uiScale, rowScale);
+				ms.rowHeight = std::max(ms.rowHeight, minRowHeight);
+				menu.setMenuStyle(ms);
+				for (const Lotte::Gui::MenuItem& item : menu.items()) {
+					if (item.submenu) {
+						scaleMenu(*item.submenu);
+					}
+				}
+			};
+			for (std::size_t i = 0; i < bar->menuCount(); ++i) {
+				if (Lotte::Gui::Menu* menu = bar->menuAt(int(i))) {
+					scaleMenu(*menu);
+				}
+			}
+		} else if (auto* splitter = dynamic_cast<Lotte::Gui::Splitter*>(&node)) {
+			const auto [it, inserted] = baseSplitterStyles.try_emplace(splitter, splitter->splitterStyle());
+			(void)inserted;
+			splitter->setSplitterStyle(it->second.scaled(uiScale));
 		}
 		node.iterateOverChildren(visit);
 	};
@@ -925,7 +986,8 @@ void GuiScene::setMousePosition(glm::fvec2 position)
 				// The deepest hinted widget wins; a child without a hint does not clear its parent's.
 				tooltipTarget = widget;
 			}
-			if (inside || widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {
+			if (inside || widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)
+				|| dynamic_cast<Lotte::Gui::ListBox*>(widget) != nullptr) {
 				widget->onPointerMove(position - widget->topLeft());
 			}
 			if (widget->rendersOwnChildren()) {

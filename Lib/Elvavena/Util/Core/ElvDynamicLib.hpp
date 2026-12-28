@@ -87,15 +87,19 @@ public:
 	 * @brief Constructs a DynamicLibrary instance from a library path (C-style string).
 	 * @param path Path to the dynamic library. A bare file name (no directory separator) is
 	 *        looked up in the executable's directory first, see @ref resolveModulePath.
+	 * @param localScope When true on POSIX, opens with `RTLD_LOCAL` instead of `RTLD_GLOBAL`
+	 *        so probing a candidate library does not pollute global symbol resolution.
 	 */
-	DynamicLibrary(const char* path);
+	DynamicLibrary(const char* path, bool localScope = false);
 
 	/**
 	 * @brief Constructs a DynamicLibrary instance from a library path (std::string).
 	 * @param path Path to the dynamic library. A bare file name (no directory separator) is
 	 *        looked up in the executable's directory first, see @ref resolveModulePath.
+	 * @param localScope When true on POSIX, opens with `RTLD_LOCAL` instead of `RTLD_GLOBAL`
+	 *        so probing a candidate library does not pollute global symbol resolution.
 	 */
-	DynamicLibrary(const std::string& path);
+	DynamicLibrary(const std::string& path, bool localScope = false);
 
 	/**
 	 * @brief Move constructor.
@@ -114,6 +118,9 @@ public:
 	 * @brief Destructor, ensuring the library is properly unloaded.
 	 */
 	~DynamicLibrary();
+
+	/** @brief Returns true when the underlying dynamic library handle opened successfully. */
+	[[nodiscard]] bool isLoaded() const noexcept { return module != nullptr; }
 
 	/**
 	 * @brief Links to a symbol within the loaded library (C-style string).

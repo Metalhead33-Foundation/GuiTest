@@ -66,9 +66,9 @@ struct WaterConstants {
 	glm::fvec4 surface { 1.0f, 0.05f, 0.25f, 0.0f };       ///< x environment strength, y roughness, z foam roughness, w reflection strength
 	glm::fvec4 scatterColour { 0.05f, 0.25f, 0.30f, 0.0f }; ///< rgb scatter colour
 	glm::fvec4 bubbleColour { 0.10f, 0.20f, 0.22f, 0.0f };  ///< rgb bubble colour
-	glm::fvec4 foamColour { 0.85f, 0.90f, 0.92f, 0.0f };    ///< rgb foam colour
+	glm::fvec4 foamColour { 0.85f, 0.90f, 0.92f, 16.0f };    ///< rgb foam colour, w max tessellation factor
 	glm::uvec4 counts { 4u, 0u, 0u, 0u };                  ///< x cascades, y foam texture bound, z/w reserved
-	glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 0.0f };       ///< x/y inverse target extents, z/w reserved
+	glm::fvec4 texelSize { 0.0f, 0.0f, 0.75f, 0.06f };     ///< x/y inverse target extents, z tessMinEdgeLength, w tessDistanceScale
 };
 static_assert(sizeof(WaterConstants) == 160, "the water block must match water_common.hlsl");
 
@@ -94,6 +94,11 @@ struct WaterDrawOptions {
 	Kld::HandleId shadowMap2 = 0;        ///< Cascade 2 shadow map.
 	Kld::HandleId spotShadowMap = 0;     ///< Spot shadow map.
 	Kld::HandleId pointShadowAtlas = 0;  ///< Point shadow face atlas.
+	bool dynamicTessellation = false;    ///< Enables GPU distance-based triangle tessellation when supported.
+	bool doubleSided = false;            ///< Disables face culling (useful for two-sided classic map water).
+	float tessMinEdgeLength = 0.75f;     ///< Target world-space edge length near the camera.
+	float tessDistanceScale = 0.06f;     ///< Target edge-length growth per world unit from the camera.
+	float tessMaxFactor = 16.0f;         ///< Maximum edge tessellation factor (`1..64`).
 	RenderPassOptions pass { false, false }; ///< Load/clear policy; the defaults load colour and depth.
 };
 
@@ -127,6 +132,12 @@ public:
 
 	/** @brief True when the pipeline and the buffers exist. */
 	[[nodiscard]] bool isValid() const noexcept;
+
+	/** @brief True when the GPU dynamic tessellation pipelines are available. */
+	[[nodiscard]] bool supportsTessellation() const noexcept
+	{
+		return tessPipeline_.id() != 0 && tessSurfacePipeline_.id() != 0;
+	}
 
 	/**
 	 * @brief Records one water draw.
@@ -171,6 +182,8 @@ private:
 	ResourceFactory* factory_ = nullptr;
 	Lotte::Pipeline pipeline_;
 	Lotte::Pipeline surfacePipeline_;
+	Lotte::Pipeline tessPipeline_;
+	Lotte::Pipeline tessSurfacePipeline_;
 	Buffer frameBuffer_;
 	Buffer constantsBuffer_;
 	Sampler waterSampler_;

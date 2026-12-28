@@ -76,6 +76,10 @@ find_program(MHLIB_WAYLAND_SCANNER NAMES wayland-scanner)
 
 set(MHLIB_FASTGLTF_LIBDIR "/usr/local/lib64" CACHE PATH "Search path for static libfastgltf")
 set(MHLIB_QUICKJS_PREFIX "" CACHE PATH "Optional Bellard QuickJS install prefix (empty prefers quickjs-ng)")
+option(MHLIB_SCRIPTING_LUA "Build optional MhScriptingLua plugin (LuaJIT / Lua 5.4)" ON)
+set(MHLIB_LUA_FLAVOR "auto" CACHE STRING "Lua runtime flavor: auto (prefers luajit), luajit, lua5.4")
+option(MHLIB_SCRIPTING_RUBY "Build optional MhScriptingRuby plugin (CRuby)" ON)
+option(MHLIB_SCRIPTING_PYTHON "Build optional MhScriptingPython plugin (sandboxed CPython)" ON)
 
 # Helper for shared compiler settings across every C++ target (mirrors CONFIG += c++2a).
 function(mh_apply_common_flags target)

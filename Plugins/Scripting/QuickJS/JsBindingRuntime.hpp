@@ -159,7 +159,7 @@ inline int qjsToBigUint64(JSContext* cx, std::uint64_t* out, Val value)
  * - `std::exception` → `InternalError`
  * - unknown exception → `InternalError`
  */
-MH_SCRIPTING_API JSValue translateCurrentException(JSContext* cx) noexcept;
+MH_SCRIPTING_QUICKJS_API JSValue translateCurrentException(JSContext* cx) noexcept;
 
 /**
  * @brief Formats a QuickJS value (including `Error` message and stack) into a C++ string.
@@ -167,14 +167,14 @@ MH_SCRIPTING_API JSValue translateCurrentException(JSContext* cx) noexcept;
  * @param value QuickJS value to describe.
  * @return Human-readable description.
  */
-MH_SCRIPTING_API std::string describeJsValue(JSContext* cx, JSValueConst value);
+MH_SCRIPTING_QUICKJS_API std::string describeJsValue(JSContext* cx, JSValueConst value);
 
 /**
  * @brief Reads and clears the pending QuickJS exception as a formatted C++ string.
  * @param cx Active QuickJS context.
  * @return Formatted exception string, or `"JavaScript error"` when none is pending.
  */
-MH_SCRIPTING_API std::string takePendingExceptionString(JSContext* cx);
+MH_SCRIPTING_QUICKJS_API std::string takePendingExceptionString(JSContext* cx);
 
 /**
  * @brief Throws `std::runtime_error` when @p value is `JS_EXCEPTION`.
@@ -210,7 +210,7 @@ enum class NativeOwnership {
  * disconnect signals, release callback roots and drop native handles while the runtime is
  * still usable — even when a JS wrapper sits in a reference cycle with a C++ signal.
  */
-class MH_SCRIPTING_API BindingHolderBase {
+class MH_SCRIPTING_QUICKJS_API BindingHolderBase {
 public:
 	/** @brief Virtual destructor. */
 	virtual ~BindingHolderBase() = default;
@@ -270,7 +270,7 @@ protected:
  * @brief Releases all registered direct-QuickJS holders belonging to @p cx.
  * @param cx Context whose wrappers are being torn down.
  */
-MH_SCRIPTING_API void releaseAllHolders(JSContext* cx) noexcept;
+MH_SCRIPTING_QUICKJS_API void releaseAllHolders(JSContext* cx) noexcept;
 
 /**
  * @brief Typed wrapper holder storing a `Unique`, `Shared`, or `Borrowed` C++ instance.
@@ -2013,6 +2013,60 @@ JSValue qjsCallSetter(JSContext* cx, JSClassID classId, JSValueConst thisVal, JS
 		return JS_UNDEFINED;
 	} catch (...) {
 		return translateCurrentException(cx);
+	}
+}
+
+/**
+ * @brief Optional customization hooks invoked by generated `ScriptingGen` QuickJS classes.
+ *
+ * Specialize for a host handle type @p T to provide any subset of:
+ * - `static void onRegistered(JSContext*, JSClassID)`
+ * - `static void onPrototypeCreated(JSContext*, JSValueConst proto, JSClassID)`
+ * - `static void onCreated(JSContext*, JSValueConst obj, Holder& holder, int argc, JSValueConst* argv)`
+ *
+ * @tparam T Wrapped C++ host handle type.
+ */
+template <typename T>
+struct QjsClassHooks {};
+
+/** @brief Invokes `QjsClassHooks<T>::onRegistered` when specialized. */
+template <typename T>
+inline void invokeQjsHookOnRegistered(JSContext* cx, JSClassID classId)
+{
+	if constexpr (requires { QjsClassHooks<T>::onRegistered(cx, classId); }) {
+		QjsClassHooks<T>::onRegistered(cx, classId);
+	} else {
+		(void)cx;
+		(void)classId;
+	}
+}
+
+/** @brief Invokes `QjsClassHooks<T>::onPrototypeCreated` when specialized. */
+template <typename T>
+inline void invokeQjsHookOnPrototypeCreated(JSContext* cx, JSValueConst proto, JSClassID classId)
+{
+	if constexpr (requires { QjsClassHooks<T>::onPrototypeCreated(cx, proto, classId); }) {
+		QjsClassHooks<T>::onPrototypeCreated(cx, proto, classId);
+	} else {
+		(void)cx;
+		(void)proto;
+		(void)classId;
+	}
+}
+
+/** @brief Invokes `QjsClassHooks<T>::onCreated` when specialized. */
+template <typename T, typename Holder>
+inline void invokeQjsHookOnCreated(JSContext* cx, JSValueConst obj, Holder& holder,
+								   int argc, JSValueConst* argv)
+{
+	if constexpr (requires { QjsClassHooks<T>::onCreated(cx, obj, holder, argc, argv); }) {
+		QjsClassHooks<T>::onCreated(cx, obj, holder, argc, argv);
+	} else {
+		(void)cx;
+		(void)obj;
+		(void)holder;
+		(void)argc;
+		(void)argv;
 	}
 }
 

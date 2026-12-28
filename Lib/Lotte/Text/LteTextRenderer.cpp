@@ -55,11 +55,30 @@ TextRenderer::TextRenderer(Gfx::ResourceFactory& factory, FontRepository& reposi
 	// `Shaders/text.vert.hlsl` and `Shaders/text.frag.hlsl`; the same HLSL produced
 	// the WGSL this file used to hold, so the MSDF/SDF and solid-line paths are
 	// unchanged (`docs/graphics/OFFLINE_SHADERS.md`).
-	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("text.vert");
-	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("text.frag");
+	const auto resolveStage = [&](const std::optional<Gfx::ShaderBinary>& direct,
+								  const std::string& overrideName,
+								  const char* fallbackName,
+								  Kld::ShaderStage expected) -> Gfx::ShaderBinary {
+		if (direct.has_value()) {
+			return *direct;
+		}
+		const std::string_view chosen = overrideName.empty()
+			? std::string_view(fallbackName) : std::string_view(overrideName);
+		if (settings_.shaderLibrary != nullptr) {
+			return settings_.shaderLibrary->require(chosen, expected);
+		}
+		const Lotte::Gfx::EmbeddedShader& embedded = Lotte::Gfx::embeddedShader(chosen);
+		return Lotte::Gfx::ShaderBinary(embedded.stage, embedded.wordSpan());
+	};
+
+	defaultVertexShader_ = resolveStage(
+		settings_.customVertexShader, settings_.vertexShader, "text.vert",
+		Kld::ShaderStage::Vertex);
+	Gfx::ShaderBinary fragmentBinary = resolveStage(
+		settings_.customFragmentShader, settings_.fragmentShader, "text.frag",
+		Kld::ShaderStage::Fragment);
 	shader_ = Lotte::Gfx::Pipeline(
-		{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
-		  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		{ defaultVertexShader_, std::move(fragmentBinary) },
 		attributesOf(TextGuiVertex::getVertexDescriptor()), sizeof(TextGuiVertex));
 	input_ = shader_.vertexInput();
 	descriptors_ = shader_.shaderDescriptors();
@@ -145,10 +164,69 @@ void TextRenderer::beginFrame()
 	runs_.clear();
 	clipStack_.clear();
 	tintStack_.clear();
+	customShaderStack_.clear();
 	activeTexture_ = 0;
 	queuedGlyphs_ = 0;
 	if (repository_ != nullptr) {
 		repository_->advanceFrame();
+	}
+}
+
+std::uint32_t TextRenderer::registerCustomShader(const Gfx::ShaderBinary& vertexShader,
+												 const Gfx::ShaderBinary& fragmentShader)
+{
+	auto entry = std::make_shared<CustomShaderPipeline>();
+	entry->shader = Lotte::Gfx::Pipeline(
+		{ vertexShader, fragmentShader },
+		attributesOf(TextGuiVertex::getVertexDescriptor()), sizeof(TextGuiVertex));
+	entry->input = entry->shader.vertexInput();
+	entry->descriptors = entry->shader.shaderDescriptors();
+	factory_->retain(entry);
+	entry->pipeline = factory_->createPipeline(
+		"LotteTextCustom", entry->descriptors.data(),
+		static_cast<std::uint32_t>(entry->descriptors.size()),
+		&entry->input, &bindings_);
+	customShaders_.push_back(std::move(entry));
+	return static_cast<std::uint32_t>(customShaders_.size());
+}
+
+std::uint32_t TextRenderer::registerCustomShader(const Gfx::ShaderBinary& fragmentShader)
+{
+	return registerCustomShader(defaultVertexShader_, fragmentShader);
+}
+
+std::uint32_t TextRenderer::registerCustomShader(const Gfx::ShaderLibrary& library,
+												 std::string_view fragmentName,
+												 std::string_view vertexName)
+{
+	const Gfx::ShaderBinary vs = vertexName.empty()
+		? defaultVertexShader_
+		: library.require(vertexName, Kld::ShaderStage::Vertex);
+	const Gfx::ShaderBinary fs = library.require(fragmentName, Kld::ShaderStage::Fragment);
+	return registerCustomShader(vs, fs);
+}
+
+std::uint32_t TextRenderer::registerCustomShader(Elv::Io::System& io,
+												 std::string_view fragmentPath,
+												 std::string_view vertexPath)
+{
+	const Gfx::ShaderBinary vs = vertexPath.empty()
+		? defaultVertexShader_
+		: Gfx::loadShaderBinary(Kld::ShaderStage::Vertex, io, vertexPath);
+	const Gfx::ShaderBinary fs =
+		Gfx::loadShaderBinary(Kld::ShaderStage::Fragment, io, fragmentPath);
+	return registerCustomShader(vs, fs);
+}
+
+void TextRenderer::pushCustomShader(std::uint32_t shaderId)
+{
+	customShaderStack_.push_back(shaderId);
+}
+
+void TextRenderer::popCustomShader()
+{
+	if (!customShaderStack_.empty()) {
+		customShaderStack_.pop_back();
 	}
 }
 
@@ -234,13 +312,17 @@ float TextRenderer::effectiveDistanceRange(const PreprocessedFontFace& face, boo
 void TextRenderer::useTexture(Kld::HandleId texture)
 {
 	const Gfx::PixelRect activeClip = clipRect();
-	if (!runs_.empty() && activeTexture_ == texture && sameRect(runs_.back().scissor, activeClip)) {
+	const std::uint32_t shaderId = activeCustomShader();
+	if (!runs_.empty() && activeTexture_ == texture
+		&& runs_.back().customShaderId == shaderId
+		&& sameRect(runs_.back().scissor, activeClip)) {
 		return;
 	}
 	activeTexture_ = texture;
 	PageRun run;
 	run.texture = texture;
 	run.scissor = activeClip;
+	run.customShaderId = shaderId;
 	run.indexBegin = static_cast<std::uint32_t>(batch_.getIndices().size());
 	runs_.push_back(run);
 }
@@ -404,9 +486,21 @@ void TextRenderer::flush()
 	sampler_.bind(0);
 	bool hasScissor = false;
 	Gfx::PixelRect activeScissor {};
+	std::uint32_t activeShader = 0u;
 	for (const PageRun& run : runs_) {
 		if (run.texture == 0 || run.indexCount == 0) {
 			continue;
+		}
+		if (run.customShaderId != activeShader) {
+			if (run.customShaderId == 0u) {
+				pipeline_.bind();
+			} else if (run.customShaderId <= customShaders_.size()
+					   && customShaders_[run.customShaderId - 1u] != nullptr) {
+				customShaders_[run.customShaderId - 1u]->pipeline.bind();
+			} else {
+				pipeline_.bind();
+			}
+			activeShader = run.customShaderId;
 		}
 		if (!hasScissor || !sameRect(activeScissor, run.scissor)) {
 			const Gfx::PixelRect scissor = conventions_.halRect(run.scissor, float(viewportHeight_));

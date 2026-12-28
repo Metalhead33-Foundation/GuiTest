@@ -15,7 +15,9 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -29,6 +31,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <unistd.h>
@@ -254,6 +257,58 @@ public:
 	 */
 	static std::optional<Elv::Net::Endpoint> resolveEndpoint(AddressFamily family,
 		SocketType sockType, const char* host, const char* port, bool passive = false);
+
+	/**
+	 * @brief Resolves a host and port into all matching endpoints.
+	 * @param family Address family filter.
+	 * @param sockType Socket type filter.
+	 * @param host Hostname or textual IP address (empty for wildcard).
+	 * @param port Numeric port in host byte order.
+	 * @param passive True for a server-side bindable lookup.
+	 * @return All resolved endpoints in resolver order.
+	 */
+	static std::vector<Elv::Net::Endpoint> resolveEndpoints(AddressFamily family,
+		SocketType sockType, const std::string& host, std::uint16_t port, bool passive = false);
+
+	/**
+	 * @brief Extracts a canonical IP string and host-order port from an @ref Elv::Net::Endpoint.
+	 * @param endpoint Source endpoint.
+	 * @param ipOut Receives textual IPv4/IPv6 address.
+	 * @param portOut Receives host-order port number.
+	 * @return True when @p endpoint holds a valid IPv4 or IPv6 address.
+	 */
+	static bool endpointToIpPort(const Elv::Net::Endpoint& endpoint,
+		std::string& ipOut, std::uint16_t& portOut);
+
+	/**
+	 * @brief Constructs an @ref Elv::Net::Endpoint from a textual IPv4/IPv6 literal and port.
+	 * @param ip Textual IPv4 or IPv6 address.
+	 * @param port Host-order port number.
+	 * @return Populated endpoint, or `std::nullopt` when @p ip is not a valid literal.
+	 */
+	static std::optional<Elv::Net::Endpoint> endpointFromIpPort(
+		const std::string& ip, std::uint16_t port);
+
+	/**
+	 * @brief Shuts down part or all of a full-duplex connection.
+	 * @param shutRead True to disallow further receptions.
+	 * @param shutWrite True to disallow further transmissions.
+	 * @return True on success.
+	 */
+	bool shutdown(bool shutRead, bool shutWrite);
+
+	/**
+	 * @brief Returns the remote peer endpoint of a connected socket.
+	 * @return Remote endpoint on success, or `std::nullopt`.
+	 */
+	std::optional<Elv::Net::Endpoint> peerEndpoint() const;
+
+	/** @brief Enables or disables `TCP_NODELAY`. */
+	bool setNoDelay(bool enable);
+	/** @brief Reads the current `TCP_NODELAY` state. */
+	bool getNoDelay() const;
+	/** @brief Reads and clears `SO_ERROR` for non-blocking connect completion checks. */
+	int getPendingError() const;
 
 	/**
 	 * @brief Binds the socket to an endpoint.
