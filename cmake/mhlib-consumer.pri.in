@@ -20,6 +20,7 @@ LIBS += \
     -L$$MHLIB_BUILD_DIR/Lib/Elvavena -lElvavena \
     -L$$MHLIB_BUILD_DIR/Lib/Euphemy -lEuphemy \
     -L$$MHLIB_BUILD_DIR/Lib/Lotte -lLotte \
+    -L$$MHLIB_BUILD_DIR/Lib/SpirvAsm -lSpirvAsm \
     -L$$MHLIB_BUILD_DIR/Lib/Haruka -lHaruka \
     -L$$MHLIB_BUILD_DIR/Lib/Sepha -lSepha \
     -L$$MHLIB_BUILD_DIR/Plugins/Gltf -lLotteGltf \
@@ -102,6 +103,7 @@ unix: PRE_TARGETDEPS += \
     $$MHLIB_BUILD_DIR/Lib/Elvavena/libElvavena.so \
     $$MHLIB_BUILD_DIR/Lib/Euphemy/libEuphemy.so \
     $$MHLIB_BUILD_DIR/Lib/Lotte/libLotte.so \
+    $$MHLIB_BUILD_DIR/Lib/SpirvAsm/libSpirvAsm.a \
     $$MHLIB_BUILD_DIR/Lib/Haruka/libHaruka.so \
     $$MHLIB_BUILD_DIR/Lib/Sepha/libSepha.so \
     $$MHLIB_BUILD_DIR/Plugins/Gltf/libLotteGltf.so \

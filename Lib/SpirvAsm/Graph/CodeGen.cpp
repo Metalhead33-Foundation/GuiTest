@@ -56,7 +56,8 @@ std::string formatProblem(const GraphProblem& problem)
 
 bool isSinkKind(NodeKind kind)
 {
-	return kind == NodeKind::Output || kind == NodeKind::SurfaceOutput;
+	return kind == NodeKind::Output || kind == NodeKind::SurfaceOutput ||
+			kind == NodeKind::VertexOutput;
 }
 
 float paramOr(const Node& node, std::size_t index, float fallback)
@@ -347,6 +348,7 @@ struct SpirvBuilder {
 	Word vec2Ty = 0;
 	Word vec3Ty = 0;
 	Word vec4Ty = 0;
+	Word mat4Ty = 0;
 	Word bvec2Ty = 0;
 	Word bvec3Ty = 0;
 	Word bvec4Ty = 0;
@@ -367,11 +369,15 @@ struct SpirvBuilder {
 
 	// Interfaces and resources.
 	std::map<StageAttr, Word> stageInputVars;
+	std::map<std::uint32_t, Word> vertexInputVars;
+	Word vertexIndexVar = 0;
 	std::vector<Word> interfaceVars;
 	std::map<std::uint32_t, std::pair<Word, Word>> textureVars; // paramIndex -> (image, sampler)
 	std::map<std::uint32_t, std::uint32_t> uniformSlots;        // paramIndex -> slot index
 	Word frameUboVar = 0;
 	Word materialUboVar = 0;
+	Word vertexFrameUboVar = 0;
+	Word vertexObjectUboVar = 0;
 
 	// Node output value map `(nodeId, outPort) -> SSA value id`.
 	std::unordered_map<std::uint64_t, Word> valueIds;
@@ -395,6 +401,7 @@ struct SpirvBuilder {
 		vec2Ty = alloc();
 		vec3Ty = alloc();
 		vec4Ty = alloc();
+		mat4Ty = alloc();
 		bvec2Ty = alloc();
 		bvec3Ty = alloc();
 		bvec4Ty = alloc();
@@ -405,6 +412,7 @@ struct SpirvBuilder {
 		typesConstsVars.op(spv::Op::OpTypeVector, {vec2Ty, floatTy, 2u});
 		typesConstsVars.op(spv::Op::OpTypeVector, {vec3Ty, floatTy, 3u});
 		typesConstsVars.op(spv::Op::OpTypeVector, {vec4Ty, floatTy, 4u});
+		typesConstsVars.op(spv::Op::OpTypeMatrix, {mat4Ty, vec4Ty, 4u});
 		typesConstsVars.op(spv::Op::OpTypeVector, {bvec2Ty, boolTy, 2u});
 		typesConstsVars.op(spv::Op::OpTypeVector, {bvec3Ty, boolTy, 3u});
 		typesConstsVars.op(spv::Op::OpTypeVector, {bvec4Ty, boolTy, 4u});
@@ -835,12 +843,127 @@ struct SpirvBuilder {
 		valueIds[portKey(nodeId, port)] = id;
 	}
 
+	Word loadVertexAttr(std::uint32_t location, Word ty, const char* name)
+	{
+		Word varId = 0;
+		if (const auto it = vertexInputVars.find(location); it != vertexInputVars.end()) {
+			varId = it->second;
+		} else {
+			varId = alloc();
+			const Word pTy = ptrType(spv::StorageClass::Input, ty);
+			typesConstsVars.op(spv::Op::OpVariable,
+					{pTy, varId, Spirv::word(spv::StorageClass::Input)});
+			decorations.op(spv::Op::OpDecorate,
+					{varId, Spirv::word(spv::Decoration::Location), location});
+			names.opWithName(spv::Op::OpName, {}, varId, name);
+			vertexInputVars[location] = varId;
+			interfaceVars.push_back(varId);
+		}
+		const Word res = alloc();
+		body.op(spv::Op::OpLoad, {ty, res, varId});
+		return res;
+	}
+
+	Word loadVertexIndexAsFloat()
+	{
+		if (vertexIndexVar == 0) {
+			vertexIndexVar = alloc();
+			const Word pTy = ptrType(spv::StorageClass::Input, uintTy);
+			typesConstsVars.op(spv::Op::OpVariable,
+					{pTy, vertexIndexVar, Spirv::word(spv::StorageClass::Input)});
+			decorations.op(spv::Op::OpDecorate,
+					{vertexIndexVar, Spirv::word(spv::Decoration::BuiltIn),
+							Spirv::word(spv::BuiltIn::VertexIndex)});
+			names.opWithName(spv::Op::OpName, {}, vertexIndexVar, "gl_VertexIndex");
+			interfaceVars.push_back(vertexIndexVar);
+		}
+		const Word loaded = unaryOp(spv::Op::OpLoad, uintTy, vertexIndexVar);
+		return unaryOp(spv::Op::OpConvertUToF, floatTy, loaded);
+	}
+
+	Word identityMat4()
+	{
+		const Word c0 = constVec4(1.0f, 0.0f, 0.0f, 0.0f);
+		const Word c1 = constVec4(0.0f, 1.0f, 0.0f, 0.0f);
+		const Word c2 = constVec4(0.0f, 0.0f, 1.0f, 0.0f);
+		const Word c3 = constVec4(0.0f, 0.0f, 0.0f, 1.0f);
+		const Word id = alloc();
+		typesConstsVars.op(spv::Op::OpConstantComposite, {mat4Ty, id, c0, c1, c2, c3});
+		return id;
+	}
+
+	void ensureVertexFrameUbo()
+	{
+		if (vertexFrameUboVar != 0) {
+			return;
+		}
+		layout.usesVertexFrameUniforms = true;
+		const Word structTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeStruct, {structTy, mat4Ty});
+		decorations.op(spv::Op::OpDecorate, {structTy, Spirv::word(spv::Decoration::Block)});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{structTy, 0u, Spirv::word(spv::Decoration::Offset), 0u});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{structTy, 0u, Spirv::word(spv::Decoration::ColMajor)});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{structTy, 0u, Spirv::word(spv::Decoration::MatrixStride), 16u});
+		names.opWithName(spv::Op::OpName, {}, structTy, "VertexFrameUniforms");
+		names.opMemberName(structTy, 0u, "viewProjection");
+
+		const Word pStruct = ptrType(spv::StorageClass::Uniform, structTy);
+		vertexFrameUboVar = alloc();
+		typesConstsVars.op(spv::Op::OpVariable,
+				{pStruct, vertexFrameUboVar, Spirv::word(spv::StorageClass::Uniform)});
+		decorations.op(spv::Op::OpDecorate,
+				{vertexFrameUboVar, Spirv::word(spv::Decoration::DescriptorSet),
+						options.uniformDescriptorSet});
+		decorations.op(spv::Op::OpDecorate,
+				{vertexFrameUboVar, Spirv::word(spv::Decoration::Binding),
+						options.vertexFrameUniformBinding});
+		names.opWithName(spv::Op::OpName, {}, vertexFrameUboVar, "vertexFrameUniforms");
+	}
+
+	void ensureVertexObjectUbo()
+	{
+		if (vertexObjectUboVar != 0) {
+			return;
+		}
+		layout.usesVertexObjectUniforms = true;
+		const Word structTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeStruct, {structTy, mat4Ty, vec4Ty});
+		decorations.op(spv::Op::OpDecorate, {structTy, Spirv::word(spv::Decoration::Block)});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{structTy, 0u, Spirv::word(spv::Decoration::Offset), 0u});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{structTy, 0u, Spirv::word(spv::Decoration::ColMajor)});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{structTy, 0u, Spirv::word(spv::Decoration::MatrixStride), 16u});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{structTy, 1u, Spirv::word(spv::Decoration::Offset), 64u});
+		names.opWithName(spv::Op::OpName, {}, structTy, "VertexObjectUniforms");
+		names.opMemberName(structTy, 0u, "objectModel");
+		names.opMemberName(structTy, 1u, "objectTint");
+
+		const Word pStruct = ptrType(spv::StorageClass::Uniform, structTy);
+		vertexObjectUboVar = alloc();
+		typesConstsVars.op(spv::Op::OpVariable,
+				{pStruct, vertexObjectUboVar, Spirv::word(spv::StorageClass::Uniform)});
+		decorations.op(spv::Op::OpDecorate,
+				{vertexObjectUboVar, Spirv::word(spv::Decoration::DescriptorSet),
+						options.uniformDescriptorSet});
+		decorations.op(spv::Op::OpDecorate,
+				{vertexObjectUboVar, Spirv::word(spv::Decoration::Binding),
+						options.vertexObjectUniformBinding});
+		names.opWithName(spv::Op::OpName, {}, vertexObjectUboVar, "vertexObjectUniforms");
+	}
+
 	bool emitNode(const Node& node)
 	{
 		const Word id = node.id;
 		switch (node.kind) {
 		case NodeKind::Output:
 		case NodeKind::SurfaceOutput:
+		case NodeKind::VertexOutput:
 			return true; // Handled after all producers.
 
 		case NodeKind::Constant:
@@ -922,8 +1045,97 @@ struct SpirvBuilder {
 			const Word img = unaryOp(spv::Op::OpLoad, image2DTy, imgVar);
 			const Word smp = unaryOp(spv::Op::OpLoad, samplerTy, smpVar);
 			const Word combined = binOp(spv::Op::OpSampledImage, sampledImage2DTy, img, smp);
-			const Word uv = inputOr(id, 1, loadStageAttr(StageAttr::Uv0));
-			setOut(id, 0, binOp(spv::Op::OpImageSampleImplicitLod, vec4Ty, combined, uv));
+			if (options.stage == Stage::Vertex) {
+				const Word uv = inputOr(id, 1, constVec2(0.0f, 0.0f));
+				const Word res = alloc();
+				body.op(spv::Op::OpImageSampleExplicitLod,
+						{vec4Ty, res, combined, uv,
+								Spirv::word(spv::ImageOperandsMask::Lod), constFloat(0.0f)});
+				setOut(id, 0, res);
+			} else {
+				const Word uv = inputOr(id, 1, loadStageAttr(StageAttr::Uv0));
+				setOut(id, 0, binOp(spv::Op::OpImageSampleImplicitLod, vec4Ty, combined, uv));
+			}
+			return true;
+		}
+
+		// --- Vertex-stage inputs, transforms and matrix math ---
+		case NodeKind::VertexInput:
+			if (usedOutputs.count(portKey(id, 0)) != 0) {
+				setOut(id, 0, loadVertexAttr(0u, vec3Ty, "inPosition"));
+			}
+			if (usedOutputs.count(portKey(id, 1)) != 0) {
+				setOut(id, 1, loadVertexAttr(1u, vec3Ty, "inNormal"));
+			}
+			if (usedOutputs.count(portKey(id, 2)) != 0) {
+				setOut(id, 2, loadVertexAttr(2u, vec4Ty, "inTangent"));
+			}
+			if (usedOutputs.count(portKey(id, 3)) != 0) {
+				setOut(id, 3, loadVertexAttr(3u, vec4Ty, "inColour"));
+			}
+			if (usedOutputs.count(portKey(id, 4)) != 0) {
+				setOut(id, 4, loadVertexAttr(4u, vec2Ty, "inUv0"));
+			}
+			if (usedOutputs.count(portKey(id, 5)) != 0) {
+				setOut(id, 5, loadVertexAttr(5u, vec2Ty, "inUv1"));
+			}
+			if (usedOutputs.count(portKey(id, 6)) != 0) {
+				setOut(id, 6, loadVertexIndexAsFloat());
+			}
+			return true;
+		case NodeKind::VertexTransform:
+			if (usedOutputs.count(portKey(id, 0)) != 0) {
+				ensureVertexFrameUbo();
+				const Word pMat4 = ptrType(spv::StorageClass::Uniform, mat4Ty);
+				const Word ptr = alloc();
+				body.op(spv::Op::OpAccessChain, {pMat4, ptr, vertexFrameUboVar, constUint(0u)});
+				setOut(id, 0, unaryOp(spv::Op::OpLoad, mat4Ty, ptr));
+			}
+			if (usedOutputs.count(portKey(id, 1)) != 0) {
+				ensureVertexObjectUbo();
+				const Word pMat4 = ptrType(spv::StorageClass::Uniform, mat4Ty);
+				const Word ptr = alloc();
+				body.op(spv::Op::OpAccessChain, {pMat4, ptr, vertexObjectUboVar, constUint(0u)});
+				setOut(id, 1, unaryOp(spv::Op::OpLoad, mat4Ty, ptr));
+			}
+			if (usedOutputs.count(portKey(id, 2)) != 0) {
+				ensureVertexObjectUbo();
+				const Word pVec4 = ptrType(spv::StorageClass::Uniform, vec4Ty);
+				const Word ptr = alloc();
+				body.op(spv::Op::OpAccessChain, {pVec4, ptr, vertexObjectUboVar, constUint(1u)});
+				setOut(id, 2, unaryOp(spv::Op::OpLoad, vec4Ty, ptr));
+			}
+			return true;
+		case NodeKind::Mat4MulVec4: {
+			const Word m = inputOr(id, 0, identityMat4());
+			const Word v = inputOr(id, 1, constVec4(0.0f, 0.0f, 0.0f, 1.0f));
+			setOut(id, 0, binOp(spv::Op::OpMatrixTimesVector, vec4Ty, m, v));
+			return true;
+		}
+		case NodeKind::Mat4MulPoint: {
+			const Word m = inputOr(id, 0, identityMat4());
+			const Word p = inputOr(id, 1, constVec3(0.0f, 0.0f, 0.0f));
+			const Word p4 = construct(vec4Ty,
+					{extract(floatTy, p, 0), extract(floatTy, p, 1), extract(floatTy, p, 2),
+							constFloat(1.0f)});
+			const Word r4 = binOp(spv::Op::OpMatrixTimesVector, vec4Ty, m, p4);
+			setOut(id, 0,
+					construct(vec3Ty,
+							{extract(floatTy, r4, 0), extract(floatTy, r4, 1),
+									extract(floatTy, r4, 2)}));
+			return true;
+		}
+		case NodeKind::Mat4MulDirection: {
+			const Word m = inputOr(id, 0, identityMat4());
+			const Word d = inputOr(id, 1, constVec3(0.0f, 1.0f, 0.0f));
+			const Word d4 = construct(vec4Ty,
+					{extract(floatTy, d, 0), extract(floatTy, d, 1), extract(floatTy, d, 2),
+							constFloat(0.0f)});
+			const Word r4 = binOp(spv::Op::OpMatrixTimesVector, vec4Ty, m, d4);
+			setOut(id, 0,
+					construct(vec3Ty,
+							{extract(floatTy, r4, 0), extract(floatTy, r4, 1),
+									extract(floatTy, r4, 2)}));
 			return true;
 		}
 
@@ -1325,11 +1537,61 @@ struct SpirvBuilder {
 
 	bool emitSink(const Node& sink)
 	{
+		if (sink.kind == NodeKind::VertexOutput) {
+			const Word posVar = alloc();
+			const Word pPos = ptrType(spv::StorageClass::Output, vec4Ty);
+			typesConstsVars.op(spv::Op::OpVariable,
+					{pPos, posVar, Spirv::word(spv::StorageClass::Output)});
+			decorations.op(spv::Op::OpDecorate,
+					{posVar, Spirv::word(spv::Decoration::BuiltIn),
+							Spirv::word(spv::BuiltIn::Position)});
+			names.opWithName(spv::Op::OpName, {}, posVar, "gl_Position");
+			interfaceVars.push_back(posVar);
+			body.op(spv::Op::OpStore,
+					{posVar, inputOr(sink.id, 0, constVec4(0.0f, 0.0f, 0.0f, 1.0f))});
+
+			struct VertexVarying {
+				std::uint8_t port;
+				std::uint32_t location;
+				Word ty;
+				const char* name;
+			};
+			const VertexVarying varyings[] = {
+				{1, 0u, vec3Ty, "outNormal"},
+				{2, 1u, vec4Ty, "outColour"},
+				{3, 2u, vec3Ty, "outWorldPos"},
+				{4, 3u, vec2Ty, "outUv0"},
+				{5, 4u, vec4Ty, "outTangent"},
+				{6, 5u, vec2Ty, "outUv1"},
+				{7, 6u, vec3Ty, "outObjectPos"},
+			};
+			for (const VertexVarying& v : varyings) {
+				const std::optional<Word> value = inputIfLinked(sink.id, v.port);
+				if (!value.has_value()) {
+					continue;
+				}
+				const Word varId = alloc();
+				const Word pTy = ptrType(spv::StorageClass::Output, v.ty);
+				typesConstsVars.op(spv::Op::OpVariable,
+						{pTy, varId, Spirv::word(spv::StorageClass::Output)});
+				decorations.op(spv::Op::OpDecorate,
+						{varId, Spirv::word(spv::Decoration::Location), v.location});
+				names.opWithName(spv::Op::OpName, {}, varId, v.name);
+				interfaceVars.push_back(varId);
+				layout.stageOutputLocations.push_back(v.location);
+				body.op(spv::Op::OpStore, {varId, *value});
+			}
+			layout.outputAttachmentCount = 0u;
+			layout.usesEarlyFragmentTests = false;
+			return true;
+		}
+
 		if (sink.kind == NodeKind::Output) {
 			const Word outColour = makeOutputVar(0u, "outColour");
 			const Word val = inputOr(sink.id, 0, constVec4(0.0f, 0.0f, 0.0f, 1.0f));
 			body.op(spv::Op::OpStore, {outColour, val});
 			layout.outputAttachmentCount = 1u;
+			layout.stageOutputLocations = {0u};
 			layout.usesEarlyFragmentTests = true;
 			return true;
 		}
@@ -1413,17 +1675,25 @@ struct SpirvBuilder {
 										constFloat(0.0f), constFloat(0.0f)})});
 
 		layout.outputAttachmentCount = 4u;
+		layout.stageOutputLocations = {0u, 1u, 2u, 3u};
 		return true;
 	}
 
 	std::vector<Word> build(bool& okOut)
 	{
 		okOut = false;
+		layout.stage = options.stage;
+		layout.uniformDescriptorSet = options.uniformDescriptorSet;
+		layout.frameUniformBinding = options.frameUniformBinding;
+		layout.materialUniformBinding = options.materialUniformBinding;
+		layout.vertexFrameUniformBinding = options.vertexFrameUniformBinding;
+		layout.vertexObjectUniformBinding = options.vertexObjectUniformBinding;
+
 		ensureBaseTypes();
-		declareResources();
 		for (const Link& l : flat.links) {
 			usedOutputs.insert(portKey(l.fromNode, l.fromPort));
 		}
+		declareResources();
 
 		const Node* sink = nullptr;
 		for (const Node& node : flat.nodes) {
@@ -1443,10 +1713,17 @@ struct SpirvBuilder {
 			return {};
 		}
 
-		// Record sorted emitted stage input locations.
-		for (const auto& [attr, varId] : stageInputVars) {
-			(void)varId;
-			layout.stageInputLocations.push_back(static_cast<std::uint32_t>(attr));
+		// Record sorted emitted stage input locations (fragment or vertex).
+		if (options.stage == Stage::Vertex) {
+			for (const auto& [loc, varId] : vertexInputVars) {
+				(void)varId;
+				layout.stageInputLocations.push_back(loc);
+			}
+		} else {
+			for (const auto& [attr, varId] : stageInputVars) {
+				(void)varId;
+				layout.stageInputLocations.push_back(static_cast<std::uint32_t>(attr));
+			}
 		}
 
 		// Wrap function header and return.
@@ -1471,7 +1748,9 @@ struct SpirvBuilder {
 						Spirv::word(spv::MemoryModel::GLSL450)});
 
 		std::vector<Word> epOps;
-		epOps.push_back(Spirv::word(spv::ExecutionModel::Fragment));
+		epOps.push_back(Spirv::word(options.stage == Stage::Vertex
+				? spv::ExecutionModel::Vertex
+				: spv::ExecutionModel::Fragment));
 		epOps.push_back(mainFn);
 		const std::string_view epName = "main";
 		const std::size_t base = epOps.size();
@@ -1483,11 +1762,13 @@ struct SpirvBuilder {
 		epOps.insert(epOps.end(), interfaceVars.begin(), interfaceVars.end());
 		entryPoints.opSpan(spv::Op::OpEntryPoint, epOps);
 
-		executionModes.op(spv::Op::OpExecutionMode,
-				{mainFn, Spirv::word(spv::ExecutionMode::OriginUpperLeft)});
-		if (layout.usesEarlyFragmentTests) {
+		if (options.stage == Stage::Fragment) {
 			executionModes.op(spv::Op::OpExecutionMode,
-					{mainFn, Spirv::word(spv::ExecutionMode::EarlyFragmentTests)});
+					{mainFn, Spirv::word(spv::ExecutionMode::OriginUpperLeft)});
+			if (layout.usesEarlyFragmentTests) {
+				executionModes.op(spv::Op::OpExecutionMode,
+						{mainFn, Spirv::word(spv::ExecutionMode::EarlyFragmentTests)});
+			}
 		}
 
 		// Assemble final module with five-word SPIR-V 1.0 header.
@@ -1526,6 +1807,8 @@ std::uint64_t hashFlat(const Graph& flat, const CodeGenOptions& options)
 	hashU32(h, options.firstTextureSlot);
 	hashU32(h, options.frameUniformBinding);
 	hashU32(h, options.materialUniformBinding);
+	hashU32(h, options.vertexFrameUniformBinding);
+	hashU32(h, options.vertexObjectUniformBinding);
 
 	hashU32(h, static_cast<std::uint32_t>(flat.nodes.size()));
 	for (const Node& node : flat.nodes) {
@@ -1655,14 +1938,30 @@ CodeGenResult generate(const Graph& graph, const CodeGenOptions& options)
 {
 	CodeGenResult result;
 
-	if (options.stage != Stage::Fragment) {
-		result.diagnostic = "only Stage::Fragment is supported by graph code generation";
-		return result;
-	}
-
 	Graph flat;
 	if (!flattenGraph(graph, flat, &result.diagnostic)) {
 		return result;
+	}
+
+	// Validate node compatibility with target stage before emission.
+	for (const Node& node : flat.nodes) {
+		if (options.stage == Stage::Fragment) {
+			if (node.kind == NodeKind::VertexOutput || node.kind == NodeKind::VertexInput ||
+					node.kind == NodeKind::VertexTransform) {
+				result.diagnostic =
+						std::string("vertex-stage node is invalid in Stage::Fragment: ") +
+						nodeKindName(node.kind);
+				return result;
+			}
+		} else {
+			if (node.kind == NodeKind::Output || node.kind == NodeKind::SurfaceOutput ||
+					node.kind == NodeKind::TexCoord || node.kind == NodeKind::Geometry) {
+				result.diagnostic =
+						std::string("fragment-stage node is invalid in Stage::Vertex: ") +
+						nodeKindName(node.kind);
+				return result;
+			}
+		}
 	}
 
 	SpirvBuilder builder(flat, options);

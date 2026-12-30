@@ -105,6 +105,7 @@ are indexed below by directory.
 | `GFX/LteFroxelFog.hpp` | Volumetric fog CPU reference, cluster-aligned 3D froxel volume, and fullscreen composite pass. |
 | `GFX/LteGodRays.hpp` | Screen-space radial light shafts (crepuscular rays) bright pass and additive compute composite. |
 | `GFX/LteGpuCulling.hpp` | GPU-driven frustum/distance culling CPU reference, compute pass, and indirect draw recorder. |
+| `GFX/LteGraphMaterial.hpp` | Runtime bridge compiling `SpirvAsm` graphs into `Pipeline`, tight bindings, cache, and `DeferredPass` instances. |
 | `GFX/LteGrass.hpp` | Chunked GPU-culled grass field with scatter compute, compaction, wind, LOD, and shadow draw. |
 | `GFX/LteHiZTrace.hpp` | Conservative mip-level Hi-Z box occlusion test CPU reference and `hiz_trace.comp` pass. |
 | `GFX/LteIblPrefilter.hpp` | GPU IBL preprocessor generating irradiance array, GGX prefiltered mip array, and BRDF LUT. |

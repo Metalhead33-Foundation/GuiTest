@@ -1,0 +1,369 @@
+/**
+ * @file LteGraphMaterial.cpp
+ * @brief Runtime bridge wiring `SpirvAsm` node-graph modules into Lotte pipelines.
+ */
+#include <Lotte/GFX/LteGraphMaterial.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <algorithm>
+#include <cstddef>
+#include <stdexcept>
+
+namespace Lotte {
+namespace Gfx {
+namespace {
+
+/** @brief Canonical 6-attribute vertex layout matching `lambert.vert.hlsl` and `LteDeferredPass`. */
+struct CanonicalGraphVertex {
+	glm::fvec3 position;
+	glm::fvec3 normal;
+	glm::fvec4 tangent;
+	glm::fvec4 colour;
+	glm::fvec2 uv;
+	glm::fvec2 uv1;
+};
+
+std::vector<Kld::AttributeDescriptor> canonicalGraphAttributes()
+{
+	return {
+		Kld::AttributeDescriptor { "POSITION", 0, Kld::PrimitiveType::F32x3, offsetof(CanonicalGraphVertex, position) },
+		Kld::AttributeDescriptor { "NORMAL",   0, Kld::PrimitiveType::F32x3, offsetof(CanonicalGraphVertex, normal) },
+		Kld::AttributeDescriptor { "TANGENT",  0, Kld::PrimitiveType::F32x4, offsetof(CanonicalGraphVertex, tangent) },
+		Kld::AttributeDescriptor { "COLOR",    0, Kld::PrimitiveType::F32x4, offsetof(CanonicalGraphVertex, colour) },
+		Kld::AttributeDescriptor { "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(CanonicalGraphVertex, uv) },
+		Kld::AttributeDescriptor { "TEXCOORD", 1, Kld::PrimitiveType::F32x2, offsetof(CanonicalGraphVertex, uv1) },
+	};
+}
+
+std::uint64_t mixHash(std::uint64_t hash, std::uint64_t value) noexcept
+{
+	hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
+	return hash;
+}
+
+Kld::ShaderStage mergeStages(Kld::ShaderStage a, Kld::ShaderStage b) noexcept
+{
+	return static_cast<Kld::ShaderStage>(
+		static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
+}
+
+void addOrMergeUniform(std::vector<Kld::UniformBufferBindingLayout>& out,
+					   std::uint32_t slot, std::uint32_t size, Kld::ShaderStage stage)
+{
+	for (auto& entry : out) {
+		if (entry.slot == slot) {
+			entry.size = std::max(entry.size, size);
+			entry.stages = mergeStages(entry.stages, stage);
+			return;
+		}
+	}
+	out.push_back(Kld::UniformBufferBindingLayout { slot, size, stage });
+}
+
+void addOrMergeTexture(std::vector<Kld::SampledTextureBindingLayout>& out,
+					   std::uint32_t slot, Kld::ShaderStage stage)
+{
+	for (auto& entry : out) {
+		if (entry.slot == slot) {
+			entry.stages = mergeStages(entry.stages, stage);
+			return;
+		}
+	}
+	out.push_back(Kld::SampledTextureBindingLayout {
+		slot, Kld::TextureBindingType::Texture2D, 1u, stage });
+}
+
+void addOrMergeSampler(std::vector<Kld::SamplerBindingLayout>& out,
+					   std::uint32_t slot, Kld::ShaderStage stage)
+{
+	for (auto& entry : out) {
+		if (entry.slot == slot) {
+			entry.stages = mergeStages(entry.stages, stage);
+			return;
+		}
+	}
+	out.push_back(Kld::SamplerBindingLayout { slot, 1u, stage });
+}
+
+Spirv::Graph::CodeGenOptions defaultFragmentOptions() noexcept
+{
+	Spirv::Graph::CodeGenOptions opts;
+	opts.stage = Spirv::Graph::Stage::Fragment;
+	opts.textureDescriptorSet = 0u;
+	opts.samplerDescriptorSet = 1u;
+	opts.uniformDescriptorSet = 2u;
+	opts.firstTextureSlot = 0u;
+	opts.frameUniformBinding = 2u;    // avoids collision with b0 FrameUniforms
+	opts.materialUniformBinding = 1u; // matches gbuffer.frag material slot
+	opts.vertexFrameUniformBinding = 0u;
+	opts.vertexObjectUniformBinding = 4u;
+	return opts;
+}
+
+Spirv::Graph::CodeGenOptions defaultVertexOptions() noexcept
+{
+	Spirv::Graph::CodeGenOptions opts;
+	opts.stage = Spirv::Graph::Stage::Vertex;
+	opts.textureDescriptorSet = 0u;
+	opts.samplerDescriptorSet = 1u;
+	opts.uniformDescriptorSet = 2u;
+	opts.firstTextureSlot = 0u;
+	opts.frameUniformBinding = 2u;    // avoids collision with b0 FrameUniforms
+	opts.materialUniformBinding = 3u; // avoids collision with fragment b1
+	opts.vertexFrameUniformBinding = 0u;
+	opts.vertexObjectUniformBinding = 4u;
+	return opts;
+}
+
+} // namespace
+
+GraphBindingStorage::GraphBindingStorage(const GraphBindingStorage& other)
+	: sampledTextures(other.sampledTextures)
+	, samplers(other.samplers)
+	, uniformBuffers(other.uniformBuffers)
+	, binding(other.binding)
+{
+	rebuildPointers();
+}
+
+GraphBindingStorage& GraphBindingStorage::operator=(const GraphBindingStorage& other)
+{
+	if (this != &other) {
+		sampledTextures = other.sampledTextures;
+		samplers = other.samplers;
+		uniformBuffers = other.uniformBuffers;
+		binding = other.binding;
+		rebuildPointers();
+	}
+	return *this;
+}
+
+GraphBindingStorage::GraphBindingStorage(GraphBindingStorage&& other) noexcept
+	: sampledTextures(std::move(other.sampledTextures))
+	, samplers(std::move(other.samplers))
+	, uniformBuffers(std::move(other.uniformBuffers))
+	, binding(other.binding)
+{
+	rebuildPointers();
+}
+
+GraphBindingStorage& GraphBindingStorage::operator=(GraphBindingStorage&& other) noexcept
+{
+	if (this != &other) {
+		sampledTextures = std::move(other.sampledTextures);
+		samplers = std::move(other.samplers);
+		uniformBuffers = std::move(other.uniformBuffers);
+		binding = other.binding;
+		rebuildPointers();
+	}
+	return *this;
+}
+
+void GraphBindingStorage::rebuildPointers() noexcept
+{
+	binding.sampledTextures = sampledTextures.empty() ? nullptr : sampledTextures.data();
+	binding.sampledTextureCount = static_cast<std::uint32_t>(sampledTextures.size());
+	binding.samplers = samplers.empty() ? nullptr : samplers.data();
+	binding.samplerCount = static_cast<std::uint32_t>(samplers.size());
+	binding.uniformBuffers = uniformBuffers.empty() ? nullptr : uniformBuffers.data();
+	binding.uniformBufferCount = static_cast<std::uint32_t>(uniformBuffers.size());
+	binding.storageBuffers = nullptr;
+	binding.storageBufferCount = 0u;
+	binding.storageImages = nullptr;
+	binding.storageImageCount = 0u;
+}
+
+GraphBindingStorage buildGraphBindingLayout(
+	const Spirv::Graph::GeneratedLayout& fragmentLayout,
+	const Spirv::Graph::GeneratedLayout* vertexLayout,
+	bool pairWithLambertVert)
+{
+	GraphBindingStorage storage;
+
+	// Vertex bindings.
+	if (vertexLayout != nullptr) {
+		if (vertexLayout->usesVertexFrameUniforms) {
+			addOrMergeUniform(storage.uniformBuffers, vertexLayout->vertexFrameUniformBinding,
+							  static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+							  Kld::ShaderStage::Vertex);
+		}
+		if (vertexLayout->usesVertexObjectUniforms) {
+			addOrMergeUniform(storage.uniformBuffers, vertexLayout->vertexObjectUniformBinding,
+							  static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+							  Kld::ShaderStage::Vertex);
+		}
+		if (vertexLayout->usesFrameUniforms) {
+			addOrMergeUniform(storage.uniformBuffers, vertexLayout->frameUniformBinding,
+							  16u, Kld::ShaderStage::Vertex);
+		}
+		if (vertexLayout->materialUniformBytes > 0u) {
+			addOrMergeUniform(storage.uniformBuffers, vertexLayout->materialUniformBinding,
+							  vertexLayout->materialUniformBytes, Kld::ShaderStage::Vertex);
+		}
+		for (const auto& tex : vertexLayout->textures) {
+			addOrMergeTexture(storage.sampledTextures, tex.textureBinding,
+							  Kld::ShaderStage::Vertex);
+			addOrMergeSampler(storage.samplers, tex.samplerBinding,
+							  Kld::ShaderStage::Vertex);
+		}
+	} else if (pairWithLambertVert) {
+		addOrMergeUniform(storage.uniformBuffers, 0u,
+						  static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+						  Kld::ShaderStage::Vertex);
+		addOrMergeUniform(storage.uniformBuffers, 4u,
+						  static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+						  Kld::ShaderStage::Vertex);
+	}
+
+	// Fragment bindings (strictly only what survived dead-node pruning).
+	for (const auto& tex : fragmentLayout.textures) {
+		addOrMergeTexture(storage.sampledTextures, tex.textureBinding,
+						  Kld::ShaderStage::Fragment);
+		addOrMergeSampler(storage.samplers, tex.samplerBinding,
+						  Kld::ShaderStage::Fragment);
+	}
+	if (fragmentLayout.usesFrameUniforms) {
+		addOrMergeUniform(storage.uniformBuffers, fragmentLayout.frameUniformBinding,
+						  16u, Kld::ShaderStage::Fragment);
+	}
+	if (fragmentLayout.materialUniformBytes > 0u) {
+		addOrMergeUniform(storage.uniformBuffers, fragmentLayout.materialUniformBinding,
+						  fragmentLayout.materialUniformBytes, Kld::ShaderStage::Fragment);
+	}
+
+	// Deterministic slot ordering for stable pipeline keys and reflection inspection.
+	std::sort(storage.uniformBuffers.begin(), storage.uniformBuffers.end(),
+			  [](const auto& a, const auto& b) { return a.slot < b.slot; });
+	std::sort(storage.sampledTextures.begin(), storage.sampledTextures.end(),
+			  [](const auto& a, const auto& b) { return a.slot < b.slot; });
+	std::sort(storage.samplers.begin(), storage.samplers.end(),
+			  [](const auto& a, const auto& b) { return a.slot < b.slot; });
+
+	storage.rebuildPointers();
+	return storage;
+}
+
+std::shared_ptr<const CompiledGraphMaterial> GraphMaterialCache::compile(
+	const Spirv::Graph::Graph& fragmentGraph,
+	const Spirv::Graph::Graph* vertexGraph,
+	const Spirv::Graph::CodeGenOptions* fragmentOptions,
+	const Spirv::Graph::CodeGenOptions* vertexOptions)
+{
+	Spirv::Graph::CodeGenOptions fragOpts =
+		fragmentOptions != nullptr ? *fragmentOptions : defaultFragmentOptions();
+	fragOpts.stage = Spirv::Graph::Stage::Fragment;
+
+	Spirv::Graph::CodeGenOptions vertOpts =
+		vertexOptions != nullptr ? *vertexOptions : defaultVertexOptions();
+	vertOpts.stage = Spirv::Graph::Stage::Vertex;
+
+	std::uint64_t combinedHash = Spirv::Graph::computeTopologyHash(fragmentGraph, fragOpts);
+	combinedHash = mixHash(combinedHash, vertexGraph != nullptr ? 1u : 0u);
+	if (vertexGraph != nullptr) {
+		combinedHash = mixHash(combinedHash,
+							   Spirv::Graph::computeTopologyHash(*vertexGraph, vertOpts));
+	}
+
+	if (const auto found = entries_.find(combinedHash); found != entries_.end()) {
+		return found->second;
+	}
+
+	auto compiled = std::make_shared<CompiledGraphMaterial>();
+	compiled->topologyHash = combinedHash;
+
+	const Spirv::Graph::CodeGenResult fragResult =
+		Spirv::Graph::generate(fragmentGraph, fragOpts);
+	++compileCount_;
+	if (!fragResult.ok) {
+		compiled->diagnostic = fragResult.diagnostic;
+		return compiled;
+	}
+	compiled->fragmentLayout = fragResult.layout;
+
+	ShaderBinary vertBinary;
+	if (vertexGraph != nullptr) {
+		const Spirv::Graph::CodeGenResult vertResult =
+			Spirv::Graph::generate(*vertexGraph, vertOpts);
+		if (!vertResult.ok) {
+			compiled->diagnostic = vertResult.diagnostic;
+			return compiled;
+		}
+		compiled->vertexLayout = vertResult.layout;
+		vertBinary = ShaderBinary(Kld::ShaderStage::Vertex, vertResult.words);
+	} else {
+		const EmbeddedShader& lambertVert = embeddedShader("lambert.vert");
+		vertBinary = ShaderBinary(lambertVert.stage, lambertVert.wordSpan());
+	}
+
+	ShaderBinary fragBinary(Kld::ShaderStage::Fragment, fragResult.words);
+	compiled->pipeline = Pipeline(
+		{ std::move(vertBinary), std::move(fragBinary) },
+		canonicalGraphAttributes(), sizeof(CanonicalGraphVertex));
+	compiled->bindings = buildGraphBindingLayout(
+		compiled->fragmentLayout,
+		compiled->vertexLayout.has_value() ? &*compiled->vertexLayout : nullptr,
+		vertexGraph == nullptr);
+
+	entries_.emplace(combinedHash, compiled);
+	return compiled;
+}
+
+Kld::HandleId GraphMaterialCache::acquirePipeline(
+	ResourceFactory& factory,
+	MaterialPipelineCache& pipelineCache,
+	const CompiledGraphMaterial& compiled,
+	const Material::RenderState& state,
+	Kld::FrontFace frontFace,
+	const char* debugName) const
+{
+	if (!compiled.ok()) {
+		throw std::logic_error("GraphMaterialCache::acquirePipeline: compiled material is invalid");
+	}
+	return pipelineCache.acquire(factory, debugName, compiled.pipeline, state, frontFace,
+								 compiled.bindings.layout());
+}
+
+std::vector<glm::fvec4> GraphMaterialInstance::packMaterialUniforms() const
+{
+	if (!compiled || !compiled->ok()) {
+		return {};
+	}
+	const auto& uniforms = compiled->fragmentLayout.uniforms;
+	std::vector<glm::fvec4> packed;
+	packed.reserve(uniforms.size());
+	for (const auto& entry : uniforms) {
+		if (const auto it = uniformOverrides.find(entry.paramIndex);
+			it != uniformOverrides.end()) {
+			packed.push_back(it->second);
+			continue;
+		}
+		const auto def = [&entry](std::size_t idx) -> float {
+			return idx < entry.defaultValue.size() ? entry.defaultValue[idx] : 0.0f;
+		};
+		packed.emplace_back(def(0), def(1), def(2), def(3));
+	}
+	return packed;
+}
+
+Kld::HandleId GraphMaterialInstance::textureFor(
+	std::uint32_t paramIndex, Kld::HandleId fallback) const noexcept
+{
+	if (const auto it = textureOverrides.find(paramIndex);
+		it != textureOverrides.end() && it->second != 0) {
+		return it->second;
+	}
+	return fallback;
+}
+
+Kld::HandleId GraphMaterialInstance::samplerFor(
+	std::uint32_t paramIndex, Kld::HandleId fallback) const noexcept
+{
+	if (const auto it = samplerOverrides.find(paramIndex);
+		it != samplerOverrides.end() && it->second != 0) {
+		return it->second;
+	}
+	return fallback;
+}
+
+} // namespace Gfx
+} // namespace Lotte

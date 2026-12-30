@@ -91,6 +91,8 @@ exercises the real codec rather than a copy of it.
   - Surface & procedural helpers: `NormalMap`, `UvTransform`, `Fresnel`, `CheckerTexture`,
     `ValueNoise2D`.
   - Composite node groups: `GroupInput`, `GroupOutput`, `GroupInstance`.
+  - Vertex-stage nodes (`Stage::Vertex`): `VertexInput`, `VertexTransform`, `Mat4MulVec4`,
+    `Mat4MulPoint`, `Mat4MulDirection`, `VertexOutput`.
 - `CompositeNodeDef { name, inputs, outputs, nodes, links }` - user-supplied reusable
   sub-graphs that may nest arbitrarily (depth limit 32; cycles rejected). `flattenGraph()`
   expands every `GroupInstance` inline, prunes nodes unreachable from the sink, and
@@ -100,7 +102,8 @@ exercises the real codec rather than a copy of it.
 - `Link { fromNode, fromPort, toNode, toPort }` - port indices into the registry row or
   dynamic group port list.
 - `Graph { nodes, links, groups }` with defaulted `operator==`.
-- `Stage` - `Fragment` (modelled and lowered) and `Vertex` (not modelled yet; rejected cleanly).
+- `Stage` - `Fragment` and `Vertex` (both modelled and lowered; `Stage::Vertex` uses
+  `OpImageSampleExplicitLod` for vertex texture fetches).
 
 `Lib/SpirvAsm/Graph/NodeRegistry.hpp` holds the catalogue and one name table per
 vocabulary - `nodeKindName`/`parseNodeKind`, `portTypeName`/`parsePortType` - plus
@@ -112,12 +115,19 @@ caption - the same rule the GUI follows.
 
 `Lib/SpirvAsm/Graph/CodeGen.hpp` exposes `flattenGraph()`, `computeTopologyHash()`, and
 `generate()`, returning both the SPIR-V 1.0 words and a reflected `GeneratedLayout`
-(`textures`, `uniforms`, `stageInputLocations`, `topologyHash`, `usesEarlyFragmentTests`,
-`usesFrameUniforms`, `materialUniformBytes`, `outputAttachmentCount`). Live `TextureInput`
-resources receive tight sequential bindings starting at `CodeGenOptions::firstTextureSlot`
-using Lotte's separate-texture (`set 0`) / separate-sampler (`set 1`) / UBO (`set 2`)
-convention. `topologyHash` is a 64-bit FNV-1a hash that intentionally excludes
-`UniformParam` default values so material instances share compiled binaries.
+(`stage`, `textures`, `uniforms`, `stageInputLocations`, `stageOutputLocations`,
+`topologyHash`, `usesEarlyFragmentTests`, `usesFrameUniforms`, `usesVertexFrameUniforms`,
+`usesVertexObjectUniforms`, `materialUniformBytes`, `outputAttachmentCount`). Live
+`TextureInput` resources receive tight sequential bindings starting at
+`CodeGenOptions::firstTextureSlot` using Lotte's separate-texture (`set 0`) /
+separate-sampler (`set 1`) / UBO (`set 2`) convention. `topologyHash` is a 64-bit
+FNV-1a hash that intentionally excludes `UniformParam` default values so material
+instances share compiled binaries.
+
+`Lib/Lotte/GFX/LteGraphMaterial.hpp` bridges `SpirvAsm` into Lotte with
+`GraphBindingStorage`, `GraphMaterialCache` (keyed by combined `topologyHash`), and
+`GraphMaterialInstance`, wired directly into `DeferredPass::recordGeometry()` via
+`DeferredDraw::graphMaterial`.
 
 ## 4. The JSON format
 
@@ -290,16 +300,22 @@ Measured while building the milestones; each one cost time.
 - JSON (`lotte-spirv-graph/1`) remains the authoring format; `groups` and `groupName` are
   omitted when empty. A cooked binary format remains a future option.
 
-### 7.5 Consumers (unchanged)
+### 7.5 Consumers (Lotte wired)
 
-- **C++ / `UnitTests`** today; integrating `GeneratedLayout` with Lotte's runtime
-  `GraphicsPipelineCache`, JavaScript bindings, and a GUI node editor are future steps.
+- **C++ / `UnitTests` / `Lotte`**: `Lotte` links `MhLib::SpirvAsm` and exposes
+  `LteGraphMaterial.hpp` (`GraphMaterialCache`, `GraphMaterialInstance`) wired into
+  `DeferredPass::recordGeometry()`. JavaScript bindings and a GUI node editor remain
+  future steps.
 
-### 7.6 What "Output" means per stage (fragment resolved)
+### 7.6 What "Output" means per stage (resolved)
 
 - Fragment graphs choose between `Output` (single RGBA target at `location 0`) and
   `SurfaceOutput` (4-MRT G-buffer matching `gbuffer.frag.hlsl` and `lambert.vert.hlsl`
-  stage input locations 0..6). Vertex graph lowering remains open.
+  stage input locations `0..6`).
+- Vertex graphs use `VertexInput`, `VertexTransform` (`b0`/`b4`), matrix math
+  (`Mat4MulVec4`, `Mat4MulPoint`, `Mat4MulDirection`), and `VertexOutput` (`BuiltIn Position`
+  plus lazy `VsOutput` locations `0..6`), using `OpImageSampleExplicitLod` for vertex
+  `TextureSample` fetches.
 
 ## 8. Build, run, verify
 

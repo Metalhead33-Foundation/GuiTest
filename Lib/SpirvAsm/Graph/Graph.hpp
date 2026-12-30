@@ -131,6 +131,14 @@ enum class NodeKind : std::uint8_t {
 	GroupInput,    ///< Entry node inside a `CompositeNodeDef`; dynamic outputs match `inputs`.
 	GroupOutput,   ///< Exit node inside a `CompositeNodeDef`; dynamic inputs match `outputs`.
 	GroupInstance, ///< Calls a `CompositeNodeDef` named by `Node::groupName`.
+
+	// Vertex-stage nodes (`Stage::Vertex`).
+	VertexInput,      ///< Vertex attributes matching `lambert.vert.hlsl` `VsInput` plus `vertexIndex`.
+	VertexTransform,  ///< Lotte `b0`/`b4` transform uniforms (`viewProjection`, `model`, `tint`).
+	Mat4MulVec4,      ///< `matrix * vector` (`vec4`).
+	Mat4MulPoint,     ///< `(matrix * vec4(point, 1.0)).xyz`.
+	Mat4MulDirection, ///< `(matrix * vec4(direction, 0.0)).xyz`.
+	VertexOutput,     ///< Vertex stage sink (`clipPosition` plus `VsOutput` locations `0..6`).
 };
 
 /** @brief One static port of a built-in node kind: a stable name and a payload type. */

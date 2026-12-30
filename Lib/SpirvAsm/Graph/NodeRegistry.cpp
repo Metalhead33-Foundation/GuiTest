@@ -236,6 +236,47 @@ constexpr PortDeclaration kValueNoise2DInputs[] = {
 	{"scale", PortType::Float},
 };
 
+// --- Vertex-stage signatures (`lambert.vert.hlsl` VsInput / VsOutput) ---
+constexpr PortDeclaration kVertexInputOutputs[] = {
+	{"position", PortType::Vec3},
+	{"normal", PortType::Vec3},
+	{"tangent", PortType::Vec4},
+	{"colour", PortType::Colour},
+	{"uv0", PortType::Vec2},
+	{"uv1", PortType::Vec2},
+	{"vertexIndex", PortType::Float},
+};
+constexpr PortDeclaration kVertexTransformOutputs[] = {
+	{"viewProjection", PortType::Mat4},
+	{"model", PortType::Mat4},
+	{"tint", PortType::Colour},
+};
+constexpr PortDeclaration kMat4MulVec4Inputs[] = {
+	{"matrix", PortType::Mat4},
+	{"vector", PortType::Vec4},
+};
+constexpr PortDeclaration kMat4MulVec4Outputs[] = {
+	{"result", PortType::Vec4},
+};
+constexpr PortDeclaration kMat4MulPointInputs[] = {
+	{"matrix", PortType::Mat4},
+	{"point", PortType::Vec3},
+};
+constexpr PortDeclaration kMat4MulDirectionInputs[] = {
+	{"matrix", PortType::Mat4},
+	{"direction", PortType::Vec3},
+};
+constexpr PortDeclaration kVertexOutputInputs[] = {
+	{"clipPosition", PortType::Vec4},
+	{"normal", PortType::Vec3},
+	{"colour", PortType::Colour},
+	{"worldPosition", PortType::Vec3},
+	{"uv0", PortType::Vec2},
+	{"tangent", PortType::Vec4},
+	{"uv1", PortType::Vec2},
+	{"objectPosition", PortType::Vec3},
+};
+
 constexpr NodeType kNodeTypes[] = {
 	// `labelKey` values are localisation keys, not captions: the UI looks them up.
 	{NodeKind::Output, "spirv_graph.node.output", kOutputInputs, {}},
@@ -314,6 +355,18 @@ constexpr NodeType kNodeTypes[] = {
 	{NodeKind::GroupInput, "spirv_graph.node.group_input", {}, {}},
 	{NodeKind::GroupOutput, "spirv_graph.node.group_output", {}, {}},
 	{NodeKind::GroupInstance, "spirv_graph.node.group_instance", {}, {}},
+
+	// Vertex-stage nodes (`Stage::Vertex`).
+	{NodeKind::VertexInput, "spirv_graph.node.vertex_input", {}, kVertexInputOutputs},
+	{NodeKind::VertexTransform, "spirv_graph.node.vertex_transform", {},
+			kVertexTransformOutputs},
+	{NodeKind::Mat4MulVec4, "spirv_graph.node.mat4_mul_vec4", kMat4MulVec4Inputs,
+			kMat4MulVec4Outputs},
+	{NodeKind::Mat4MulPoint, "spirv_graph.node.mat4_mul_point", kMat4MulPointInputs,
+			kVec3Outputs},
+	{NodeKind::Mat4MulDirection, "spirv_graph.node.mat4_mul_direction", kMat4MulDirectionInputs,
+			kVec3Outputs},
+	{NodeKind::VertexOutput, "spirv_graph.node.vertex_output", kVertexOutputInputs, {}},
 };
 
 /** @brief One row of a kind/name table. */
@@ -395,6 +448,12 @@ constexpr KindName kKindNames[] = {
 	{NodeKind::GroupInput, "GroupInput"},
 	{NodeKind::GroupOutput, "GroupOutput"},
 	{NodeKind::GroupInstance, "GroupInstance"},
+	{NodeKind::VertexInput, "VertexInput"},
+	{NodeKind::VertexTransform, "VertexTransform"},
+	{NodeKind::Mat4MulVec4, "Mat4MulVec4"},
+	{NodeKind::Mat4MulPoint, "Mat4MulPoint"},
+	{NodeKind::Mat4MulDirection, "Mat4MulDirection"},
+	{NodeKind::VertexOutput, "VertexOutput"},
 };
 
 constexpr TypeName kTypeNames[] = {

@@ -5,6 +5,13 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <KaldiGLCommon/GlSpirvShader.hpp>
+#include <Lotte/GFX/LteDeferredPass.hpp>
+#include <Lotte/GFX/LteGraphMaterial.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteVertexFormat.hpp>
 #include <SpirvAsm/Graph/CodeGen.hpp>
 #include <SpirvAsm/Graph/Graph.hpp>
 #include <SpirvAsm/Graph/NodeRegistry.hpp>
@@ -12,6 +19,7 @@
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_cross/spirv_cross.hpp>
 #include <algorithm>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -587,4 +595,356 @@ TEST_CASE("Milestone (v): nested composite node groups round-trip, flatten and c
 	const std::string glsl = GL::spirvToGlsl(result.words);
 	CAPTURE(glsl);
 	CHECK(glsl.find("out vec4") != std::string::npos);
+}
+
+namespace {
+
+class GraphRecordingDevice final : public Kld::Device {
+public:
+	GraphRecordingDevice()
+	{
+		capabilities_.version = Kld::KaldiHalVersion1_0;
+		capabilities_.clipSpaceYAxis = Kld::ClipSpaceYAxis::Down;
+	}
+	const Kld::HalCapabilities& capabilities() const override { return capabilities_; }
+	Kld::HalStatus processCommandQueue(std::span<const Kld::GfxOp> ops) override
+	{
+		recorded.insert(recorded.end(), ops.begin(), ops.end());
+		return Kld::HalOk;
+	}
+	std::vector<Kld::GfxOp> recorded;
+
+private:
+	Kld::HalCapabilities capabilities_ = Kld::halCapabilitiesNone();
+};
+
+Graph lambertVertexGraph(bool withDisplacement = false)
+{
+	Graph graph;
+	graph.nodes = {
+		makeNode(1, NodeKind::VertexOutput),
+		makeNode(2, NodeKind::VertexInput),
+		makeNode(3, NodeKind::VertexTransform),
+		makeNode(4, NodeKind::Mat4MulPoint),
+		makeNode(5, NodeKind::Mat4MulPoint),
+		makeNode(6, NodeKind::Mat4MulDirection),
+		makeNode(7, NodeKind::Mat4MulDirection),
+		makeNode(8, NodeKind::SeparateVec4),
+		makeNode(9, NodeKind::CombineVec3),
+		makeNode(10, NodeKind::CombineVec4),
+		makeNode(11, NodeKind::Multiply),
+		makeNode(12, NodeKind::Mat4MulVec4),
+		makeNode(13, NodeKind::CombineVec4),
+		makeNode(14, NodeKind::SeparateVec3),
+	};
+	graph.links = {
+		// model * position -> worldPos
+		Link{3, 1, 4, 0},
+		Link{2, 0, 4, 1},
+		// viewProjection * vec4(worldPos, 1.0) -> clipPosition
+		Link{4, 0, 14, 0},
+		Link{14, 0, 13, 0},
+		Link{14, 1, 13, 1},
+		Link{14, 2, 13, 2},
+		Link{3, 0, 12, 0},
+		Link{13, 0, 12, 1},
+		Link{12, 0, 1, 0}, // clipPosition
+		Link{4, 0, 1, 3},  // worldPosition
+		// model * normal -> outNormal
+		Link{3, 1, 6, 0},
+		Link{2, 1, 6, 1},
+		Link{6, 0, 1, 1},
+		// colour * tint -> outColour
+		Link{2, 3, 11, 0},
+		Link{3, 2, 11, 1},
+		Link{11, 0, 1, 2},
+		// uv0, uv1, objectPosition
+		Link{2, 4, 1, 4},
+		Link{2, 5, 1, 6},
+		Link{2, 0, 1, 7},
+		// tangent
+		Link{2, 2, 8, 0},
+		Link{8, 0, 9, 0},
+		Link{8, 1, 9, 1},
+		Link{8, 2, 9, 2},
+		Link{3, 1, 7, 0},
+		Link{9, 0, 7, 1},
+		Link{2, 2, 10, 0}, // keep type happy via SeparateVec3 below
+	};
+	// Replace dummy tangent link with proper transformed xyz + original w.
+	graph.links.pop_back();
+	graph.nodes.push_back(makeNode(15, NodeKind::SeparateVec3));
+	graph.links.push_back(Link{7, 0, 15, 0});
+	graph.links.push_back(Link{15, 0, 10, 0});
+	graph.links.push_back(Link{15, 1, 10, 1});
+	graph.links.push_back(Link{15, 2, 10, 2});
+	graph.links.push_back(Link{8, 3, 10, 3});
+	graph.links.push_back(Link{10, 0, 1, 5}); // tangent
+
+	if (withDisplacement) {
+		graph.nodes.push_back(makeNode(16, NodeKind::TextureInput, {0.0f}));
+		graph.nodes.push_back(makeNode(17, NodeKind::TextureSample));
+		graph.nodes.push_back(makeNode(18, NodeKind::SeparateColour));
+		graph.nodes.push_back(makeNode(19, NodeKind::Vec3Scale));
+		graph.nodes.push_back(makeNode(20, NodeKind::Vec3Add));
+		// Sample displacement texture at uv0 and offset position along normal.
+		graph.links.push_back(Link{16, 0, 17, 0});
+		graph.links.push_back(Link{2, 4, 17, 1});
+		graph.links.push_back(Link{17, 0, 18, 0});
+		graph.links.push_back(Link{2, 1, 19, 0});
+		graph.links.push_back(Link{18, 0, 19, 1});
+		graph.links.push_back(Link{2, 0, 20, 0});
+		graph.links.push_back(Link{19, 0, 20, 1});
+		// Rewire Mat4MulPoint (node 4) to consume displaced position.
+		for (Link& l : graph.links) {
+			if (l.toNode == 4 && l.toPort == 1) {
+				l.fromNode = 20;
+				l.fromPort = 0;
+			}
+		}
+	}
+	return graph;
+}
+
+Lotte::Gfx::MeshData makeCanonicalTriangle()
+{
+	using Lotte::Gfx::VertexChannel;
+	const Lotte::Gfx::VertexLayout layout = Lotte::Gfx::VertexLayoutBuilder{}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	Lotte::Gfx::MeshData mesh{layout};
+	const float pos[3][3]{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+	const float norm[3]{0, 0, 1};
+	const float tan[4]{1, 0, 0, 1};
+	const float col[4]{1, 1, 1, 1};
+	const float uv[2]{0, 0};
+	for (int i = 0; i < 3; ++i) {
+		const std::uint32_t idx = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(idx, VertexChannel::Position, pos[i]));
+		REQUIRE(mesh.setVertexChannel(idx, VertexChannel::Normal, norm));
+		REQUIRE(mesh.setVertexChannel(idx, VertexChannel::Tangent, tan));
+		REQUIRE(mesh.setVertexChannel(idx, VertexChannel::Colour0, col));
+		REQUIRE(mesh.setVertexChannel(idx, VertexChannel::TexCoord0, uv));
+		REQUIRE(mesh.setVertexChannel(idx, VertexChannel::TexCoord1, uv));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[3]{0, 1, 2};
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
+} // namespace
+
+TEST_CASE("Stage::Vertex graphs lower to valid Vulkan 1.0 SPIR-V", "[spirv][graph][vertex]")
+{
+	Spirv::Graph::CodeGenOptions opts;
+	opts.stage = Spirv::Graph::Stage::Vertex;
+
+	SECTION("MVP and lambert.vert-compatible varyings")
+	{
+		const Graph vg = lambertVertexGraph(false);
+		REQUIRE(Spirv::Graph::validateGraph(vg).empty());
+
+		const auto result = Spirv::Graph::generate(vg, opts);
+		INFO("diagnostic: " << result.diagnostic);
+		REQUIRE(result.ok);
+		INFO("spirv-val:\n" << validateSpirv(result.words));
+		CHECK(validateSpirv(result.words).empty());
+
+		CHECK(result.layout.stage == Spirv::Graph::Stage::Vertex);
+		CHECK(result.layout.outputAttachmentCount == 0);
+		CHECK_FALSE(result.layout.usesEarlyFragmentTests);
+		CHECK(result.layout.usesVertexFrameUniforms);
+		CHECK(result.layout.usesVertexObjectUniforms);
+		CHECK(result.layout.stageInputLocations == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5});
+		CHECK(result.layout.stageOutputLocations == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 6});
+
+		spirv_cross::Compiler compiler(result.words);
+		const auto resources = compiler.get_shader_resources();
+		CHECK(resources.stage_inputs.size() == 6);
+		CHECK(resources.stage_outputs.size() == 7);
+		CHECK(resources.uniform_buffers.size() == 2);
+
+		const std::string glsl = GL::spirvToGlsl(result.words);
+		CAPTURE(glsl);
+		CHECK(glsl.find("gl_Position") != std::string::npos);
+	}
+	SECTION("texture displacement uses explicit LOD")
+	{
+		const Graph vg = lambertVertexGraph(true);
+		REQUIRE(Spirv::Graph::validateGraph(vg).empty());
+
+		const auto result = Spirv::Graph::generate(vg, opts);
+		INFO("diagnostic: " << result.diagnostic);
+		REQUIRE(result.ok);
+		INFO("spirv-val:\n" << validateSpirv(result.words));
+		CHECK(validateSpirv(result.words).empty());
+		CHECK(result.layout.textures.size() == 1);
+
+		const std::string glsl = GL::spirvToGlsl(result.words);
+		CAPTURE(glsl);
+		CHECK(glsl.find("textureLod") != std::string::npos);
+	}
+	SECTION("stage mismatches are rejected cleanly")
+	{
+		CHECK_FALSE(Spirv::Graph::generate(lambertVertexGraph(false)).ok);
+		CHECK_FALSE(Spirv::Graph::generate(threeNodeGraph(), opts).ok);
+		CHECK_FALSE(Spirv::Graph::generate(pbrSurfaceGraph(false), opts).ok);
+
+		Graph badFragTexCoord;
+		badFragTexCoord.nodes = {makeNode(1, NodeKind::VertexOutput), makeNode(2, NodeKind::TexCoord)};
+		badFragTexCoord.links = {Link{2, 0, 1, 4}}; // live link so dead-node pruning keeps it
+		CHECK_FALSE(Spirv::Graph::generate(badFragTexCoord, opts).ok);
+
+		Graph badFragGeometry;
+		badFragGeometry.nodes = {makeNode(1, NodeKind::VertexOutput), makeNode(2, NodeKind::Geometry)};
+		badFragGeometry.links = {Link{2, 1, 1, 1}}; // live link so dead-node pruning keeps it
+		CHECK_FALSE(Spirv::Graph::generate(badFragGeometry, opts).ok);
+	}
+}
+
+TEST_CASE("Lotte GraphMaterialCache, bindings and DeferredPass integration",
+		"[spirv][graph][lotte]")
+{
+	using namespace Lotte::Gfx;
+
+	Graph pbrA = pbrSurfaceGraph(false);
+	// Add unreachable texture + uniform to prove tight binding synthesis strips them.
+	pbrA.nodes.push_back(makeNode(90, NodeKind::TextureInput, {42.0f}));
+	pbrA.nodes.push_back(makeNode(91, NodeKind::UniformParam, {9.0f, 1.0f, 2.0f, 3.0f, 4.0f}));
+
+	Graph pbrB = pbrA;
+	for (Node& n : pbrB.nodes) {
+		if (n.id == 14) {
+			n.parameters = {0.0f, 0.8f, 0.2f, 0.7f, 0.3f};
+		}
+	}
+
+	GraphMaterialCache cache;
+	const auto compiledA = cache.compile(pbrA);
+	INFO("diagA: " << compiledA->diagnostic);
+	REQUIRE(compiledA->ok());
+	const auto compiledB = cache.compile(pbrB);
+	REQUIRE(compiledB->ok());
+	CHECK(compiledA == compiledB);
+	CHECK(compiledA->topologyHash == compiledB->topologyHash);
+	CHECK(cache.compileCount() == 1);
+	CHECK(cache.size() == 1);
+
+	// Tight binding layout: 2 live textures/samplers, UBOs b0, b1, b2, b4.
+	const Kld::PipelineBindingLayout* binding = compiledA->bindings.layout();
+	REQUIRE(binding != nullptr);
+	CHECK(binding->sampledTextureCount == 2);
+	CHECK(binding->samplerCount == 2);
+	CHECK(binding->uniformBufferCount == 4);
+
+	GraphMaterialInstance instance;
+	instance.compiled = compiledA;
+	instance.uniformOverrides[0u] = glm::fvec4(0.95f, 0.15f, 0.8f, 0.4f);
+	instance.timeSeconds = 2.5f;
+	const auto packed = instance.packMaterialUniforms();
+	REQUIRE(packed.size() == 1);
+	CHECK(packed[0].x == 0.95f);
+	CHECK(packed[0].y == 0.15f);
+
+	GraphRecordingDevice device;
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands, &device);
+	MaterialPipelineCache pipeCache;
+
+	const Kld::HandleId pipeA = cache.acquirePipeline(
+		factory, pipeCache, *compiledA, instance.renderState, Kld::FrontFace::CounterClockwise);
+	const Kld::HandleId pipeB = cache.acquirePipeline(
+		factory, pipeCache, *compiledB, instance.renderState, Kld::FrontFace::CounterClockwise);
+	CHECK(pipeA == pipeB);
+	CHECK(pipeCache.size() == 1);
+
+	DeferredPass deferred = DeferredPass::create(factory, 16u, 16u);
+	REQUIRE(deferred.isValid());
+	const Lotte::Gfx::MeshData meshData = makeCanonicalTriangle();
+	const UploadedMesh uploaded = uploadMesh(commands, meshData);
+	Camera camera;
+	camera.setPerspective(1.0f, 1.0f, 0.1f, 100.0f);
+
+	SECTION("fragment-only graph material paired with lambert.vert")
+	{
+		DeferredDraw draw;
+		draw.mesh = uploaded.view(meshData);
+		draw.range = MeshDrawRange{0u, uploaded.indexCount(), 0u, 1u};
+		draw.graphMaterial = &instance;
+		draw.pipelineCache = &pipeCache;
+		deferred.recordGeometry({&draw, 1}, camera);
+		factory.submit();
+
+		bool sawPipe = false;
+		bool sawMatUbo = false;
+		bool sawTimeUbo = false;
+		bool sawObjUbo = false;
+		bool sawDraw = false;
+		std::size_t texBinds = 0;
+		std::size_t smpBinds = 0;
+		for (const auto& op : device.recorded) {
+			if (op.opcode == Kld::Opcode::BindPipeline && op.opt.opBindPipeline.id == pipeA) {
+				sawPipe = true;
+			} else if (op.opcode == Kld::Opcode::BindTexture) {
+				++texBinds;
+			} else if (op.opcode == Kld::Opcode::BindSampler) {
+				++smpBinds;
+			} else if (op.opcode == Kld::Opcode::BindUniformBuffer) {
+				if (op.opt.opBindUniformBuffer.slot == 1u) sawMatUbo = true;
+				if (op.opt.opBindUniformBuffer.slot == 2u) sawTimeUbo = true;
+				if (op.opt.opBindUniformBuffer.slot == 4u) sawObjUbo = true;
+			} else if (op.opcode == Kld::Opcode::DrawIndexedTriangles) {
+				sawDraw = true;
+			}
+		}
+		CHECK(sawPipe);
+		CHECK(texBinds == 2);
+		CHECK(smpBinds == 3); // 1 pass default sampler + 2 live graph samplers
+		CHECK(sawMatUbo);
+		CHECK(sawTimeUbo);
+		CHECK(sawObjUbo);
+		CHECK(sawDraw);
+	}
+	SECTION("pure node-graph vertex and fragment pair")
+	{
+		const Graph vg = lambertVertexGraph(false);
+		const auto compiledPair = cache.compile(pbrA, &vg);
+		INFO("pair diag: " << compiledPair->diagnostic);
+		REQUIRE(compiledPair->ok());
+		REQUIRE(compiledPair->vertexLayout.has_value());
+		CHECK(compiledPair->bindings.layout()->uniformBufferCount == 4);
+
+		GraphMaterialInstance pairInst;
+		pairInst.compiled = compiledPair;
+		pairInst.timeSeconds = 1.0f;
+
+		DeferredDraw draw;
+		draw.mesh = uploaded.view(meshData);
+		draw.range = MeshDrawRange{0u, uploaded.indexCount(), 0u, 1u};
+		draw.graphMaterial = &pairInst;
+		draw.pipelineCache = &pipeCache;
+		deferred.recordGeometry({&draw, 1}, camera);
+		factory.submit();
+
+		bool sawDraw = false;
+		bool sawMatUbo = false;
+		for (const auto& op : device.recorded) {
+			if (op.opcode == Kld::Opcode::BindUniformBuffer &&
+					op.opt.opBindUniformBuffer.slot == 1u) {
+				sawMatUbo = true;
+			}
+			if (op.opcode == Kld::Opcode::DrawIndexedTriangles) {
+				sawDraw = true;
+			}
+		}
+		CHECK(sawMatUbo);
+		CHECK(sawDraw);
+	}
 }

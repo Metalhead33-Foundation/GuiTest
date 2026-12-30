@@ -119,6 +119,7 @@ add_library(Lotte SHARED
     GFX/LteRenderTarget.cpp
     GFX/LteCamera.cpp
     GFX/LteForwardPass.cpp
+    GFX/LteGraphMaterial.cpp
     GFX/LteMeshUpload.cpp
     GFX/LteSkinPalette.cpp
     GFX/LteVertexFormat.cpp
@@ -269,6 +270,7 @@ target_link_libraries(Lotte
         MhLib::Kaldi
         MhLib::Euphemy
         MhLib::Elvavena
+        MhLib::SpirvAsm
     PRIVATE
         "$<BUILD_INTERFACE:MhLib::NetSurfCss>"
         PkgConfig::HARFBUZZ

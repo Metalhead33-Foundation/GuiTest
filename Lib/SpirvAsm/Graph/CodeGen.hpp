@@ -30,7 +30,7 @@ namespace Spirv::Graph {
 
 /** @brief Descriptor-set and binding layout settings for `generate()`. */
 struct CodeGenOptions {
-	/** @brief The stage to emit. Only `Stage::Fragment` has sink kinds today. */
+	/** @brief The stage to emit (`Stage::Fragment` or `Stage::Vertex`). */
 	Stage stage = Stage::Fragment;
 	/** @brief Descriptor set for sampled `Texture2D` image bindings (Lotte default: 0). */
 	std::uint32_t textureDescriptorSet = 0;
@@ -44,6 +44,10 @@ struct CodeGenOptions {
 	std::uint32_t frameUniformBinding = 0;
 	/** @brief Binding index for `GraphMaterialUniforms` when `UniformParam` is reachable. */
 	std::uint32_t materialUniformBinding = 1;
+	/** @brief Binding index for `VertexFrameUniforms` (`b0`: `viewProjection` at offset 0). */
+	std::uint32_t vertexFrameUniformBinding = 0;
+	/** @brief Binding index for `VertexObjectUniforms` (`b4`: `model` + `tint`). */
+	std::uint32_t vertexObjectUniformBinding = 4;
 };
 
 /** @brief Reflection record for one live `TextureInput` resource. */
@@ -75,14 +79,23 @@ struct GeneratedUniformBinding {
  * bytes and fragment outputs the generated binary actually references.
  */
 struct GeneratedLayout {
+	Stage stage = Stage::Fragment;                 ///< Shader stage this binary implements.
 	std::vector<GeneratedTextureBinding> textures; ///< Live texture/sampler bindings in slot order.
 	std::vector<GeneratedUniformBinding> uniforms; ///< Live material uniform slots in offset order.
-	std::vector<std::uint32_t> stageInputLocations; ///< Emitted fragment input `@location`s (sorted).
+	std::vector<std::uint32_t> stageInputLocations; ///< Emitted stage input `@location`s (sorted).
+	std::vector<std::uint32_t> stageOutputLocations; ///< Emitted stage output `@location`s (sorted).
 	std::uint64_t topologyHash = 0;                ///< Cache key invariant to `UniformParam` defaults.
-	bool usesEarlyFragmentTests = false;           ///< True when no `OpKill` is emitted.
+	std::uint32_t uniformDescriptorSet = 2;        ///< Descriptor set holding generated UBOs.
+	std::uint32_t frameUniformBinding = 0;         ///< Binding of `GraphFrameUniforms` (`Time`).
+	std::uint32_t materialUniformBinding = 1;      ///< Binding of `GraphMaterialUniforms`.
+	std::uint32_t vertexFrameUniformBinding = 0;   ///< Binding of `VertexFrameUniforms` (`b0`).
+	std::uint32_t vertexObjectUniformBinding = 4;  ///< Binding of `VertexObjectUniforms` (`b4`).
+	bool usesEarlyFragmentTests = false;           ///< True when fragment emits no `OpKill`.
 	bool usesFrameUniforms = false;                ///< True when `GraphFrameUniforms` (`Time`) is bound.
+	bool usesVertexFrameUniforms = false;          ///< True when `VertexFrameUniforms` (`b0`) is bound.
+	bool usesVertexObjectUniforms = false;         ///< True when `VertexObjectUniforms` (`b4`) is bound.
 	std::uint32_t materialUniformBytes = 0;        ///< Byte size of `GraphMaterialUniforms` (0 if unused).
-	std::uint32_t outputAttachmentCount = 0;       ///< 1 for `Output`, 4 for `SurfaceOutput`.
+	std::uint32_t outputAttachmentCount = 0;       ///< 1 for `Output`, 4 for `SurfaceOutput`, 0 for vertex.
 };
 
 /** @brief The outcome of a generation attempt: words + reflected layout, or a diagnostic. */
@@ -117,9 +130,9 @@ struct CodeGenResult {
 		const CodeGenOptions& options = {});
 
 /**
- * @brief Lowers a validated graph to a Vulkan 1.0 SPIR-V fragment module.
+ * @brief Lowers a validated graph to a Vulkan 1.0 SPIR-V fragment or vertex module.
  * @param graph The graph to lower; validated and flattened before emission.
- * @param options Descriptor set and binding layout options.
+ * @param options Stage, descriptor set and binding layout options.
  * @return Emitted SPIR-V words and reflected @ref GeneratedLayout on success, or a diagnostic.
  */
 [[nodiscard]] CodeGenResult generate(const Graph& graph, const CodeGenOptions& options = {});

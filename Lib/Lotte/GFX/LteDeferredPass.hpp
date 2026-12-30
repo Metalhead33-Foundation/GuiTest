@@ -26,6 +26,7 @@
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteGraphMaterial.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
@@ -147,7 +148,9 @@ struct DeferredDraw {
 	Kld::CullMode cull = Kld::CullMode::Back;
 	/** @brief Optional per-draw custom G-buffer graphics pipeline. */
 	const Pipeline* customPipeline = nullptr;
-	/** @brief Pipeline cache used when @ref customPipeline is non-null. */
+	/** @brief Optional node-graph material (`SurfaceOutput`, 4 MRTs); requires @ref pipelineCache. */
+	const GraphMaterialInstance* graphMaterial = nullptr;
+	/** @brief Pipeline cache used when @ref customPipeline or @ref graphMaterial is non-null. */
 	MaterialPipelineCache* pipelineCache = nullptr;
 };
 

@@ -329,7 +329,10 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 	struct DrawBuffers {
 		Buffer object;
 		Buffer surface;
+		Buffer graphMaterialUniforms;
+		Buffer graphFrameUniforms;
 		Kld::HandleId pipelineId = 0;
+		bool isGraphMaterial = false;
 	};
 	std::vector<DrawBuffers> perDraw;
 	perDraw.reserve(draws.size());
@@ -341,28 +344,67 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		const void* objPtr = objData.get();
 		factory_->retain(std::move(objData));
 
-		auto surfData = std::make_shared<DeferredSurfaceUniforms>(draw.surface);
-		const void* surfPtr = surfData.get();
-		factory_->retain(std::move(surfData));
-
 		DrawBuffers buffers;
 		buffers.object = factory_->createBuffer(
 			static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
 			Kld::BUFFER_USAGE_UNIFORM, objPtr);
-		buffers.surface = factory_->createBuffer(
-			static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
-			Kld::BUFFER_USAGE_UNIFORM, surfPtr);
 		buffers.pipelineId = defaultPipelineId;
-		if (draw.customPipeline != nullptr) {
+
+		if (draw.graphMaterial != nullptr) {
+			const auto& compiledPtr = draw.graphMaterial->compiled;
+			if (!compiledPtr || !compiledPtr->ok()) {
+				throw std::logic_error(
+					"DeferredPass::recordGeometry: DeferredDraw::graphMaterial is invalid");
+			}
+			if (compiledPtr->fragmentLayout.outputAttachmentCount != 4u) {
+				throw std::logic_error(
+					"DeferredPass::recordGeometry: graph material must use SurfaceOutput (4 MRTs)");
+			}
 			if (draw.pipelineCache == nullptr) {
 				throw std::logic_error(
-					"DeferredPass::recordGeometry: DeferredDraw::customPipeline requires pipelineCache");
+					"DeferredPass::recordGeometry: DeferredDraw::graphMaterial requires pipelineCache");
 			}
-			Material::RenderState state {};
-			state.cull = draw.cull;
+			buffers.isGraphMaterial = true;
 			buffers.pipelineId = draw.pipelineCache->acquire(
-				*factory_, "LotteDeferredGBufferCustom", *draw.customPipeline, state,
-				Kld::FrontFace::CounterClockwise, &gbufferLayout_->binding);
+				*factory_, "LotteDeferredGraphMaterial", compiledPtr->pipeline,
+				draw.graphMaterial->renderState, Kld::FrontFace::CounterClockwise,
+				compiledPtr->bindings.layout());
+
+			if (compiledPtr->fragmentLayout.materialUniformBytes > 0u) {
+				auto packed = std::make_shared<std::vector<glm::fvec4>>(
+					draw.graphMaterial->packMaterialUniforms());
+				const void* packedPtr = packed->data();
+				factory_->retain(std::move(packed));
+				buffers.graphMaterialUniforms = factory_->createBuffer(
+					compiledPtr->fragmentLayout.materialUniformBytes,
+					Kld::BUFFER_USAGE_UNIFORM, packedPtr);
+			}
+			if (compiledPtr->fragmentLayout.usesFrameUniforms) {
+				auto timeData = std::make_shared<glm::fvec4>(
+					draw.graphMaterial->timeSeconds, 0.0f, 0.0f, 0.0f);
+				const void* timePtr = timeData.get();
+				factory_->retain(std::move(timeData));
+				buffers.graphFrameUniforms = factory_->createBuffer(
+					16u, Kld::BUFFER_USAGE_UNIFORM, timePtr);
+			}
+		} else {
+			auto surfData = std::make_shared<DeferredSurfaceUniforms>(draw.surface);
+			const void* surfPtr = surfData.get();
+			factory_->retain(std::move(surfData));
+			buffers.surface = factory_->createBuffer(
+				static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
+				Kld::BUFFER_USAGE_UNIFORM, surfPtr);
+			if (draw.customPipeline != nullptr) {
+				if (draw.pipelineCache == nullptr) {
+					throw std::logic_error(
+						"DeferredPass::recordGeometry: DeferredDraw::customPipeline requires pipelineCache");
+				}
+				Material::RenderState state {};
+				state.cull = draw.cull;
+				buffers.pipelineId = draw.pipelineCache->acquire(
+					*factory_, "LotteDeferredGBufferCustom", *draw.customPipeline, state,
+					Kld::FrontFace::CounterClockwise, &gbufferLayout_->binding);
+			}
 		}
 		perDraw.push_back(std::move(buffers));
 	}
@@ -402,12 +444,57 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		{ .opBindUniformBuffer = { 0u, frameBuffer_->id(), 0u,
 			static_cast<std::uint32_t>(sizeof(FrameUniforms)) } } });
 
+	bool lastWasGraph = false;
 	for (std::size_t i = 0; i < draws.size(); ++i) {
 		const DeferredDraw& draw = draws[i];
 		if (perDraw[i].pipelineId != activePipeline) {
 			commands.push({ Kld::Opcode::BindPipeline,
 				{ .opBindPipeline = { perDraw[i].pipelineId } } });
 			activePipeline = perDraw[i].pipelineId;
+		}
+		if (perDraw[i].isGraphMaterial) {
+			const auto& compiled = *draw.graphMaterial->compiled;
+			const auto& fragLayout = compiled.fragmentLayout;
+			Kld::OpSetRasterizerState raster {};
+			raster.cullMode = draw.graphMaterial->renderState.cull;
+			raster.frontFace = Kld::FrontFace::CounterClockwise;
+			raster.polygonMode = Kld::PolygonMode::Fill;
+			KldOopDetail::setRasterizerState(commands, raster);
+
+			for (const auto& tex : fragLayout.textures) {
+				const Kld::HandleId img =
+					draw.graphMaterial->textureFor(tex.paramIndex, whiteFallback_.id());
+				const Kld::HandleId smp =
+					draw.graphMaterial->samplerFor(tex.paramIndex, linearSampler_.id());
+				commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { tex.textureBinding, img,
+						Kld::TextureBindingType::Texture2D } } });
+				commands.push({ Kld::Opcode::BindSampler,
+					{ .opBindSampler = { tex.samplerBinding, smp } } });
+			}
+			if (fragLayout.materialUniformBytes > 0u) {
+				commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { fragLayout.materialUniformBinding,
+						perDraw[i].graphMaterialUniforms.id(), 0u,
+						fragLayout.materialUniformBytes } } });
+			}
+			if (fragLayout.usesFrameUniforms) {
+				commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { fragLayout.frameUniformBinding,
+						perDraw[i].graphFrameUniforms.id(), 0u, 16u } } });
+			}
+			commands.push({ Kld::Opcode::BindUniformBuffer,
+				{ .opBindUniformBuffer = { 4u, perDraw[i].object.id(), 0u,
+					static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
+			recordBind(commands, draw.mesh);
+			recordDraw(commands, draw.mesh, draw.range);
+			lastWasGraph = true;
+			continue;
+		}
+
+		if (lastWasGraph) {
+			linearSampler_.bind(1);
+			lastWasGraph = false;
 		}
 		Kld::OpSetRasterizerState raster {};
 		raster.cullMode = draw.cull;

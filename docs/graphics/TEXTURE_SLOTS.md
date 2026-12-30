@@ -407,10 +407,10 @@ The argument, in one line each:
 - The permutation this note keeps is the **graph-assembled** one — assembled when a material
   first needs it, the graph is the material's own data (`SpirvAsm`), and it doubles as an
   authoring surface. Milestone (v) (`Lib/SpirvAsm/Graph/CodeGen.{hpp,cpp}`) now lowers
-  Blender-style material graphs and nested composite groups directly to Vulkan 1.0 SPIR-V
-  with tight sequential texture/sampler allocation and dead-node pruning (branch
-  `feat/spirv-node-graph`); wiring it into Lotte's runtime pipeline cache is the remaining
-  integration step.
+  Blender-style fragment/vertex graphs and nested composite groups directly to Vulkan 1.0
+  SPIR-V with tight sequential texture/sampler allocation and dead-node pruning, and
+  `Lib/Lotte/GFX/LteGraphMaterial.{hpp,cpp}` wires `GeneratedLayout` and `topologyHash`
+  into `MaterialPipelineCache` and `DeferredPass` (branch `feat/spirv-node-graph`).
 - So the order of moves: (1) the two glTF-schema merges (ORM, clearcoat) as one slot each — no
   new machinery; (2) the array planner and the slice index block — the biggest slot lever;
   (3) packing by convention (a channel-routing mask, §5) for what arrays cannot take: mixed
