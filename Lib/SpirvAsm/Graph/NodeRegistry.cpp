@@ -327,6 +327,7 @@ constexpr PortDeclaration kFrameLightingOutputs[] = {
 	{"lightViewProjection2", PortType::Mat4},
 	{"spotViewProjection", PortType::Mat4},
 	{"spotShadowParameters", PortType::Vec4},
+	{"shadowAtlas", PortType::Vec4},
 };
 constexpr PortDeclaration kForwardOutputInputs[] = {
 	{"radiance", PortType::Vec3},
@@ -517,6 +518,7 @@ constexpr NodeType kNodeTypes[] = {
 	{NodeKind::Vec3Refract, "spirv_graph.node.vec3_refract", kVec3RefractInputs, kVec3Outputs},
 	{NodeKind::DdxFloat, "spirv_graph.node.ddx_float", kFloatUnaryInputs, kFloatOutputs},
 	{NodeKind::DdyFloat, "spirv_graph.node.ddy_float", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatAcos, "spirv_graph.node.float_acos", kFloatUnaryInputs, kFloatOutputs},
 };
 
 /** @brief One row of a kind/name table. */
@@ -633,6 +635,7 @@ constexpr KindName kKindNames[] = {
 	{NodeKind::Vec3Refract, "Vec3Refract"},
 	{NodeKind::DdxFloat, "DdxFloat"},
 	{NodeKind::DdyFloat, "DdyFloat"},
+	{NodeKind::FloatAcos, "FloatAcos"},
 };
 
 constexpr TypeName kTypeNames[] = {

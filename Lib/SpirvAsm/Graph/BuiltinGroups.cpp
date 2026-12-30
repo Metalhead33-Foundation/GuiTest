@@ -16,6 +16,7 @@ constexpr float kPi = 3.141592653589793f;
 constexpr float kPiInverse = 0.3183098861837907f;
 constexpr float kMinRoughness = 0.045f;
 constexpr float kDielectricF0 = 0.04f;
+constexpr float kLambertExponent = 1.0f;
 
 /** @brief Lightweight handle representing one `(nodeId, outPort)` value while assembling graphs. */
 struct Ref {
@@ -87,6 +88,7 @@ struct Builder {
 	Ref fAbs(Ref v) { return call(NodeKind::FloatAbs, {v}); }
 	Ref fSin(Ref v) { return call(NodeKind::FloatSin, {v}); }
 	Ref fCos(Ref v) { return call(NodeKind::FloatCos, {v}); }
+	Ref fAcos(Ref v) { return call(NodeKind::FloatAcos, {v}); }
 	Ref fMod(Ref a, Ref b) { return call(NodeKind::FloatMod, {a, b}); }
 	Ref fFloor(Ref v) { return call(NodeKind::FloatFloor, {v}); }
 	Ref fFract(Ref v) { return call(NodeKind::FloatFract, {v}); }
@@ -452,6 +454,125 @@ CompositeNodeDef shadowVisibility2x2PcfGroup()
 	return def;
 }
 
+CompositeNodeDef shadowVisibilityCascaded2x2PcfGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Lotte.Shadow.CascadedPcf2x2";
+	def.inputs = {
+		{"shadowMap", PortType::Texture2D},
+		{"lightViewProjection0", PortType::Mat4},
+		{"lightViewProjection1", PortType::Mat4},
+		{"lightViewProjection2", PortType::Mat4},
+		{"shadowParameters", PortType::Vec4},
+		{"shadowCascadeSplits", PortType::Vec4},
+		{"shadowAtlas", PortType::Vec4},
+		{"worldPos", PortType::Vec3},
+		{"cameraPos", PortType::Vec3},
+		{"nDotL", PortType::Float},
+	};
+	def.outputs = {{"visibility", PortType::Float}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+
+	const Ref shadowMap{in, 0};
+	const Ref vp0{in, 1};
+	const Ref vp1{in, 2};
+	const Ref vp2{in, 3};
+	const Ref sp = b.sep4(Ref{in, 4});
+	const Ref enabled = sp;
+	const Ref texel = b.fMax(Ref{sp.node, 1}, b.cFloat(1e-6f));
+	const Ref normalBias = b.fMax(Ref{sp.node, 2}, b.cFloat(0.0f));
+	const Ref slopeBias = b.fMax(Ref{sp.node, 3}, b.cFloat(0.0f));
+	const Ref splits = b.sep4(Ref{in, 5});
+	const Ref split0 = splits;
+	const Ref split1{splits.node, 1};
+	const Ref countRaw{splits.node, 2};
+	const Ref atlas = b.sep4(Ref{in, 6});
+	const Ref atlasX = atlas;
+	const Ref atlasY{atlas.node, 1};
+	const Ref worldPos{in, 7};
+	const Ref cameraPos{in, 8};
+	const Ref nDotL = b.fSat(Ref{in, 9});
+
+	// Cascade selection matching `lambert_core.frag.hlsl::shadowVisibilityPcf`.
+	const Ref dist = b.v3Len(b.v3Sub(worldPos, cameraPos));
+	const Ref has2 = b.fOneMinus(b.fLt(countRaw, b.cFloat(1.5f)));
+	const Ref has3 = b.fOneMinus(b.fLt(countRaw, b.cFloat(2.5f)));
+	const Ref past0 = b.fOneMinus(b.fLt(dist, split0));
+	const Ref past1 = b.fOneMinus(b.fLt(dist, split1));
+	const Ref isC1 = b.fMul(has2, past0);
+	const Ref isC2 = b.fMul(has3, past1);
+	const Ref cascade = b.fSel(isC2, b.cFloat(2.0f), b.fSel(isC1, b.cFloat(1.0f), b.cFloat(0.0f)));
+
+	const Ref wp = b.sep3(worldPos);
+	const Ref wp4 = b.v4(wp, Ref{wp.node, 1}, Ref{wp.node, 2}, b.cFloat(1.0f));
+	const Ref clip0 = b.call(NodeKind::Mat4MulVec4, {vp0, wp4});
+	const Ref clip1 = b.call(NodeKind::Mat4MulVec4, {vp1, wp4});
+	const Ref clip2 = b.call(NodeKind::Mat4MulVec4, {vp2, wp4});
+	const Ref clip01 = b.call(NodeKind::Vec4Select, {isC1, clip1, clip0});
+	const Ref clip = b.call(NodeKind::Vec4Select, {isC2, clip2, clip01});
+
+	const Ref cs = b.sep4(clip);
+	const Ref cw{cs.node, 3};
+	const Ref invW = b.fDiv(b.cFloat(1.0f), b.fMax(cw, b.cFloat(1e-6f)));
+	const Ref ux = b.fAdd(b.fMul(b.fMul(cs, invW), b.cFloat(0.5f)), b.cFloat(0.5f));
+	const Ref uy = b.fAdd(b.fMul(b.fMul(Ref{cs.node, 1}, invW), b.cFloat(0.5f)), b.cFloat(0.5f));
+	const Ref rz = b.fMul(Ref{cs.node, 2}, invW);
+
+	// Atlas tile transform matching `lambert_core.frag.hlsl::cascadeAtlasTransform`.
+	const Ref hasAtlas = b.fMul(b.fOneMinus(b.fLt(atlasX, b.cFloat(0.5f))),
+			b.fOneMinus(b.fLt(atlasY, b.cFloat(0.5f))));
+	const Ref cols = b.fMax(b.fFloor(b.fAdd(atlasX, b.cFloat(0.5f))), b.cFloat(1.0f));
+	const Ref rows = b.fMax(b.fFloor(b.fAdd(atlasY, b.cFloat(0.5f))), b.cFloat(1.0f));
+	const Ref col = b.fMod(cascade, cols);
+	const Ref row = b.fFloor(b.fDiv(cascade, cols));
+	const Ref tileScaleX = b.fSel(hasAtlas, b.fDiv(b.cFloat(1.0f), cols), b.cFloat(1.0f));
+	const Ref tileScaleY = b.fSel(hasAtlas, b.fDiv(b.cFloat(1.0f), rows), b.cFloat(1.0f));
+	const Ref tileOffX = b.fSel(hasAtlas, b.fMul(col, tileScaleX), b.cFloat(0.0f));
+	const Ref tileOffY = b.fSel(hasAtlas,
+			b.fMul(b.fSub(b.fSub(rows, b.cFloat(1.0f)), row), tileScaleY), b.cFloat(0.0f));
+
+	const Ref bias = b.fAdd(normalBias, b.fMul(slopeBias, b.fOneMinus(nDotL)));
+	const Ref compare = b.fSub(rz, bias);
+	const Ref lod0 = b.cFloat(0.0f);
+
+	const Ref maxCoord = b.fSub(b.fDiv(b.cFloat(1.0f), texel), b.cFloat(1.0f));
+	const Ref tx = b.fClamp(b.fSub(b.fDiv(ux, texel), b.cFloat(0.5f)), b.cFloat(0.0f), maxCoord);
+	const Ref ty = b.fClamp(b.fSub(b.fDiv(uy, texel), b.cFloat(0.5f)), b.cFloat(0.0f), maxCoord);
+	const Ref bx = b.fFloor(tx);
+	const Ref by = b.fFloor(ty);
+	const Ref fx = b.fSub(tx, bx);
+	const Ref fy = b.fSub(ty, by);
+
+	const auto tap = [&](float ox, float oy, Ref weight) {
+		const Ref su = b.fMul(b.fAdd(b.fAdd(bx, b.cFloat(ox)), b.cFloat(0.5f)), texel);
+		const Ref sv = b.fMul(b.fAdd(b.fAdd(by, b.cFloat(oy)), b.cFloat(0.5f)), texel);
+		const Ref au = b.fAdd(tileOffX, b.fMul(su, tileScaleX));
+		const Ref av = b.fAdd(tileOffY, b.fMul(sv, tileScaleY));
+		const Ref stored = b.sep4(b.call(NodeKind::TextureSampleLod, {shadowMap, b.v2(au, av), lod0}));
+		const Ref lit = b.fOneMinus(b.fLt(stored, compare));
+		return b.fMul(weight, lit);
+	};
+	const Ref omFx = b.fOneMinus(fx);
+	const Ref omFy = b.fOneMinus(fy);
+	const Ref pcf = b.fAdd(
+			b.fAdd(tap(0.0f, 0.0f, b.fMul(omFx, omFy)), tap(1.0f, 0.0f, b.fMul(fx, omFy))),
+			b.fAdd(tap(0.0f, 1.0f, b.fMul(omFx, fy)), tap(1.0f, 1.0f, b.fMul(fx, fy))));
+
+	const Ref inX = b.fMul(b.fOneMinus(b.fLt(ux, b.cFloat(0.0f))),
+			b.fOneMinus(b.fLt(b.cFloat(1.0f), ux)));
+	const Ref inY = b.fMul(b.fOneMinus(b.fLt(uy, b.cFloat(0.0f))),
+			b.fOneMinus(b.fLt(b.cFloat(1.0f), uy)));
+	const Ref inZ = b.fMul(b.fOneMinus(b.fLt(rz, b.cFloat(0.0f))),
+			b.fOneMinus(b.fLt(b.cFloat(1.0f), rz)));
+	const Ref validW = b.fLt(b.cFloat(0.0f), cw);
+	const Ref validEn = b.fLt(b.cFloat(0.5f), enabled);
+	const Ref active = b.fMul(b.fMul(b.fMul(inX, inY), b.fMul(inZ, validW)), validEn);
+	b.wire(b.fSel(active, pcf, b.cFloat(1.0f)), out, 0);
+	return def;
+}
+
 CompositeNodeDef shadeDirectionalPbrGroup()
 {
 	CompositeNodeDef def;
@@ -501,9 +622,11 @@ CompositeNodeDef shadeDirectionalPbrGroup()
 	const Ref d = b.groupCall("Lotte.Pbr.DistributionGgx", {nDotH, alpha});
 	const Ref smith = b.groupCall("Lotte.Pbr.VisibilitySmithGgx", {nDotV, nDotL, alpha});
 
-	// F0 from IOR (fallback matches kDielectricF0=0.04 at ior=1.5).
+	// F0 from IOR (explicitly preserves kDielectricF0=0.04 at ior=1.5).
 	const Ref iorRatio = b.fDiv(b.fSub(ior, b.cFloat(1.0f)), b.fAdd(ior, b.cFloat(1.0f)));
-	const Ref dieF0 = b.fMax(b.fMul(iorRatio, iorRatio), b.cFloat(0.0f));
+	const Ref iorSq = b.fMax(b.fMul(iorRatio, iorRatio), b.cFloat(0.0f));
+	const Ref dieF0 = b.fSel(b.fLt(b.fAbs(b.fSub(ior, b.cFloat(1.5f))), b.cFloat(1e-4f)),
+			b.cFloat(kDielectricF0), iorSq);
 	const Ref f0Die = b.v3(dieF0, dieF0, dieF0);
 	const Ref f0 = b.v3Mix(f0Die, albedo, metallic);
 
@@ -511,12 +634,15 @@ CompositeNodeDef shadeDirectionalPbrGroup()
 	const Ref brdf = b.groupCall("Lotte.Pbr.IntegrateBrdf", {nDotV, roughness});
 	const Ref ms = b.groupCall("Lotte.Pbr.SpecularMultiscatter", {f0, brdf});
 
+	const Ref lambert = b.fPow(nDotL, b.cFloat(kLambertExponent));
+	const Ref directValid = b.fMul(b.fLt(b.cFloat(0.0f), nDotL), b.fLt(b.cFloat(0.0f), nDotV));
 	const Ref specular = b.v3Mul(b.v3Scale(fres, b.fMul(d, smith)), ms);
 	const Ref oneMinusF = b.v3Sub(b.cVec3(1.0f, 1.0f, 1.0f), fres);
 	const Ref oneMinusM = b.fOneMinus(metallic);
 	const Ref diffuse = b.v3Scale(b.v3Mul(oneMinusF, albedo), b.fMul(oneMinusM, b.cFloat(kPiInverse)));
-	const Ref directLight = b.v3Scale(lightColour, b.fMul(nDotL, vis));
-	const Ref direct = b.v3Mul(b.v3Add(diffuse, specular), directLight);
+	const Ref directDiff = b.v3Mul(diffuse, b.v3Scale(lightColour, b.fMul(lambert, vis)));
+	const Ref directSpec = b.v3Mul(specular, b.v3Scale(lightColour, b.fMul(nDotL, vis)));
+	const Ref direct = b.v3Scale(b.v3Add(directDiff, directSpec), directValid);
 
 	// Ambient with hemisphere modulation, shadow weight and coloured multi-bounce AO.
 	const Ref ny = Ref{b.sep3(n).node, 1};
@@ -526,7 +652,6 @@ CompositeNodeDef shadeDirectionalPbrGroup()
 	const Ref aoRgb = b.groupCall("Lotte.Pbr.MultiBounceAO", {occlusion, albedo});
 	const Ref ambContrib = b.v3Mul(b.v3Scale(ambBase, ambVis), aoRgb);
 
-	(void)kDielectricF0;
 	b.wire(b.v3Add(direct, ambContrib), out, 0);
 	b.wire(ambContrib, out, 1);
 	return def;
@@ -714,8 +839,10 @@ CompositeNodeDef punctualLightStepGroup()
 		{"viewDir", PortType::Vec3},
 		{"albedo", PortType::Vec3},
 		{"f0", PortType::Vec3},
-		{"metalRough", PortType::Vec2},
+		{"metalRoughAlpha", PortType::Vec3},
 		{"punctualCount", PortType::Float},
+		{"directMultiscatter", PortType::Vec3},
+		{"nDotV", PortType::Float},
 	};
 	def.outputs = {{"nextRadiance", PortType::Vec4}};
 	Builder b{def.nodes, def.links};
@@ -732,10 +859,12 @@ CompositeNodeDef punctualLightStepGroup()
 	const Ref v{in, 7};
 	const Ref albedo{in, 8};
 	const Ref f0{in, 9};
-	const Ref mr = b.sep2(Ref{in, 10});
-	const Ref metallic = mr;
-	const Ref roughness{mr.node, 1};
+	const Ref mra = b.sep3(Ref{in, 10});
+	const Ref metallic = mra;
+	const Ref alpha{mra.node, 2};
 	const Ref punctualCount{in, 11};
+	const Ref ms{in, 12};
+	const Ref nDotV{in, 13};
 
 	const Ref lightIdx = b.call(NodeKind::StorageBufferLoadUint,
 			{indicesBuf, b.fAdd(baseOffset, iterIdx)});
@@ -774,22 +903,20 @@ CompositeNodeDef punctualLightStepGroup()
 	const Ref cosAng = b.v3Dot(b.v3Scale(l, b.cFloat(-1.0f)), spotDir);
 	const Ref coneDenom = b.fMax(b.fSub(cone, Ref{cone.node, 1}), b.cFloat(1e-4f));
 	const Ref spotLin = b.fSat(b.fDiv(b.fSub(cosAng, Ref{cone.node, 1}), coneDenom));
-	const Ref spotAtten = b.fSel(isSpot, b.fMul(spotLin, spotLin), b.cFloat(1.0f));
+	const Ref spotSmooth = b.fMul(b.fMul(spotLin, spotLin),
+			b.fSub(b.cFloat(3.0f), b.fMul(b.cFloat(2.0f), spotLin)));
+	const Ref spotAtten = b.fSel(isSpot, spotSmooth, b.cFloat(1.0f));
 
 	const Ref atten = b.fMul(b.fDiv(b.fMul(b.fMul(intensity, rangeAtten), spotAtten), safeDistSq),
 			validLight);
 	const Ref nDotL = b.fSat(b.v3Dot(n, l));
-	const Ref nDotV = b.fSat(b.v3Dot(n, v));
 	const Ref h = b.v3NormalizeOr(b.v3Add(v, l), n);
 	const Ref nDotH = b.fSat(b.v3Dot(n, h));
 	const Ref vDotH = b.fSat(b.v3Dot(v, h));
 
-	const Ref alpha = b.groupCall("Lotte.Pbr.GgxAlpha", {roughness});
 	const Ref d = b.groupCall("Lotte.Pbr.DistributionGgx", {nDotH, alpha});
 	const Ref vis = b.groupCall("Lotte.Pbr.VisibilitySmithGgx", {nDotV, nDotL, alpha});
 	const Ref fres = b.groupCall("Lotte.Pbr.FresnelSchlickRgb", {vDotH, f0});
-	const Ref brdf = b.groupCall("Lotte.Pbr.IntegrateBrdf", {nDotV, roughness});
-	const Ref ms = b.groupCall("Lotte.Pbr.SpecularMultiscatter", {f0, brdf});
 
 	const Ref spec = b.v3Mul(b.v3Scale(fres, b.fMul(d, vis)), ms);
 	const Ref diff = b.v3Scale(b.v3Mul(b.v3Sub(b.cVec3(1.0f, 1.0f, 1.0f), fres), albedo),
@@ -839,10 +966,15 @@ CompositeNodeDef clusteredPunctualGroup()
 	const Ref maxPerCluster{cp.node, 2};
 	const Ref punctualCount{cp.node, 3};
 
-	const Ref cx = b.fClamp(b.fFloor(b.fMul(b.fDiv(px, b.fMax(vp, b.cFloat(1.0f))), grid)),
+	const Ref vpX = vp;
+	const Ref vpY{vp.node, 1};
+	const Ref vpH = b.fAbs(vpY);
+	const Ref flipY = b.fLt(vpY, b.cFloat(0.0f));
+	const Ref fragY = b.fSel(flipY, b.fSub(vpH, Ref{px.node, 1}), Ref{px.node, 1});
+	const Ref cx = b.fClamp(b.fFloor(b.fMul(b.fDiv(px, b.fMax(vpX, b.cFloat(1.0f))), grid)),
 			b.cFloat(0.0f), b.fSub(grid, b.cFloat(1.0f)));
 	const Ref cy = b.fClamp(b.fFloor(b.fMul(
-			b.fDiv(Ref{px.node, 1}, b.fMax(Ref{vp.node, 1}, b.cFloat(1.0f))), Ref{grid.node, 1})),
+			b.fDiv(fragY, b.fMax(vpH, b.cFloat(1.0f))), Ref{grid.node, 1})),
 			b.cFloat(0.0f), b.fSub(Ref{grid.node, 1}, b.cFloat(1.0f)));
 	const Ref denomDepth = b.fMax(b.fSub(farP, b.fMul(b.fSat(depth), b.fSub(farP, nearP))),
 			b.cFloat(1e-6f));
@@ -859,6 +991,15 @@ CompositeNodeDef clusteredPunctualGroup()
 			maxPerCluster);
 	const Ref baseOffset = b.fMul(cell, maxPerCluster);
 
+	// Hoist loop-invariant GGX alpha, N.V and multiscatter compensation outside the loop.
+	const Ref mr = b.sep2(Ref{in, 13});
+	const Ref metallic = mr;
+	const Ref roughness{mr.node, 1};
+	const Ref alpha = b.groupCall("Lotte.Pbr.GgxAlpha", {roughness});
+	const Ref nDotV = b.fSat(b.v3Dot(Ref{in, 9}, Ref{in, 10}));
+	const Ref brdf = b.groupCall("Lotte.Pbr.IntegrateBrdf", {nDotV, roughness});
+	const Ref ms = b.groupCall("Lotte.Pbr.SpecularMultiscatter", {Ref{in, 12}, brdf});
+
 	const std::uint32_t loopId = b.add(NodeKind::RepeatLoop, {32.0f},
 			"Lotte.Lighting.PunctualLightStep");
 	b.wire(count, loopId, 0);
@@ -871,11 +1012,108 @@ CompositeNodeDef clusteredPunctualGroup()
 	b.wire(Ref{in, 10}, loopId, 7);
 	b.wire(Ref{in, 11}, loopId, 8);
 	b.wire(Ref{in, 12}, loopId, 9);
-	b.wire(Ref{in, 13}, loopId, 10);
+	b.wire(b.v3(metallic, roughness, alpha), loopId, 10);
 	b.wire(punctualCount, loopId, 11);
+	b.wire(ms, loopId, 12);
+	b.wire(nDotV, loopId, 13);
 
 	const Ref ls = b.sep4(Ref{loopId, 0});
 	b.wire(b.v3(ls, Ref{ls.node, 1}, Ref{ls.node, 2}), out, 0);
+	return def;
+}
+
+CompositeNodeDef rectAreaLightGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Lotte.Lighting.RectAreaLight";
+	def.inputs = {
+		{"worldPos", PortType::Vec3},
+		{"normal", PortType::Vec3},
+		{"viewDir", PortType::Vec3},
+		{"albedo", PortType::Vec3},
+		{"f0", PortType::Vec3},
+		{"metalRough", PortType::Vec2},
+		{"areaPosWidth", PortType::Vec4},
+		{"areaRightHeight", PortType::Vec4},
+		{"areaUp", PortType::Vec4},
+		{"areaColour", PortType::Vec4},
+	};
+	def.outputs = {{"radiance", PortType::Vec3}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+
+	const Ref worldPos{in, 0};
+	const Ref n{in, 1};
+	const Ref v{in, 2};
+	const Ref albedo{in, 3};
+	const Ref f0{in, 4};
+	const Ref mr = b.sep2(Ref{in, 5});
+	const Ref metallic = mr;
+	const Ref roughness{mr.node, 1};
+
+	const Ref pw = b.sep4(Ref{in, 6});
+	const Ref centre = b.v3(pw, Ref{pw.node, 1}, Ref{pw.node, 2});
+	const Ref halfW = b.fMul(Ref{pw.node, 3}, b.cFloat(0.5f));
+	const Ref rh = b.sep4(Ref{in, 7});
+	const Ref right = b.v3NormalizeOr(
+			b.v3(rh, Ref{rh.node, 1}, Ref{rh.node, 2}), b.cVec3(1.0f, 0.0f, 0.0f));
+	const Ref halfH = b.fMul(Ref{rh.node, 3}, b.cFloat(0.5f));
+	const Ref upS = b.sep4(Ref{in, 8});
+	const Ref up = b.v3NormalizeOr(
+			b.v3(upS, Ref{upS.node, 1}, Ref{upS.node, 2}), b.cVec3(0.0f, 0.0f, 1.0f));
+	const Ref colS = b.sep4(Ref{in, 9});
+	const Ref colour = b.v3(colS, Ref{colS.node, 1}, Ref{colS.node, 2});
+
+	const Ref offset = b.v3Sub(worldPos, centre);
+	const Ref s = b.fClamp(b.v3Dot(offset, right), b.fNeg(halfW), halfW);
+	const Ref t = b.fClamp(b.v3Dot(offset, up), b.fNeg(halfH), halfH);
+	const Ref closest = b.v3Add(centre, b.v3Add(b.v3Scale(right, s), b.v3Scale(up, t)));
+	const Ref toLight = b.v3Sub(closest, worldPos);
+	const Ref areaDist = b.v3Len(toLight);
+	const Ref areaDir = b.v3Scale(toLight, b.fDiv(b.cFloat(1.0f), b.fMax(areaDist, b.cFloat(1e-6f))));
+	const Ref areaNdotL = b.fSat(b.v3Dot(n, areaDir));
+
+	// Four CCW corners matching `lambert_core.frag.hlsl::areaLight`.
+	const Ref rOff = b.v3Scale(right, halfW);
+	const Ref uOff = b.v3Scale(up, halfH);
+	const Ref d0 = b.v3Sub(b.v3Sub(b.v3Sub(centre, rOff), uOff), worldPos);
+	const Ref d1 = b.v3Sub(b.v3Sub(b.v3Add(centre, rOff), uOff), worldPos);
+	const Ref d2 = b.v3Sub(b.v3Add(b.v3Add(centre, rOff), uOff), worldPos);
+	const Ref d3 = b.v3Sub(b.v3Add(b.v3Sub(centre, rOff), uOff), worldPos);
+
+	const Ref maxFront = b.fMax(b.fMax(b.v3Dot(n, d0), b.v3Dot(n, d1)),
+			b.fMax(b.v3Dot(n, d2), b.v3Dot(n, d3)));
+	const Ref isFront = b.fOneMinus(b.fLt(maxFront, b.cFloat(0.0f)));
+
+	const auto edgeAngle = [&](Ref a, Ref c) {
+		const Ref denom = b.fMax(b.fMul(b.v3Len(a), b.v3Len(c)), b.cFloat(1e-6f));
+		return b.fAcos(b.fClamp(b.fDiv(b.v3Dot(a, c), denom), b.cFloat(-1.0f), b.cFloat(1.0f)));
+	};
+	const Ref solidAngle = b.fAbs(b.fAdd(
+			b.fAdd(edgeAngle(d0, d1), edgeAngle(d1, d2)),
+			b.fAdd(edgeAngle(d2, d3), edgeAngle(d3, d0))));
+
+	const Ref valid = b.fMul(b.fMul(isFront, b.fLt(b.cFloat(1e-6f), areaDist)),
+			b.fLt(b.cFloat(1e-6f), solidAngle));
+
+	const Ref areaDiff = b.v3Scale(albedo,
+			b.fMul(b.fMul(b.fOneMinus(metallic), b.cFloat(kPiInverse)),
+					b.fMul(areaNdotL, solidAngle)));
+
+	// Representative-point GGX specular scaled by solid angle.
+	const Ref nDotV = b.fSat(b.v3Dot(n, v));
+	const Ref h = b.v3NormalizeOr(b.v3Add(v, areaDir), n);
+	const Ref nDotH = b.fSat(b.v3Dot(n, h));
+	const Ref vDotH = b.fSat(b.v3Dot(v, h));
+	const Ref alpha = b.groupCall("Lotte.Pbr.GgxAlpha", {roughness});
+	const Ref d = b.groupCall("Lotte.Pbr.DistributionGgx", {nDotH, alpha});
+	const Ref vis = b.groupCall("Lotte.Pbr.VisibilitySmithGgx", {nDotV, areaNdotL, alpha});
+	const Ref fres = b.groupCall("Lotte.Pbr.FresnelSchlickRgb", {vDotH, f0});
+	const Ref areaSpec = b.v3Scale(fres,
+			b.fMul(b.fMul(d, vis), b.fMul(b.fMul(areaNdotL, solidAngle), b.cFloat(kPiInverse))));
+
+	b.wire(b.v3Scale(b.v3Mul(b.v3Add(areaDiff, areaSpec), colour), valid), out, 0);
 	return def;
 }
 
@@ -1224,12 +1462,14 @@ std::vector<CompositeNodeDef> allBuiltinGroups()
 		interleavedGradientNoiseGroup(),
 		distanceFogGroup(),
 		shadowVisibility2x2PcfGroup(),
+		shadowVisibilityCascaded2x2PcfGroup(),
 		shadeDirectionalPbrGroup(),
 		refractionDirectionGroup(),
 		iblCubeFaceUvGroup(),
 		iblEvaluatePrefilteredGroup(),
 		punctualLightStepGroup(),
 		clusteredPunctualGroup(),
+		rectAreaLightGroup(),
 		mapRangeGroup(),
 		invertColorGroup(),
 		brightContrastGroup(),
@@ -1273,6 +1513,11 @@ Graph buildLambertCoreGraph(const LambertCoreOptions& options)
 	const Ref fogDensity{frameId, 6};
 	const Ref lightVp{frameId, 7};
 	const Ref shadowParams{frameId, 8};
+	const Ref envParams{frameId, 9};
+	const Ref cascadeSplits{frameId, 10};
+	const Ref lightVp1{frameId, 11};
+	const Ref lightVp2{frameId, 12};
+	const Ref shadowAtlas{frameId, 15};
 
 	const std::uint32_t geomId = b.add(NodeKind::Geometry);
 	const Ref worldPos{geomId, 0};
@@ -1292,38 +1537,29 @@ Graph buildLambertCoreGraph(const LambertCoreOptions& options)
 	const Ref baseFactor = Ref{b.add(NodeKind::UniformParam,
 			{1.0f, 1.0f, 1.0f, 1.0f, 1.0f}), 0};
 
-	// Base colour map (always bound, slot paramIndex 1).
-	const Ref baseTex = Ref{b.add(NodeKind::TextureInput, {1.0f}), 0};
-	const Ref baseSample = b.call(NodeKind::TextureSample, {baseTex, uv0});
-	const Ref baseLin = b.call(NodeKind::SrgbToLinear, {baseSample});
-	const Ref tinted = b.call(NodeKind::Multiply,
-			{b.call(NodeKind::Multiply, {baseLin, baseFactor}), vertColour});
+	// Base colour map (slot paramIndex 1) or factor * vertex colour.
+	Ref tinted;
+	if (options.useBaseColourMap) {
+		const Ref baseTex = Ref{b.add(NodeKind::TextureInput, {1.0f}), 0};
+		const Ref baseSample = b.call(NodeKind::TextureSample, {baseTex, uv0});
+		const Ref baseLin = b.call(NodeKind::SrgbToLinear, {baseSample});
+		tinted = b.call(NodeKind::Multiply,
+				{b.call(NodeKind::Multiply, {baseLin, baseFactor}), vertColour});
+	} else {
+		tinted = b.call(NodeKind::Multiply, {baseFactor, vertColour});
+	}
 	const Ref ts = b.sep4(tinted);
 	const Ref albedo = b.v3Sat(b.v3(ts, Ref{ts.node, 1}, Ref{ts.node, 2}));
 	const Ref opacity = b.fSat(Ref{ts.node, 3});
 
-	// Metallic-roughness map (always bound, slot paramIndex 2; glTF G=roughness, B=metallic).
-	const Ref mrTex = Ref{b.add(NodeKind::TextureInput, {2.0f}), 0};
-	const Ref mrSample = b.sep4(b.call(NodeKind::TextureSample, {mrTex, uv0}));
-	const Ref metallic = b.fSat(b.fMul(matParams, Ref{mrSample.node, 2}));
-	const Ref roughness = b.fSat(b.fMul(Ref{matParams.node, 1}, Ref{mrSample.node, 1}));
-
-	// Optional tangent-space normal map (paramIndex 3).
-	Ref shadingNormal = geomNormal;
-	if (options.useNormalMap) {
-		const Ref nTex = Ref{b.add(NodeKind::TextureInput, {3.0f}), 0};
-		const Ref nSample = b.sep4(b.call(NodeKind::TextureSample, {nTex, uv0}));
-		const Ref nRgb = b.v3(nSample, Ref{nSample.node, 1}, Ref{nSample.node, 2});
-		shadingNormal = b.call(NodeKind::NormalMap,
-				{nRgb, geomNormal, geomTangent, Ref{matParams.node, 2}});
-	}
-
-	// Optional ambient occlusion map (paramIndex 4).
-	Ref occlusion = b.cFloat(1.0f);
-	if (options.useOcclusion) {
-		const Ref aoTex = Ref{b.add(NodeKind::TextureInput, {4.0f}), 0};
-		const Ref aoSample = b.sep4(b.call(NodeKind::TextureSample, {aoTex, uv0}));
-		occlusion = b.fSat(aoSample);
+	// Metallic-roughness map (slot paramIndex 2; glTF G=roughness, B=metallic) or scalar params.
+	Ref metallic = b.fSat(matParams);
+	Ref roughness = b.fSat(Ref{matParams.node, 1});
+	if (options.useMetallicRoughnessMap) {
+		const Ref mrTex = Ref{b.add(NodeKind::TextureInput, {2.0f}), 0};
+		const Ref mrSample = b.sep4(b.call(NodeKind::TextureSample, {mrTex, uv0}));
+		metallic = b.fSat(b.fMul(matParams, Ref{mrSample.node, 2}));
+		roughness = b.fSat(b.fMul(Ref{matParams.node, 1}, Ref{mrSample.node, 1}));
 	}
 
 	// Optional emissive map (paramIndex 5, UniformParam 2).
@@ -1340,73 +1576,202 @@ Graph buildLambertCoreGraph(const LambertCoreOptions& options)
 		emissive = b.v3Scale(b.v3Mul(emRgb, emFac), emScale);
 	}
 
-	const Ref viewDelta = b.v3Sub(camPos, worldPos);
-	const Ref viewDir = b.v3NormalizeOr(viewDelta, b.cVec3(0.0f, 0.0f, 1.0f));
-	const Ref nDotL = b.fSat(b.v3Dot(shadingNormal, b.v3NormalizeOr(lightDir, b.cVec3(0, 1, 0))));
-
-	// Optional directional shadow map (paramIndex 0).
-	Ref shadowVis = b.cFloat(1.0f);
-	if (options.useShadows) {
-		const Ref shadowTex = Ref{b.add(NodeKind::TextureInput, {0.0f}), 0};
-		shadowVis = b.groupCall("Lotte.Shadow.DirectionalPcf2x2",
-				{shadowTex, lightVp, shadowParams, worldPos, nDotL});
-	}
-
 	const Ref ior = b.cFloat(1.5f);
-	const Ref envParams{frameId, 9};
-	const Ref shadeOut = b.groupCall("Lotte.Pbr.ShadeDirectional",
-			{albedo, metallic, roughness, ior, shadingNormal, viewDir, lightDir, lightCol,
-					ambientCol, occlusion, shadowVis, ambShadow});
-	Ref litRadiance = shadeOut;
-	Ref ambContrib{shadeOut.node, 1};
+	Ref litRadiance = albedo;
+	Ref ambContrib = b.cVec3(0.0f, 0.0f, 0.0f);
 	Ref ambSpecShare = b.cFloat(0.0f);
+	const Ref viewDelta = b.v3Sub(camPos, worldPos);
 
-	if (options.useIbl) {
-		const Ref envCube = Ref{b.add(NodeKind::TextureCubeInput, {10.0f}), 0};
-		const Ref irrArr = Ref{b.add(NodeKind::Texture2DArrayInput, {11.0f}), 0};
-		const Ref prefArr = Ref{b.add(NodeKind::Texture2DArrayInput, {12.0f}), 0};
-		const Ref brdfLut = Ref{b.add(NodeKind::TextureInput, {13.0f}), 0};
-		const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
-		const Ref iblOut = b.groupCall("Lotte.Ibl.EvaluatePrefiltered",
-				{envCube, irrArr, prefArr, brdfLut, envParams, albedo, metallic, roughness, f0,
-						shadingNormal, geomNormal, viewDir});
-		const Ref aoRgb = b.groupCall("Lotte.Pbr.MultiBounceAO", {occlusion, albedo});
-		const Ref iblMod = b.v3Mul(b.v3Scale(iblOut, b.fMix(b.cFloat(1.0f), shadowVis, ambShadow)),
-				aoRgb);
-		const Ref useEnv = b.fLt(b.cFloat(0.5f), b.sep4(envParams));
-		const Ref replacedDiff = b.v3Sub(litRadiance, ambContrib);
-		ambContrib = b.v3Sel(useEnv, iblMod, ambContrib);
-		litRadiance = b.v3Add(replacedDiff, ambContrib);
-		ambSpecShare = b.fSel(useEnv, Ref{iblOut.node, 1}, b.cFloat(0.0f));
-	}
+	if (!options.unlit) {
+		// Optional tangent-space normal map (paramIndex 3).
+		Ref shadingNormal = geomNormal;
+		if (options.useNormalMap) {
+			const Ref nTex = Ref{b.add(NodeKind::TextureInput, {3.0f}), 0};
+			const Ref nSample = b.sep4(b.call(NodeKind::TextureSample, {nTex, uv0}));
+			const Ref nRgb = b.v3(nSample, Ref{nSample.node, 1}, Ref{nSample.node, 2});
+			shadingNormal = b.call(NodeKind::NormalMap,
+					{nRgb, geomNormal, geomTangent, Ref{matParams.node, 2}});
+		}
 
-	if (options.useClusteredLights) {
-		const Ref lightsBuf = Ref{b.add(NodeKind::StorageBufferInput, {0.0f, 0.0f}), 0};
-		const Ref countsBuf = Ref{b.add(NodeKind::StorageBufferInput, {1.0f, 1.0f}), 0};
-		const Ref indicesBuf = Ref{b.add(NodeKind::StorageBufferInput, {2.0f, 1.0f}), 0};
-		const Ref screenPos = Ref{b.add(NodeKind::ScreenPosition), 0};
-		const Ref screenDepth{screenPos.node, 1};
-		const Ref clusterCfg = b.sep4(Ref{b.add(NodeKind::UniformParam,
-				{3.0f, 0.1f, 100.0f, 32.0f, 0.0f}), 0});
-		const Ref vpDims = b.sep4(Ref{b.add(NodeKind::UniformParam,
-				{4.0f, 1920.0f, 1080.0f, 16.0f, 8.0f}), 0});
-		const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
-		const Ref clustered = b.groupCall("Lotte.Lighting.ClusteredPunctual",
-				{lightsBuf, countsBuf, indicesBuf, screenPos, screenDepth,
-						b.v2(vpDims, Ref{vpDims.node, 1}),
-						b.v3(Ref{vpDims.node, 2}, Ref{vpDims.node, 3}, b.cFloat(24.0f)),
-						b.v4(clusterCfg, Ref{clusterCfg.node, 1}, Ref{clusterCfg.node, 2},
-								Ref{clusterCfg.node, 3}),
-						worldPos, shadingNormal, viewDir, albedo, f0,
-						b.v2(metallic, roughness)});
-		litRadiance = b.v3Add(litRadiance, clustered);
+		// Optional ambient occlusion map (paramIndex 4).
+		Ref occlusion = b.cFloat(1.0f);
+		if (options.useOcclusion) {
+			const Ref aoTex = Ref{b.add(NodeKind::TextureInput, {4.0f}), 0};
+			const Ref aoSample = b.sep4(b.call(NodeKind::TextureSample, {aoTex, uv0}));
+			occlusion = b.fSat(aoSample);
+		}
+
+		const Ref viewDir = b.v3NormalizeOr(viewDelta, b.cVec3(0.0f, 0.0f, 1.0f));
+		const Ref nDotL = b.fSat(b.v3Dot(shadingNormal, b.v3NormalizeOr(lightDir, b.cVec3(0, 1, 0))));
+
+		// Optional directional shadow map (paramIndex 0).
+		Ref shadowVis = b.cFloat(1.0f);
+		if (options.useShadows) {
+			const Ref shadowTex = Ref{b.add(NodeKind::TextureInput, {0.0f}), 0};
+			if (options.useCascadedShadows) {
+				shadowVis = b.groupCall("Lotte.Shadow.CascadedPcf2x2",
+						{shadowTex, lightVp, lightVp1, lightVp2, shadowParams,
+								cascadeSplits, shadowAtlas, worldPos, camPos, nDotL});
+			} else {
+				shadowVis = b.groupCall("Lotte.Shadow.DirectionalPcf2x2",
+						{shadowTex, lightVp, shadowParams, worldPos, nDotL});
+			}
+		}
+
+		const IblMode effectiveIbl = (options.iblMode != IblMode::None)
+				? options.iblMode
+				: (options.useIbl ? IblMode::Auto : IblMode::None);
+		const Ref aoRgb = options.useOcclusion
+				? b.groupCall("Lotte.Pbr.MultiBounceAO", {occlusion, albedo})
+				: b.cVec3(1.0f, 1.0f, 1.0f);
+		// Skip computing unused hemisphere ambient inside ShadeDirectional when IBL replaces it.
+		const Ref dirAmbient = (effectiveIbl == IblMode::Prefiltered || effectiveIbl == IblMode::RawCube)
+				? b.cVec3(0.0f, 0.0f, 0.0f)
+				: ambientCol;
+		const Ref shadeOut = b.groupCall("Lotte.Pbr.ShadeDirectional",
+				{albedo, metallic, roughness, ior, shadingNormal, viewDir, lightDir, lightCol,
+						dirAmbient, occlusion, shadowVis, ambShadow});
+		litRadiance = shadeOut;
+		ambContrib = Ref{shadeOut.node, 1};
+
+		if (effectiveIbl == IblMode::Prefiltered) {
+			const Ref irrArr = Ref{b.add(NodeKind::Texture2DArrayInput, {11.0f}), 0};
+			const Ref prefArr = Ref{b.add(NodeKind::Texture2DArrayInput, {12.0f}), 0};
+			const Ref brdfLut = Ref{b.add(NodeKind::TextureInput, {13.0f}), 0};
+			const Ref envS = b.sep4(envParams);
+			const Ref envInt{envS.node, 1};
+			const Ref maxSpecMip{envS.node, 3};
+			const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+			const Ref nDotV = b.fSat(b.v3Dot(shadingNormal, viewDir));
+			const Ref refl = b.v3Reflect(b.v3Scale(viewDir, b.cFloat(-1.0f)), shadingNormal);
+			const Ref specMip = b.fMul(roughness, maxSpecMip);
+
+			const Ref irrFace = b.groupCall("Lotte.Ibl.CubeFaceUv", {shadingNormal});
+			const Ref irrSample = b.sep4(b.call(NodeKind::SampleTexture2DArrayLod,
+					{irrArr, irrFace, Ref{irrFace.node, 1}, b.cFloat(0.0f)}));
+			const Ref diffIrr = b.v3(irrSample, Ref{irrSample.node, 1}, Ref{irrSample.node, 2});
+
+			const Ref prefFace = b.groupCall("Lotte.Ibl.CubeFaceUv", {refl});
+			const Ref prefSample = b.sep4(b.call(NodeKind::SampleTexture2DArrayLod,
+					{prefArr, prefFace, Ref{prefFace.node, 1}, specMip}));
+			const Ref prefiltered = b.v3(prefSample, Ref{prefSample.node, 1}, Ref{prefSample.node, 2});
+
+			const Ref brdfTex = b.sep4(b.call(NodeKind::TextureSampleLod,
+					{brdfLut, b.v2(roughness, nDotV), b.cFloat(0.0f)}));
+			const Ref ms = b.groupCall("Lotte.Pbr.SpecularMultiscatter",
+					{f0, b.v2(brdfTex, Ref{brdfTex.node, 1})});
+			const Ref hFade = b.groupCall("Lotte.Pbr.HorizonFade", {refl, geomNormal});
+			const Ref diffIbl = b.v3Scale(b.v3Mul(albedo, diffIrr),
+					b.fMul(b.fOneMinus(metallic), envInt));
+			const Ref specTint = b.v3Add(b.v3Scale(f0, brdfTex),
+					b.v3(Ref{brdfTex.node, 1}, Ref{brdfTex.node, 1}, Ref{brdfTex.node, 1}));
+			const Ref specIbl = b.v3Scale(b.v3Mul(b.v3Mul(prefiltered, specTint), ms),
+					b.fMul(envInt, hFade));
+			const Ref iblTotal = b.v3Add(diffIbl, specIbl);
+			const Ref diffS = b.sep3(diffIbl);
+			const Ref specS = b.sep3(specIbl);
+			const Ref diffLum = b.call(NodeKind::Luminance,
+					{b.v4(diffS, Ref{diffS.node, 1}, Ref{diffS.node, 2}, b.cFloat(1.0f))});
+			const Ref specLum = b.call(NodeKind::Luminance,
+					{b.v4(specS, Ref{specS.node, 1}, Ref{specS.node, 2}, b.cFloat(1.0f))});
+			ambSpecShare = b.fDiv(specLum, b.fMax(b.fAdd(diffLum, specLum), b.cFloat(1e-5f)));
+			ambContrib = b.v3Mul(b.v3Scale(iblTotal, b.fMix(b.cFloat(1.0f), shadowVis, ambShadow)),
+					aoRgb);
+			litRadiance = b.v3Add(litRadiance, ambContrib);
+		} else if (effectiveIbl == IblMode::RawCube) {
+			const Ref envCube = Ref{b.add(NodeKind::TextureCubeInput, {10.0f}), 0};
+			const Ref envS = b.sep4(envParams);
+			const Ref envInt{envS.node, 1};
+			const Ref diffMip{envS.node, 2};
+			const Ref maxSpecMip{envS.node, 3};
+			const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+			const Ref nDotV = b.fSat(b.v3Dot(shadingNormal, viewDir));
+			const Ref refl = b.v3Reflect(b.v3Scale(viewDir, b.cFloat(-1.0f)), shadingNormal);
+			const Ref specMip = b.fMul(roughness, maxSpecMip);
+
+			const Ref irrRaw = b.sep4(b.call(NodeKind::SampleCubeLod, {envCube, shadingNormal, diffMip}));
+			const Ref diffIrr = b.v3(irrRaw, Ref{irrRaw.node, 1}, Ref{irrRaw.node, 2});
+			const Ref prefRaw = b.sep4(b.call(NodeKind::SampleCubeLod, {envCube, refl, specMip}));
+			const Ref prefiltered = b.v3(prefRaw, Ref{prefRaw.node, 1}, Ref{prefRaw.node, 2});
+			const Ref brdfVec = b.groupCall("Lotte.Pbr.IntegrateBrdf", {nDotV, roughness});
+			const Ref brdfFit = b.sep2(brdfVec);
+			const Ref ms = b.groupCall("Lotte.Pbr.SpecularMultiscatter", {f0, brdfVec});
+			const Ref hFade = b.groupCall("Lotte.Pbr.HorizonFade", {refl, geomNormal});
+			const Ref diffIbl = b.v3Scale(b.v3Mul(albedo, diffIrr),
+					b.fMul(b.fOneMinus(metallic), envInt));
+			const Ref specTint = b.v3Add(b.v3Scale(f0, brdfFit),
+					b.v3(Ref{brdfFit.node, 1}, Ref{brdfFit.node, 1}, Ref{brdfFit.node, 1}));
+			const Ref specIbl = b.v3Scale(b.v3Mul(b.v3Mul(prefiltered, specTint), ms),
+					b.fMul(envInt, hFade));
+			const Ref iblTotal = b.v3Add(diffIbl, specIbl);
+			const Ref diffS = b.sep3(diffIbl);
+			const Ref specS = b.sep3(specIbl);
+			const Ref diffLum = b.call(NodeKind::Luminance,
+					{b.v4(diffS, Ref{diffS.node, 1}, Ref{diffS.node, 2}, b.cFloat(1.0f))});
+			const Ref specLum = b.call(NodeKind::Luminance,
+					{b.v4(specS, Ref{specS.node, 1}, Ref{specS.node, 2}, b.cFloat(1.0f))});
+			ambSpecShare = b.fDiv(specLum, b.fMax(b.fAdd(diffLum, specLum), b.cFloat(1e-5f)));
+			ambContrib = b.v3Mul(b.v3Scale(iblTotal, b.fMix(b.cFloat(1.0f), shadowVis, ambShadow)),
+					aoRgb);
+			litRadiance = b.v3Add(litRadiance, ambContrib);
+		} else if (effectiveIbl == IblMode::Auto) {
+			const Ref envCube = Ref{b.add(NodeKind::TextureCubeInput, {10.0f}), 0};
+			const Ref irrArr = Ref{b.add(NodeKind::Texture2DArrayInput, {11.0f}), 0};
+			const Ref prefArr = Ref{b.add(NodeKind::Texture2DArrayInput, {12.0f}), 0};
+			const Ref brdfLut = Ref{b.add(NodeKind::TextureInput, {13.0f}), 0};
+			const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+			const Ref iblOut = b.groupCall("Lotte.Ibl.EvaluatePrefiltered",
+					{envCube, irrArr, prefArr, brdfLut, envParams, albedo, metallic, roughness, f0,
+							shadingNormal, geomNormal, viewDir});
+			const Ref iblMod = b.v3Mul(b.v3Scale(iblOut, b.fMix(b.cFloat(1.0f), shadowVis, ambShadow)),
+					aoRgb);
+			const Ref useEnv = b.fLt(b.cFloat(0.5f), b.sep4(envParams));
+			const Ref replacedDiff = b.v3Sub(litRadiance, ambContrib);
+			ambContrib = b.v3Sel(useEnv, iblMod, ambContrib);
+			litRadiance = b.v3Add(replacedDiff, ambContrib);
+			ambSpecShare = b.fSel(useEnv, Ref{iblOut.node, 1}, b.cFloat(0.0f));
+		}
+
+		if (options.useClusteredLights) {
+			const Ref lightsBuf = Ref{b.add(NodeKind::StorageBufferInput, {0.0f, 0.0f}), 0};
+			const Ref countsBuf = Ref{b.add(NodeKind::StorageBufferInput, {1.0f, 1.0f}), 0};
+			const Ref indicesBuf = Ref{b.add(NodeKind::StorageBufferInput, {2.0f, 1.0f}), 0};
+			const Ref screenPos = Ref{b.add(NodeKind::ScreenPosition), 0};
+			const Ref screenDepth{screenPos.node, 1};
+			const Ref clusterCfg = b.sep4(Ref{b.add(NodeKind::UniformParam,
+					{3.0f, 0.1f, 100.0f, 32.0f, 0.0f}), 0});
+			const Ref vpDims = b.sep4(Ref{b.add(NodeKind::UniformParam,
+					{4.0f, 1920.0f, 1080.0f, 16.0f, 8.0f}), 0});
+			const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+			const Ref clustered = b.groupCall("Lotte.Lighting.ClusteredPunctual",
+					{lightsBuf, countsBuf, indicesBuf, screenPos, screenDepth,
+							b.v2(vpDims, Ref{vpDims.node, 1}),
+							b.v3(Ref{vpDims.node, 2}, Ref{vpDims.node, 3}, b.cFloat(24.0f)),
+							b.v4(clusterCfg, Ref{clusterCfg.node, 1}, Ref{clusterCfg.node, 2},
+									Ref{clusterCfg.node, 3}),
+							worldPos, shadingNormal, viewDir, albedo, f0,
+							b.v2(metallic, roughness)});
+			litRadiance = b.v3Add(litRadiance, clustered);
+		}
+
+		if (options.useAreaLight) {
+			const Ref areaPw = Ref{b.add(NodeKind::UniformParam, {5.0f, 0.0f, 0.0f, 0.0f, 0.0f}), 0};
+			const Ref areaRh = Ref{b.add(NodeKind::UniformParam, {6.0f, 1.0f, 0.0f, 0.0f, 0.0f}), 0};
+			const Ref areaUp = Ref{b.add(NodeKind::UniformParam, {7.0f, 0.0f, 0.0f, 1.0f, 0.0f}), 0};
+			const Ref areaCol = Ref{b.add(NodeKind::UniformParam, {8.0f, 0.0f, 0.0f, 0.0f, 0.0f}), 0};
+			const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+			const Ref area = b.groupCall("Lotte.Lighting.RectAreaLight",
+					{worldPos, shadingNormal, viewDir, albedo, f0, b.v2(metallic, roughness),
+							areaPw, areaRh, areaUp, areaCol});
+			litRadiance = b.v3Add(litRadiance, area);
+		}
 	}
 
 	const Ref litPlusEmissive = b.v3Add(litRadiance, emissive);
 
 	Ref finalRadiance = litPlusEmissive;
 	Ref finalAmbient = ambContrib;
-	if (options.useFog) {
+	if (options.useFog && !options.unlit) {
 		const Ref dist = b.call(NodeKind::Vec3Length, {viewDelta});
 		const Ref fogOut = b.groupCall("Lotte.Forward.DistanceFog",
 				{litPlusEmissive, fogCol, fogDensity, dist});
@@ -1414,14 +1779,98 @@ Graph buildLambertCoreGraph(const LambertCoreOptions& options)
 		finalAmbient = b.v3Scale(ambContrib, b.fOneMinus(Ref{fogOut.node, 1}));
 	}
 
+	// `lambert_core.frag.hlsl` writes geometric normal to MRT1 (`outNormal`).
+	const Ref outNormal = b.v3NormalizeOr(geomNormal, b.cVec3(0.0f, 1.0f, 0.0f));
 	const std::uint32_t outId = b.add(NodeKind::ForwardOutput);
 	b.wire(finalRadiance, outId, 0);
 	b.wire(opacity, outId, 1);
-	b.wire(shadingNormal, outId, 2);
+	b.wire(outNormal, outId, 2);
 	b.wire(roughness, outId, 3);
 	b.wire(finalAmbient, outId, 4);
 	b.wire(ambSpecShare, outId, 5);
 	b.wire(ior, outId, 6);
+	if (options.alphaMasked) {
+		b.wire(Ref{matParams.node, 3}, outId, 7);
+	}
+	return graph;
+}
+
+Graph buildGbufferSurfaceGraph(const GbufferGraphOptions& options)
+{
+	Graph graph;
+	installBuiltinGroups(graph);
+	Builder b{graph.nodes, graph.links};
+
+	const std::uint32_t geomId = b.add(NodeKind::Geometry);
+	const Ref geomNormal{geomId, 1};
+	const Ref geomTangent{geomId, 2};
+	const Ref vertColour{geomId, 3};
+	const Ref uv0{b.add(NodeKind::TexCoord), 0};
+
+	const Ref matParams = b.sep4(Ref{b.add(NodeKind::UniformParam,
+			{0.0f, 0.0f, 0.5f, 1.0f, 0.5f}), 0});
+	const Ref baseFactor = Ref{b.add(NodeKind::UniformParam,
+			{1.0f, 1.0f, 1.0f, 1.0f, 1.0f}), 0};
+
+	Ref tinted;
+	if (options.useBaseColourMap) {
+		const Ref baseTex = Ref{b.add(NodeKind::TextureInput, {1.0f}), 0};
+		const Ref baseLin = b.call(NodeKind::SrgbToLinear,
+				{b.call(NodeKind::TextureSample, {baseTex, uv0})});
+		tinted = b.call(NodeKind::Multiply,
+				{b.call(NodeKind::Multiply, {baseLin, baseFactor}), vertColour});
+	} else {
+		tinted = b.call(NodeKind::Multiply, {baseFactor, vertColour});
+	}
+
+	Ref metallic = b.fSat(matParams);
+	Ref roughness = b.fClamp(Ref{matParams.node, 1}, b.cFloat(kMinRoughness), b.cFloat(1.0f));
+	if (options.useMetallicRoughnessMap) {
+		const Ref mrTex = Ref{b.add(NodeKind::TextureInput, {2.0f}), 0};
+		const Ref mrSample = b.sep4(b.call(NodeKind::TextureSample, {mrTex, uv0}));
+		metallic = b.fSat(b.fMul(matParams, Ref{mrSample.node, 2}));
+		roughness = b.fClamp(b.fMul(Ref{matParams.node, 1}, Ref{mrSample.node, 1}),
+				b.cFloat(kMinRoughness), b.cFloat(1.0f));
+	}
+
+	Ref shadingNormal = geomNormal;
+	if (options.useNormalMap && !options.unlit) {
+		const Ref nTex = Ref{b.add(NodeKind::TextureInput, {3.0f}), 0};
+		const Ref nSample = b.sep4(b.call(NodeKind::TextureSample, {nTex, uv0}));
+		const Ref nRgb = b.v3(nSample, Ref{nSample.node, 1}, Ref{nSample.node, 2});
+		shadingNormal = b.call(NodeKind::NormalMap,
+				{nRgb, geomNormal, geomTangent, Ref{matParams.node, 2}});
+	}
+
+	Ref occlusion = b.cFloat(1.0f);
+	if (options.useOcclusion) {
+		const Ref aoTex = Ref{b.add(NodeKind::TextureInput, {4.0f}), 0};
+		occlusion = b.fSat(b.sep4(b.call(NodeKind::TextureSample, {aoTex, uv0})));
+	}
+
+	Ref emissive = b.cVec4(0.0f, 0.0f, 0.0f, 0.0f);
+	if (options.useEmissive) {
+		const Ref emParams = b.sep4(Ref{b.add(NodeKind::UniformParam,
+				{2.0f, 0.0f, 0.0f, 0.0f, 0.0f}), 0});
+		const Ref emTex = Ref{b.add(NodeKind::TextureInput, {5.0f}), 0};
+		const Ref emLin = b.sep4(b.call(NodeKind::SrgbToLinear,
+				{b.call(NodeKind::TextureSample, {emTex, uv0})}));
+		const Ref emRgb = b.v3Scale(
+				b.v3Mul(b.v3(emLin, Ref{emLin.node, 1}, Ref{emLin.node, 2}),
+						b.v3(emParams, Ref{emParams.node, 1}, Ref{emParams.node, 2})),
+				b.fMul(Ref{emParams.node, 3}, b.cFloat(100.0f)));
+		const Ref es = b.sep3(emRgb);
+		emissive = b.v4(es, Ref{es.node, 1}, Ref{es.node, 2}, b.cFloat(0.0f));
+	}
+
+	const std::uint32_t outId = b.add(NodeKind::SurfaceOutput);
+	b.wire(tinted, outId, 0);
+	b.wire(metallic, outId, 1);
+	b.wire(roughness, outId, 2);
+	b.wire(shadingNormal, outId, 3);
+	b.wire(emissive, outId, 4);
+	b.wire(occlusion, outId, 5);
+	b.wire(b.cFloat(options.unlit ? 1.0f : 0.0f), outId, 6);
 	if (options.alphaMasked) {
 		b.wire(Ref{matParams.node, 3}, outId, 7);
 	}

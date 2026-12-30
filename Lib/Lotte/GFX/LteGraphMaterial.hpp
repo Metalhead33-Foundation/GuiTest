@@ -72,12 +72,14 @@ struct MH_LOTTE_API GraphBindingStorage {
  * @param fragmentLayout Reflected layout of the generated fragment module.
  * @param vertexLayout Optional reflected layout of a generated vertex module.
  * @param pairWithLambertVert Whether to add `lambert.vert`'s `b0`/`b4` UBOs when @p vertexLayout is null.
+ * @param instanced Whether to also declare `lambert_instanced.vert`'s SSBO slot 1.
  * @return Owning binding layout containing only the bindings actually used.
  */
 [[nodiscard]] MH_LOTTE_API GraphBindingStorage buildGraphBindingLayout(
 	const Spirv::Graph::GeneratedLayout& fragmentLayout,
 	const Spirv::Graph::GeneratedLayout* vertexLayout = nullptr,
-	bool pairWithLambertVert = true);
+	bool pairWithLambertVert = true,
+	bool instanced = false);
 
 /** @brief Compiled node-graph shader pair, reflected layouts and owning binding table. */
 struct CompiledGraphMaterial {
@@ -123,13 +125,16 @@ public:
 	 *        When null, pairs the fragment module with embedded `"lambert.vert"`.
 	 * @param fragmentOptions Optional codegen override for the fragment stage.
 	 * @param vertexOptions Optional codegen override for the vertex stage.
+	 * @param instanced When true and @p vertexGraph is null, pairs with `"lambert_instanced.vert"`
+	 *        and declares vertex SSBO slot 1.
 	 * @return Shared compiled material; failed results carry `diagnostic` and are not cached.
 	 */
 	[[nodiscard]] std::shared_ptr<const CompiledGraphMaterial> compile(
 		const Spirv::Graph::Graph& fragmentGraph,
 		const Spirv::Graph::Graph* vertexGraph = nullptr,
 		const Spirv::Graph::CodeGenOptions* fragmentOptions = nullptr,
-		const Spirv::Graph::CodeGenOptions* vertexOptions = nullptr);
+		const Spirv::Graph::CodeGenOptions* vertexOptions = nullptr,
+		bool instanced = false);
 
 	/**
 	 * @brief Acquires a state-baked backend pipeline handle for @p compiled.

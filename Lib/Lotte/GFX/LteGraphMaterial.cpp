@@ -14,6 +14,9 @@ namespace Lotte {
 namespace Gfx {
 namespace {
 
+static_assert(offsetof(FrameUniforms, shadowAtlas) == 944,
+	"FrameUniforms::shadowAtlas offset must match SpirvAsm ForwardFrameUniforms");
+
 /** @brief Canonical 6-attribute vertex layout matching `lambert.vert.hlsl` and `LteDeferredPass`. */
 VertexLayout canonicalGraphLayout()
 {
@@ -108,7 +111,9 @@ Spirv::Graph::CodeGenOptions defaultFragmentOptions() noexcept
 	opts.textureDescriptorSet = 0u;
 	opts.samplerDescriptorSet = 1u;
 	opts.uniformDescriptorSet = 2u;
+	opts.storageBufferDescriptorSet = 3u;
 	opts.firstTextureSlot = 0u;
+	opts.firstStorageBufferSlot = 2u; // avoids collision with vertex skinning (0) and instancing (1)
 	opts.frameUniformBinding = 2u;    // avoids collision with b0 FrameUniforms
 	opts.materialUniformBinding = 1u; // matches gbuffer.frag material slot
 	opts.vertexFrameUniformBinding = 0u;
@@ -196,7 +201,8 @@ void GraphBindingStorage::rebuildPointers() noexcept
 GraphBindingStorage buildGraphBindingLayout(
 	const Spirv::Graph::GeneratedLayout& fragmentLayout,
 	const Spirv::Graph::GeneratedLayout* vertexLayout,
-	bool pairWithLambertVert)
+	bool pairWithLambertVert,
+	bool instanced)
 {
 	GraphBindingStorage storage;
 
@@ -237,6 +243,9 @@ GraphBindingStorage buildGraphBindingLayout(
 		addOrMergeUniform(storage.uniformBuffers, 4u,
 						  static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
 						  Kld::ShaderStage::Vertex);
+		if (instanced) {
+			addOrMergeStorageBuffer(storage.storageBuffers, 1u, Kld::ShaderStage::Vertex);
+		}
 	}
 
 	// Fragment bindings (strictly only what survived dead-node pruning).
@@ -282,7 +291,8 @@ std::shared_ptr<const CompiledGraphMaterial> GraphMaterialCache::compile(
 	const Spirv::Graph::Graph& fragmentGraph,
 	const Spirv::Graph::Graph* vertexGraph,
 	const Spirv::Graph::CodeGenOptions* fragmentOptions,
-	const Spirv::Graph::CodeGenOptions* vertexOptions)
+	const Spirv::Graph::CodeGenOptions* vertexOptions,
+	bool instanced)
 {
 	Spirv::Graph::CodeGenOptions fragOpts =
 		fragmentOptions != nullptr ? *fragmentOptions : defaultFragmentOptions();
@@ -293,7 +303,7 @@ std::shared_ptr<const CompiledGraphMaterial> GraphMaterialCache::compile(
 	vertOpts.stage = Spirv::Graph::Stage::Vertex;
 
 	std::uint64_t combinedHash = Spirv::Graph::computeTopologyHash(fragmentGraph, fragOpts);
-	combinedHash = mixHash(combinedHash, vertexGraph != nullptr ? 1u : 0u);
+	combinedHash = mixHash(combinedHash, (vertexGraph != nullptr ? 1u : 0u) | (instanced ? 2u : 0u));
 	if (vertexGraph != nullptr) {
 		combinedHash = mixHash(combinedHash,
 							   Spirv::Graph::computeTopologyHash(*vertexGraph, vertOpts));
@@ -326,8 +336,9 @@ std::shared_ptr<const CompiledGraphMaterial> GraphMaterialCache::compile(
 		compiled->vertexLayout = vertResult.layout;
 		vertBinary = ShaderBinary(Kld::ShaderStage::Vertex, vertResult.words);
 	} else {
-		const EmbeddedShader& lambertVert = embeddedShader("lambert.vert");
-		vertBinary = ShaderBinary(lambertVert.stage, lambertVert.wordSpan());
+		const EmbeddedShader& vert =
+			embeddedShader(instanced ? "lambert_instanced.vert" : "lambert.vert");
+		vertBinary = ShaderBinary(vert.stage, vert.wordSpan());
 	}
 
 	ShaderBinary fragBinary(Kld::ShaderStage::Fragment, fragResult.words);
@@ -340,7 +351,8 @@ std::shared_ptr<const CompiledGraphMaterial> GraphMaterialCache::compile(
 	compiled->bindings = buildGraphBindingLayout(
 		compiled->fragmentLayout,
 		compiled->vertexLayout.has_value() ? &*compiled->vertexLayout : nullptr,
-		vertexGraph == nullptr);
+		vertexGraph == nullptr,
+		instanced && vertexGraph == nullptr);
 
 	entries_.emplace(combinedHash, compiled);
 	return compiled;

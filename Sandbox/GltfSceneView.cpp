@@ -16,6 +16,7 @@
 #include <Lotte/GFX/LteKaldiContext.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
+#include <SpirvAsm/Graph/BuiltinGroups.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
@@ -657,10 +658,14 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
 	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
 	std::uint32_t probeBounces, bool lensFlare, bool autoExposure,
-	bool hiZOcclusion, bool profileEnabled, bool deferred)
+	bool hiZOcclusion, bool profileEnabled, bool deferred, bool graphMaterials)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->deferredEnabled_ = deferred;
+	view->graphMaterialsEnabled_ = graphMaterials && !deferred;
+	if (view->graphMaterialsEnabled_) {
+		Sandbox::log("GraphMaterials: enabled for Core-PBR Early-Z opaque draws");
+	}
 	view->autoExposure_ = autoExposure;
 	view->hiZOcclusion_ = hiZOcclusion;
 	view->profileEnabled_ = profileEnabled;
@@ -3513,11 +3518,13 @@ void GltfSceneView::render()
 			const double avgDelta = profHostSamples_ > 0u ? (profFrameDeltaMs_ / hostN) : 0.0;
 			const double fps = avgDelta > 1e-4 ? (1000.0 / avgDelta) : 0.0;
 			const std::string_view backend = context_->rendererName();
-			Sandbox::log("Profile [%.*s%s %ux%u | %.1f FPS (%.2f ms) | tris=%u | draws: sh=%zu pre=%zu opq=%zu(core=%zu) trn=%zu(core=%zu)]",
+			Sandbox::log("Profile [%.*s%s%s %ux%u | %.1f FPS (%.2f ms) | tris=%u | draws: sh=%zu pre=%zu opq=%zu(core=%zu) trn=%zu(core=%zu) graphArch=%zu]",
 				int(backend.size()), backend.data(), deferredEnabled_ ? " (Deferred)" : "",
+				graphMaterialsEnabled_ ? " (Graph)" : "",
 				unsigned(target_.width()), unsigned(target_.height()),
 				fps, avgDelta, triangles_, profShadowDraws_, profPrepassDraws_,
-				profOpaqueDraws_, profCoreOpaqueDraws_, profTranspDraws_, profCoreTranspDraws_);
+				profOpaqueDraws_, profCoreOpaqueDraws_, profTranspDraws_, profCoreTranspDraws_,
+				graphArchetypes_.size());
 			Sandbox::log("  CPU (avg ms): shadow=%.2f prep=%.2f prepass=%.2f forward=%.2f post=%.2f | record=%.2f endFrame=%.2f",
 				profShadowMs_ / cpuN, profPrepMs_ / cpuN, profPrepassMs_ / cpuN,
 				profForwardMs_ / cpuN, profPostMs_ / cpuN,
@@ -4421,6 +4428,175 @@ void GltfSceneView::render()
 	instOpaqueBatchDraws_.clear();
 	coreInstOpaqueBatchDraws_.clear();
 	transmissiveBatchDraws_.clear();
+	graphStaticCount_ = 0u;
+	graphInstCount_ = 0u;
+	graphStaticInstIndices_.clear();
+	graphInstInstIndices_.clear();
+	graphStaticDraws_.clear();
+	graphInstDraws_.clear();
+	if (graphMaterialsEnabled_ && !deferredEnabled_) {
+		graphStaticInstIndices_.reserve(opaqueRefs.size());
+		graphInstInstIndices_.reserve(opaqueRefs.size());
+		graphStaticDraws_.reserve(opaqueRefs.size());
+		graphInstDraws_.reserve(opaqueRefs.size());
+	}
+	const auto isGraphCoreEligible = [&](const Lotte::Gfx::ForwardPass::BatchDraw& bd,
+										 const DrawItem& item, bool coreOk) noexcept {
+		if (!graphMaterialsEnabled_ || deferredEnabled_ || !coreOk || item.uploadedMorph != nullptr) {
+			return false;
+		}
+		if (std::abs(bd.materialSurface.surface.x - 1.5f) > 0.01f) {
+			return false;
+		}
+		if (bd.materialSurface.specular.x < 0.999f || bd.materialSurface.specular.y < 0.999f
+			|| bd.materialSurface.specular.z < 0.999f || bd.materialSurface.specular.w < 0.999f) {
+			return false;
+		}
+		for (std::size_t s = 0u; s < Lotte::Material::MaterialUniformSlotCount; ++s) {
+			const glm::fvec4& r0 = bd.materialSurface.uvRow0[s];
+			const glm::fvec4& r1 = bd.materialSurface.uvRow1[s];
+			if (r0 != glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f)
+				|| r1 != glm::fvec4(0.0f, 1.0f, 0.0f, 0.0f)) {
+				return false;
+			}
+		}
+		return true;
+	};
+	const auto enqueueGraphDraw = [&](const Lotte::Gfx::ForwardPass::BatchDraw& bd,
+									  bool isInstanced) {
+		Spirv::Graph::Builtins::LambertCoreOptions opts;
+		opts.alphaMasked = false;
+		opts.useBaseColourMap = (bd.textures.baseColour != 0u);
+		opts.useMetallicRoughnessMap = (bd.textures.metallicRoughness != 0u);
+		opts.useNormalMap = (bd.textures.normal != 0u && bd.surface.surfaceParameters.z > 0.0f);
+		opts.useOcclusion = (bd.surface.flags.z != 0u && bd.textures.occlusion != 0u);
+		opts.useEmissive = (bd.surface.emissive.a > 0.0f
+			&& (bd.surface.emissive.r > 0.0f || bd.surface.emissive.g > 0.0f
+				|| bd.surface.emissive.b > 0.0f)
+			&& bd.textures.emissive != 0u);
+		opts.useShadows = (frame_.shadowParameters.x > 0.5f);
+		opts.useCascadedShadows = opts.useShadows
+			&& (frame_.shadowCascadeSplits.z > 1.5f || frame_.shadowAtlas.x > 0.5f);
+		opts.useFog = (frame_.fogParameters.a > 0.0f);
+		if (frame_.environmentParameters.x > 1.5f) {
+			opts.iblMode = Spirv::Graph::Builtins::IblMode::Prefiltered;
+		} else if (frame_.environmentParameters.x > 0.5f) {
+			opts.iblMode = Spirv::Graph::Builtins::IblMode::RawCube;
+		} else {
+			opts.iblMode = Spirv::Graph::Builtins::IblMode::None;
+		}
+		opts.useIbl = (opts.iblMode != Spirv::Graph::Builtins::IblMode::None);
+		opts.useClusteredLights = (lights_.count.x > 0u && lights_.clusterGrid.w == 2u
+			&& lights_.clusterViewport.x > 0.0f);
+		opts.useAreaLight = (lights_.areaCount.x > 0u);
+		opts.unlit = (bd.surface.flags.x != 0u);
+
+		const std::uint32_t archKey =
+			(opts.useBaseColourMap ? (1u << 0) : 0u)
+			| (opts.useMetallicRoughnessMap ? (1u << 1) : 0u)
+			| (opts.useNormalMap ? (1u << 2) : 0u)
+			| (opts.useOcclusion ? (1u << 3) : 0u)
+			| (opts.useEmissive ? (1u << 4) : 0u)
+			| (opts.useShadows ? (1u << 5) : 0u)
+			| (opts.useCascadedShadows ? (1u << 6) : 0u)
+			| (opts.useFog ? (1u << 7) : 0u)
+			| (static_cast<std::uint32_t>(opts.iblMode) << 8)
+			| (opts.useClusteredLights ? (1u << 10) : 0u)
+			| (opts.useAreaLight ? (1u << 11) : 0u)
+			| (opts.unlit ? (1u << 12) : 0u)
+			| (isInstanced ? (1u << 13) : 0u);
+
+		std::shared_ptr<const Lotte::Gfx::CompiledGraphMaterial> compiled;
+		if (const auto found = graphArchetypes_.find(archKey); found != graphArchetypes_.end()) {
+			compiled = found->second;
+		} else {
+			compiled = graphMaterialCache_.compile(
+				Spirv::Graph::Builtins::buildLambertCoreGraph(opts),
+				nullptr, nullptr, nullptr, isInstanced);
+			if (!compiled || !compiled->ok()) {
+				Sandbox::log("GraphMaterials: compile failed (key=0x%x): %s", archKey,
+					compiled ? compiled->diagnostic.c_str() : "null");
+				return false;
+			}
+			graphArchetypes_.emplace(archKey, compiled);
+		}
+
+		// Reuse existing GraphMaterialInstance objects to keep unordered_map buckets warm.
+		std::size_t instIdx = 0u;
+		auto& pool = isInstanced ? graphInstInstances_ : graphStaticInstances_;
+		std::size_t& count = isInstanced ? graphInstCount_ : graphStaticCount_;
+		if (count >= pool.size()) {
+			pool.emplace_back();
+		}
+		instIdx = count++;
+		Lotte::Gfx::GraphMaterialInstance& inst = pool[instIdx];
+		inst.uniformOverrides.clear();
+		inst.textureOverrides.clear();
+		inst.samplerOverrides.clear();
+		inst.storageBufferOverrides.clear();
+		inst.compiled = std::move(compiled);
+		inst.renderState = bd.state;
+		inst.uniformOverrides[0u] = bd.surface.surfaceParameters;
+		inst.uniformOverrides[1u] = bd.surface.baseColour;
+		if (opts.useEmissive) {
+			inst.uniformOverrides[2u] = bd.surface.emissive;
+		}
+		if (opts.useClusteredLights) {
+			inst.uniformOverrides[3u] = glm::fvec4(
+				nearPlane_, farPlane_, lights_.clusterViewport.z, float(lights_.count.x));
+			const float vpY = lights_.clusterViewport.w > 0.5f
+				? -lights_.clusterViewport.y : lights_.clusterViewport.y;
+			inst.uniformOverrides[4u] = glm::fvec4(
+				lights_.clusterViewport.x, vpY,
+				float(lights_.clusterGrid.x), float(lights_.clusterGrid.y));
+		}
+		if (opts.useAreaLight) {
+			inst.uniformOverrides[5u] = lights_.areaPositionWidth[0];
+			inst.uniformOverrides[6u] = lights_.areaRightHeight[0];
+			inst.uniformOverrides[7u] = lights_.areaUp[0];
+			inst.uniformOverrides[8u] = lights_.areaColour[0];
+		}
+		Lotte::Gfx::ForwardPass& targetPass = isInstanced ? coreInstancedOpaquePass_ : coreOpaquePass_;
+		const auto setTex = [&](std::uint32_t paramIdx, Kld::HandleId h,
+								const Lotte::Material::SamplerDescription& sDesc) {
+			if (h != 0u) {
+				inst.textureOverrides[paramIdx] = h;
+			}
+			inst.samplerOverrides[paramIdx] = targetPass.resolveSampler(sDesc);
+		};
+		if (opts.useBaseColourMap) {
+			setTex(1u, bd.textures.baseColour, bd.samplers.slots[1]);
+		}
+		if (opts.useMetallicRoughnessMap) {
+			setTex(2u, bd.textures.metallicRoughness, bd.samplers.slots[2]);
+		}
+		if (opts.useNormalMap) {
+			setTex(3u, bd.textures.normal, bd.samplers.slots[3]);
+		}
+		if (opts.useOcclusion) {
+			setTex(4u, bd.textures.occlusion, bd.samplers.slots[4]);
+		}
+		if (opts.useEmissive) {
+			setTex(5u, bd.textures.emissive, bd.samplers.slots[5]);
+		}
+
+		Lotte::Gfx::ForwardPass::GraphBatchDraw gd;
+		gd.mesh = bd.mesh;
+		gd.range = bd.range;
+		gd.state = bd.state;
+		gd.frontFace = bd.frontFace;
+		gd.pipelineCache = bd.pipelineCache;
+		gd.instanceBuffer = bd.instanceBuffer;
+		gd.instanceCount = bd.instanceCount;
+		if (isInstanced) {
+			graphInstInstIndices_.push_back(instIdx);
+			graphInstDraws_.push_back(std::move(gd));
+		} else {
+			graphStaticInstIndices_.push_back(instIdx);
+			graphStaticDraws_.push_back(std::move(gd));
+		}
+		return true;
+	};
 	const bool useTransmissionTarget = hdr_->transmissionSurfaceTarget().isValid();
 	const bool ssdActive = hdr_ && hdr_->description().screenSpaceDisplacement.enabled;
 	for (const VisibleRef& reference : opaqueRefs) {
@@ -4458,6 +4634,10 @@ void GltfSceneView::render()
 			transmissiveBatchDraws_.push_back(std::move(bd));
 		} else if (instancedItem) {
 			if (earlyZEligible && instancedOpaquePass_.isValid()) {
+				if (isGraphCoreEligible(bd, item, coreEligible)
+					&& coreInstancedOpaquePass_.isValid() && enqueueGraphDraw(bd, true)) {
+					continue;
+				}
 				if (coreEligible && coreInstancedOpaquePass_.isValid())
 					coreInstEarlyZOpaqueBatchDraws_.push_back(std::move(bd));
 				else
@@ -4469,6 +4649,10 @@ void GltfSceneView::render()
 					instOpaqueBatchDraws_.push_back(std::move(bd));
 			}
 		} else if (earlyZEligible) {
+			if (isGraphCoreEligible(bd, item, coreEligible)
+				&& coreOpaquePass_.isValid() && enqueueGraphDraw(bd, false)) {
+				continue;
+			}
 			if (coreEligible && item.uploadedMorph == nullptr && coreOpaquePass_.isValid())
 				coreEarlyZOpaqueBatchDraws_.push_back(std::move(bd));
 			else
@@ -4491,7 +4675,7 @@ void GltfSceneView::render()
 			+ instDepthPrepassDraws_.size();
 		profCoreOpaqueDraws_ = coreEarlyZOpaqueBatchDraws_.size()
 			+ coreInstEarlyZOpaqueBatchDraws_.size() + coreOpaqueBatchDraws_.size()
-			+ coreInstOpaqueBatchDraws_.size();
+			+ coreInstOpaqueBatchDraws_.size() + graphStaticDraws_.size() + graphInstDraws_.size();
 		profOpaqueDraws_ = earlyZOpaqueBatchDraws_.size() + instEarlyZOpaqueBatchDraws_.size()
 			+ opaqueBatchDraws_.size() + instOpaqueBatchDraws_.size()
 			+ profCoreOpaqueDraws_ + transmissiveBatchDraws_.size();
@@ -4700,7 +4884,39 @@ void GltfSceneView::render()
 		return;
 	}
 
-	// Batched opaque forward passes (Core-PBR draws use lean `lambert_core*.frag`).
+	// Batched opaque forward passes (Core-PBR draws use lean `lambert_core*.frag`, or opt-in `SpirvAsm` graphs).
+	if (!graphStaticDraws_.empty() && coreOpaquePass_.isValid()) {
+		for (std::size_t i = 0u; i < graphStaticDraws_.size(); ++i) {
+			graphStaticDraws_[i].graphMaterial = &graphStaticInstances_[graphStaticInstIndices_[i]];
+		}
+		std::sort(graphStaticDraws_.begin(), graphStaticDraws_.end(),
+			[](const auto& a, const auto& b) {
+				const std::uint64_t ha = a.graphMaterial->compiled->topologyHash;
+				const std::uint64_t hb = b.graphMaterial->compiled->topologyHash;
+				if (ha != hb) {
+					return ha < hb;
+				}
+				return static_cast<int>(a.state.cull) < static_cast<int>(b.state.cull);
+			});
+		coreOpaquePass_.recordGraphBatch(hdr_->sceneTarget(), frame_, graphStaticDraws_,
+			cascadeShadowHandles, noClearOptions);
+	}
+	if (!graphInstDraws_.empty() && coreInstancedOpaquePass_.isValid()) {
+		for (std::size_t i = 0u; i < graphInstDraws_.size(); ++i) {
+			graphInstDraws_[i].graphMaterial = &graphInstInstances_[graphInstInstIndices_[i]];
+		}
+		std::sort(graphInstDraws_.begin(), graphInstDraws_.end(),
+			[](const auto& a, const auto& b) {
+				const std::uint64_t ha = a.graphMaterial->compiled->topologyHash;
+				const std::uint64_t hb = b.graphMaterial->compiled->topologyHash;
+				if (ha != hb) {
+					return ha < hb;
+				}
+				return static_cast<int>(a.state.cull) < static_cast<int>(b.state.cull);
+			});
+		coreInstancedOpaquePass_.recordGraphBatch(hdr_->sceneTarget(), frame_, graphInstDraws_,
+			cascadeShadowHandles, noClearOptions);
+	}
 	if (!coreEarlyZOpaqueBatchDraws_.empty() && coreOpaquePass_.isValid()) {
 		coreOpaquePass_.recordBatch(hdr_->sceneTarget(), frame_, coreEarlyZOpaqueBatchDraws_,
 			cascadeShadowHandles, noClearOptions);

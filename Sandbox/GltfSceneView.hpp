@@ -40,6 +40,7 @@
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteDeferredPass.hpp>
+#include <Lotte/GFX/LteGraphMaterial.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteClusterPass.hpp>
@@ -268,6 +269,8 @@ public:
 	 *        `bProfile`).
 	 * @param deferred Use the Tier-5 clustered deferred G-buffer + compute lighting path
 	 *        (`sRenderer = "deferred"` or `--renderer=deferred`).
+	 * @param graphMaterials Opt-in: compile Core-PBR Early-Z opaque draws through `SpirvAsm`
+	 *        (`--graph-materials` or `bGraphMaterials=1`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -285,7 +288,8 @@ public:
 		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
 		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
 		std::uint32_t probeBounces = 2u, bool lensFlare = false, bool autoExposure = false,
-		bool hiZOcclusion = false, bool profileEnabled = false, bool deferred = false);
+		bool hiZOcclusion = false, bool profileEnabled = false, bool deferred = false,
+		bool graphMaterials = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept override { return error_; }
@@ -685,6 +689,19 @@ private:
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreTransparentBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instTransparentBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreInstTransparentBatchDraws_;
+	/// @brief Opt-in `SpirvAsm` Core-PBR forward material state (`--graph-materials` / `bGraphMaterials`).
+	bool graphMaterialsEnabled_ = false;
+	Lotte::Gfx::GraphMaterialCache graphMaterialCache_;
+	std::unordered_map<std::uint32_t, std::shared_ptr<const Lotte::Gfx::CompiledGraphMaterial>>
+		graphArchetypes_;
+	std::vector<Lotte::Gfx::GraphMaterialInstance> graphStaticInstances_;
+	std::vector<Lotte::Gfx::GraphMaterialInstance> graphInstInstances_;
+	std::size_t graphStaticCount_ = 0u;
+	std::size_t graphInstCount_ = 0u;
+	std::vector<std::size_t> graphStaticInstIndices_;
+	std::vector<std::size_t> graphInstInstIndices_;
+	std::vector<Lotte::Gfx::ForwardPass::GraphBatchDraw> graphStaticDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::GraphBatchDraw> graphInstDraws_;
 	std::size_t buildCursor_ = 0;
 	bool geometryUploaded_ = false;
 

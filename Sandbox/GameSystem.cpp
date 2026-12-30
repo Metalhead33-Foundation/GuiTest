@@ -2121,12 +2121,14 @@ bool GameSystem::startScene(const std::string& sceneName)
 			sceneView = Sandbox::DaggerfallScene::create(*kaldi, iosys, scene.daggerfallRoot,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater, useDeferred);
 		} else {
+			const bool graphMaterials =
+				headless.graphMaterials || config.getBool("Graphics", "bGraphMaterials", false);
 			sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 				antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
 				proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
 				ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare,
-				autoExposure, hiZOcclusion, profileEnabled, useDeferred);
+				autoExposure, hiZOcclusion, profileEnabled, useDeferred, graphMaterials);
 		}
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());

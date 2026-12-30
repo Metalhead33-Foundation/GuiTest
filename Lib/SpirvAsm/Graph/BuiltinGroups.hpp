@@ -51,6 +51,8 @@ namespace Spirv::Graph::Builtins {
 [[nodiscard]] CompositeNodeDef distanceFogGroup();
 /** @brief `"Lotte.Shadow.DirectionalPcf2x2"`: `(shadowMap, lightViewProjection, shadowParameters, worldPos, nDotL)` -> `(visibility)`. */
 [[nodiscard]] CompositeNodeDef shadowVisibility2x2PcfGroup();
+/** @brief `"Lotte.Shadow.CascadedPcf2x2"`: 3-cascade atlas 2x2 bilinear PCF visibility. */
+[[nodiscard]] CompositeNodeDef shadowVisibilityCascaded2x2PcfGroup();
 /** @brief `"Lotte.Pbr.ShadeDirectional"`: nested directional GGX + multi-bounce AO composite. */
 [[nodiscard]] CompositeNodeDef shadeDirectionalPbrGroup();
 /** @brief `"Lotte.Ibl.CubeFaceUv"`: `(direction)` -> `(uv, face)` matching `ibl_common.hlsl`. */
@@ -61,6 +63,8 @@ namespace Spirv::Graph::Builtins {
 [[nodiscard]] CompositeNodeDef punctualLightStepGroup();
 /** @brief `"Lotte.Lighting.ClusteredPunctual"`: computes logarithmic cluster cell and invokes `RepeatLoop`. */
 [[nodiscard]] CompositeNodeDef clusteredPunctualGroup();
+/** @brief `"Lotte.Lighting.RectAreaLight"`: rectangular area light diffuse + GGX specular. */
+[[nodiscard]] CompositeNodeDef rectAreaLightGroup();
 /** @brief `"Lotte.Pbr.RefractionDirection"`: Snell refraction with TIR reflection fallback. */
 [[nodiscard]] CompositeNodeDef refractionDirectionGroup();
 
@@ -105,16 +109,30 @@ namespace Spirv::Graph::Builtins {
  */
 void installBuiltinGroups(Graph& graph);
 
+/** @brief IBL specialization mode for @ref buildLambertCoreGraph(). */
+enum class IblMode : std::uint8_t {
+	None,        ///< No IBL (constant hemisphere ambient fallback).
+	RawCube,     ///< Samples only `TextureCubeInput(10)` + analytic `IntegrateBrdf`.
+	Prefiltered, ///< Samples only irradiance/prefiltered `Texture2DArray`s (`11, 12`) + BRDF LUT (`13`).
+	Auto,        ///< Emits both paths and switches at runtime on `environmentParameters.x`.
+};
+
 /** @brief Feature toggles for @ref buildLambertCoreGraph(). */
 struct LambertCoreOptions {
-	bool alphaMasked = false;       ///< Wires `alphaCutoff` into `ForwardOutput` (omits `EarlyFragmentTests`).
-	bool useShadows = true;         ///< Samples directional shadow map (`TextureInput(0)`) via `DirectionalPcf2x2`.
-	bool useNormalMap = true;       ///< Samples tangent-space normal map (`TextureInput(3)`).
-	bool useOcclusion = true;       ///< Samples occlusion map (`TextureInput(4)`).
-	bool useEmissive = true;        ///< Samples emissive map (`TextureInput(5)`).
-	bool useFog = true;             ///< Applies `DistanceFog` from `FrameLighting`.
-	bool useIbl = false;            ///< Samples raw cube or prefiltered IBL arrays + BRDF LUT (`t10..t13`).
-	bool useClusteredLights = false; ///< Evaluates clustered punctual lights via SSBOs (`0..2`) + `RepeatLoop`.
+	bool alphaMasked = false;         ///< Wires `alphaCutoff` into `ForwardOutput` (omits `EarlyFragmentTests`).
+	bool useBaseColourMap = true;     ///< Samples base colour map (`TextureInput(1)`); else factor * vertex colour.
+	bool useMetallicRoughnessMap = true; ///< Samples metallic-roughness map (`TextureInput(2)`); else scalar params.
+	bool useShadows = true;           ///< Samples directional shadow map (`TextureInput(0)`).
+	bool useCascadedShadows = false;  ///< Uses `CascadedPcf2x2` (3-cascade atlas) when `useShadows` is true.
+	bool useNormalMap = true;         ///< Samples tangent-space normal map (`TextureInput(3)`).
+	bool useOcclusion = true;         ///< Samples occlusion map (`TextureInput(4)`).
+	bool useEmissive = true;          ///< Samples emissive map (`TextureInput(5)`).
+	bool useFog = true;               ///< Applies `DistanceFog` from `FrameLighting`.
+	bool useIbl = false;              ///< Legacy alias for `iblMode = IblMode::Auto` when `iblMode == None`.
+	IblMode iblMode = IblMode::None;  ///< Specialized IBL mode emitting only active bindings.
+	bool useClusteredLights = false;  ///< Evaluates clustered punctual lights via SSBOs (`0..2`) + `RepeatLoop`.
+	bool useAreaLight = false;        ///< Evaluates 1 rectangular area light from `UniformParam` `5..8`.
+	bool unlit = false;               ///< Outputs `albedo + emissive` directly without lighting or shadows.
 };
 
 /**
@@ -127,6 +145,25 @@ struct LambertCoreOptions {
  * @return A self-contained, validated `Graph` with required builtin groups installed.
  */
 [[nodiscard]] Graph buildLambertCoreGraph(const LambertCoreOptions& options = {});
+
+/** @brief Feature toggles for @ref buildGbufferSurfaceGraph(). */
+struct GbufferGraphOptions {
+	bool alphaMasked = false;            ///< Wires `alphaCutoff` into `SurfaceOutput`.
+	bool useBaseColourMap = true;        ///< Samples base colour map (`TextureInput(1)`).
+	bool useMetallicRoughnessMap = true; ///< Samples metallic-roughness map (`TextureInput(2)`).
+	bool useNormalMap = true;            ///< Samples tangent-space normal map (`TextureInput(3)`).
+	bool useOcclusion = true;            ///< Samples occlusion map (`TextureInput(4)`).
+	bool useEmissive = true;             ///< Samples emissive map (`TextureInput(5)`).
+	bool unlit = false;                  ///< Sets `unlit` flag in `SurfaceOutput`.
+};
+
+/**
+ * @brief Builds a minimal 4-MRT `SurfaceOutput` G-buffer fragment graph for `DeferredPass`.
+ *
+ * @param options Feature selection switches; inactive maps are omitted from descriptor layout.
+ * @return A self-contained, validated `Graph` terminating in `NodeKind::SurfaceOutput`.
+ */
+[[nodiscard]] Graph buildGbufferSurfaceGraph(const GbufferGraphOptions& options = {});
 
 } // namespace Spirv::Graph::Builtins
 

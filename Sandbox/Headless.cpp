@@ -104,6 +104,8 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 			options.shadowReportPath = argv[++read];
 		} else if (argument == "--profile") {
 			options.profile = true;
+		} else if (argument == "--graph-materials") {
+			options.graphMaterials = true;
 		} else if (argument == "--ssd") {
 			options.screenSpaceDisplacement = true;
 		} else if (argument == "--ssd-scale" && read + 1 < argc) {

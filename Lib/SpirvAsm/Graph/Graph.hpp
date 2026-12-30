@@ -185,6 +185,7 @@ enum class NodeKind : std::uint8_t {
 	Vec3Refract,             ///< Snell refraction `refract(incident, normal, eta)`.
 	DdxFloat,                ///< Screen-space X derivative `dFdx(value)` (`float`, fragment-only).
 	DdyFloat,                ///< Screen-space Y derivative `dFdy(value)` (`float`, fragment-only).
+	FloatAcos,               ///< Inverse cosine `acos(clamp(x, -1, 1))`.
 };
 
 /** @brief One static port of a built-in node kind: a stable name and a payload type. */

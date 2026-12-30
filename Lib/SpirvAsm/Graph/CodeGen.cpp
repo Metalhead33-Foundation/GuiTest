@@ -1209,23 +1209,36 @@ struct SpirvBuilder {
 		}
 		layout.usesForwardFrameUniforms = true;
 		const Word structTy = alloc();
-		// Matches Lotte::Gfx::FrameUniforms (LteForwardPass.hpp) up through environmentParameters.
+		// Matches Lotte::Gfx::FrameUniforms (LteForwardPass.hpp) contiguously through shadowAtlas (offset 944).
+		const Word padArrTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeArray, {padArrTy, vec4Ty, constUint(24u)});
+		decorations.op(spv::Op::OpDecorate,
+				{padArrTy, Spirv::word(spv::Decoration::ArrayStride), 16u});
+
 		std::vector<Word> members = {
 			structTy,
-			mat4Ty, // 0: viewProjection (0)
-			mat4Ty, // 1: lightViewProjection (64)
-			mat4Ty, // 2: lightViewProjection1 (128)
-			mat4Ty, // 3: lightViewProjection2 (192)
-			vec4Ty, // 4: lightDirection (256)
-			vec4Ty, // 5: lightColour (272)
-			vec4Ty, // 6: ambient (288)
-			vec4Ty, // 7: cameraPosition (304)
-			vec4Ty, // 8: shadowParameters (320)
-			vec4Ty, // 9: shadowCascadeSplits (336)
-			mat4Ty, // 10: spotViewProjection (352)
-			vec4Ty, // 11: spotShadowParameters (416)
-			vec4Ty, // 12: fogParameters (432)
-			vec4Ty, // 13: environmentParameters (448)
+			mat4Ty,   // 0: viewProjection (0)
+			mat4Ty,   // 1: lightViewProjection (64)
+			mat4Ty,   // 2: lightViewProjection1 (128)
+			mat4Ty,   // 3: lightViewProjection2 (192)
+			vec4Ty,   // 4: lightDirection (256)
+			vec4Ty,   // 5: lightColour (272)
+			vec4Ty,   // 6: ambient (288)
+			vec4Ty,   // 7: cameraPosition (304)
+			vec4Ty,   // 8: shadowParameters (320)
+			vec4Ty,   // 9: shadowCascadeSplits (336)
+			mat4Ty,   // 10: spotViewProjection (352)
+			vec4Ty,   // 11: spotShadowParameters (416)
+			vec4Ty,   // 12: fogParameters (432)
+			vec4Ty,   // 13: environmentParameters (448)
+			padArrTy, // 14: pointViewProjection[6] (464..847)
+			vec4Ty,   // 15: pointShadowParameters (848)
+			vec4Ty,   // 16: alphaTestParameters (864)
+			vec4Ty,   // 17: worldOrigin (880)
+			vec4Ty,   // 18: probeBoundsMin (896)
+			vec4Ty,   // 19: probeBoundsMax (912)
+			vec4Ty,   // 20: probeCounts (928)
+			vec4Ty,   // 21: shadowAtlas (944)
 		};
 		typesConstsVars.opSpan(spv::Op::OpTypeStruct, members);
 		decorations.op(spv::Op::OpDecorate, {structTy, Spirv::word(spv::Decoration::Block)});
@@ -1256,6 +1269,14 @@ struct SpirvBuilder {
 		decorateVec(11u, 416u);
 		decorateVec(12u, 432u);
 		decorateVec(13u, 448u);
+		decorateVec(14u, 464u);
+		decorateVec(15u, 848u);
+		decorateVec(16u, 864u);
+		decorateVec(17u, 880u);
+		decorateVec(18u, 896u);
+		decorateVec(19u, 912u);
+		decorateVec(20u, 928u);
+		decorateVec(21u, 944u);
 
 		names.opWithName(spv::Op::OpName, {}, structTy, "ForwardFrameUniforms");
 		names.opMemberName(structTy, 0u, "viewProjection");
@@ -1272,6 +1293,14 @@ struct SpirvBuilder {
 		names.opMemberName(structTy, 11u, "spotShadowParameters");
 		names.opMemberName(structTy, 12u, "fogParameters");
 		names.opMemberName(structTy, 13u, "environmentParameters");
+		names.opMemberName(structTy, 14u, "pointViewProjectionPad");
+		names.opMemberName(structTy, 15u, "pointShadowParameters");
+		names.opMemberName(structTy, 16u, "alphaTestParameters");
+		names.opMemberName(structTy, 17u, "worldOrigin");
+		names.opMemberName(structTy, 18u, "probeBoundsMin");
+		names.opMemberName(structTy, 19u, "probeBoundsMax");
+		names.opMemberName(structTy, 20u, "probeCounts");
+		names.opMemberName(structTy, 21u, "shadowAtlas");
 
 		const Word pStruct = ptrType(spv::StorageClass::Uniform, structTy);
 		forwardFrameUboVar = alloc();
@@ -1662,6 +1691,12 @@ struct SpirvBuilder {
 		case NodeKind::DdyFloat:
 			setOut(id, 0, unaryOp(spv::Op::OpDPdy, floatTy, inputOr(id, 0, constFloat(0.0f))));
 			return true;
+		case NodeKind::FloatAcos: {
+			const Word clamped = extInst(floatTy, GLSLstd450FClamp,
+					{inputOr(id, 0, constFloat(1.0f)), constFloat(-1.0f), constFloat(1.0f)});
+			setOut(id, 0, extInst(floatTy, GLSLstd450Acos, {clamped}));
+			return true;
+		}
 
 		// --- Transcendental / fast math ---
 		case NodeKind::FloatExp:
@@ -1818,6 +1853,9 @@ struct SpirvBuilder {
 			}
 			if (usedOutputs.count(portKey(id, 14)) != 0) {
 				setOut(id, 14, loadVec4(11u)); // spotShadowParameters
+			}
+			if (usedOutputs.count(portKey(id, 15)) != 0) {
+				setOut(id, 15, loadVec4(21u)); // shadowAtlas
 			}
 			return true;
 		}
@@ -2177,16 +2215,84 @@ struct SpirvBuilder {
 			const Word nDotT = binOp(spv::Op::OpDot, floatTy, geomN, tXyz);
 			const Word ortho = binOp(spv::Op::OpFSub, vec3Ty, tXyz,
 					binOp(spv::Op::OpVectorTimesScalar, vec3Ty, geomN, nDotT));
-			const Word t = normalizeOr(ortho, constVec3(1, 0, 0));
-			const Word handedness = selectFloat(
+			const Word vertSign = selectFloat(
 					binOp(spv::Op::OpFOrdLessThan, boolTy, tW, constFloat(0.0f)),
 					constFloat(-1.0f), constFloat(1.0f));
+
+			Word chosenT = ortho;
+			Word handedness = vertSign;
+			if (options.stage == Stage::Fragment) {
+				const Word orthoLenSq = binOp(spv::Op::OpDot, floatTy, ortho, ortho);
+				const Word hasVertT =
+						binOp(spv::Op::OpFOrdGreaterThanEqual, boolTy, orthoLenSq, constFloat(1e-8f));
+
+				// Screen-space derivative tangent fallback matching `lambert_core.frag.hlsl`.
+				const Word worldPos = loadStageAttr(StageAttr::WorldPosition);
+				const Word uv0 = loadStageAttr(StageAttr::Uv0);
+				const Word dp1 = unaryOp(spv::Op::OpDPdx, vec3Ty, worldPos);
+				const Word dp2 = unaryOp(spv::Op::OpDPdy, vec3Ty, worldPos);
+				const Word duv1 = unaryOp(spv::Op::OpDPdx, vec2Ty, uv0);
+				const Word duv2 = unaryOp(spv::Op::OpDPdy, vec2Ty, uv0);
+				const Word dp2perp = extInst(vec3Ty, GLSLstd450Cross, {dp2, geomN});
+				const Word dp1perp = extInst(vec3Ty, GLSLstd450Cross, {geomN, dp1});
+				const Word uvT = binOp(spv::Op::OpFAdd, vec3Ty,
+						binOp(spv::Op::OpVectorTimesScalar, vec3Ty, dp2perp, extract(floatTy, duv1, 0)),
+						binOp(spv::Op::OpVectorTimesScalar, vec3Ty, dp1perp, extract(floatTy, duv2, 0)));
+				const Word uvB = binOp(spv::Op::OpFAdd, vec3Ty,
+						binOp(spv::Op::OpVectorTimesScalar, vec3Ty, dp2perp, extract(floatTy, duv1, 1)),
+						binOp(spv::Op::OpVectorTimesScalar, vec3Ty, dp1perp, extract(floatTy, duv2, 1)));
+				const Word uvMax = extInst(floatTy, GLSLstd450FMax,
+						{binOp(spv::Op::OpDot, floatTy, uvT, uvT),
+								binOp(spv::Op::OpDot, floatTy, uvB, uvB)});
+				const Word hasUvT =
+						binOp(spv::Op::OpFOrdGreaterThan, boolTy, uvMax, constFloat(1e-12f));
+				const Word safeUvMax = extInst(floatTy, GLSLstd450FMax, {uvMax, constFloat(1e-12f)});
+				const Word uvFbT = binOp(spv::Op::OpVectorTimesScalar, vec3Ty, uvT,
+						extInst(floatTy, GLSLstd450InverseSqrt, {safeUvMax}));
+				const Word uvFbSign = selectFloat(
+						binOp(spv::Op::OpFOrdGreaterThanEqual, boolTy,
+								binOp(spv::Op::OpDot, floatTy,
+										extInst(vec3Ty, GLSLstd450Cross, {geomN, uvFbT}), uvB),
+								constFloat(0.0f)),
+						constFloat(1.0f), constFloat(-1.0f));
+
+				const Word absNy = extInst(floatTy, GLSLstd450FAbs, {extract(floatTy, geomN, 1)});
+				const Word useYHelper =
+						binOp(spv::Op::OpFOrdLessThan, boolTy, absNy, constFloat(0.999f));
+				const Word helperBv = construct(bvec3Ty, {useYHelper, useYHelper, useYHelper});
+				const Word helper = alloc();
+				body.op(spv::Op::OpSelect,
+						{vec3Ty, helper, helperBv, constVec3(0, 1, 0), constVec3(1, 0, 0)});
+				const Word basisFbT = normalizeOr(
+						extInst(vec3Ty, GLSLstd450Cross, {helper, geomN}), constVec3(1, 0, 0));
+
+				const Word hasUvBv = construct(bvec3Ty, {hasUvT, hasUvT, hasUvT});
+				const Word fbT = alloc();
+				body.op(spv::Op::OpSelect, {vec3Ty, fbT, hasUvBv, uvFbT, basisFbT});
+				const Word fbSign = selectFloat(hasUvT, uvFbSign, constFloat(1.0f));
+
+				const Word hasVertBv = construct(bvec3Ty, {hasVertT, hasVertT, hasVertT});
+				const Word selT = alloc();
+				body.op(spv::Op::OpSelect, {vec3Ty, selT, hasVertBv, ortho, fbT});
+				chosenT = selT;
+				handedness = selectFloat(hasVertT, vertSign, fbSign);
+			}
+
+			const Word t = normalizeOr(chosenT, constVec3(1, 0, 0));
 			const Word b = binOp(spv::Op::OpVectorTimesScalar, vec3Ty,
 					extInst(vec3Ty, GLSLstd450Cross, {geomN, t}), handedness);
 
-			const Word unpacked = binOp(spv::Op::OpFSub, vec3Ty,
+			const Word unpackedRaw = binOp(spv::Op::OpFSub, vec3Ty,
 					binOp(spv::Op::OpVectorTimesScalar, vec3Ty, sample, constFloat(2.0f)),
 					constVec3(1, 1, 1));
+			const Word unpackedLenSq = binOp(spv::Op::OpDot, floatTy, unpackedRaw, unpackedRaw);
+			const Word unpackedOk =
+					binOp(spv::Op::OpFOrdGreaterThanEqual, boolTy, unpackedLenSq, constFloat(1e-8f));
+			const Word unpackedBv = construct(bvec3Ty, {unpackedOk, unpackedOk, unpackedOk});
+			const Word unpacked = alloc();
+			body.op(spv::Op::OpSelect,
+					{vec3Ty, unpacked, unpackedBv, unpackedRaw, constVec3(0, 0, 1)});
+
 			const Word sx = binOp(spv::Op::OpFMul, floatTy, extract(floatTy, unpacked, 0), strength);
 			const Word sy = binOp(spv::Op::OpFMul, floatTy, extract(floatTy, unpacked, 1), strength);
 			const Word sz = extract(floatTy, unpacked, 2);

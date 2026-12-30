@@ -6,7 +6,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <KaldiGLCommon/GlSpirvShader.hpp>
 #include <Lotte/GFX/LteDeferredPass.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteGraphMaterial.hpp>
+#include <Lotte/Material/LteShading.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
@@ -957,7 +960,7 @@ TEST_CASE("Builtin composite groups validate, round-trip JSON, flatten and compi
 {
 	namespace Builtins = Spirv::Graph::Builtins;
 	const auto groups = Builtins::allBuiltinGroups();
-	REQUIRE(groups.size() == 33);
+	REQUIRE(groups.size() == 35);
 
 	Graph holder;
 	Builtins::installBuiltinGroups(holder);
@@ -1395,4 +1398,255 @@ TEST_CASE("Standard shader node groups and new math/derivative nodes compile",
 	CHECK(glsl.find("refract") != std::string::npos);
 	CHECK(glsl.find("dFdx") != std::string::npos);
 	CHECK(glsl.find("dFdy") != std::string::npos);
+}
+
+TEST_CASE("Assembled Core-PBR node graph matches [shading] constants and beats lambert_core_opaque",
+		"[shading][spirv][graph]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+	using namespace Lotte::Gfx;
+
+	const auto containsNear = [](const std::string& glsl, double value, double tol = 1e-4) {
+		std::size_t i = 0;
+		while (i < glsl.size()) {
+			const char c = glsl[i];
+			if ((c >= '0' && c <= '9') || c == '.') {
+				char* end = nullptr;
+				const double parsed = std::strtod(glsl.c_str() + i, &end);
+				if (end != glsl.c_str() + i) {
+					if (std::abs(parsed - value) <= tol) {
+						return true;
+					}
+					i = static_cast<std::size_t>(end - glsl.c_str());
+					continue;
+				}
+			}
+			++i;
+		}
+		return false;
+	};
+
+	// Cascaded shadow + normal + AO Core-PBR archetype.
+	Builtins::LambertCoreOptions opts;
+	opts.useShadows = true;
+	opts.useCascadedShadows = true;
+	opts.useNormalMap = true;
+	opts.useOcclusion = true;
+	opts.useEmissive = false;
+	opts.useFog = false;
+	opts.useIbl = false;
+	opts.useClusteredLights = false;
+	const Graph coreGraph = Builtins::buildLambertCoreGraph(opts);
+	REQUIRE(Spirv::Graph::validateGraph(coreGraph).empty());
+	const auto coreRes = Spirv::Graph::generate(coreGraph);
+	INFO("diagnostic: " << coreRes.diagnostic);
+	REQUIRE(coreRes.ok);
+	INFO("spirv-val:\n" << validateSpirv(coreRes.words));
+	CHECK(validateSpirv(coreRes.words).empty());
+
+	const std::string glsl = GL::spirvToGlsl(coreRes.words);
+	CHECK(containsNear(glsl, Lotte::Material::kPiInverse, 1e-4));
+	CHECK(containsNear(glsl, Lotte::Material::kDielectricF0, 1e-4));
+	CHECK(containsNear(glsl, Lotte::Material::kMinRoughness, 1e-4));
+	// Safe normalization is emitted via guarded `dot(...)` + `sqrt`/`inversesqrt` (NaN-safe).
+	CHECK((glsl.find("normalize(") != std::string::npos
+		|| (glsl.find("dot(") != std::string::npos && glsl.find("sqrt(") != std::string::npos)));
+	CHECK(glsl.find("sqrt(") != std::string::npos);
+	CHECK(glsl.find("shadowParameters") != std::string::npos);
+	CHECK(glsl.find("lightViewProjection") != std::string::npos);
+	CHECK(glsl.find("shadowAtlas") != std::string::npos);
+	CHECK(glsl.find("dFdx(") != std::string::npos);
+
+	// Minimal opaque Core-PBR archetype must be strictly smaller and bind fewer textures than
+	// the monolithic embedded `lambert_core_opaque.frag`.
+	Builtins::LambertCoreOptions minOpts;
+	minOpts.useShadows = true;
+	minOpts.useCascadedShadows = true;
+	minOpts.useNormalMap = true;
+	minOpts.useOcclusion = false;
+	minOpts.useEmissive = false;
+	minOpts.useFog = false;
+	minOpts.useIbl = false;
+	minOpts.useClusteredLights = false;
+	const auto minRes = Spirv::Graph::generate(Builtins::buildLambertCoreGraph(minOpts));
+	REQUIRE(minRes.ok);
+	CHECK(validateSpirv(minRes.words).empty());
+
+	const EmbeddedShader& baseline = embeddedShader("lambert_core_opaque.frag");
+	CHECK(minRes.words.size() < baseline.wordCount);
+	CHECK(minRes.layout.textures.size() == 4u); // shadow + base + mr + normal
+	CHECK(minRes.layout.textures.size() < 27u);
+}
+
+TEST_CASE("G-buffer builder, instanced layout and ForwardPass::recordGraphBatch work cleanly",
+		"[spirv][graph][lotte][forward]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+	using namespace Lotte::Gfx;
+
+	// Minimal 4-MRT SurfaceOutput G-buffer graph.
+	Builtins::GbufferGraphOptions gbOpts;
+	gbOpts.useOcclusion = false;
+	gbOpts.useEmissive = false;
+	const Graph gbGraph = Builtins::buildGbufferSurfaceGraph(gbOpts);
+	REQUIRE(Spirv::Graph::validateGraph(gbGraph).empty());
+	const auto gbRes = Spirv::Graph::generate(gbGraph);
+	REQUIRE(gbRes.ok);
+	CHECK(validateSpirv(gbRes.words).empty());
+	CHECK(gbRes.layout.outputAttachmentCount == 4u);
+	CHECK(gbRes.layout.textures.size() == 3u); // base + mr + normal
+
+	// Instanced compile keeps vertex SSBO slot 1 disjoint from fragment SSBO slots (2..4).
+	Builtins::LambertCoreOptions instOpts;
+	instOpts.useShadows = true;
+	instOpts.useCascadedShadows = true;
+	instOpts.useOcclusion = false;
+	instOpts.useEmissive = false;
+	instOpts.useFog = false;
+	instOpts.useIbl = false;
+	instOpts.useClusteredLights = true;
+	GraphMaterialCache cache;
+	const auto instCompiled = cache.compile(
+		Builtins::buildLambertCoreGraph(instOpts), nullptr, nullptr, nullptr, true);
+	INFO("inst diag: " << instCompiled->diagnostic);
+	REQUIRE(instCompiled->ok());
+	const auto* instLayout = instCompiled->bindings.layout();
+	REQUIRE(instLayout != nullptr);
+	CHECK(instLayout->storageBufferCount == 4u); // slot 1 (vertex) + slots 2,3,4 (fragment)
+	bool sawVertexSlot1 = false;
+	for (std::uint32_t i = 0; i < instLayout->storageBufferCount; ++i) {
+		if (instLayout->storageBuffers[i].slot == 1u) {
+			sawVertexSlot1 = true;
+			CHECK(instLayout->storageBuffers[i].stages == Kld::ShaderStage::Vertex);
+		} else {
+			CHECK(instLayout->storageBuffers[i].slot >= 2u);
+			CHECK(instLayout->storageBuffers[i].stages == Kld::ShaderStage::Fragment);
+		}
+	}
+	CHECK(sawVertexSlot1);
+
+	// ForwardPass::recordGraphBatch emits tight BindTexture/BindStorageBuffer/BindUniformBuffer ops.
+	GraphRecordingDevice device;
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands, &device);
+	RenderTargetDescription rtDesc;
+	rtDesc.width = 64;
+	rtDesc.height = 64;
+	rtDesc.colorFormat = Kld::TextureFormat::RGBA16F;
+	rtDesc.depth = true;
+	rtDesc.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	RenderTarget target = RenderTarget::create(factory, rtDesc);
+
+	const EmbeddedShader& vert = embeddedShader("lambert.vert");
+	const EmbeddedShader& frag = embeddedShader("lambert_core_opaque.frag");
+	const MeshData meshData = makeCanonicalTriangle();
+	const auto attrs = meshData.vertexLayout().attributes();
+	Pipeline fwdPipe(
+		{ ShaderBinary(vert.stage, vert.wordSpan()),
+		  ShaderBinary(frag.stage, frag.wordSpan()) },
+		std::vector<Kld::AttributeDescriptor>(attrs.begin(), attrs.end()),
+		meshData.vertexLayout().stride());
+	ForwardPass pass = ForwardPass::create(factory, fwdPipe);
+	MaterialPipelineCache pipeCache;
+
+	Builtins::LambertCoreOptions minOpts;
+	minOpts.useShadows = true;
+	minOpts.useCascadedShadows = false;
+	minOpts.useNormalMap = false;
+	minOpts.useOcclusion = false;
+	minOpts.useEmissive = false;
+	minOpts.useFog = false;
+	minOpts.useIbl = false;
+	minOpts.useClusteredLights = false;
+	const auto minCompiled = cache.compile(Builtins::buildLambertCoreGraph(minOpts));
+	REQUIRE(minCompiled->ok());
+
+	GraphMaterialInstance inst;
+	inst.compiled = minCompiled;
+	inst.uniformOverrides[0u] = glm::fvec4(0.0f, 0.5f, 1.0f, 0.5f);
+	inst.uniformOverrides[1u] = glm::fvec4(1.0f, 0.8f, 0.6f, 1.0f);
+
+	const UploadedMesh uploaded = uploadMesh(commands, meshData);
+
+	ForwardPass::GraphBatchDraw draw;
+	draw.mesh = uploaded.view(meshData);
+	draw.range = MeshDrawRange{ 0u, uploaded.indexCount(), 0u, 1u };
+	draw.pipelineCache = &pipeCache;
+	draw.graphMaterial = &inst;
+
+	device.recorded.clear();
+	const std::array<Kld::HandleId, 3> shadows{ 0, 0, 0 };
+	pass.recordGraphBatch(target, FrameUniforms{}, std::span(&draw, 1), shadows);
+	factory.submit();
+
+	std::size_t bindTexCount = 0;
+	std::size_t drawCount = 0;
+	for (const Kld::GfxOp& op : device.recorded) {
+		if (op.opcode == Kld::Opcode::BindTexture) {
+			++bindTexCount;
+		} else if (op.opcode == Kld::Opcode::DrawIndexedTriangles) {
+			++drawCount;
+		}
+	}
+	CHECK(bindTexCount == 3u); // shadow + base + mr only
+	CHECK(drawCount == 1u);
+}
+
+TEST_CASE("Specialized IBL modes and RectAreaLight emit minimal bindings and valid SPIR-V",
+		"[spirv][graph][builtins][ibl]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+
+	// Prefiltered IBL emits only irradiance array (11), prefiltered array (12), BRDF LUT (13).
+	Builtins::LambertCoreOptions prefOpts;
+	prefOpts.useShadows = false;
+	prefOpts.useNormalMap = false;
+	prefOpts.useOcclusion = false;
+	prefOpts.useEmissive = false;
+	prefOpts.useFog = false;
+	prefOpts.iblMode = Builtins::IblMode::Prefiltered;
+	prefOpts.useAreaLight = true;
+	const Graph prefGraph = Builtins::buildLambertCoreGraph(prefOpts);
+	REQUIRE(Spirv::Graph::validateGraph(prefGraph).empty());
+	const auto prefRes = Spirv::Graph::generate(prefGraph);
+	INFO("pref diag: " << prefRes.diagnostic);
+	REQUIRE(prefRes.ok);
+	INFO("pref spirv-val:\n" << validateSpirv(prefRes.words));
+	CHECK(validateSpirv(prefRes.words).empty());
+	bool sawCube = false;
+	bool sawIrr = false;
+	bool sawPref = false;
+	bool sawLut = false;
+	for (const auto& t : prefRes.layout.textures) {
+		if (t.paramIndex == 10u) sawCube = true;
+		if (t.paramIndex == 11u) sawIrr = true;
+		if (t.paramIndex == 12u) sawPref = true;
+		if (t.paramIndex == 13u) sawLut = true;
+	}
+	CHECK_FALSE(sawCube);
+	CHECK(sawIrr);
+	CHECK(sawPref);
+	CHECK(sawLut);
+	const std::string prefGlsl = GL::spirvToGlsl(prefRes.words);
+	CHECK(prefGlsl.find("acos(") != std::string::npos);
+
+	// RawCube IBL emits only envCube (10), zero Texture2DArray bindings.
+	Builtins::LambertCoreOptions rawOpts;
+	rawOpts.useShadows = false;
+	rawOpts.useNormalMap = false;
+	rawOpts.useOcclusion = false;
+	rawOpts.useEmissive = false;
+	rawOpts.useFog = false;
+	rawOpts.iblMode = Builtins::IblMode::RawCube;
+	const auto rawRes = Spirv::Graph::generate(Builtins::buildLambertCoreGraph(rawOpts));
+	REQUIRE(rawRes.ok);
+	CHECK(validateSpirv(rawRes.words).empty());
+	bool rawSawCube = false;
+	bool rawSawArray = false;
+	for (const auto& t : rawRes.layout.textures) {
+		if (t.paramIndex == 10u) rawSawCube = true;
+		if (t.resourceType == PortType::Texture2DArray) rawSawArray = true;
+	}
+	CHECK(rawSawCube);
+	CHECK_FALSE(rawSawArray);
 }
