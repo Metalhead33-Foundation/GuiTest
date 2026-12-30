@@ -135,21 +135,74 @@ struct DeferredPass::GBufferLayout {
 	Kld::PipelineBindingLayout binding {};
 };
 
+DeferredShadowInputs DeferredShadowInputs::fromFrame(
+	const FrameUniforms& frame,
+	Kld::HandleId cascadeAtlasOrMap0,
+	Kld::HandleId spotShadowAtlas,
+	Kld::HandleId pointShadowAtlas,
+	Kld::HandleId cascadeMap1,
+	Kld::HandleId cascadeMap2) noexcept
+{
+	DeferredShadowInputs out;
+	out.directionalMap0 = cascadeAtlasOrMap0;
+	out.directionalMap1 = cascadeMap1;
+	out.directionalMap2 = cascadeMap2;
+	out.spotAtlas = spotShadowAtlas;
+	out.pointAtlas = pointShadowAtlas;
+	out.ambientShadowStrength = frame.ambient.w;
+
+	out.uniforms.lightViewProjection = frame.lightViewProjection;
+	out.uniforms.lightViewProjection1 = frame.lightViewProjection1;
+	out.uniforms.lightViewProjection2 = frame.lightViewProjection2;
+	out.uniforms.shadowParameters = frame.shadowParameters;
+	out.uniforms.shadowCascadeSplits = frame.shadowCascadeSplits;
+	out.uniforms.shadowAtlas = frame.shadowAtlas;
+	out.uniforms.shadowQuality = frame.shadowQuality;
+	out.uniforms.shadowFilterParameters = frame.shadowFilterParameters;
+	out.uniforms.spotShadowArrayParameters = frame.spotShadowArrayParameters;
+	out.uniforms.spotShadowViewProjections = frame.spotShadowViewProjections;
+	out.uniforms.pointShadowArrayParameters = frame.pointShadowArrayParameters;
+	out.uniforms.pointShadowViewProjections = frame.pointShadowViewProjections;
+
+	if (out.directionalMap0 == 0) {
+		out.uniforms.shadowParameters.x = 0.0f;
+	}
+	if (out.spotAtlas == 0) {
+		for (glm::fvec4& params : out.uniforms.spotShadowArrayParameters) {
+			params.x = 0.0f;
+		}
+	}
+	if (out.pointAtlas == 0) {
+		for (glm::fvec4& params : out.uniforms.pointShadowArrayParameters) {
+			params.x = 0.0f;
+		}
+	}
+	return out;
+}
+
 struct DeferredPass::LightingLayout {
 	ShaderBinary computeBinary;
 	Kld::ShaderBinaryDescriptor shader {};
-	std::array<Kld::SampledTextureBindingLayout, 5> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 10> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 6, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 7, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 8, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 9, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+	std::array<Kld::SamplerBindingLayout, 2> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 2> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(DeferredLightingUniforms)),
+										  Kld::ShaderStage::Compute },
+		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(DeferredShadowUniforms)),
 										  Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::StorageBufferBindingLayout, 3> storageBuffers { {
@@ -299,11 +352,19 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 
 	pass.linearSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 												Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.shadowSampler_ = factory.createSampler(Kld::SamplerFiltering::NEAREST,
+												Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	pass.materialSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 												  Kld::SamplerWrapping::REPEAT);
 	pass.whiteFallback_ = makeSolid1x1(factory, 255, 255, 255, 255);
 	pass.flatNormalFallback_ = makeSolid1x1(factory, 128, 128, 255, 255);
 	pass.blackFallback_ = makeSolid1x1(factory, 0, 0, 0, 255);
+	{
+		auto depthOne = std::make_shared<float>(1.0f);
+		const void* ptr = depthOne.get();
+		factory.retain(std::move(depthOne));
+		pass.shadowFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1u, 1u, ptr);
+	}
 	return pass;
 }
 
@@ -555,6 +616,32 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 			Kld::PIPELINE_STAGE_LATE_FRAGMENT_TESTS, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
 			Kld::ACCESS_DEPTH_STENCIL_WRITE, Kld::ACCESS_SHADER_READ);
 	}
+	// Transition each unique non-zero shadow depth target to shader-read before sampling.
+	const std::array<Kld::HandleId, 5> shadowHandles {
+		settings.shadows.directionalMap0,
+		settings.shadows.directionalMap1,
+		settings.shadows.directionalMap2,
+		settings.shadows.spotAtlas,
+		settings.shadows.pointAtlas,
+	};
+	for (std::size_t idx = 0; idx < shadowHandles.size(); ++idx) {
+		const Kld::HandleId handle = shadowHandles[idx];
+		if (handle == 0)
+			continue;
+		bool duplicate = false;
+		for (std::size_t prev = 0; prev < idx; ++prev) {
+			if (shadowHandles[prev] == handle) {
+				duplicate = true;
+				break;
+			}
+		}
+		if (duplicate)
+			continue;
+		recordImageBarrier(commands, handle,
+			Kld::ResourceState::DepthStencilAttachment, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_LATE_FRAGMENT_TESTS, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::ACCESS_DEPTH_STENCIL_WRITE, Kld::ACCESS_SHADER_READ);
+	}
 
 	const bool useClusters = (settings.clusterLists != nullptr
 		&& settings.clusterGrid.clusterCount() > 0
@@ -567,7 +654,7 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	uniforms->lightDirection = glm::fvec4(settings.sun.directional.direction,
 										  sunEnabled ? 1.0f : 0.0f);
 	uniforms->lightColour = glm::fvec4(settings.sun.directional.colour, 1.0f);
-	uniforms->ambient = glm::fvec4(settings.sun.ambient, 1.0f);
+	uniforms->ambient = glm::fvec4(settings.sun.ambient, settings.shadows.ambientShadowStrength);
 	const bool yUp = (settings.camera.conventions().yAxis() == Kld::ClipSpaceYAxis::Up);
 	// inverseViewProjection is built from canonicalViewProjection(), which always uses [0, 1] depth.
 	uniforms->viewportInfo = glm::fvec4(float(width_), float(height_),
@@ -587,6 +674,13 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	lightingUniformBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
 		static_cast<std::uint32_t>(sizeof(DeferredLightingUniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, uPtr));
+
+	auto shadowUniforms = std::make_shared<DeferredShadowUniforms>(settings.shadows.uniforms);
+	const void* suPtr = shadowUniforms.get();
+	factory_->retain(std::move(shadowUniforms));
+	shadowUniformBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(DeferredShadowUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, suPtr));
 
 	auto lightsVec = std::make_shared<std::vector<GpuPunctualLight>>();
 	if (settings.punctualLights.empty()) {
@@ -634,15 +728,25 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 
 	lightingPipeline_.bind();
 	linearSampler_.bind(0);
+	shadowSampler_.bind(1);
+	const Kld::HandleId fallbackDepth = shadowFallback_.id();
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 0u, gbuffer_.colorImage(0).id(), Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 1u, gbuffer_.colorImage(1).id(), Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 2u, gbuffer_.colorImage(2).id(), Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 3u, gbuffer_.colorImage(3).id(), Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 4u, gbuffer_.depthImage().id(), Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 5u, settings.shadows.directionalMap0 != 0 ? settings.shadows.directionalMap0 : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 6u, settings.shadows.directionalMap1 != 0 ? settings.shadows.directionalMap1 : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 7u, settings.shadows.directionalMap2 != 0 ? settings.shadows.directionalMap2 : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 8u, settings.shadows.spotAtlas != 0 ? settings.shadows.spotAtlas : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 9u, settings.shadows.pointAtlas != 0 ? settings.shadows.pointAtlas : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
 
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0u, lightingUniformBuffer_->id(), 0u,
 			static_cast<std::uint32_t>(sizeof(DeferredLightingUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 1u, shadowUniformBuffer_->id(), 0u,
+			static_cast<std::uint32_t>(sizeof(DeferredShadowUniforms)) } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 		{ .opBindStorageBuffer = { 0u, punctualBuffer_->id(), 0u, lightsBytes } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,

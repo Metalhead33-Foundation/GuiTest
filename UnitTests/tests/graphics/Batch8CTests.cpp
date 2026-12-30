@@ -443,3 +443,108 @@ TEST_CASE("DeferredPass feeds HdrChain::resolveWithInputs and retains per-draw U
 	HdrSceneInputs invalid;
 	CHECK_THROWS_AS(hdr.resolveWithInputs(invalid, grade, output), std::logic_error);
 }
+
+TEST_CASE("DeferredShadowInputs copies frame shadow data and DeferredPass binds shadow slots",
+		  "[deferred][batch8c]")
+{
+	using namespace Lotte::Gfx;
+
+	FrameUniforms frame {};
+	frame.ambient = glm::fvec4(0.04f, 0.05f, 0.07f, 0.85f);
+	frame.shadowParameters = glm::fvec4(1.0f, 1.0f / 1024.0f, 0.002f, 0.005f);
+	frame.shadowCascadeSplits = glm::fvec4(10.0f, 30.0f, 3.0f, 0.1f);
+	frame.shadowAtlas = glm::fvec4(3.0f, 1.0f, 2.0f, 6.0f);
+	frame.shadowQuality = glm::fvec4(3.0f, 2.0f, 4.0f, 0.0f);
+	frame.spotShadowArrayParameters[0] = glm::fvec4(1.0f, 1.0f / 512.0f, 0.001f, 2.0f);
+	frame.pointShadowArrayParameters[0] = glm::fvec4(1.0f, 1.0f / 256.0f, 0.002f, 1.0f);
+
+	const DeferredShadowInputs disabled = DeferredShadowInputs::fromFrame(frame, 0u, 0u, 0u);
+	CHECK(disabled.ambientShadowStrength == Catch::Approx(0.85f));
+	CHECK(disabled.uniforms.shadowParameters.x == 0.0f);
+	CHECK(disabled.uniforms.spotShadowArrayParameters[0].x == 0.0f);
+	CHECK(disabled.uniforms.pointShadowArrayParameters[0].x == 0.0f);
+
+	const DeferredShadowInputs enabled = DeferredShadowInputs::fromFrame(frame, 100u, 200u, 300u);
+	CHECK(enabled.directionalMap0 == 100u);
+	CHECK(enabled.spotAtlas == 200u);
+	CHECK(enabled.pointAtlas == 300u);
+	CHECK(enabled.uniforms.shadowParameters.x == 1.0f);
+	CHECK(enabled.uniforms.shadowCascadeSplits.z == 3.0f);
+	CHECK(enabled.uniforms.spotShadowArrayParameters[0].x == 1.0f);
+	CHECK(enabled.uniforms.pointShadowArrayParameters[0].x == 1.0f);
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DeferredPass deferred = DeferredPass::create(factory, 64, 64);
+	REQUIRE(deferred.isValid());
+
+	RenderTargetDescription shadowDesc;
+	shadowDesc.width = 16;
+	shadowDesc.height = 16;
+	shadowDesc.depth = true;
+	shadowDesc.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	shadowDesc.sampleable = true;
+	RenderTarget cascadeAtlas = RenderTarget::create(factory, shadowDesc);
+	RenderTarget spotAtlas = RenderTarget::create(factory, shadowDesc);
+	RenderTarget pointAtlas = RenderTarget::create(factory, shadowDesc);
+	REQUIRE(cascadeAtlas.isValid());
+	REQUIRE(spotAtlas.isValid());
+	REQUIRE(pointAtlas.isValid());
+
+	Camera camera(factory.conventions());
+	camera.lookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(1.0f, 1.0f, 0.1f, 100.0f);
+
+	DeferredLightingSettings lighting;
+	lighting.camera = camera;
+	lighting.sun.directional.direction = glm::normalize(glm::vec3(0.5f, 1.0f, 0.3f));
+	lighting.sun.directional.colour = glm::vec3(2.0f);
+	lighting.sun.ambient = glm::vec3(0.05f);
+	// Intentionally pass cascadeAtlas for both map0 and map1 to verify barrier deduplication.
+	lighting.shadows = DeferredShadowInputs::fromFrame(
+		frame,
+		cascadeAtlas.depthImage().id(),
+		spotAtlas.depthImage().id(),
+		pointAtlas.depthImage().id(),
+		cascadeAtlas.depthImage().id());
+
+	deferred.recordGeometry({}, camera, true);
+	clearOps(commands);
+	deferred.recordLighting(lighting);
+
+	const std::vector<Kld::GfxOp> ops = recordedOps(commands);
+	std::size_t cascadeBarriers = 0u;
+	std::size_t spotBarriers = 0u;
+	std::size_t pointBarriers = 0u;
+	bool boundShadowSampler = false;
+	bool boundShadowUbo = false;
+	std::array<Kld::HandleId, 5> boundShadowTex {};
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::ImageBarrier) {
+			const Kld::HandleId img = op.opt.opImageBarrier.image;
+			if (img == cascadeAtlas.depthImage().id()) ++cascadeBarriers;
+			if (img == spotAtlas.depthImage().id()) ++spotBarriers;
+			if (img == pointAtlas.depthImage().id()) ++pointBarriers;
+		} else if (op.opcode == Kld::Opcode::BindSampler && op.opt.opBindSampler.slot == 1u) {
+			boundShadowSampler = (op.opt.opBindSampler.sampler != 0u);
+		} else if (op.opcode == Kld::Opcode::BindUniformBuffer
+				   && op.opt.opBindUniformBuffer.slot == 1u) {
+			boundShadowUbo = (op.opt.opBindUniformBuffer.size == sizeof(DeferredShadowUniforms));
+		} else if (op.opcode == Kld::Opcode::BindTexture) {
+			const std::uint32_t slot = op.opt.opBindTexture.slot;
+			if (slot >= 5u && slot <= 9u) {
+				boundShadowTex[slot - 5u] = op.opt.opBindTexture.texture;
+			}
+		}
+	}
+	CHECK(cascadeBarriers == 1u);
+	CHECK(spotBarriers == 1u);
+	CHECK(pointBarriers == 1u);
+	CHECK(boundShadowSampler);
+	CHECK(boundShadowUbo);
+	CHECK(boundShadowTex[0] == cascadeAtlas.depthImage().id());
+	CHECK(boundShadowTex[1] == cascadeAtlas.depthImage().id());
+	CHECK(boundShadowTex[2] != 0u); // fallback R32F
+	CHECK(boundShadowTex[3] == spotAtlas.depthImage().id());
+	CHECK(boundShadowTex[4] == pointAtlas.depthImage().id());
+}

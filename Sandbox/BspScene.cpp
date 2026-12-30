@@ -1123,6 +1123,9 @@ void BspScene::render()
 			lSettings.sun.ambient = glm::vec3(frame_.ambient);
 			if (frame_.environmentParameters.x > 0.5f)
 				lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
+			lSettings.shadows = Lotte::Gfx::DeferredShadowInputs::fromFrame(
+				frame_,
+				cascadeShadowAtlas_.isValid() ? cascadeShadowAtlas_.depthImage() : Kld::HandleId { 0 });
 			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
 			deferredPass_->recordLighting(lSettings);
 			deferredLitImage_ = deferredPass_->litImageHandle();

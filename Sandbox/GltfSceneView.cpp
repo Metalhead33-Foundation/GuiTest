@@ -3755,7 +3755,7 @@ void GltfSceneView::render()
 	// none. One scene traversal per cascade keeps the culling code in one place.
 	const auto recordShadow = [&] {
 	const auto shadowCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
-	if (deferredEnabled_ || !shadowPass_.isValid())
+	if (!shadowPass_.isValid())
 		return;
 	const Kld::FrontFace shadowFrontFace = context_->resources().conventions().frontFace(
 		Kld::FrontFace::CounterClockwise);
@@ -4607,9 +4607,19 @@ void GltfSceneView::render()
 		lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
 		lSettings.sun.ambient = glm::vec3(frame_.ambient);
 		if (frame_.environmentParameters.x > 0.5f) {
-			lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
+			// Deferred does not sample the IBL cubemap yet; scale the flat sky approximation by the
+			// inverse residual shadow factor so `ambientShadowStrength` (`frame_.ambient.w`) darkens
+			// shadowed aisles to readable shade (~0.12 linear) rather than crushing them to near-black.
+			const float residual = std::max(1.0f - std::clamp(frame_.ambient.w, 0.0f, 0.9f), 0.15f);
+			const glm::vec3 iblApprox = glm::vec3(0.12f, 0.115f, 0.11f) / residual;
+			lSettings.sun.ambient = glm::max(lSettings.sun.ambient, iblApprox);
 		}
 		lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+		lSettings.shadows = Lotte::Gfx::DeferredShadowInputs::fromFrame(
+			frame_,
+			cascadeShadowAtlas_.isValid() ? cascadeShadowAtlas_.depthImage() : Kld::HandleId { 0 },
+			spotShadowTarget_.isValid() ? spotShadowTarget_.depthImage().id() : Kld::HandleId { 0 },
+			pointShadowAtlas_.isValid() ? pointShadowAtlas_.depthImage().id() : Kld::HandleId { 0 });
 		std::vector<Lotte::Material::PunctualLight> punctuals;
 		std::vector<Lotte::Gfx::LightBounds> lightBounds;
 		const std::uint32_t lightCount = lights_.count.x;

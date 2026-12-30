@@ -154,6 +154,67 @@ struct DeferredDraw {
 	MaterialPipelineCache* pipelineCache = nullptr;
 };
 
+/** @brief Shadow uniform block matching `deferred_lighting.comp.hlsl` `b1`. */
+struct DeferredShadowUniforms {
+	/** @brief Cascade 0 light view-projection matrix. */
+	glm::mat4 lightViewProjection { 1.0f };
+	/** @brief Cascade 1 light view-projection matrix. */
+	glm::mat4 lightViewProjection1 { 1.0f };
+	/** @brief Cascade 2 light view-projection matrix. */
+	glm::mat4 lightViewProjection2 { 1.0f };
+	/** @brief `(enabled, oneTexel, normalBias, slopeBias)` for directional cascades. */
+	glm::fvec4 shadowParameters { 0.0f };
+	/** @brief `(split0, split1, cascadeCount, blendBandFraction)`. */
+	glm::fvec4 shadowCascadeSplits { 0.0f };
+	/** @brief `(cascadeAtlasCols, cascadeAtlasRows, spotAtlasCols, pointAtlasCols)`. */
+	glm::fvec4 shadowAtlas { 0.0f };
+	/** @brief `(pcfGridSize, spotAtlasRows, pointAtlasRows, filterMode)`. */
+	glm::fvec4 shadowQuality { 0.0f };
+	/** @brief PCSS `(lightSize, blockerRadius, samples, maxPenumbra)` or VSM `(minVar, bleed, 0, 0)`. */
+	glm::fvec4 shadowFilterParameters { 0.0f };
+	/** @brief Per-slot spot shadow `(enabled, oneTexel, normalBias, lightIndex)`. */
+	std::array<glm::fvec4, MaxSpotShadowLights> spotShadowArrayParameters {};
+	/** @brief Per-slot spot shadow view-projection matrices. */
+	std::array<glm::mat4, MaxSpotShadowLights> spotShadowViewProjections {};
+	/** @brief Per-slot point shadow `(enabled, oneTexel, normalBias, lightIndex)`. */
+	std::array<glm::fvec4, MaxPointShadowLights> pointShadowArrayParameters {};
+	/** @brief Per-slot, per-face point shadow view-projection matrices. */
+	std::array<std::array<glm::mat4, 6>, MaxPointShadowLights> pointShadowViewProjections {};
+};
+static_assert(sizeof(DeferredShadowUniforms) == 2192,
+			  "DeferredShadowUniforms must match std140 layout");
+
+/** @brief Shadow map handles, constants and ambient darkening passed to @ref DeferredPass::recordLighting(). */
+struct DeferredShadowInputs {
+	/** @brief Directional cascade 0 depth image, or the combined cascade atlas when `shadowAtlas` is active. */
+	Kld::HandleId directionalMap0 = 0;
+	/** @brief Optional separate cascade 1 depth image (unused in atlas mode). */
+	Kld::HandleId directionalMap1 = 0;
+	/** @brief Optional separate cascade 2 depth image (unused in atlas mode). */
+	Kld::HandleId directionalMap2 = 0;
+	/** @brief Optional 2x2 spot shadow atlas depth image. */
+	Kld::HandleId spotAtlas = 0;
+	/** @brief Optional 6x4 point shadow face atlas depth image. */
+	Kld::HandleId pointAtlas = 0;
+	/** @brief Shadow matrices and parameters uploaded to `b1`. */
+	DeferredShadowUniforms uniforms {};
+	/** @brief Strength in `[0, 1]` by which sun shadow visibility darkens ambient radiance (`frame.ambient.w`). */
+	float ambientShadowStrength = 0.0f;
+
+	/**
+	 * @brief Populates shadow constants and handles from a @ref FrameUniforms block.
+	 *
+	 * Disables directional, spot, or point shadow flags when their corresponding handle is `0`.
+	 */
+	[[nodiscard]] MH_LOTTE_API static DeferredShadowInputs fromFrame(
+		const FrameUniforms& frame,
+		Kld::HandleId cascadeAtlasOrMap0,
+		Kld::HandleId spotShadowAtlas = 0,
+		Kld::HandleId pointShadowAtlas = 0,
+		Kld::HandleId cascadeMap1 = 0,
+		Kld::HandleId cascadeMap2 = 0) noexcept;
+};
+
 /** @brief Frame lighting inputs for @ref DeferredPass::recordLighting(). */
 struct DeferredLightingSettings {
 	Camera camera;
@@ -161,6 +222,7 @@ struct DeferredLightingSettings {
 	std::span<const Material::PunctualLight> punctualLights;
 	ClusterGrid clusterGrid;
 	const ClusterLightLists* clusterLists = nullptr;
+	DeferredShadowInputs shadows {};
 	glm::vec3 clearColor { 0.0f };
 };
 
@@ -267,14 +329,17 @@ private:
 	Lotte::Pipeline gbufferPipeline_;
 	Lotte::ComputePipeline lightingPipeline_;
 	Lotte::Sampler linearSampler_;
+	Lotte::Sampler shadowSampler_;
 	Lotte::Sampler materialSampler_;
 	Lotte::Texture whiteFallback_;
 	Lotte::Texture flatNormalFallback_;
 	Lotte::Texture blackFallback_;
+	Lotte::Texture shadowFallback_;
 
 	std::shared_ptr<Buffer> frameBuffer_;
 	std::vector<Buffer> lastGeometryBuffers_;
 	std::shared_ptr<Buffer> lightingUniformBuffer_;
+	std::shared_ptr<Buffer> shadowUniformBuffer_;
 	std::shared_ptr<Buffer> punctualBuffer_;
 	std::shared_ptr<Buffer> clusterCountBuffer_;
 	std::shared_ptr<Buffer> clusterIndexBuffer_;
