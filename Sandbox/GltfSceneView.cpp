@@ -3477,10 +3477,10 @@ void GltfSceneView::render()
 			const double avgDelta = profHostSamples_ > 0u ? (profFrameDeltaMs_ / hostN) : 0.0;
 			const double fps = avgDelta > 1e-4 ? (1000.0 / avgDelta) : 0.0;
 			const std::string_view backend = context_->rendererName();
-			Sandbox::log("Profile [%.*s %ux%u | %.1f FPS (%.2f ms) | tris=%u | draws: sh=%zu pre=%zu opq=%zu trn=%zu]",
+			Sandbox::log("Profile [%.*s %ux%u | %.1f FPS (%.2f ms) | tris=%u | draws: sh=%zu pre=%zu opq=%zu(core=%zu) trn=%zu(core=%zu)]",
 				int(backend.size()), backend.data(), unsigned(target_.width()), unsigned(target_.height()),
 				fps, avgDelta, triangles_, profShadowDraws_, profPrepassDraws_,
-				profOpaqueDraws_, profTranspDraws_);
+				profOpaqueDraws_, profCoreOpaqueDraws_, profTranspDraws_, profCoreTranspDraws_);
 			Sandbox::log("  CPU (avg ms): shadow=%.2f prep=%.2f prepass=%.2f forward=%.2f post=%.2f | record=%.2f endFrame=%.2f",
 				profShadowMs_ / cpuN, profPrepMs_ / cpuN, profPrepassMs_ / cpuN,
 				profForwardMs_ / cpuN, profPostMs_ / cpuN,
@@ -4452,12 +4452,14 @@ void GltfSceneView::render()
 		profPrepMs_ += msBetween(prepCpuStart, prepassCpuStart);
 		profPrepassDraws_ = depthPrepassDraws_.size() + staticDepthPrepassDraws_.size()
 			+ instDepthPrepassDraws_.size();
-		profOpaqueDraws_ = earlyZOpaqueBatchDraws_.size() + coreEarlyZOpaqueBatchDraws_.size()
-			+ instEarlyZOpaqueBatchDraws_.size() + coreInstEarlyZOpaqueBatchDraws_.size()
-			+ opaqueBatchDraws_.size() + coreOpaqueBatchDraws_.size()
-			+ instOpaqueBatchDraws_.size() + coreInstOpaqueBatchDraws_.size()
-			+ transmissiveBatchDraws_.size();
+		profCoreOpaqueDraws_ = coreEarlyZOpaqueBatchDraws_.size()
+			+ coreInstEarlyZOpaqueBatchDraws_.size() + coreOpaqueBatchDraws_.size()
+			+ coreInstOpaqueBatchDraws_.size();
+		profOpaqueDraws_ = earlyZOpaqueBatchDraws_.size() + instEarlyZOpaqueBatchDraws_.size()
+			+ opaqueBatchDraws_.size() + instOpaqueBatchDraws_.size()
+			+ profCoreOpaqueDraws_ + transmissiveBatchDraws_.size();
 		profTranspDraws_ = transparentRefs.size();
+		profCoreTranspDraws_ = 0u;
 	}
 
 	// Batched depth prepass: fills the scene depth buffer with colour writes disabled so skybox
@@ -4650,13 +4652,18 @@ void GltfSceneView::render()
 			}
 		}
 		if (!transparentBatchDraws_.empty()) {
-			Lotte::Gfx::ForwardPass& tp = (allTranspCore && corePass_.isValid()) ? corePass_ : pass_;
+			const bool useCore = allTranspCore && corePass_.isValid();
+			if (profileEnabled_ && useCore)
+				profCoreTranspDraws_ += transparentBatchDraws_.size();
+			Lotte::Gfx::ForwardPass& tp = useCore ? corePass_ : pass_;
 			tp.recordBatch(hdr_->sceneTarget(), frame_, transparentBatchDraws_,
 				cascadeShadowHandles, noClearOptions);
 		}
 		if (!instTransparentBatchDraws_.empty() && instancedPass_.isValid()) {
-			Lotte::Gfx::ForwardPass& itp = (allInstTranspCore && coreInstancedPass_.isValid())
-				? coreInstancedPass_ : instancedPass_;
+			const bool useCore = allInstTranspCore && coreInstancedPass_.isValid();
+			if (profileEnabled_ && useCore)
+				profCoreTranspDraws_ += instTransparentBatchDraws_.size();
+			Lotte::Gfx::ForwardPass& itp = useCore ? coreInstancedPass_ : instancedPass_;
 			itp.recordBatch(hdr_->sceneTarget(), frame_, instTransparentBatchDraws_,
 				cascadeShadowHandles, noClearOptions);
 		}

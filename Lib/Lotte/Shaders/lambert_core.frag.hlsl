@@ -435,17 +435,30 @@ FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 
     return output;
 }
 
+float2 uvForFast(uint slot, float2 uv0, float2 uv1, bool hasUvTransform) {
+    if (!hasUvTransform) {
+        return uv0;
+    }
+    const float4 row0 = materialSurface.uvRow0[slot];
+    const float4 row1 = materialSurface.uvRow1[slot];
+    const float2 uv = row0.w > 0.5 ? uv1 : uv0;
+    return float2(row0.x * uv.x + row0.y * uv.y + row0.z,
+                  row1.x * uv.x + row1.y * uv.y + row1.z);
+}
+
 #if defined(LOTTE_LAMBERT_OPAQUE_EARLYZ)
 [earlydepthstencil]
 #endif
 FragmentOutput main(VsOutput input) {
     const uint shaderFlagBits = uint(max(materialSurface.surface.z, 0.0) + 0.5);
     const bool flagsPopulated = (shaderFlagBits & 1024u) != 0u;
+    const bool hasUvTransform = !flagsPopulated || (shaderFlagBits & 256u) != 0u;
     const bool hasNormalMapFlag = !flagsPopulated || (shaderFlagBits & 8u) != 0u;
     const float3 n = normalize(input.normal);
     const float2 surfaceUv = input.uv;
 
-    const float4 baseSample = baseColourTexture.Sample(baseColourSampler, surfaceUv);
+    const float4 baseSample = baseColourTexture.Sample(baseColourSampler,
+        uvForFast(0u, surfaceUv, input.uv1, hasUvTransform));
     const float3 albedo = saturate(surface.baseColour.rgb * srgbToLinear(baseSample.rgb) * input.colour.rgb);
     const float opacity = saturate(surface.baseColour.a * baseSample.a * input.colour.a);
     float outputAlpha = opacity;
@@ -461,19 +474,22 @@ FragmentOutput main(VsOutput input) {
     float metallic = saturate(surface.surfaceParameters.x);
     float roughness = saturate(surface.surfaceParameters.y);
     if (!flagsPopulated || (shaderFlagBits & 128u) != 0u) {
-        const float4 metallicRoughness = metallicRoughnessTexture.Sample(metallicRoughnessSampler, surfaceUv);
+        const float4 metallicRoughness = metallicRoughnessTexture.Sample(metallicRoughnessSampler,
+            uvForFast(1u, surfaceUv, input.uv1, hasUvTransform));
         metallic = saturate(surface.surfaceParameters.x * metallicRoughness.b);
         roughness = saturate(surface.surfaceParameters.y * metallicRoughness.g);
     }
     const float normalScale = surface.surfaceParameters.z;
     float occlusion = 1.0;
     if (surface.flags.z != 0u) {
-        occlusion = occlusionTexture.Sample(occlusionSampler, surfaceUv).r;
+        occlusion = occlusionTexture.Sample(occlusionSampler,
+            uvForFast(3u, surfaceUv, input.uv1, hasUvTransform)).r;
     }
     float3 emissive = float3(0.0, 0.0, 0.0);
     if (surface.emissive.a > 0.0 && any(surface.emissive.rgb > 0.0)) {
         emissive = surface.emissive.rgb * (surface.emissive.a * 100.0) *
-            srgbToLinear(emissiveTexture.Sample(emissiveSampler, surfaceUv).rgb);
+            srgbToLinear(emissiveTexture.Sample(emissiveSampler,
+                uvForFast(4u, surfaceUv, input.uv1, hasUvTransform)).rgb);
     }
 
     const float safeIor = max(materialSurface.surface.x, 1.0);
@@ -488,7 +504,8 @@ FragmentOutput main(VsOutput input) {
         float3 tangent;
         float3 bitangent;
         buildTangentFrame(n, input.tangent, input.worldPosition, surfaceUv, tangent, bitangent);
-        const float3 sampledNormalRaw = normalTexture.Sample(normalSampler, surfaceUv).xyz * 2.0 - 1.0;
+        const float3 sampledNormalRaw = normalTexture.Sample(normalSampler,
+            uvForFast(2u, surfaceUv, input.uv1, hasUvTransform)).xyz * 2.0 - 1.0;
         const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
             ? float3(0.0, 0.0, 1.0) : sampledNormalRaw;
         const float2 tilt = sampledNormal.xy * normalScale;

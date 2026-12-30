@@ -1067,28 +1067,20 @@ bool isCorePbrEligible(const FrameUniforms& frame, const Material::SurfaceConsta
 			&& frame.shadowCascadeSplits.z >= 1.5f)) {
 		return false;
 	}
-	// Extended material lobes / parallax / portal / detail / macro.
+	// Extended material lobes / parallax / portal / bound detail or macro maps.
 	if (m.clearcoat.x > 0.0f
 		|| m.sheen.x > 0.0f || m.sheen.y > 0.0f || m.sheen.z > 0.0f
 		|| m.transmission.x > 0.0f || m.transmission.y > 0.0f || m.transmission.w > 0.0f
 		|| m.anisotropy.x > 0.0f
 		|| m.scatter.w > 0.0f
-		|| (m.detail.z >= 0.5f && (m.detail.x > 0.0f || m.detail.w > 0.0f))
-		|| m.macro.x > 0.0f
+		|| (m.detail.z >= 0.5f && ((m.detail.x > 0.0f && textures.detail != 0u)
+			|| (m.detail.w > 0.0f && textures.detailNormal != 0u)))
+		|| (m.macro.x > 0.0f && textures.macro != 0u)
 		|| m.portal.x > 0.5f
 		|| m.surface.w > 0.0f
 		|| textures.specular != 0u
 		|| textures.specularColour != 0u) {
 		return false;
-	}
-	// Core texture slots 0..4 must use identity UV0 (non-identity transforms / UV1 use full path).
-	for (std::size_t i = 0u; i < 5u; ++i) {
-		const glm::fvec4& r0 = m.uvRow0[i];
-		const glm::fvec4& r1 = m.uvRow1[i];
-		if (r0.x != 1.0f || r0.y != 0.0f || r0.z != 0.0f || r0.w != 0.0f
-			|| r1.x != 0.0f || r1.y != 1.0f || r1.z != 0.0f || r1.w != 0.0f) {
-			return false;
-		}
 	}
 	return true;
 }

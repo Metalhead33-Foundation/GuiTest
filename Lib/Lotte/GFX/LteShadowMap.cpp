@@ -88,6 +88,7 @@ void DirectionalShadowMap::configureCamera(
 	viewProjection = glm::orthoRH_ZO(-desc.radius, desc.radius, -desc.radius, desc.radius,
 								  desc.nearPlane, desc.farPlane) *
 					 glm::lookAt(eye, desc.centre, up);
+	configured_ = true;
 }
 
 void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& description)
@@ -539,9 +540,11 @@ void DirectionalShadowMap::applyTo(FrameUniforms& frame, std::uint32_t cascade) 
 	} else {
 		frame.lightViewProjection = viewProjection;
 	}
-	// `x` is the enable flag the fragment shader tests: a map that was never configured (`depth`
-	// empty) is not a lookup, and the shader would otherwise divide by a resolution of zero.
-	const bool enabled = !depth.empty();
+	// `x` is the enable flag the fragment shader tests: a map that was never configured is not a
+	// lookup, and the shader would otherwise divide by a resolution of zero. Use `configured_`
+	// rather than `!depth.empty()` because GPU-only callers use `configureCamera()` with no CPU
+	// depth buffer.
+	const bool enabled = configured_;
 	frame.shadowParameters = glm::fvec4(
 		enabled ? 1.0f : 0.0f, enabled ? 1.0f / float(desc.resolution) : 1.0f,
 		std::max(desc.normalBias, 0.0f), std::max(desc.slopeBias, 0.0f));

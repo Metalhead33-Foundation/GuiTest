@@ -275,6 +275,7 @@ private:
 	DirectionalShadowMapDescription desc;
 	glm::mat4 viewProjection { 1.0f };
 	std::vector<float> depth;
+	bool configured_ = false;
 	ShadowQualityTier tier_ = ShadowQualityTier::Low;
 	ShadowFilterMode filterMode_ = ShadowFilterMode::Pcf;
 	PcssSettings pcss_ {};

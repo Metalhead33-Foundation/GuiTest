@@ -532,6 +532,17 @@ TEST_CASE("The frame block carries the map's camera, texel size and biases", "[s
 	DirectionalShadowMap empty;
 	empty.applyTo(blank);
 	CHECK(blank.shadowParameters.x == Catch::Approx(0.0f));
+
+	// GPU-only callers use `configureCamera()` without allocating the CPU depth buffer; `applyTo`
+	// must still mark the shadow lookup enabled.
+	DirectionalShadowMap cameraOnly;
+	cameraOnly.configureCamera(description);
+	CHECK(cameraOnly.depths().empty());
+	FrameUniforms cameraFrame;
+	cameraOnly.applyTo(cameraFrame);
+	CHECK(cameraFrame.shadowParameters.x == Catch::Approx(1.0f));
+	CHECK(cameraFrame.shadowParameters.y == Catch::Approx(0.25f));
+	CHECK(cameraFrame.lightViewProjection == cameraOnly.lightViewProjection());
 }
 
 TEST_CASE("The reference visibility is what the shader transcribes", "[shadow][lotte]")

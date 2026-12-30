@@ -1739,3 +1739,34 @@ TEST_CASE("ForwardPass prepareBatch and recordPreparedBatch compose multiple bat
 	CHECK(clearBegins == 1u);
 }
 
+TEST_CASE("isCorePbrEligible ignores unbound default detail/macro settings",
+		  "[forwardpass][material]")
+{
+	FrameUniforms frame {};
+	frame.shadowParameters = glm::fvec4(1.0f, 1.0f / 1024.0f, 0.001f, 0.002f);
+	frame.shadowAtlas = glm::fvec4(2.0f, 2.0f, 0.0f, 0.0f);
+	frame.shadowCascadeSplits = glm::fvec4(10.0f, 30.0f, 3.0f, 0.1f);
+	Lotte::Material::SurfaceConstants surface {};
+	const MaterialSurfaceUniforms defaultMat =
+		materialSurfaceUniforms(Lotte::Material::MaterialDescription {});
+	MaterialTextureHandles textures {};
+
+	// Default `DetailSettings` has strength=0.5 and quality=Full, so without a bound detail
+	// texture it must still qualify for the lean Core-PBR shader.
+	CHECK(isCorePbrEligible(frame, surface, defaultMat, textures, false));
+
+	// Binding a detail texture or enabling clearcoat routes to the full uber-shader.
+	MaterialTextureHandles withDetail = textures;
+	withDetail.detail = 42u;
+	CHECK_FALSE(isCorePbrEligible(frame, surface, defaultMat, withDetail, false));
+
+	MaterialSurfaceUniforms coated = defaultMat;
+	coated.clearcoat.x = 0.5f;
+	CHECK_FALSE(isCorePbrEligible(frame, surface, coated, textures, false));
+
+	// Non-identity UV transforms on core slots remain Core-PBR eligible (`uvForFast`).
+	MaterialSurfaceUniforms transformed = defaultMat;
+	transformed.uvRow0[0] = glm::fvec4(2.0f, 0.0f, 0.5f, 1.0f);
+	CHECK(isCorePbrEligible(frame, surface, transformed, textures, false));
+}
+

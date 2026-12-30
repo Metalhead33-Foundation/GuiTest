@@ -644,7 +644,9 @@ private:
 	std::size_t profShadowDraws_ = 0u;
 	std::size_t profPrepassDraws_ = 0u;
 	std::size_t profOpaqueDraws_ = 0u;
+	std::size_t profCoreOpaqueDraws_ = 0u;
 	std::size_t profTranspDraws_ = 0u;
+	std::size_t profCoreTranspDraws_ = 0u;
 	static void onProfileQueryResults(const std::uint64_t* values, std::uint32_t count,
 		void* userData);
 	/// @brief Reusable per-frame batch vectors to avoid heap churn inside `render()`.
