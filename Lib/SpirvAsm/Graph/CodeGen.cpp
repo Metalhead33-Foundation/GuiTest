@@ -98,6 +98,8 @@ struct Flattener {
 	std::uint32_t nextId = 1;
 	std::vector<Node> nodes;
 	std::vector<Link> links;
+	std::set<std::string> loopBodyGroups;
+	bool keepGroupPorts = false;
 	std::string error;
 
 	bool expandScope(const std::vector<Node>& scopeNodes, const std::vector<Link>& scopeLinks,
@@ -158,28 +160,89 @@ struct Flattener {
 			const Node& node = *byId.at(localId);
 
 			if (node.kind == NodeKind::GroupInput) {
-				if (depth == 0) {
+				if (depth == 0 && !keepGroupPorts) {
 					error = "GroupInput is only valid inside a CompositeNodeDef";
 					return false;
 				}
-				for (const auto& [inPort, ref] : outerInputs) {
-					resolvedOutputs[portKey(localId, inPort)] = ref;
+				if (depth > 0) {
+					for (const auto& [inPort, ref] : outerInputs) {
+						resolvedOutputs[portKey(localId, inPort)] = ref;
+					}
+					continue;
+				}
+				Node flatNode;
+				flatNode.id = nextId++;
+				flatNode.kind = node.kind;
+				flatNode.parameters = node.parameters;
+				flatIdByLocal[localId] = flatNode.id;
+				nodes.push_back(std::move(flatNode));
+				// Dynamic outputs: map up to 64 ports so incoming links inside loop bodies resolve.
+				for (std::uint8_t p = 0; p < 64u; ++p) {
+					resolvedOutputs[portKey(localId, p)] =
+							SourceRef{flatIdByLocal[localId], p};
 				}
 				continue;
 			}
 
 			if (node.kind == NodeKind::GroupOutput) {
-				if (depth == 0) {
+				if (depth == 0 && !keepGroupPorts) {
 					error = "GroupOutput is only valid inside a CompositeNodeDef";
 					return false;
 				}
+				if (depth > 0) {
+					for (const Link& l : scopeLinks) {
+						if (l.toNode != localId) {
+							continue;
+						}
+						const auto it = resolvedOutputs.find(portKey(l.fromNode, l.fromPort));
+						if (it != resolvedOutputs.end()) {
+							outGroupOutputs[l.toPort] = it->second;
+						}
+					}
+					continue;
+				}
+				Node flatNode;
+				flatNode.id = nextId++;
+				flatNode.kind = node.kind;
+				flatNode.parameters = node.parameters;
+				flatIdByLocal[localId] = flatNode.id;
+				nodes.push_back(std::move(flatNode));
 				for (const Link& l : scopeLinks) {
 					if (l.toNode != localId) {
 						continue;
 					}
 					const auto it = resolvedOutputs.find(portKey(l.fromNode, l.fromPort));
 					if (it != resolvedOutputs.end()) {
-						outGroupOutputs[l.toPort] = it->second;
+						links.push_back(Link{it->second.nodeId, it->second.port,
+								flatIdByLocal[localId], l.toPort});
+					}
+				}
+				continue;
+			}
+
+			if (node.kind == NodeKind::RepeatLoop) {
+				const CompositeNodeDef* bodyGroup = findGroup(root, node.groupName);
+				if (bodyGroup == nullptr) {
+					error = "unknown loop body composite group: " + node.groupName;
+					return false;
+				}
+				loopBodyGroups.insert(node.groupName);
+				Node flatNode;
+				flatNode.id = nextId++;
+				flatNode.kind = node.kind;
+				flatNode.parameters = node.parameters;
+				flatNode.groupName = node.groupName;
+				flatIdByLocal[localId] = flatNode.id;
+				nodes.push_back(std::move(flatNode));
+				resolvedOutputs[portKey(localId, 0)] = SourceRef{flatIdByLocal[localId], 0};
+				for (const Link& l : scopeLinks) {
+					if (l.toNode != localId) {
+						continue;
+					}
+					const auto it = resolvedOutputs.find(portKey(l.fromNode, l.fromPort));
+					if (it != resolvedOutputs.end()) {
+						links.push_back(Link{it->second.nodeId, it->second.port,
+								flatIdByLocal[localId], l.toPort});
 					}
 				}
 				continue;
@@ -353,10 +416,17 @@ struct SpirvBuilder {
 	Word bvec3Ty = 0;
 	Word bvec4Ty = 0;
 	Word image2DTy = 0;
+	Word imageCubeTy = 0;
+	Word image2DArrayTy = 0;
 	Word samplerTy = 0;
 	Word sampledImage2DTy = 0;
+	Word sampledImageCubeTy = 0;
+	Word sampledImage2DArrayTy = 0;
+	Word ssboVec4Ty = 0;
+	Word ssboUintTy = 0;
 	Word glslStd450 = 0;
 	bool usesGlslStd450 = false;
+	Word currentBlockLabel = 0;
 
 	// Caches.
 	std::map<std::pair<Word, Word>, Word> ptrTypes;
@@ -374,6 +444,8 @@ struct SpirvBuilder {
 	Word fragCoordVar = 0;
 	std::vector<Word> interfaceVars;
 	std::map<std::uint32_t, std::pair<Word, Word>> textureVars; // paramIndex -> (image, sampler)
+	std::map<std::uint32_t, PortType> textureTypes;             // paramIndex -> Texture2D/Cube/Array
+	std::map<std::uint32_t, std::pair<Word, bool>> ssboVars;    // paramIndex -> (varId, isUint)
 	std::map<std::uint32_t, std::uint32_t> uniformSlots;        // paramIndex -> slot index
 	Word frameUboVar = 0;
 	Word materialUboVar = 0;
@@ -383,9 +455,11 @@ struct SpirvBuilder {
 
 	// Node output value map `(nodeId, outPort) -> SSA value id`.
 	std::unordered_map<std::uint64_t, Word> valueIds;
-	// TextureInput node id -> paramIndex (for TextureSample pairing).
-	std::unordered_map<std::uint32_t, std::uint32_t> texInputParamByNode;
-	// Output ports actually consumed by at least one link in the flattened graph.
+	// Active links list (swapped while emitting a RepeatLoop body).
+	const std::vector<Link>* activeLinks = nullptr;
+	// Resource handle propagation `(nodeId, outPort) -> logical paramIndex`.
+	std::unordered_map<std::uint64_t, std::uint32_t> resourceParamByPort;
+	// Output ports actually consumed by at least one link in the active scope.
 	std::unordered_set<std::uint64_t> usedOutputs;
 
 	std::string error;
@@ -589,55 +663,162 @@ struct SpirvBuilder {
 		return varId;
 	}
 
+	void ensureSamplerType()
+	{
+		if (samplerTy == 0) {
+			samplerTy = alloc();
+			typesConstsVars.op(spv::Op::OpTypeSampler, {samplerTy});
+		}
+	}
+
 	void ensureTextureTypes()
 	{
 		if (image2DTy != 0) {
 			return;
 		}
+		ensureSamplerType();
 		image2DTy = alloc();
-		samplerTy = alloc();
 		sampledImage2DTy = alloc();
 		typesConstsVars.op(spv::Op::OpTypeImage,
 				{image2DTy, floatTy, Spirv::word(spv::Dim::Dim2D), 0u, 0u, 0u, 1u,
 						Spirv::word(spv::ImageFormat::Unknown)});
-		typesConstsVars.op(spv::Op::OpTypeSampler, {samplerTy});
 		typesConstsVars.op(spv::Op::OpTypeSampledImage, {sampledImage2DTy, image2DTy});
 	}
 
-	void declareResources()
+	void ensureCubeTextureTypes()
 	{
-		// Gather unique reachable TextureInput, UniformParam and Time nodes.
-		std::set<std::uint32_t> texParams;
+		if (imageCubeTy != 0) {
+			return;
+		}
+		ensureSamplerType();
+		imageCubeTy = alloc();
+		sampledImageCubeTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeImage,
+				{imageCubeTy, floatTy, Spirv::word(spv::Dim::Cube), 0u, 0u, 0u, 1u,
+						Spirv::word(spv::ImageFormat::Unknown)});
+		typesConstsVars.op(spv::Op::OpTypeSampledImage, {sampledImageCubeTy, imageCubeTy});
+	}
+
+	void ensureArray2DTextureTypes()
+	{
+		if (image2DArrayTy != 0) {
+			return;
+		}
+		ensureSamplerType();
+		image2DArrayTy = alloc();
+		sampledImage2DArrayTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeImage,
+				{image2DArrayTy, floatTy, Spirv::word(spv::Dim::Dim2D), 0u, 1u, 0u, 1u,
+						Spirv::word(spv::ImageFormat::Unknown)});
+		typesConstsVars.op(spv::Op::OpTypeSampledImage, {sampledImage2DArrayTy, image2DArrayTy});
+	}
+
+	Word ensureSsboStructType(bool isUint)
+	{
+		Word& cached = isUint ? ssboUintTy : ssboVec4Ty;
+		if (cached != 0) {
+			return cached;
+		}
+		const Word elemTy = isUint ? uintTy : vec4Ty;
+		const Word stride = isUint ? 4u : 16u;
+		const Word arrTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeRuntimeArray, {arrTy, elemTy});
+		decorations.op(spv::Op::OpDecorate,
+				{arrTy, Spirv::word(spv::Decoration::ArrayStride), stride});
+
+		cached = alloc();
+		typesConstsVars.op(spv::Op::OpTypeStruct, {cached, arrTy});
+		// Pure Vulkan 1.0 read-only storage buffer: Uniform storage class + BufferBlock.
+		decorations.op(spv::Op::OpDecorate,
+				{cached, Spirv::word(spv::Decoration::BufferBlock)});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{cached, 0u, Spirv::word(spv::Decoration::Offset), 0u});
+		decorations.op(spv::Op::OpMemberDecorate,
+				{cached, 0u, Spirv::word(spv::Decoration::NonWritable)});
+		names.opWithName(spv::Op::OpName, {}, cached,
+				isUint ? "GraphUintBuffer" : "GraphVec4Buffer");
+		names.opMemberName(cached, 0u, "data");
+		return cached;
+	}
+
+	bool declareResources()
+	{
+		// Gather unique reachable textures, SSBOs, UniformParam and Time across top-level + loop bodies.
+		std::map<std::uint32_t, PortType> texParams;
+		std::map<std::uint32_t, bool> ssboParams;
 		std::map<std::uint32_t, std::vector<float>> uniformDefaults;
 		bool needsTime = false;
 
-		for (const Node& node : flat.nodes) {
-			if (node.kind == NodeKind::TextureInput) {
-				const std::uint32_t p = paramIndexOf(node);
-				texParams.insert(p);
-				texInputParamByNode[node.id] = p;
-			} else if (node.kind == NodeKind::UniformParam) {
-				const std::uint32_t p = paramIndexOf(node);
-				if (uniformDefaults.find(p) == uniformDefaults.end()) {
-					uniformDefaults[p] = {
-						paramOr(node, 1, 0.0f),
-						paramOr(node, 2, 0.0f),
-						paramOr(node, 3, 0.0f),
-						paramOr(node, 4, 0.0f),
-					};
+		const auto scanNodes = [&](const std::vector<Node>& scopeNodes) -> bool {
+			for (const Node& node : scopeNodes) {
+				if (node.kind == NodeKind::TextureInput ||
+						node.kind == NodeKind::TextureCubeInput ||
+						node.kind == NodeKind::Texture2DArrayInput) {
+					const std::uint32_t p = paramIndexOf(node);
+					const PortType ty = node.kind == NodeKind::TextureCubeInput
+							? PortType::TextureCube
+							: (node.kind == NodeKind::Texture2DArrayInput
+									? PortType::Texture2DArray
+									: PortType::Texture2D);
+					if (const auto it = texParams.find(p); it != texParams.end() && it->second != ty) {
+						error = "conflicting texture types share parameter index " + std::to_string(p);
+						return false;
+					}
+					texParams[p] = ty;
+				} else if (node.kind == NodeKind::StorageBufferInput) {
+					const std::uint32_t p = paramIndexOf(node);
+					const bool isUint = paramOr(node, 1, 0.0f) > 0.5f;
+					if (const auto it = ssboParams.find(p);
+							it != ssboParams.end() && it->second != isUint) {
+						error = "conflicting storage buffer element types share parameter index " +
+								std::to_string(p);
+						return false;
+					}
+					ssboParams[p] = isUint;
+				} else if (node.kind == NodeKind::UniformParam) {
+					const std::uint32_t p = paramIndexOf(node);
+					if (uniformDefaults.find(p) == uniformDefaults.end()) {
+						uniformDefaults[p] = {
+							paramOr(node, 1, 0.0f),
+							paramOr(node, 2, 0.0f),
+							paramOr(node, 3, 0.0f),
+							paramOr(node, 4, 0.0f),
+						};
+					}
+				} else if (node.kind == NodeKind::Time) {
+					needsTime = true;
 				}
-			} else if (node.kind == NodeKind::Time) {
-				needsTime = true;
+			}
+			return true;
+		};
+
+		if (!scanNodes(flat.nodes)) {
+			return false;
+		}
+		for (const CompositeNodeDef& group : flat.groups) {
+			if (!scanNodes(group.nodes)) {
+				return false;
 			}
 		}
 
 		// Tight sequential texture/sampler slot allocation.
 		if (!texParams.empty()) {
-			ensureTextureTypes();
-			const Word pImg = ptrType(spv::StorageClass::UniformConstant, image2DTy);
+			ensureSamplerType();
 			const Word pSmp = ptrType(spv::StorageClass::UniformConstant, samplerTy);
 			std::uint32_t slot = options.firstTextureSlot;
-			for (const std::uint32_t p : texParams) {
+			for (const auto& [p, ty] : texParams) {
+				Word imgTy = 0;
+				if (ty == PortType::TextureCube) {
+					ensureCubeTextureTypes();
+					imgTy = imageCubeTy;
+				} else if (ty == PortType::Texture2DArray) {
+					ensureArray2DTextureTypes();
+					imgTy = image2DArrayTy;
+				} else {
+					ensureTextureTypes();
+					imgTy = image2DTy;
+				}
+				const Word pImg = ptrType(spv::StorageClass::UniformConstant, imgTy);
 				const Word imgVar = alloc();
 				const Word smpVar = alloc();
 				typesConstsVars.op(spv::Op::OpVariable,
@@ -664,8 +845,35 @@ struct SpirvBuilder {
 				names.opWithName(spv::Op::OpName, {}, smpVar, smpName);
 
 				textureVars[p] = {imgVar, smpVar};
+				textureTypes[p] = ty;
 				layout.textures.push_back(GeneratedTextureBinding{
-						p, options.textureDescriptorSet, slot, options.samplerDescriptorSet, slot});
+						p, options.textureDescriptorSet, slot, options.samplerDescriptorSet, slot,
+						ty});
+				++slot;
+			}
+		}
+
+		// Tight sequential read-only storage buffer slot allocation.
+		if (!ssboParams.empty()) {
+			std::uint32_t slot = options.firstStorageBufferSlot;
+			for (const auto& [p, isUint] : ssboParams) {
+				const Word structTy = ensureSsboStructType(isUint);
+				const Word pStruct = ptrType(spv::StorageClass::Uniform, structTy);
+				const Word bufVar = alloc();
+				typesConstsVars.op(spv::Op::OpVariable,
+						{pStruct, bufVar, Spirv::word(spv::StorageClass::Uniform)});
+				decorations.op(spv::Op::OpDecorate,
+						{bufVar, Spirv::word(spv::Decoration::DescriptorSet),
+								options.storageBufferDescriptorSet});
+				decorations.op(spv::Op::OpDecorate,
+						{bufVar, Spirv::word(spv::Decoration::Binding), slot});
+				char bufName[48];
+				std::snprintf(bufName, sizeof(bufName), "ssbo_%u", p);
+				names.opWithName(spv::Op::OpName, {}, bufVar, bufName);
+
+				ssboVars[p] = {bufVar, isUint};
+				layout.storageBuffers.push_back(GeneratedStorageBufferBinding{
+						p, options.storageBufferDescriptorSet, slot, isUint ? 4u : 16u, isUint});
 				++slot;
 			}
 		}
@@ -730,6 +938,7 @@ struct SpirvBuilder {
 			}
 			layout.materialUniformBytes = slot * 16u;
 		}
+		return true;
 	}
 
 	// --- Emission helpers ---
@@ -821,9 +1030,27 @@ struct SpirvBuilder {
 		return id;
 	}
 
+	const Link* activeIncoming(std::uint32_t nodeId, std::uint8_t port) const
+	{
+		return findIncomingLink(activeLinks != nullptr ? *activeLinks : flat.links, nodeId, port);
+	}
+
+	std::optional<std::uint32_t> resourceParamOfInput(std::uint32_t nodeId, std::uint8_t port) const
+	{
+		const Link* l = activeIncoming(nodeId, port);
+		if (l == nullptr) {
+			return std::nullopt;
+		}
+		const auto it = resourceParamByPort.find(portKey(l->fromNode, l->fromPort));
+		if (it == resourceParamByPort.end()) {
+			return std::nullopt;
+		}
+		return it->second;
+	}
+
 	std::optional<Word> inputIfLinked(std::uint32_t nodeId, std::uint8_t port) const
 	{
-		const Link* l = findIncomingLink(flat.links, nodeId, port);
+		const Link* l = activeIncoming(nodeId, port);
 		if (l == nullptr) {
 			return std::nullopt;
 		}
@@ -1131,20 +1358,23 @@ struct SpirvBuilder {
 			return true;
 		}
 		case NodeKind::TextureInput:
-			return true; // Paired at TextureSample sites.
+		case NodeKind::TextureCubeInput:
+		case NodeKind::Texture2DArrayInput:
+		case NodeKind::StorageBufferInput:
+			resourceParamByPort[portKey(id, 0)] = paramIndexOf(node);
+			return true; // Paired at sample / load sites and forwarded across loops.
+
+		case NodeKind::GroupInput:
+		case NodeKind::GroupOutput:
+			return true; // Wired by RepeatLoop emitter.
 
 		case NodeKind::TextureSample: {
-			const Link* texLink = findIncomingLink(flat.links, id, 0);
-			if (texLink == nullptr) {
-				error = "TextureSample node has unconnected texture input";
-				return false;
-			}
-			const auto pIt = texInputParamByNode.find(texLink->fromNode);
-			if (pIt == texInputParamByNode.end()) {
+			const auto pOpt = resourceParamOfInput(id, 0);
+			if (!pOpt.has_value()) {
 				error = "TextureSample texture input must come from a TextureInput node";
 				return false;
 			}
-			const auto [imgVar, smpVar] = textureVars.at(pIt->second);
+			const auto [imgVar, smpVar] = textureVars.at(*pOpt);
 			const Word img = unaryOp(spv::Op::OpLoad, image2DTy, imgVar);
 			const Word smp = unaryOp(spv::Op::OpLoad, samplerTy, smpVar);
 			const Word combined = binOp(spv::Op::OpSampledImage, sampledImage2DTy, img, smp);
@@ -1163,17 +1393,12 @@ struct SpirvBuilder {
 		}
 
 		case NodeKind::TextureSampleLod: {
-			const Link* texLink = findIncomingLink(flat.links, id, 0);
-			if (texLink == nullptr) {
-				error = "TextureSampleLod node has unconnected texture input";
-				return false;
-			}
-			const auto pIt = texInputParamByNode.find(texLink->fromNode);
-			if (pIt == texInputParamByNode.end()) {
+			const auto pOpt = resourceParamOfInput(id, 0);
+			if (!pOpt.has_value()) {
 				error = "TextureSampleLod texture input must come from a TextureInput node";
 				return false;
 			}
-			const auto [imgVar, smpVar] = textureVars.at(pIt->second);
+			const auto [imgVar, smpVar] = textureVars.at(*pOpt);
 			const Word img = unaryOp(spv::Op::OpLoad, image2DTy, imgVar);
 			const Word smp = unaryOp(spv::Op::OpLoad, samplerTy, smpVar);
 			const Word combined = binOp(spv::Op::OpSampledImage, sampledImage2DTy, img, smp);
@@ -1188,6 +1413,255 @@ struct SpirvBuilder {
 			setOut(id, 0, res);
 			return true;
 		}
+
+		case NodeKind::SampleCubeLod: {
+			const auto pOpt = resourceParamOfInput(id, 0);
+			if (!pOpt.has_value()) {
+				error = "SampleCubeLod texture input must come from a TextureCubeInput node";
+				return false;
+			}
+			const auto [imgVar, smpVar] = textureVars.at(*pOpt);
+			const Word img = unaryOp(spv::Op::OpLoad, imageCubeTy, imgVar);
+			const Word smp = unaryOp(spv::Op::OpLoad, samplerTy, smpVar);
+			const Word combined = binOp(spv::Op::OpSampledImage, sampledImageCubeTy, img, smp);
+			const Word dir = inputOr(id, 1, constVec3(0.0f, 1.0f, 0.0f));
+			const Word lod = inputOr(id, 2, constFloat(0.0f));
+			const Word res = alloc();
+			body.op(spv::Op::OpImageSampleExplicitLod,
+					{vec4Ty, res, combined, dir,
+							Spirv::word(spv::ImageOperandsMask::Lod), lod});
+			setOut(id, 0, res);
+			return true;
+		}
+
+		case NodeKind::SampleTexture2DArrayLod: {
+			const auto pOpt = resourceParamOfInput(id, 0);
+			if (!pOpt.has_value()) {
+				error = "SampleTexture2DArrayLod texture input must come from a Texture2DArrayInput node";
+				return false;
+			}
+			const auto [imgVar, smpVar] = textureVars.at(*pOpt);
+			const Word img = unaryOp(spv::Op::OpLoad, image2DArrayTy, imgVar);
+			const Word smp = unaryOp(spv::Op::OpLoad, samplerTy, smpVar);
+			const Word combined = binOp(spv::Op::OpSampledImage, sampledImage2DArrayTy, img, smp);
+			const Word uv = inputOr(id, 1, constVec2(0.0f, 0.0f));
+			const Word layer = inputOr(id, 2, constFloat(0.0f));
+			const Word lod = inputOr(id, 3, constFloat(0.0f));
+			const Word coord = construct(vec3Ty,
+					{extract(floatTy, uv, 0), extract(floatTy, uv, 1), layer});
+			const Word res = alloc();
+			body.op(spv::Op::OpImageSampleExplicitLod,
+					{vec4Ty, res, combined, coord,
+							Spirv::word(spv::ImageOperandsMask::Lod), lod});
+			setOut(id, 0, res);
+			return true;
+		}
+
+		case NodeKind::StorageBufferLoadVec4: {
+			const auto pOpt = resourceParamOfInput(id, 0);
+			if (!pOpt.has_value()) {
+				error = "StorageBufferLoadVec4 input must come from a StorageBufferInput node";
+				return false;
+			}
+			const auto [bufVar, isUint] = ssboVars.at(*pOpt);
+			if (isUint) {
+				error = "StorageBufferLoadVec4 cannot load from a uint[] storage buffer";
+				return false;
+			}
+			const Word safeIdx = extInst(floatTy, GLSLstd450FMax,
+					{inputOr(id, 1, constFloat(0.0f)), constFloat(0.0f)});
+			const Word idxU = unaryOp(spv::Op::OpConvertFToU, uintTy, safeIdx);
+			const Word pVec4 = ptrType(spv::StorageClass::Uniform, vec4Ty);
+			const Word ptr = alloc();
+			body.op(spv::Op::OpAccessChain, {pVec4, ptr, bufVar, constUint(0u), idxU});
+			setOut(id, 0, unaryOp(spv::Op::OpLoad, vec4Ty, ptr));
+			return true;
+		}
+
+		case NodeKind::StorageBufferLoadUint: {
+			const auto pOpt = resourceParamOfInput(id, 0);
+			if (!pOpt.has_value()) {
+				error = "StorageBufferLoadUint input must come from a StorageBufferInput node";
+				return false;
+			}
+			const auto [bufVar, isUint] = ssboVars.at(*pOpt);
+			if (!isUint) {
+				error = "StorageBufferLoadUint cannot load from a vec4[] storage buffer";
+				return false;
+			}
+			const Word safeIdx = extInst(floatTy, GLSLstd450FMax,
+					{inputOr(id, 1, constFloat(0.0f)), constFloat(0.0f)});
+			const Word idxU = unaryOp(spv::Op::OpConvertFToU, uintTy, safeIdx);
+			const Word pUint = ptrType(spv::StorageClass::Uniform, uintTy);
+			const Word ptr = alloc();
+			body.op(spv::Op::OpAccessChain, {pUint, ptr, bufVar, constUint(0u), idxU});
+			const Word loaded = unaryOp(spv::Op::OpLoad, uintTy, ptr);
+			setOut(id, 0, unaryOp(spv::Op::OpConvertUToF, floatTy, loaded));
+			return true;
+		}
+
+		case NodeKind::RepeatLoop: {
+			const CompositeNodeDef* bodyGroup = findGroup(flat, node.groupName);
+			if (bodyGroup == nullptr) {
+				error = "flattened RepeatLoop references missing body group: " + node.groupName;
+				return false;
+			}
+			const float maxRaw = paramOr(node, 0, 64.0f);
+			const std::uint32_t maxIter = maxRaw > 0.0f
+					? static_cast<std::uint32_t>(std::lround(maxRaw))
+					: 64u;
+			const Word safeCountF = extInst(floatTy, GLSLstd450FMax,
+					{inputOr(id, 0, constFloat(0.0f)), constFloat(0.0f)});
+			const Word countRawU = unaryOp(spv::Op::OpConvertFToU, uintTy, safeCountF);
+			const Word maxConst = constUint(maxIter);
+			const Word isOver = binOp(spv::Op::OpUGreaterThan, boolTy, countRawU, maxConst);
+			const Word countU = alloc();
+			body.op(spv::Op::OpSelect, {uintTy, countU, isOver, maxConst, countRawU});
+			const Word initState = inputOr(id, 1, constVec4(0.0f, 0.0f, 0.0f, 0.0f));
+
+			// Capture invariant inputs (ports >= 2) from the enclosing scope before switching state.
+			std::vector<std::optional<Word>> invValues(bodyGroup->inputs.size());
+			std::vector<std::optional<std::uint32_t>> invResources(bodyGroup->inputs.size());
+			for (std::size_t p = 2; p < bodyGroup->inputs.size(); ++p) {
+				const auto up = static_cast<std::uint8_t>(p);
+				invValues[p] = inputIfLinked(id, up);
+				invResources[p] = resourceParamOfInput(id, up);
+			}
+
+			const Word preheaderLabel = currentBlockLabel;
+			const Word headerLabel = alloc();
+			const Word bodyLabel = alloc();
+			const Word continueLabel = alloc();
+			const Word mergeLabel = alloc();
+			const Word iPhi = alloc();
+			const Word statePhi = alloc();
+			const Word iFloat = alloc();
+
+			// Emit the loop body into a temporary section so nextState is known for header OpPhi.
+			SpirvSection outerBody = std::move(body);
+			body = SpirvSection{};
+			const auto savedValues = std::move(valueIds);
+			const auto savedResources = std::move(resourceParamByPort);
+			const auto savedUsed = std::move(usedOutputs);
+			const auto savedLinks = activeLinks;
+			const Word savedBlockLabel = currentBlockLabel;
+
+			valueIds.clear();
+			resourceParamByPort.clear();
+			usedOutputs.clear();
+			activeLinks = &bodyGroup->links;
+			currentBlockLabel = bodyLabel;
+
+			for (const Link& l : bodyGroup->links) {
+				usedOutputs.insert(portKey(l.fromNode, l.fromPort));
+			}
+
+			// Seed GroupInput outputs inside the loop body.
+			for (const Node& bn : bodyGroup->nodes) {
+				if (bn.kind == NodeKind::GroupInput) {
+					body.op(spv::Op::OpConvertUToF, {floatTy, iFloat, iPhi});
+					setOut(bn.id, 0, iFloat);
+					setOut(bn.id, 1, statePhi);
+					for (std::size_t p = 2; p < bodyGroup->inputs.size(); ++p) {
+						const auto up = static_cast<std::uint8_t>(p);
+						if (invValues[p].has_value()) {
+							setOut(bn.id, up, *invValues[p]);
+						}
+						if (invResources[p].has_value()) {
+							resourceParamByPort[portKey(bn.id, up)] = *invResources[p];
+						}
+					}
+				}
+			}
+
+			Word nextState = statePhi;
+			bool bodyOk = true;
+			for (const Node& bn : bodyGroup->nodes) {
+				if (bn.kind == NodeKind::GroupInput || bn.kind == NodeKind::GroupOutput) {
+					continue;
+				}
+				if (!emitNode(bn)) {
+					bodyOk = false;
+					break;
+				}
+			}
+			if (bodyOk) {
+				for (const Node& bn : bodyGroup->nodes) {
+					if (bn.kind == NodeKind::GroupOutput) {
+						nextState = inputOr(bn.id, 0, statePhi);
+						break;
+					}
+				}
+			}
+
+			const Word bodyEndLabel = currentBlockLabel;
+			SpirvSection loopBodySec = std::move(body);
+			body = std::move(outerBody);
+			valueIds = savedValues;
+			resourceParamByPort = savedResources;
+			usedOutputs = savedUsed;
+			activeLinks = savedLinks;
+			currentBlockLabel = savedBlockLabel;
+			if (!bodyOk) {
+				return false;
+			}
+			(void)bodyEndLabel;
+
+			// Emit structured Vulkan 1.0 loop CFG with OpLoopMerge and header OpPhi.
+			const Word iNext = alloc();
+			body.op(spv::Op::OpBranch, {headerLabel});
+			body.op(spv::Op::OpLabel, {headerLabel});
+			body.op(spv::Op::OpPhi, {uintTy, iPhi, constUint(0u), preheaderLabel, iNext, continueLabel});
+			body.op(spv::Op::OpPhi, {vec4Ty, statePhi, initState, preheaderLabel, nextState, continueLabel});
+			const Word cond = binOp(spv::Op::OpULessThan, boolTy, iPhi, countU);
+			body.op(spv::Op::OpLoopMerge,
+					{mergeLabel, continueLabel, Spirv::word(spv::LoopControlMask::MaskNone)});
+			body.op(spv::Op::OpBranchConditional, {cond, bodyLabel, mergeLabel});
+
+			body.op(spv::Op::OpLabel, {bodyLabel});
+			body.words.insert(body.words.end(), loopBodySec.words.begin(), loopBodySec.words.end());
+			body.op(spv::Op::OpBranch, {continueLabel});
+
+			body.op(spv::Op::OpLabel, {continueLabel});
+			body.op(spv::Op::OpIAdd, {uintTy, iNext, iPhi, constUint(1u)});
+			body.op(spv::Op::OpBranch, {headerLabel});
+
+			body.op(spv::Op::OpLabel, {mergeLabel});
+			currentBlockLabel = mergeLabel;
+			setOut(id, 0, statePhi);
+			return true;
+		}
+
+		// --- Additional math & derivatives ---
+		case NodeKind::FloatMod: {
+			const Word a = inputOr(id, 0, constFloat(0.0f));
+			const Word b = inputOr(id, 1, constFloat(1.0f));
+			const Word absB = extInst(floatTy, GLSLstd450FAbs, {b});
+			const Word safeAbsB = extInst(floatTy, GLSLstd450FMax, {absB, constFloat(1e-6f)});
+			const Word isNeg = binOp(spv::Op::OpFOrdLessThan, boolTy, b, constFloat(0.0f));
+			const Word safeB = selectFloat(isNeg, unaryOp(spv::Op::OpFNegate, floatTy, safeAbsB), safeAbsB);
+			const Word q = extInst(floatTy, GLSLstd450Floor, {binOp(spv::Op::OpFDiv, floatTy, a, safeB)});
+			setOut(id, 0, binOp(spv::Op::OpFSub, floatTy, a, binOp(spv::Op::OpFMul, floatTy, safeB, q)));
+			return true;
+		}
+		case NodeKind::FloatAtan2:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450Atan2,
+							{inputOr(id, 0, constFloat(0.0f)), inputOr(id, 1, constFloat(1.0f))}));
+			return true;
+		case NodeKind::Vec3Refract:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450Refract,
+							{inputOr(id, 0, constVec3(0.0f, -1.0f, 0.0f)),
+									inputOr(id, 1, constVec3(0.0f, 1.0f, 0.0f)),
+									inputOr(id, 2, constFloat(1.0f / 1.5f))}));
+			return true;
+		case NodeKind::DdxFloat:
+			setOut(id, 0, unaryOp(spv::Op::OpDPdx, floatTy, inputOr(id, 0, constFloat(0.0f))));
+			return true;
+		case NodeKind::DdyFloat:
+			setOut(id, 0, unaryOp(spv::Op::OpDPdy, floatTy, inputOr(id, 0, constFloat(0.0f))));
+			return true;
 
 		// --- Transcendental / fast math ---
 		case NodeKind::FloatExp:
@@ -1326,6 +1800,24 @@ struct SpirvBuilder {
 			}
 			if (usedOutputs.count(portKey(id, 8)) != 0) {
 				setOut(id, 8, loadVec4(8u)); // shadowParameters
+			}
+			if (usedOutputs.count(portKey(id, 9)) != 0) {
+				setOut(id, 9, loadVec4(13u)); // environmentParameters
+			}
+			if (usedOutputs.count(portKey(id, 10)) != 0) {
+				setOut(id, 10, loadVec4(9u)); // shadowCascadeSplits
+			}
+			if (usedOutputs.count(portKey(id, 11)) != 0) {
+				setOut(id, 11, loadMat4(2u)); // lightViewProjection1
+			}
+			if (usedOutputs.count(portKey(id, 12)) != 0) {
+				setOut(id, 12, loadMat4(3u)); // lightViewProjection2
+			}
+			if (usedOutputs.count(portKey(id, 13)) != 0) {
+				setOut(id, 13, loadMat4(10u)); // spotViewProjection
+			}
+			if (usedOutputs.count(portKey(id, 14)) != 0) {
+				setOut(id, 14, loadVec4(11u)); // spotShadowParameters
 			}
 			return true;
 		}
@@ -1795,8 +2287,6 @@ struct SpirvBuilder {
 			return true;
 		}
 
-		case NodeKind::GroupInput:
-		case NodeKind::GroupOutput:
 		case NodeKind::GroupInstance:
 			error = "unflattened composite group node reached code generation";
 			return false;
@@ -1897,6 +2387,7 @@ struct SpirvBuilder {
 				body.op(spv::Op::OpLabel, {killBlock});
 				body.op(spv::Op::OpKill);
 				body.op(spv::Op::OpLabel, {mergeBlock});
+				currentBlockLabel = mergeBlock;
 			} else {
 				layout.usesEarlyFragmentTests = true;
 			}
@@ -1975,6 +2466,7 @@ struct SpirvBuilder {
 			body.op(spv::Op::OpLabel, {killBlock});
 			body.op(spv::Op::OpKill);
 			body.op(spv::Op::OpLabel, {mergeBlock});
+			currentBlockLabel = mergeBlock;
 		} else {
 			layout.usesEarlyFragmentTests = true;
 		}
@@ -2038,10 +2530,15 @@ struct SpirvBuilder {
 		layout.vertexObjectUniformBinding = options.vertexObjectUniformBinding;
 
 		ensureBaseTypes();
+		const Word entryBlock = alloc();
+		currentBlockLabel = entryBlock;
+		activeLinks = &flat.links;
 		for (const Link& l : flat.links) {
 			usedOutputs.insert(portKey(l.fromNode, l.fromPort));
 		}
-		declareResources();
+		if (!declareResources()) {
+			return {};
+		}
 
 		const Node* sink = nullptr;
 		for (const Node& node : flat.nodes) {
@@ -2078,7 +2575,6 @@ struct SpirvBuilder {
 		const Word fnTy = alloc();
 		typesConstsVars.op(spv::Op::OpTypeFunction, {fnTy, voidTy});
 		const Word mainFn = alloc();
-		const Word entryBlock = alloc();
 		names.opWithName(spv::Op::OpName, {}, mainFn, "main");
 
 		SpirvSection functions;
@@ -2153,37 +2649,56 @@ std::uint64_t hashFlat(const Graph& flat, const CodeGenOptions& options)
 	hashU32(h, options.samplerDescriptorSet);
 	hashU32(h, options.uniformDescriptorSet);
 	hashU32(h, options.firstTextureSlot);
+	hashU32(h, options.storageBufferDescriptorSet);
+	hashU32(h, options.firstStorageBufferSlot);
 	hashU32(h, options.frameUniformBinding);
 	hashU32(h, options.materialUniformBinding);
 	hashU32(h, options.vertexFrameUniformBinding);
 	hashU32(h, options.vertexObjectUniformBinding);
 
-	hashU32(h, static_cast<std::uint32_t>(flat.nodes.size()));
-	for (const Node& node : flat.nodes) {
-		hashU32(h, node.id);
-		hashU32(h, static_cast<std::uint32_t>(node.kind));
-		if (node.kind == NodeKind::UniformParam) {
-			// Defaults intentionally excluded so material instances share compiled binaries.
-			hashU32(h, paramIndexOf(node));
-		} else {
-			hashU32(h, static_cast<std::uint32_t>(node.parameters.size()));
-			for (const float f : node.parameters) {
-				hashFloat(h, f);
+	const auto hashScope = [&](const std::vector<Node>& nodes, const std::vector<Link>& links) {
+		hashU32(h, static_cast<std::uint32_t>(nodes.size()));
+		for (const Node& node : nodes) {
+			hashU32(h, node.id);
+			hashU32(h, static_cast<std::uint32_t>(node.kind));
+			if (node.kind == NodeKind::RepeatLoop || node.kind == NodeKind::GroupInstance) {
+				hashU32(h, static_cast<std::uint32_t>(node.groupName.size()));
+				for (const char c : node.groupName) {
+					hashU32(h, static_cast<std::uint32_t>(static_cast<unsigned char>(c)));
+				}
+			}
+			if (node.kind == NodeKind::UniformParam) {
+				// Defaults intentionally excluded so material instances share compiled binaries.
+				hashU32(h, paramIndexOf(node));
+			} else {
+				hashU32(h, static_cast<std::uint32_t>(node.parameters.size()));
+				for (const float f : node.parameters) {
+					hashFloat(h, f);
+				}
 			}
 		}
-	}
+		std::vector<Link> sortedLinks = links;
+		std::sort(sortedLinks.begin(), sortedLinks.end(), [](const Link& a, const Link& b) {
+			return std::tie(a.toNode, a.toPort, a.fromNode, a.fromPort) <
+					std::tie(b.toNode, b.toPort, b.fromNode, b.fromPort);
+		});
+		hashU32(h, static_cast<std::uint32_t>(sortedLinks.size()));
+		for (const Link& link : sortedLinks) {
+			hashU32(h, link.fromNode);
+			hashU32(h, link.fromPort);
+			hashU32(h, link.toNode);
+			hashU32(h, link.toPort);
+		}
+	};
 
-	std::vector<Link> sortedLinks = flat.links;
-	std::sort(sortedLinks.begin(), sortedLinks.end(), [](const Link& a, const Link& b) {
-		return std::tie(a.toNode, a.toPort, a.fromNode, a.fromPort) <
-				std::tie(b.toNode, b.toPort, b.fromNode, b.fromPort);
-	});
-	hashU32(h, static_cast<std::uint32_t>(sortedLinks.size()));
-	for (const Link& link : sortedLinks) {
-		hashU32(h, link.fromNode);
-		hashU32(h, link.fromPort);
-		hashU32(h, link.toNode);
-		hashU32(h, link.toPort);
+	hashScope(flat.nodes, flat.links);
+	hashU32(h, static_cast<std::uint32_t>(flat.groups.size()));
+	for (const CompositeNodeDef& group : flat.groups) {
+		hashU32(h, static_cast<std::uint32_t>(group.name.size()));
+		for (const char c : group.name) {
+			hashU32(h, static_cast<std::uint32_t>(static_cast<unsigned char>(c)));
+		}
+		hashScope(group.nodes, group.links);
 	}
 	return h;
 }
@@ -2202,7 +2717,7 @@ bool flattenGraph(const Graph& graph, Graph& outFlat, std::string* error)
 		return false;
 	}
 
-	Flattener flattener{graph, 1, {}, {}, {}};
+	Flattener flattener{graph, 1, {}, {}, {}, false, {}};
 	std::unordered_map<std::uint8_t, SourceRef> dummyInputs;
 	std::unordered_map<std::uint8_t, SourceRef> dummyOutputs;
 	if (!flattener.expandScope(graph.nodes, graph.links, dummyInputs, 0, dummyOutputs)) {
@@ -2270,6 +2785,99 @@ bool flattenGraph(const Graph& graph, Graph& outFlat, std::string* error)
 		}
 		outFlat.links.push_back(Link{remap.at(l.fromNode), l.fromPort, remap.at(l.toNode), l.toPort});
 	}
+
+	// Flatten and prune every RepeatLoop body group transitively reachable from the sink.
+	std::vector<std::string> pendingBodies;
+	std::set<std::string> processedBodies;
+	for (const Node& node : outFlat.nodes) {
+		if (node.kind == NodeKind::RepeatLoop) {
+			pendingBodies.push_back(node.groupName);
+		}
+	}
+	while (!pendingBodies.empty()) {
+		const std::string bodyName = std::move(pendingBodies.back());
+		pendingBodies.pop_back();
+		if (!processedBodies.insert(bodyName).second) {
+			continue;
+		}
+		const CompositeNodeDef* srcGroup = findGroup(graph, bodyName);
+		if (srcGroup == nullptr) {
+			if (error != nullptr) {
+				*error = "unknown loop body composite group: " + bodyName;
+			}
+			return false;
+		}
+		Flattener bodyFlattener{graph, 1, {}, {}, {}, true, {}};
+		std::unordered_map<std::uint8_t, SourceRef> dummyIn;
+		std::unordered_map<std::uint8_t, SourceRef> dummyOut;
+		if (!bodyFlattener.expandScope(srcGroup->nodes, srcGroup->links, dummyIn, 0, dummyOut)) {
+			if (error != nullptr) {
+				*error = bodyFlattener.error;
+			}
+			return false;
+		}
+		// Prune dead nodes inside the loop body starting from GroupOutput (and keep GroupInput).
+		std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> bIn;
+		for (const Link& l : bodyFlattener.links) {
+			bIn[l.toNode].push_back(l.fromNode);
+		}
+		std::unordered_set<std::uint32_t> bReach;
+		std::vector<std::uint32_t> bStack;
+		for (const Node& bn : bodyFlattener.nodes) {
+			if (bn.kind == NodeKind::GroupOutput) {
+				bStack.push_back(bn.id);
+			}
+		}
+		while (!bStack.empty()) {
+			const std::uint32_t cur = bStack.back();
+			bStack.pop_back();
+			if (!bReach.insert(cur).second) {
+				continue;
+			}
+			if (const auto it = bIn.find(cur); it != bIn.end()) {
+				for (const std::uint32_t src : it->second) {
+					bStack.push_back(src);
+				}
+			}
+		}
+		for (const Node& bn : bodyFlattener.nodes) {
+			if (bn.kind == NodeKind::GroupInput) {
+				bReach.insert(bn.id);
+			}
+		}
+		CompositeNodeDef flatGroup;
+		flatGroup.name = srcGroup->name;
+		flatGroup.inputs = srcGroup->inputs;
+		flatGroup.outputs = srcGroup->outputs;
+		std::unordered_map<std::uint32_t, std::uint32_t> bRemap;
+		std::uint32_t bNext = 1;
+		for (const Node& bn : bodyFlattener.nodes) {
+			if (bReach.count(bn.id) == 0) {
+				continue;
+			}
+			Node compact = bn;
+			compact.id = bNext++;
+			bRemap[bn.id] = compact.id;
+			flatGroup.nodes.push_back(std::move(compact));
+		}
+		for (const Link& l : bodyFlattener.links) {
+			if (bReach.count(l.fromNode) == 0 || bReach.count(l.toNode) == 0) {
+				continue;
+			}
+			flatGroup.links.push_back(
+					Link{bRemap.at(l.fromNode), l.fromPort, bRemap.at(l.toNode), l.toPort});
+		}
+		for (const std::string& nested : bodyFlattener.loopBodyGroups) {
+			if (processedBodies.count(nested) == 0) {
+				pendingBodies.push_back(nested);
+			}
+		}
+		outFlat.groups.push_back(std::move(flatGroup));
+	}
+	std::sort(outFlat.groups.begin(), outFlat.groups.end(),
+			[](const CompositeNodeDef& a, const CompositeNodeDef& b) {
+				return a.name < b.name;
+			});
 	return true;
 }
 
@@ -2292,27 +2900,39 @@ CodeGenResult generate(const Graph& graph, const CodeGenOptions& options)
 	}
 
 	// Validate node compatibility with target stage before emission.
-	for (const Node& node : flat.nodes) {
-		if (options.stage == Stage::Fragment) {
-			if (node.kind == NodeKind::VertexOutput || node.kind == NodeKind::VertexInput ||
-					node.kind == NodeKind::VertexTransform) {
-				result.diagnostic =
-						std::string("vertex-stage node is invalid in Stage::Fragment: ") +
-						nodeKindName(node.kind);
-				return result;
+	const auto checkStage = [&](const std::vector<Node>& scopeNodes) -> bool {
+		for (const Node& node : scopeNodes) {
+			if (options.stage == Stage::Fragment) {
+				if (node.kind == NodeKind::VertexOutput || node.kind == NodeKind::VertexInput ||
+						node.kind == NodeKind::VertexTransform) {
+					result.diagnostic =
+							std::string("vertex-stage node is invalid in Stage::Fragment: ") +
+							nodeKindName(node.kind);
+					return false;
+				}
+			} else {
+				if (node.kind == NodeKind::Output || node.kind == NodeKind::SurfaceOutput ||
+						node.kind == NodeKind::ForwardOutput || node.kind == NodeKind::TexCoord ||
+						node.kind == NodeKind::Geometry || node.kind == NodeKind::ScreenPosition ||
+						node.kind == NodeKind::DdxVec3 || node.kind == NodeKind::DdyVec3 ||
+						node.kind == NodeKind::DdxVec2 || node.kind == NodeKind::DdyVec2 ||
+						node.kind == NodeKind::DdxFloat || node.kind == NodeKind::DdyFloat ||
+						node.kind == NodeKind::FrameLighting) {
+					result.diagnostic =
+							std::string("fragment-stage node is invalid in Stage::Vertex: ") +
+							nodeKindName(node.kind);
+					return false;
+				}
 			}
-		} else {
-			if (node.kind == NodeKind::Output || node.kind == NodeKind::SurfaceOutput ||
-					node.kind == NodeKind::ForwardOutput || node.kind == NodeKind::TexCoord ||
-					node.kind == NodeKind::Geometry || node.kind == NodeKind::ScreenPosition ||
-					node.kind == NodeKind::DdxVec3 || node.kind == NodeKind::DdyVec3 ||
-					node.kind == NodeKind::DdxVec2 || node.kind == NodeKind::DdyVec2 ||
-					node.kind == NodeKind::FrameLighting) {
-				result.diagnostic =
-						std::string("fragment-stage node is invalid in Stage::Vertex: ") +
-						nodeKindName(node.kind);
-				return result;
-			}
+		}
+		return true;
+	};
+	if (!checkStage(flat.nodes)) {
+		return result;
+	}
+	for (const CompositeNodeDef& group : flat.groups) {
+		if (!checkStage(group.nodes)) {
+			return result;
 		}
 	}
 

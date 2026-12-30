@@ -83,6 +83,11 @@ struct Builder {
 	Ref fRsqrt(Ref v) { return call(NodeKind::FloatRsqrt, {v}); }
 	Ref fExp(Ref v) { return call(NodeKind::FloatExp, {v}); }
 	Ref fExp2(Ref v) { return call(NodeKind::FloatExp2, {v}); }
+	Ref fLog(Ref v) { return call(NodeKind::FloatLog, {v}); }
+	Ref fAbs(Ref v) { return call(NodeKind::FloatAbs, {v}); }
+	Ref fSin(Ref v) { return call(NodeKind::FloatSin, {v}); }
+	Ref fCos(Ref v) { return call(NodeKind::FloatCos, {v}); }
+	Ref fMod(Ref a, Ref b) { return call(NodeKind::FloatMod, {a, b}); }
 	Ref fFloor(Ref v) { return call(NodeKind::FloatFloor, {v}); }
 	Ref fFract(Ref v) { return call(NodeKind::FloatFract, {v}); }
 	Ref fNeg(Ref v) { return call(NodeKind::FloatNegate, {v}); }
@@ -90,6 +95,10 @@ struct Builder {
 	Ref fLt(Ref a, Ref b) { return call(NodeKind::FloatLessThan, {a, b}); }
 	Ref fSel(Ref cond, Ref t, Ref f) { return call(NodeKind::FloatSelect, {cond, t, f}); }
 	Ref fSat(Ref v) { return fClamp(v, cFloat(0.0f), cFloat(1.0f)); }
+	Ref ddxF(Ref v) { return call(NodeKind::DdxFloat, {v}); }
+	Ref ddyF(Ref v) { return call(NodeKind::DdyFloat, {v}); }
+	Ref ddx3(Ref v) { return call(NodeKind::DdxVec3, {v}); }
+	Ref ddy3(Ref v) { return call(NodeKind::DdyVec3, {v}); }
 
 	// Vector math.
 	Ref v2(Ref x, Ref y) { return call(NodeKind::CombineVec2, {x, y}); }
@@ -104,8 +113,12 @@ struct Builder {
 	Ref v3Scale(Ref v, Ref s) { return call(NodeKind::Vec3Scale, {v, s}); }
 	Ref v3Mix(Ref a, Ref b, Ref t) { return call(NodeKind::Vec3Mix, {a, b, t}); }
 	Ref v3Dot(Ref a, Ref b) { return call(NodeKind::Vec3Dot, {a, b}); }
+	Ref v3Cross(Ref a, Ref b) { return call(NodeKind::Vec3Cross, {a, b}); }
 	Ref v3Norm(Ref v) { return call(NodeKind::Vec3Normalize, {v}); }
+	Ref v3Reflect(Ref inc, Ref n) { return call(NodeKind::Vec3Reflect, {inc, n}); }
+	Ref v3Refract(Ref inc, Ref n, Ref eta) { return call(NodeKind::Vec3Refract, {inc, n, eta}); }
 	Ref v3Sel(Ref cond, Ref t, Ref f) { return call(NodeKind::Vec3Select, {cond, t, f}); }
+	Ref v3Len(Ref v) { return call(NodeKind::Vec3Length, {v}); }
 	Ref v3Sat(Ref v)
 	{
 		const Ref s = sep3(v);
@@ -519,6 +532,681 @@ CompositeNodeDef shadeDirectionalPbrGroup()
 	return def;
 }
 
+CompositeNodeDef refractionDirectionGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Lotte.Pbr.RefractionDirection";
+	def.inputs = {
+		{"incident", PortType::Vec3},
+		{"outwardNormal", PortType::Vec3},
+		{"ior", PortType::Float},
+	};
+	def.outputs = {{"direction", PortType::Vec3}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref eta = b.fDiv(b.cFloat(1.0f), b.fMax(Ref{in, 2}, b.cFloat(1.0f)));
+	const Ref refr = b.v3Refract(Ref{in, 0}, Ref{in, 1}, eta);
+	const Ref refl = b.v3Reflect(Ref{in, 0}, Ref{in, 1});
+	const Ref tir = b.fLt(b.v3Dot(refr, refr), b.cFloat(1e-8f));
+	b.wire(b.v3Sel(tir, refl, refr), out, 0);
+	return def;
+}
+
+CompositeNodeDef iblCubeFaceUvGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Lotte.Ibl.CubeFaceUv";
+	def.inputs = {{"direction", PortType::Vec3}};
+	def.outputs = {{"uv", PortType::Vec2}, {"face", PortType::Float}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref d = b.v3NormalizeOr(Ref{in, 0}, b.cVec3(0.0f, 1.0f, 0.0f));
+	const Ref ds = b.sep3(d);
+	const Ref dx = ds;
+	const Ref dy{ds.node, 1};
+	const Ref dz{ds.node, 2};
+	const Ref ax = b.fAbs(dx);
+	const Ref ay = b.fAbs(dy);
+	const Ref az = b.fAbs(dz);
+
+	// Mirror ibl_common.hlsl face selection: major X (0/1), major Y (2/3), major Z (4/5).
+	const Ref xGeY = b.fOneMinus(b.fLt(ax, ay));
+	const Ref xGeZ = b.fOneMinus(b.fLt(ax, az));
+	const Ref isX = b.fMul(xGeY, xGeZ);
+	const Ref yGeX = b.fOneMinus(b.fLt(ay, ax));
+	const Ref yGeZ = b.fOneMinus(b.fLt(ay, az));
+	const Ref isY = b.fMul(b.fOneMinus(isX), b.fMul(yGeX, yGeZ));
+
+	const Ref xNeg = b.fLt(dx, b.cFloat(0.0f));
+	const Ref yNeg = b.fLt(dy, b.cFloat(0.0f));
+	const Ref zNeg = b.fLt(dz, b.cFloat(0.0f));
+
+	const Ref fx = b.fSel(xNeg, b.cFloat(1.0f), b.cFloat(0.0f));
+	const Ref fy = b.fSel(yNeg, b.cFloat(3.0f), b.cFloat(2.0f));
+	const Ref fz = b.fSel(zNeg, b.cFloat(5.0f), b.cFloat(4.0f));
+	const Ref face = b.fSel(isX, fx, b.fSel(isY, fy, fz));
+
+	const Ref scX = b.fSel(xNeg, dz, b.fNeg(dz));
+	const Ref tcX = b.fNeg(dy);
+	const Ref scY = dx;
+	const Ref tcY = b.fSel(yNeg, b.fNeg(dz), dz);
+	const Ref scZ = b.fSel(zNeg, b.fNeg(dx), dx);
+	const Ref tcZ = b.fNeg(dy);
+
+	const Ref major = b.fSel(isX, ax, b.fSel(isY, ay, az));
+	const Ref inv = b.fDiv(b.cFloat(1.0f), b.fMax(major, b.cFloat(1e-20f)));
+	const Ref sc = b.fSel(isX, scX, b.fSel(isY, scY, scZ));
+	const Ref tc = b.fSel(isX, tcX, b.fSel(isY, tcY, tcZ));
+	const Ref u = b.fMul(b.fAdd(b.fMul(sc, inv), b.cFloat(1.0f)), b.cFloat(0.5f));
+	const Ref v = b.fMul(b.fAdd(b.fMul(tc, inv), b.cFloat(1.0f)), b.cFloat(0.5f));
+
+	b.wire(b.v2(u, v), out, 0);
+	b.wire(face, out, 1);
+	return def;
+}
+
+CompositeNodeDef iblEvaluatePrefilteredGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Lotte.Ibl.EvaluatePrefiltered";
+	def.inputs = {
+		{"envCube", PortType::TextureCube},
+		{"irradianceArray", PortType::Texture2DArray},
+		{"prefilteredArray", PortType::Texture2DArray},
+		{"brdfLut", PortType::Texture2D},
+		{"environmentParams", PortType::Vec4},
+		{"albedo", PortType::Vec3},
+		{"metallic", PortType::Float},
+		{"roughness", PortType::Float},
+		{"f0", PortType::Vec3},
+		{"shadingNormal", PortType::Vec3},
+		{"geometricNormal", PortType::Vec3},
+		{"viewDir", PortType::Vec3},
+	};
+	def.outputs = {
+		{"ambientRadiance", PortType::Vec3},
+		{"specularShare", PortType::Float},
+	};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+
+	const Ref envCube{in, 0};
+	const Ref irrArr{in, 1};
+	const Ref prefArr{in, 2};
+	const Ref brdfLut{in, 3};
+	const Ref envP = b.sep4(Ref{in, 4});
+	const Ref envMode = envP;
+	const Ref envInt{envP.node, 1};
+	const Ref diffMip{envP.node, 2};
+	const Ref maxSpecMip{envP.node, 3};
+	const Ref albedo{in, 5};
+	const Ref metallic{in, 6};
+	const Ref roughness{in, 7};
+	const Ref f0{in, 8};
+	const Ref n{in, 9};
+	const Ref geoN{in, 10};
+	const Ref v{in, 11};
+
+	const Ref usePref = b.fLt(b.cFloat(1.5f), envMode);
+	const Ref nDotV = b.fSat(b.v3Dot(n, v));
+	const Ref refl = b.v3Reflect(b.v3Scale(v, b.cFloat(-1.0f)), n);
+	const Ref specMip = b.fMul(roughness, maxSpecMip);
+
+	const Ref irrFace = b.groupCall("Lotte.Ibl.CubeFaceUv", {n});
+	const Ref irrArrSample = b.sep4(b.call(NodeKind::SampleTexture2DArrayLod,
+			{irrArr, irrFace, Ref{irrFace.node, 1}, b.cFloat(0.0f)}));
+	const Ref irrRawSample = b.sep4(b.call(NodeKind::SampleCubeLod, {envCube, n, diffMip}));
+	const Ref diffIrr = b.v3Sel(usePref,
+			b.v3(irrArrSample, Ref{irrArrSample.node, 1}, Ref{irrArrSample.node, 2}),
+			b.v3(irrRawSample, Ref{irrRawSample.node, 1}, Ref{irrRawSample.node, 2}));
+
+	const Ref prefFace = b.groupCall("Lotte.Ibl.CubeFaceUv", {refl});
+	const Ref prefArrSample = b.sep4(b.call(NodeKind::SampleTexture2DArrayLod,
+			{prefArr, prefFace, Ref{prefFace.node, 1}, specMip}));
+	const Ref prefRawSample = b.sep4(b.call(NodeKind::SampleCubeLod, {envCube, refl, specMip}));
+	const Ref prefiltered = b.v3Sel(usePref,
+			b.v3(prefArrSample, Ref{prefArrSample.node, 1}, Ref{prefArrSample.node, 2}),
+			b.v3(prefRawSample, Ref{prefRawSample.node, 1}, Ref{prefRawSample.node, 2}));
+
+	const Ref brdfTex = b.sep4(b.call(NodeKind::TextureSampleLod,
+			{brdfLut, b.v2(roughness, nDotV), b.cFloat(0.0f)}));
+	const Ref brdfFit = b.sep2(b.groupCall("Lotte.Pbr.IntegrateBrdf", {nDotV, roughness}));
+	const Ref brdfX = b.fSel(usePref, brdfTex, brdfFit);
+	const Ref brdfY = b.fSel(usePref, Ref{brdfTex.node, 1}, Ref{brdfFit.node, 1});
+	const Ref ms = b.groupCall("Lotte.Pbr.SpecularMultiscatter", {f0, b.v2(brdfX, brdfY)});
+	const Ref hFade = b.groupCall("Lotte.Pbr.HorizonFade", {refl, geoN});
+
+	const Ref diffIbl = b.v3Scale(b.v3Mul(albedo, diffIrr),
+			b.fMul(b.fOneMinus(metallic), envInt));
+	const Ref specTint = b.v3Add(b.v3Scale(f0, brdfX), b.v3(brdfY, brdfY, brdfY));
+	const Ref specIbl = b.v3Scale(b.v3Mul(b.v3Mul(prefiltered, specTint), ms),
+			b.fMul(envInt, hFade));
+	const Ref total = b.v3Add(diffIbl, specIbl);
+
+	const Ref diffS = b.sep3(diffIbl);
+	const Ref specS = b.sep3(specIbl);
+	const Ref diffLum = b.call(NodeKind::Luminance,
+			{b.v4(diffS, Ref{diffS.node, 1}, Ref{diffS.node, 2}, b.cFloat(1.0f))});
+	const Ref specLum = b.call(NodeKind::Luminance,
+			{b.v4(specS, Ref{specS.node, 1}, Ref{specS.node, 2}, b.cFloat(1.0f))});
+	const Ref share = b.fDiv(specLum, b.fMax(b.fAdd(diffLum, specLum), b.cFloat(1e-5f)));
+
+	b.wire(total, out, 0);
+	b.wire(share, out, 1);
+	return def;
+}
+
+CompositeNodeDef punctualLightStepGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Lotte.Lighting.PunctualLightStep";
+	def.inputs = {
+		{"iterIndex", PortType::Float},
+		{"accumRadiance", PortType::Vec4},
+		{"lightsBuffer", PortType::StorageBuffer},
+		{"clusterIndicesBuffer", PortType::StorageBuffer},
+		{"clusterBaseOffset", PortType::Float},
+		{"worldPos", PortType::Vec3},
+		{"normal", PortType::Vec3},
+		{"viewDir", PortType::Vec3},
+		{"albedo", PortType::Vec3},
+		{"f0", PortType::Vec3},
+		{"metalRough", PortType::Vec2},
+		{"punctualCount", PortType::Float},
+	};
+	def.outputs = {{"nextRadiance", PortType::Vec4}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+
+	const Ref iterIdx{in, 0};
+	const Ref accum = b.sep4(Ref{in, 1});
+	const Ref lightsBuf{in, 2};
+	const Ref indicesBuf{in, 3};
+	const Ref baseOffset{in, 4};
+	const Ref worldPos{in, 5};
+	const Ref n{in, 6};
+	const Ref v{in, 7};
+	const Ref albedo{in, 8};
+	const Ref f0{in, 9};
+	const Ref mr = b.sep2(Ref{in, 10});
+	const Ref metallic = mr;
+	const Ref roughness{mr.node, 1};
+	const Ref punctualCount{in, 11};
+
+	const Ref lightIdx = b.call(NodeKind::StorageBufferLoadUint,
+			{indicesBuf, b.fAdd(baseOffset, iterIdx)});
+	const Ref validLight = b.fLt(lightIdx, punctualCount);
+	const Ref base = b.fMul(lightIdx, b.cFloat(4.0f));
+	const Ref posRange = b.sep4(b.call(NodeKind::StorageBufferLoadVec4, {lightsBuf, base}));
+	const Ref colRange = b.sep4(b.call(NodeKind::StorageBufferLoadVec4,
+			{lightsBuf, b.fAdd(base, b.cFloat(1.0f))}));
+	const Ref dirKind = b.sep4(b.call(NodeKind::StorageBufferLoadVec4,
+			{lightsBuf, b.fAdd(base, b.cFloat(2.0f))}));
+	const Ref cone = b.sep4(b.call(NodeKind::StorageBufferLoadVec4,
+			{lightsBuf, b.fAdd(base, b.cFloat(3.0f))}));
+
+	const Ref lightPos = b.v3(posRange, Ref{posRange.node, 1}, Ref{posRange.node, 2});
+	const Ref intensity = Ref{posRange.node, 3};
+	const Ref lightCol = b.v3(colRange, Ref{colRange.node, 1}, Ref{colRange.node, 2});
+	const Ref range = Ref{colRange.node, 3};
+	const Ref spotDir = b.v3NormalizeOr(
+			b.v3(dirKind, Ref{dirKind.node, 1}, Ref{dirKind.node, 2}),
+			b.cVec3(0.0f, -1.0f, 0.0f));
+	const Ref isSpot = b.fLt(b.cFloat(0.5f), Ref{dirKind.node, 3});
+
+	const Ref toLight = b.v3Sub(lightPos, worldPos);
+	const Ref distSq = b.v3Dot(toLight, toLight);
+	const Ref safeDistSq = b.fMax(distSq, b.cFloat(1e-4f));
+	const Ref invDist = b.fRsqrt(safeDistSq);
+	const Ref l = b.v3Scale(toLight, invDist);
+	const Ref dist = b.fSqrt(safeDistSq);
+
+	const Ref hasRange = b.fLt(b.cFloat(0.0f), range);
+	const Ref ratio = b.fDiv(dist, b.fMax(range, b.cFloat(1e-4f)));
+	const Ref r2 = b.fMul(ratio, ratio);
+	const Ref win = b.fSat(b.fOneMinus(b.fMul(r2, r2)));
+	const Ref rangeAtten = b.fSel(hasRange, b.fMul(win, win), b.cFloat(1.0f));
+
+	const Ref cosAng = b.v3Dot(b.v3Scale(l, b.cFloat(-1.0f)), spotDir);
+	const Ref coneDenom = b.fMax(b.fSub(cone, Ref{cone.node, 1}), b.cFloat(1e-4f));
+	const Ref spotLin = b.fSat(b.fDiv(b.fSub(cosAng, Ref{cone.node, 1}), coneDenom));
+	const Ref spotAtten = b.fSel(isSpot, b.fMul(spotLin, spotLin), b.cFloat(1.0f));
+
+	const Ref atten = b.fMul(b.fDiv(b.fMul(b.fMul(intensity, rangeAtten), spotAtten), safeDistSq),
+			validLight);
+	const Ref nDotL = b.fSat(b.v3Dot(n, l));
+	const Ref nDotV = b.fSat(b.v3Dot(n, v));
+	const Ref h = b.v3NormalizeOr(b.v3Add(v, l), n);
+	const Ref nDotH = b.fSat(b.v3Dot(n, h));
+	const Ref vDotH = b.fSat(b.v3Dot(v, h));
+
+	const Ref alpha = b.groupCall("Lotte.Pbr.GgxAlpha", {roughness});
+	const Ref d = b.groupCall("Lotte.Pbr.DistributionGgx", {nDotH, alpha});
+	const Ref vis = b.groupCall("Lotte.Pbr.VisibilitySmithGgx", {nDotV, nDotL, alpha});
+	const Ref fres = b.groupCall("Lotte.Pbr.FresnelSchlickRgb", {vDotH, f0});
+	const Ref brdf = b.groupCall("Lotte.Pbr.IntegrateBrdf", {nDotV, roughness});
+	const Ref ms = b.groupCall("Lotte.Pbr.SpecularMultiscatter", {f0, brdf});
+
+	const Ref spec = b.v3Mul(b.v3Scale(fres, b.fMul(d, vis)), ms);
+	const Ref diff = b.v3Scale(b.v3Mul(b.v3Sub(b.cVec3(1.0f, 1.0f, 1.0f), fres), albedo),
+			b.fMul(b.fOneMinus(metallic), b.cFloat(kPiInverse)));
+	const Ref contrib = b.v3Mul(b.v3Add(diff, spec),
+			b.v3Scale(lightCol, b.fMul(nDotL, atten)));
+
+	const Ref prevRgb = b.v3(accum, Ref{accum.node, 1}, Ref{accum.node, 2});
+	const Ref nextRgb = b.v3Add(prevRgb, contrib);
+	const Ref ns = b.sep3(nextRgb);
+	b.wire(b.v4(ns, Ref{ns.node, 1}, Ref{ns.node, 2}, b.cFloat(1.0f)), out, 0);
+	return def;
+}
+
+CompositeNodeDef clusteredPunctualGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Lotte.Lighting.ClusteredPunctual";
+	def.inputs = {
+		{"lightsBuffer", PortType::StorageBuffer},
+		{"clusterCountsBuffer", PortType::StorageBuffer},
+		{"clusterIndicesBuffer", PortType::StorageBuffer},
+		{"pixelCoord", PortType::Vec2},
+		{"depth", PortType::Float},
+		{"viewportDims", PortType::Vec2},
+		{"clusterGridDims", PortType::Vec3},
+		{"clusterParams", PortType::Vec4}, // x near, y far, z maxPerCluster, w punctualCount
+		{"worldPos", PortType::Vec3},
+		{"normal", PortType::Vec3},
+		{"viewDir", PortType::Vec3},
+		{"albedo", PortType::Vec3},
+		{"f0", PortType::Vec3},
+		{"metalRough", PortType::Vec2},
+	};
+	def.outputs = {{"radiance", PortType::Vec3}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+
+	const Ref px = b.sep2(Ref{in, 3});
+	const Ref depth{in, 4};
+	const Ref vp = b.sep2(Ref{in, 5});
+	const Ref grid = b.sep3(Ref{in, 6});
+	const Ref cp = b.sep4(Ref{in, 7});
+	const Ref nearP = cp;
+	const Ref farP{cp.node, 1};
+	const Ref maxPerCluster{cp.node, 2};
+	const Ref punctualCount{cp.node, 3};
+
+	const Ref cx = b.fClamp(b.fFloor(b.fMul(b.fDiv(px, b.fMax(vp, b.cFloat(1.0f))), grid)),
+			b.cFloat(0.0f), b.fSub(grid, b.cFloat(1.0f)));
+	const Ref cy = b.fClamp(b.fFloor(b.fMul(
+			b.fDiv(Ref{px.node, 1}, b.fMax(Ref{vp.node, 1}, b.cFloat(1.0f))), Ref{grid.node, 1})),
+			b.cFloat(0.0f), b.fSub(Ref{grid.node, 1}, b.cFloat(1.0f)));
+	const Ref denomDepth = b.fMax(b.fSub(farP, b.fMul(b.fSat(depth), b.fSub(farP, nearP))),
+			b.cFloat(1e-6f));
+	const Ref viewDepth = b.fClamp(b.fDiv(b.fMul(nearP, farP), denomDepth), nearP, farP);
+	const Ref logRatio = b.fMax(b.fLog(b.fDiv(farP, b.fMax(nearP, b.cFloat(1e-6f)))),
+			b.cFloat(1e-6f));
+	const Ref sliceFrac = b.fSat(b.fDiv(b.fLog(b.fDiv(viewDepth, b.fMax(nearP, b.cFloat(1e-6f)))),
+			logRatio));
+	const Ref cz = b.fClamp(b.fFloor(b.fMul(sliceFrac, Ref{grid.node, 2})),
+			b.cFloat(0.0f), b.fSub(Ref{grid.node, 2}, b.cFloat(1.0f)));
+	const Ref cell = b.fAdd(b.fMul(b.fAdd(b.fMul(cz, Ref{grid.node, 1}), cy), grid), cx);
+
+	const Ref count = b.fMin(b.call(NodeKind::StorageBufferLoadUint, {Ref{in, 1}, cell}),
+			maxPerCluster);
+	const Ref baseOffset = b.fMul(cell, maxPerCluster);
+
+	const std::uint32_t loopId = b.add(NodeKind::RepeatLoop, {32.0f},
+			"Lotte.Lighting.PunctualLightStep");
+	b.wire(count, loopId, 0);
+	b.wire(b.cVec4(0.0f, 0.0f, 0.0f, 0.0f), loopId, 1);
+	b.wire(Ref{in, 0}, loopId, 2);
+	b.wire(Ref{in, 2}, loopId, 3);
+	b.wire(baseOffset, loopId, 4);
+	b.wire(Ref{in, 8}, loopId, 5);
+	b.wire(Ref{in, 9}, loopId, 6);
+	b.wire(Ref{in, 10}, loopId, 7);
+	b.wire(Ref{in, 11}, loopId, 8);
+	b.wire(Ref{in, 12}, loopId, 9);
+	b.wire(Ref{in, 13}, loopId, 10);
+	b.wire(punctualCount, loopId, 11);
+
+	const Ref ls = b.sep4(Ref{loopId, 0});
+	b.wire(b.v3(ls, Ref{ls.node, 1}, Ref{ls.node, 2}), out, 0);
+	return def;
+}
+
+// --- Standard math, colour, procedural and vector shader node groups ---
+
+CompositeNodeDef mapRangeGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Math.MapRange";
+	def.inputs = {
+		{"value", PortType::Float},
+		{"fromMin", PortType::Float},
+		{"fromMax", PortType::Float},
+		{"toMin", PortType::Float},
+		{"toMax", PortType::Float},
+		{"clamp", PortType::Float},
+	};
+	def.outputs = {{"result", PortType::Float}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref span = b.fSub(Ref{in, 2}, Ref{in, 1});
+	const Ref safeSpan = b.fSel(b.fLt(b.fAbs(span), b.cFloat(1e-6f)), b.cFloat(1.0f), span);
+	const Ref tRaw = b.fDiv(b.fSub(Ref{in, 0}, Ref{in, 1}), safeSpan);
+	const Ref t = b.fSel(Ref{in, 5}, b.fSat(tRaw), tRaw);
+	b.wire(b.fMix(Ref{in, 3}, Ref{in, 4}, t), out, 0);
+	return def;
+}
+
+CompositeNodeDef invertColorGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Color.Invert";
+	def.inputs = {{"colour", PortType::Colour}, {"factor", PortType::Float}};
+	def.outputs = {{"result", PortType::Colour}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref c = b.sep4(Ref{in, 0});
+	const Ref inv = b.v4(b.fOneMinus(c), b.fOneMinus(Ref{c.node, 1}),
+			b.fOneMinus(Ref{c.node, 2}), Ref{c.node, 3});
+	b.wire(b.call(NodeKind::Mix, {Ref{in, 0}, inv, Ref{in, 1}}), out, 0);
+	return def;
+}
+
+CompositeNodeDef brightContrastGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Color.BrightContrast";
+	def.inputs = {
+		{"colour", PortType::Colour},
+		{"bright", PortType::Float},
+		{"contrast", PortType::Float},
+	};
+	def.outputs = {{"result", PortType::Colour}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref c = b.sep4(Ref{in, 0});
+	const Ref slope = b.fAdd(b.cFloat(1.0f), Ref{in, 2});
+	const auto adj = [&](Ref ch) {
+		return b.fMax(b.fAdd(b.fMul(b.fSub(ch, b.cFloat(0.5f)), slope),
+				b.fAdd(b.cFloat(0.5f), Ref{in, 1})), b.cFloat(0.0f));
+	};
+	b.wire(b.v4(adj(c), adj(Ref{c.node, 1}), adj(Ref{c.node, 2}), Ref{c.node, 3}), out, 0);
+	return def;
+}
+
+CompositeNodeDef gammaGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Color.Gamma";
+	def.inputs = {{"colour", PortType::Colour}, {"gamma", PortType::Float}};
+	def.outputs = {{"result", PortType::Colour}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref c = b.sep4(Ref{in, 0});
+	const Ref g = b.fMax(Ref{in, 1}, b.cFloat(1e-4f));
+	b.wire(b.v4(b.fPow(b.fMax(c, b.cFloat(0.0f)), g),
+			b.fPow(b.fMax(Ref{c.node, 1}, b.cFloat(0.0f)), g),
+			b.fPow(b.fMax(Ref{c.node, 2}, b.cFloat(0.0f)), g), Ref{c.node, 3}), out, 0);
+	return def;
+}
+
+CompositeNodeDef rgbToHsvGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Color.RgbToHsv";
+	def.inputs = {{"rgb", PortType::Vec3}};
+	def.outputs = {{"hsv", PortType::Vec3}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref c = b.sep3(Ref{in, 0});
+	const Ref r = c;
+	const Ref g{c.node, 1};
+	const Ref bl{c.node, 2};
+	const Ref maxC = b.fMax(r, b.fMax(g, bl));
+	const Ref minC = b.fMin(r, b.fMin(g, bl));
+	const Ref delta = b.fSub(maxC, minC);
+	const Ref safeD = b.fMax(delta, b.cFloat(1e-6f));
+	const Ref hR = b.fMod(b.fDiv(b.fSub(g, bl), safeD), b.cFloat(6.0f));
+	const Ref hG = b.fAdd(b.fDiv(b.fSub(bl, r), safeD), b.cFloat(2.0f));
+	const Ref hB = b.fAdd(b.fDiv(b.fSub(r, g), safeD), b.cFloat(4.0f));
+	const Ref rMax = b.fOneMinus(b.fLt(r, maxC));
+	const Ref gMax = b.fOneMinus(b.fLt(g, maxC));
+	const Ref hRaw = b.fSel(rMax, hR, b.fSel(gMax, hG, hB));
+	const Ref h = b.fSel(b.fLt(delta, b.cFloat(1e-6f)), b.cFloat(0.0f),
+			b.fFract(b.fDiv(hRaw, b.cFloat(6.0f))));
+	const Ref s = b.fSel(b.fLt(maxC, b.cFloat(1e-6f)), b.cFloat(0.0f),
+			b.fDiv(delta, b.fMax(maxC, b.cFloat(1e-6f))));
+	b.wire(b.v3(h, s, maxC), out, 0);
+	return def;
+}
+
+CompositeNodeDef hsvToRgbGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Color.HsvToRgb";
+	def.inputs = {{"hsv", PortType::Vec3}};
+	def.outputs = {{"rgb", PortType::Vec3}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref hsv = b.sep3(Ref{in, 0});
+	const Ref h6 = b.fMul(b.fFract(hsv), b.cFloat(6.0f));
+	const Ref s{hsv.node, 1};
+	const Ref v{hsv.node, 2};
+	const auto ch = [&](float k) {
+		const Ref p = b.fSat(b.fSub(b.fAbs(b.fSub(b.fMod(b.fAdd(h6, b.cFloat(k)),
+				b.cFloat(6.0f)), b.cFloat(3.0f))), b.cFloat(1.0f)));
+		return b.fMul(v, b.fMix(b.cFloat(1.0f), p, s));
+	};
+	b.wire(b.v3(ch(0.0f), ch(4.0f), ch(2.0f)), out, 0);
+	return def;
+}
+
+CompositeNodeDef hueSaturationValueGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Color.HueSaturationValue";
+	def.inputs = {
+		{"colour", PortType::Colour},
+		{"hueShift", PortType::Float},
+		{"saturation", PortType::Float},
+		{"value", PortType::Float},
+		{"factor", PortType::Float},
+	};
+	def.outputs = {{"result", PortType::Colour}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref c = b.sep4(Ref{in, 0});
+	const Ref rgb = b.v3(c, Ref{c.node, 1}, Ref{c.node, 2});
+	const Ref hsv = b.sep3(b.groupCall("Shader.Color.RgbToHsv", {rgb}));
+	const Ref h = b.fFract(b.fAdd(hsv, Ref{in, 1}));
+	const Ref s = b.fSat(b.fMul(Ref{hsv.node, 1}, Ref{in, 2}));
+	const Ref v = b.fMax(b.fMul(Ref{hsv.node, 2}, Ref{in, 3}), b.cFloat(0.0f));
+	const Ref outRgb = b.sep3(b.groupCall("Shader.Color.HsvToRgb", {b.v3(h, s, v)}));
+	const Ref adjusted = b.v4(outRgb, Ref{outRgb.node, 1}, Ref{outRgb.node, 2}, Ref{c.node, 3});
+	b.wire(b.call(NodeKind::Mix, {Ref{in, 0}, adjusted, Ref{in, 4}}), out, 0);
+	return def;
+}
+
+CompositeNodeDef colorRamp3Group()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Color.Ramp3";
+	def.inputs = {
+		{"factor", PortType::Float},
+		{"posMid", PortType::Float},
+		{"colour0", PortType::Colour},
+		{"colourMid", PortType::Colour},
+		{"colour1", PortType::Colour},
+	};
+	def.outputs = {{"result", PortType::Colour}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref f = b.fSat(Ref{in, 0});
+	const Ref mid = b.fClamp(Ref{in, 1}, b.cFloat(1e-4f), b.cFloat(1.0f - 1e-4f));
+	const Ref t0 = b.fSat(b.fDiv(f, mid));
+	const Ref t1 = b.fSat(b.fDiv(b.fSub(f, mid), b.fOneMinus(mid)));
+	const Ref low = b.call(NodeKind::Mix, {Ref{in, 2}, Ref{in, 3}, t0});
+	const Ref high = b.call(NodeKind::Mix, {Ref{in, 3}, Ref{in, 4}, t1});
+	b.wire(b.call(NodeKind::Vec4Select, {b.fLt(f, mid), low, high}), out, 0);
+	return def;
+}
+
+CompositeNodeDef layerWeightGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Input.LayerWeight";
+	def.inputs = {
+		{"blend", PortType::Float},
+		{"normal", PortType::Vec3},
+		{"viewDir", PortType::Vec3},
+	};
+	def.outputs = {{"fresnel", PortType::Float}, {"facing", PortType::Float}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref blend = b.fClamp(Ref{in, 0}, b.cFloat(0.0f), b.cFloat(0.999f));
+	const Ref nDotV = b.fSat(b.fAbs(b.v3Dot(Ref{in, 1}, Ref{in, 2})));
+	const Ref ior = b.fDiv(b.cFloat(1.0f), b.fMax(b.fOneMinus(blend), b.cFloat(1e-4f)));
+	const Ref fresnel = b.call(NodeKind::Fresnel, {Ref{in, 1}, Ref{in, 2}, ior});
+	const Ref facing = b.fOneMinus(b.fPow(nDotV, b.fAdd(b.cFloat(1.0f),
+			b.fMul(blend, b.cFloat(4.0f)))));
+	b.wire(fresnel, out, 0);
+	b.wire(facing, out, 1);
+	return def;
+}
+
+CompositeNodeDef gradientTextureGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Texture.Gradient";
+	def.inputs = {{"uv", PortType::Vec2}};
+	def.outputs = {{"factor", PortType::Float}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	b.wire(b.fSat(b.sep2(Ref{in, 0})), out, 0);
+	return def;
+}
+
+CompositeNodeDef waveTextureGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Texture.Wave";
+	def.inputs = {
+		{"uv", PortType::Vec2},
+		{"scale", PortType::Float},
+		{"distortion", PortType::Float},
+		{"phase", PortType::Float},
+	};
+	def.outputs = {{"factor", PortType::Float}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref u = b.sep2(Ref{in, 0});
+	const Ref coord = b.fMul(b.fAdd(u, Ref{u.node, 1}), Ref{in, 1});
+	const Ref noise = b.call(NodeKind::ValueNoise2D, {Ref{in, 0}, b.fMul(Ref{in, 1}, b.cFloat(2.0f))});
+	const Ref arg = b.fAdd(b.fAdd(coord, b.fMul(noise, Ref{in, 2})), Ref{in, 3});
+	b.wire(b.fAdd(b.fMul(b.fSin(arg), b.cFloat(0.5f)), b.cFloat(0.5f)), out, 0);
+	return def;
+}
+
+CompositeNodeDef brickTextureGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Texture.Brick";
+	def.inputs = {
+		{"uv", PortType::Vec2},
+		{"scale", PortType::Float},
+		{"mortarSize", PortType::Float},
+		{"brickColour", PortType::Colour},
+		{"mortarColour", PortType::Colour},
+	};
+	def.outputs = {{"colour", PortType::Colour}, {"mortarMask", PortType::Float}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref u = b.sep2(Ref{in, 0});
+	const Ref x = b.fMul(u, Ref{in, 1});
+	const Ref y = b.fMul(Ref{u.node, 1}, Ref{in, 1});
+	const Ref row = b.fFloor(y);
+	const Ref stagger = b.fMul(b.fMod(row, b.cFloat(2.0f)), b.cFloat(0.5f));
+	const Ref fx = b.fFract(b.fAdd(x, stagger));
+	const Ref fy = b.fFract(y);
+	const Ref ms = b.fClamp(Ref{in, 2}, b.cFloat(0.0f), b.cFloat(0.45f));
+	const Ref bx = b.fMul(b.fOneMinus(b.fLt(fx, ms)), b.fLt(fx, b.fOneMinus(ms)));
+	const Ref by = b.fMul(b.fOneMinus(b.fLt(fy, ms)), b.fLt(fy, b.fOneMinus(ms)));
+	const Ref brick = b.fMul(bx, by);
+	const Ref mortar = b.fOneMinus(brick);
+	b.wire(b.call(NodeKind::Mix, {Ref{in, 3}, Ref{in, 4}, mortar}), out, 0);
+	b.wire(mortar, out, 1);
+	return def;
+}
+
+CompositeNodeDef bumpGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Vector.Bump";
+	def.inputs = {
+		{"height", PortType::Float},
+		{"worldPos", PortType::Vec3},
+		{"normal", PortType::Vec3},
+		{"strength", PortType::Float},
+		{"distance", PortType::Float},
+	};
+	def.outputs = {{"normal", PortType::Vec3}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref n = b.v3NormalizeOr(Ref{in, 2}, b.cVec3(0.0f, 1.0f, 0.0f));
+	const Ref dpX = b.ddx3(Ref{in, 1});
+	const Ref dpY = b.ddy3(Ref{in, 1});
+	const Ref r1 = b.v3Cross(dpY, n);
+	const Ref r2 = b.v3Cross(n, dpX);
+	const Ref det = b.v3Dot(dpX, r1);
+	const Ref surfGrad = b.v3Add(b.v3Scale(r1, b.ddxF(Ref{in, 0})),
+			b.v3Scale(r2, b.ddyF(Ref{in, 0})));
+	const Ref signDet = b.fSel(b.fLt(det, b.cFloat(0.0f)), b.cFloat(-1.0f), b.cFloat(1.0f));
+	const Ref bumped = b.v3NormalizeOr(
+			b.v3Sub(b.v3Scale(n, b.fAbs(det)),
+					b.v3Scale(surfGrad, b.fMul(signDet, Ref{in, 4}))),
+			n);
+	b.wire(b.v3NormalizeOr(b.v3Mix(n, bumped, b.fSat(Ref{in, 3})), n), out, 0);
+	return def;
+}
+
+CompositeNodeDef vectorRotateZGroup()
+{
+	CompositeNodeDef def;
+	def.name = "Shader.Vector.RotateZ";
+	def.inputs = {{"vector", PortType::Vec3}, {"angle", PortType::Float}};
+	def.outputs = {{"result", PortType::Vec3}};
+	Builder b{def.nodes, def.links};
+	const std::uint32_t in = b.add(NodeKind::GroupInput);
+	const std::uint32_t out = b.add(NodeKind::GroupOutput);
+	const Ref s = b.sep3(Ref{in, 0});
+	const Ref sn = b.fSin(Ref{in, 1});
+	const Ref cs = b.fCos(Ref{in, 1});
+	const Ref rx = b.fSub(b.fMul(s, cs), b.fMul(Ref{s.node, 1}, sn));
+	const Ref ry = b.fAdd(b.fMul(s, sn), b.fMul(Ref{s.node, 1}, cs));
+	b.wire(b.v3(rx, ry, Ref{s.node, 2}), out, 0);
+	return def;
+}
+
 std::vector<CompositeNodeDef> allBuiltinGroups()
 {
 	// Dependency order: leaf groups first, then nested composites.
@@ -537,6 +1225,25 @@ std::vector<CompositeNodeDef> allBuiltinGroups()
 		distanceFogGroup(),
 		shadowVisibility2x2PcfGroup(),
 		shadeDirectionalPbrGroup(),
+		refractionDirectionGroup(),
+		iblCubeFaceUvGroup(),
+		iblEvaluatePrefilteredGroup(),
+		punctualLightStepGroup(),
+		clusteredPunctualGroup(),
+		mapRangeGroup(),
+		invertColorGroup(),
+		brightContrastGroup(),
+		gammaGroup(),
+		rgbToHsvGroup(),
+		hsvToRgbGroup(),
+		hueSaturationValueGroup(),
+		colorRamp3Group(),
+		layerWeightGroup(),
+		gradientTextureGroup(),
+		waveTextureGroup(),
+		brickTextureGroup(),
+		bumpGroup(),
+		vectorRotateZGroup(),
 	};
 }
 
@@ -646,11 +1353,56 @@ Graph buildLambertCoreGraph(const LambertCoreOptions& options)
 	}
 
 	const Ref ior = b.cFloat(1.5f);
+	const Ref envParams{frameId, 9};
 	const Ref shadeOut = b.groupCall("Lotte.Pbr.ShadeDirectional",
 			{albedo, metallic, roughness, ior, shadingNormal, viewDir, lightDir, lightCol,
 					ambientCol, occlusion, shadowVis, ambShadow});
-	const Ref litPlusEmissive = b.v3Add(shadeOut, emissive);
-	const Ref ambContrib{shadeOut.node, 1};
+	Ref litRadiance = shadeOut;
+	Ref ambContrib{shadeOut.node, 1};
+	Ref ambSpecShare = b.cFloat(0.0f);
+
+	if (options.useIbl) {
+		const Ref envCube = Ref{b.add(NodeKind::TextureCubeInput, {10.0f}), 0};
+		const Ref irrArr = Ref{b.add(NodeKind::Texture2DArrayInput, {11.0f}), 0};
+		const Ref prefArr = Ref{b.add(NodeKind::Texture2DArrayInput, {12.0f}), 0};
+		const Ref brdfLut = Ref{b.add(NodeKind::TextureInput, {13.0f}), 0};
+		const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+		const Ref iblOut = b.groupCall("Lotte.Ibl.EvaluatePrefiltered",
+				{envCube, irrArr, prefArr, brdfLut, envParams, albedo, metallic, roughness, f0,
+						shadingNormal, geomNormal, viewDir});
+		const Ref aoRgb = b.groupCall("Lotte.Pbr.MultiBounceAO", {occlusion, albedo});
+		const Ref iblMod = b.v3Mul(b.v3Scale(iblOut, b.fMix(b.cFloat(1.0f), shadowVis, ambShadow)),
+				aoRgb);
+		const Ref useEnv = b.fLt(b.cFloat(0.5f), b.sep4(envParams));
+		const Ref replacedDiff = b.v3Sub(litRadiance, ambContrib);
+		ambContrib = b.v3Sel(useEnv, iblMod, ambContrib);
+		litRadiance = b.v3Add(replacedDiff, ambContrib);
+		ambSpecShare = b.fSel(useEnv, Ref{iblOut.node, 1}, b.cFloat(0.0f));
+	}
+
+	if (options.useClusteredLights) {
+		const Ref lightsBuf = Ref{b.add(NodeKind::StorageBufferInput, {0.0f, 0.0f}), 0};
+		const Ref countsBuf = Ref{b.add(NodeKind::StorageBufferInput, {1.0f, 1.0f}), 0};
+		const Ref indicesBuf = Ref{b.add(NodeKind::StorageBufferInput, {2.0f, 1.0f}), 0};
+		const Ref screenPos = Ref{b.add(NodeKind::ScreenPosition), 0};
+		const Ref screenDepth{screenPos.node, 1};
+		const Ref clusterCfg = b.sep4(Ref{b.add(NodeKind::UniformParam,
+				{3.0f, 0.1f, 100.0f, 32.0f, 0.0f}), 0});
+		const Ref vpDims = b.sep4(Ref{b.add(NodeKind::UniformParam,
+				{4.0f, 1920.0f, 1080.0f, 16.0f, 8.0f}), 0});
+		const Ref f0 = b.v3Mix(b.cVec3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+		const Ref clustered = b.groupCall("Lotte.Lighting.ClusteredPunctual",
+				{lightsBuf, countsBuf, indicesBuf, screenPos, screenDepth,
+						b.v2(vpDims, Ref{vpDims.node, 1}),
+						b.v3(Ref{vpDims.node, 2}, Ref{vpDims.node, 3}, b.cFloat(24.0f)),
+						b.v4(clusterCfg, Ref{clusterCfg.node, 1}, Ref{clusterCfg.node, 2},
+								Ref{clusterCfg.node, 3}),
+						worldPos, shadingNormal, viewDir, albedo, f0,
+						b.v2(metallic, roughness)});
+		litRadiance = b.v3Add(litRadiance, clustered);
+	}
+
+	const Ref litPlusEmissive = b.v3Add(litRadiance, emissive);
 
 	Ref finalRadiance = litPlusEmissive;
 	Ref finalAmbient = ambContrib;
@@ -668,7 +1420,7 @@ Graph buildLambertCoreGraph(const LambertCoreOptions& options)
 	b.wire(shadingNormal, outId, 2);
 	b.wire(roughness, outId, 3);
 	b.wire(finalAmbient, outId, 4);
-	b.wire(b.cFloat(0.0f), outId, 5);
+	b.wire(ambSpecShare, outId, 5);
 	b.wire(ior, outId, 6);
 	if (options.alphaMasked) {
 		b.wire(Ref{matParams.node, 3}, outId, 7);

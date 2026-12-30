@@ -47,6 +47,7 @@ struct MH_LOTTE_API GraphBindingStorage {
 	std::vector<Kld::SampledTextureBindingLayout> sampledTextures; ///< Live image bindings.
 	std::vector<Kld::SamplerBindingLayout> samplers;               ///< Live sampler bindings.
 	std::vector<Kld::UniformBufferBindingLayout> uniformBuffers;   ///< Live uniform blocks.
+	std::vector<Kld::StorageBufferBindingLayout> storageBuffers;   ///< Live read-only SSBO bindings.
 	Kld::PipelineBindingLayout binding {};                         ///< View over the vectors above.
 
 	GraphBindingStorage() = default;
@@ -171,6 +172,8 @@ struct GraphMaterialInstance {
 	std::unordered_map<std::uint32_t, glm::fvec4> uniformOverrides; ///< Overrides keyed by `paramIndex`.
 	std::unordered_map<std::uint32_t, Kld::HandleId> textureOverrides; ///< Image handles keyed by `paramIndex`.
 	std::unordered_map<std::uint32_t, Kld::HandleId> samplerOverrides; ///< Sampler handles keyed by `paramIndex`.
+	/** @brief Read-only SSBO override `(bufferHandle, byteSize)` keyed by logical `paramIndex`. */
+	std::unordered_map<std::uint32_t, std::pair<Kld::HandleId, std::uint32_t>> storageBufferOverrides;
 	Material::RenderState renderState {}; ///< Fixed-function state baked into the pipeline.
 	float timeSeconds = 0.0f; ///< Frame time uploaded when `Time` is reachable.
 
@@ -191,6 +194,13 @@ struct GraphMaterialInstance {
 	 */
 	[[nodiscard]] MH_LOTTE_API Kld::HandleId samplerFor(
 		std::uint32_t paramIndex, Kld::HandleId fallback) const noexcept;
+
+	/**
+	 * @brief Resolves the read-only SSBO `(handle, byteSize)` for logical @p paramIndex.
+	 */
+	[[nodiscard]] MH_LOTTE_API std::pair<Kld::HandleId, std::uint32_t> storageBufferFor(
+		std::uint32_t paramIndex, Kld::HandleId fallbackHandle,
+		std::uint32_t fallbackBytes) const noexcept;
 };
 
 } // namespace Gfx

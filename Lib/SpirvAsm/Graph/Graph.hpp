@@ -12,11 +12,13 @@
  *
  * Design boundaries preserved here:
  *
- *  - **Pure data-flow DAG.** General branches and loops are not graph nodes; the
- *    only structured branch the generator emits is an optional `alphaCutoff`
- *    `OpKill` inside `SurfaceOutput`.
+ *  - **Pure data-flow DAG with structured loops.** General arbitrary branches are
+ *    not graph nodes; the only structured control flow the generator emits is an
+ *    optional `alphaCutoff` `OpKill` inside `SurfaceOutput`/`ForwardOutput` and
+ *    counted `RepeatLoop` nodes executing an acyclic `CompositeNodeDef` body.
  *  - **No mutable variables.** Every node is a pure function of its inputs; the
- *    only per-frame state is `Time` and host-supplied `UniformParam` / `TextureInput`.
+ *    only per-frame state is `Time` and host-supplied `UniformParam` / `TextureInput` /
+ *    `TextureCubeInput` / `Texture2DArrayInput` / `StorageBufferInput`.
  *  - **No hard-coded descriptor slots.** A `TextureInput` carries a logical
  *    parameter index; the generator assigns tight sequential bindings only to
  *    resources actually reachable from the sink.
@@ -45,9 +47,12 @@ enum class PortType : std::uint8_t {
 	Vec3,      ///< Three components - a normal, position or RGB vector.
 	Vec4,      ///< Four components - a colour, a tangent or homogeneous vector.
 	Colour,    ///< Four components with intent - interchangeable with `Vec4` (`NodeRegistry.cpp`).
-	Mat4,      ///< A 4x4 matrix - a transform.
-	Texture2D, ///< A sampled 2D texture (the image, paired with a sampler at codegen).
-	Sampler,   ///< A sampler state.
+	Mat4,           ///< A 4x4 matrix - a transform.
+	Texture2D,      ///< A sampled 2D texture (the image, paired with a sampler at codegen).
+	Sampler,        ///< A sampler state.
+	TextureCube,    ///< A sampled cubemap texture (paired with a sampler at codegen).
+	Texture2DArray, ///< A sampled 2D texture array (paired with a sampler at codegen).
+	StorageBuffer,  ///< A read-only storage buffer (`vec4[]` or `uint[]`).
 };
 
 /** @brief The node kinds the registry knows; new kinds are a registry row. */
@@ -165,6 +170,21 @@ enum class NodeKind : std::uint8_t {
 	// Lotte forward PBR contract (`frame_constants.hlsl` b0 + `lambert_core.frag.hlsl` 5-MRT).
 	FrameLighting, ///< Reads Lotte `FrameUniforms` (`b0`) lighting, fog and shadow fields.
 	ForwardOutput, ///< Lotte 5-MRT forward fragment sink matching `lambert_core.frag.hlsl`.
+
+	// Cubemap / 2D-array IBL sampling, read-only storage buffers, structured loops and extra math.
+	TextureCubeInput,        ///< Host cubemap parameter (`[paramIndex]`), exposing `(texture, sampler)`.
+	Texture2DArrayInput,     ///< Host 2D-array texture parameter (`[paramIndex]`), exposing `(texture, sampler)`.
+	SampleCubeLod,           ///< Fetch `TextureCube` along `direction` at explicit mip `lod`.
+	SampleTexture2DArrayLod, ///< Fetch `Texture2DArray` at `(uv, layer)` and explicit mip `lod`.
+	StorageBufferInput,      ///< Host read-only SSBO (`[paramIndex, elementKind]`: 0=`vec4[]`, 1=`uint[]`).
+	StorageBufferLoadVec4,   ///< Load `vec4` element at `uint(max(index, 0))` from a `vec4[]` SSBO.
+	StorageBufferLoadUint,   ///< Load `uint` element at `uint(max(index, 0))` as `float` from a `uint[]` SSBO.
+	RepeatLoop,              ///< Counted Vulkan 1.0 structured loop over `CompositeNodeDef` named by `groupName`.
+	FloatMod,                ///< Modulo `a - b * floor(a / max(abs(b), 1e-6))`.
+	FloatAtan2,              ///< Two-argument arctangent `atan2(y, x)`.
+	Vec3Refract,             ///< Snell refraction `refract(incident, normal, eta)`.
+	DdxFloat,                ///< Screen-space X derivative `dFdx(value)` (`float`, fragment-only).
+	DdyFloat,                ///< Screen-space Y derivative `dFdy(value)` (`float`, fragment-only).
 };
 
 /** @brief One static port of a built-in node kind: a stable name and a payload type. */

@@ -321,6 +321,12 @@ constexpr PortDeclaration kFrameLightingOutputs[] = {
 	{"fogDensity", PortType::Float},
 	{"lightViewProjection", PortType::Mat4},
 	{"shadowParameters", PortType::Vec4},
+	{"environmentParameters", PortType::Vec4},
+	{"shadowCascadeSplits", PortType::Vec4},
+	{"lightViewProjection1", PortType::Mat4},
+	{"lightViewProjection2", PortType::Mat4},
+	{"spotViewProjection", PortType::Mat4},
+	{"spotShadowParameters", PortType::Vec4},
 };
 constexpr PortDeclaration kForwardOutputInputs[] = {
 	{"radiance", PortType::Vec3},
@@ -331,6 +337,43 @@ constexpr PortDeclaration kForwardOutputInputs[] = {
 	{"ambientSpecularShare", PortType::Float},
 	{"ior", PortType::Float},
 	{"alphaCutoff", PortType::Float},
+};
+
+// --- Cubemap / 2D-array IBL, read-only SSBOs, RepeatLoop and extra math signatures ---
+constexpr PortDeclaration kTextureCubeInputOutputs[] = {
+	{"texture", PortType::TextureCube},
+	{"sampler", PortType::Sampler},
+};
+constexpr PortDeclaration kTexture2DArrayInputOutputs[] = {
+	{"texture", PortType::Texture2DArray},
+	{"sampler", PortType::Sampler},
+};
+constexpr PortDeclaration kSampleCubeLodInputs[] = {
+	{"texture", PortType::TextureCube},
+	{"direction", PortType::Vec3},
+	{"lod", PortType::Float},
+};
+constexpr PortDeclaration kSampleTexture2DArrayLodInputs[] = {
+	{"texture", PortType::Texture2DArray},
+	{"uv", PortType::Vec2},
+	{"layer", PortType::Float},
+	{"lod", PortType::Float},
+};
+constexpr PortDeclaration kStorageBufferInputOutputs[] = {
+	{"buffer", PortType::StorageBuffer},
+};
+constexpr PortDeclaration kStorageBufferLoadInputs[] = {
+	{"buffer", PortType::StorageBuffer},
+	{"index", PortType::Float},
+};
+constexpr PortDeclaration kFloatAtan2Inputs[] = {
+	{"y", PortType::Float},
+	{"x", PortType::Float},
+};
+constexpr PortDeclaration kVec3RefractInputs[] = {
+	{"incident", PortType::Vec3},
+	{"normal", PortType::Vec3},
+	{"eta", PortType::Float},
 };
 
 constexpr NodeType kNodeTypes[] = {
@@ -451,6 +494,29 @@ constexpr NodeType kNodeTypes[] = {
 	// Lotte forward PBR contract.
 	{NodeKind::FrameLighting, "spirv_graph.node.frame_lighting", {}, kFrameLightingOutputs},
 	{NodeKind::ForwardOutput, "spirv_graph.node.forward_output", kForwardOutputInputs, {}},
+
+	// Cubemap / 2D-array IBL sampling, read-only storage buffers, structured loops and extra math.
+	{NodeKind::TextureCubeInput, "spirv_graph.node.texture_cube_input", {},
+			kTextureCubeInputOutputs},
+	{NodeKind::Texture2DArrayInput, "spirv_graph.node.texture_2d_array_input", {},
+			kTexture2DArrayInputOutputs},
+	{NodeKind::SampleCubeLod, "spirv_graph.node.sample_cube_lod", kSampleCubeLodInputs,
+			kTextureSampleOutputs},
+	{NodeKind::SampleTexture2DArrayLod, "spirv_graph.node.sample_texture_2d_array_lod",
+			kSampleTexture2DArrayLodInputs, kTextureSampleOutputs},
+	{NodeKind::StorageBufferInput, "spirv_graph.node.storage_buffer_input", {},
+			kStorageBufferInputOutputs},
+	{NodeKind::StorageBufferLoadVec4, "spirv_graph.node.storage_buffer_load_vec4",
+			kStorageBufferLoadInputs, kVec4Out},
+	{NodeKind::StorageBufferLoadUint, "spirv_graph.node.storage_buffer_load_uint",
+			kStorageBufferLoadInputs, kFloatOutputs},
+	// Dynamic ports are resolved against the loop body CompositeNodeDef.
+	{NodeKind::RepeatLoop, "spirv_graph.node.repeat_loop", {}, {}},
+	{NodeKind::FloatMod, "spirv_graph.node.float_mod", kFloatBinaryInputs, kFloatOutputs},
+	{NodeKind::FloatAtan2, "spirv_graph.node.float_atan2", kFloatAtan2Inputs, kFloatOutputs},
+	{NodeKind::Vec3Refract, "spirv_graph.node.vec3_refract", kVec3RefractInputs, kVec3Outputs},
+	{NodeKind::DdxFloat, "spirv_graph.node.ddx_float", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::DdyFloat, "spirv_graph.node.ddy_float", kFloatUnaryInputs, kFloatOutputs},
 };
 
 /** @brief One row of a kind/name table. */
@@ -554,6 +620,19 @@ constexpr KindName kKindNames[] = {
 	{NodeKind::TextureSampleLod, "TextureSampleLod"},
 	{NodeKind::FrameLighting, "FrameLighting"},
 	{NodeKind::ForwardOutput, "ForwardOutput"},
+	{NodeKind::TextureCubeInput, "TextureCubeInput"},
+	{NodeKind::Texture2DArrayInput, "Texture2DArrayInput"},
+	{NodeKind::SampleCubeLod, "SampleCubeLod"},
+	{NodeKind::SampleTexture2DArrayLod, "SampleTexture2DArrayLod"},
+	{NodeKind::StorageBufferInput, "StorageBufferInput"},
+	{NodeKind::StorageBufferLoadVec4, "StorageBufferLoadVec4"},
+	{NodeKind::StorageBufferLoadUint, "StorageBufferLoadUint"},
+	{NodeKind::RepeatLoop, "RepeatLoop"},
+	{NodeKind::FloatMod, "FloatMod"},
+	{NodeKind::FloatAtan2, "FloatAtan2"},
+	{NodeKind::Vec3Refract, "Vec3Refract"},
+	{NodeKind::DdxFloat, "DdxFloat"},
+	{NodeKind::DdyFloat, "DdyFloat"},
 };
 
 constexpr TypeName kTypeNames[] = {
@@ -565,6 +644,9 @@ constexpr TypeName kTypeNames[] = {
 	{PortType::Mat4, "Mat4"},
 	{PortType::Texture2D, "Texture2D"},
 	{PortType::Sampler, "Sampler"},
+	{PortType::TextureCube, "TextureCube"},
+	{PortType::Texture2DArray, "Texture2DArray"},
+	{PortType::StorageBuffer, "StorageBuffer"},
 };
 
 /** @brief One row of an issue/name table. */
@@ -638,6 +720,19 @@ std::optional<PortType> portTypeOf(const Graph& root, const CompositeNodeDef* ac
 		}
 		return ports[index].type;
 	}
+	if (node.kind == NodeKind::RepeatLoop) {
+		const CompositeNodeDef* target = findGroup(root, node.groupName);
+		if (target == nullptr) {
+			return std::nullopt;
+		}
+		if (output) {
+			return index == 0 ? std::optional<PortType>(PortType::Vec4) : std::nullopt;
+		}
+		if (index >= target->inputs.size()) {
+			return std::nullopt;
+		}
+		return target->inputs[index].type;
+	}
 
 	const NodeType* type = nodeType(node.kind);
 	if (type == nullptr) {
@@ -666,6 +761,16 @@ void validateScope(const Graph& root, const CompositeNodeDef* activeGroup,
 				findGroup(root, nodes[i].groupName) == nullptr) {
 			problems.push_back({GraphIssue::UnknownGroup, nodes[i].id, kNoLink});
 		}
+		if (nodes[i].kind == NodeKind::RepeatLoop) {
+			const CompositeNodeDef* body = findGroup(root, nodes[i].groupName);
+			if (body == nullptr) {
+				problems.push_back({GraphIssue::UnknownGroup, nodes[i].id, kNoLink});
+			} else if (body->inputs.size() < 2 || body->inputs[0].type != PortType::Float ||
+					!compatible(body->inputs[1].type, PortType::Vec4) || body->outputs.empty() ||
+					!compatible(body->outputs[0].type, PortType::Vec4)) {
+				problems.push_back({GraphIssue::TypeMismatch, nodes[i].id, kNoLink});
+			}
+		}
 	}
 
 	// 2. Every link must name two existing nodes with valid, compatible ports.
@@ -683,10 +788,13 @@ void validateScope(const Graph& root, const CompositeNodeDef* activeGroup,
 		outgoing[from->id].push_back(index);
 
 		// Avoid cascading PortOutOfRange when UnknownGroup was already emitted.
-		if ((from->kind == NodeKind::GroupInstance &&
-					findGroup(root, from->groupName) == nullptr) ||
-				(to->kind == NodeKind::GroupInstance &&
-						findGroup(root, to->groupName) == nullptr)) {
+		const bool fromBadGroup = (from->kind == NodeKind::GroupInstance ||
+				from->kind == NodeKind::RepeatLoop) &&
+				findGroup(root, from->groupName) == nullptr;
+		const bool toBadGroup = (to->kind == NodeKind::GroupInstance ||
+				to->kind == NodeKind::RepeatLoop) &&
+				findGroup(root, to->groupName) == nullptr;
+		if (fromBadGroup || toBadGroup) {
 			continue;
 		}
 
@@ -738,7 +846,7 @@ void validateGroupCycles(const Graph& root, std::vector<GraphProblem>& problems)
 	const auto dfs = [&](const auto& self, const CompositeNodeDef& group) -> void {
 		colour[group.name] = 1;
 		for (const Node& node : group.nodes) {
-			if (node.kind != NodeKind::GroupInstance) {
+			if (node.kind != NodeKind::GroupInstance && node.kind != NodeKind::RepeatLoop) {
 				continue;
 			}
 			const CompositeNodeDef* callee = findGroup(root, node.groupName);

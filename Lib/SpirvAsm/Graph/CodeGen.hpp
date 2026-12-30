@@ -40,6 +40,10 @@ struct CodeGenOptions {
 	std::uint32_t uniformDescriptorSet = 2;
 	/** @brief First binding index assigned to live `TextureInput` resources. */
 	std::uint32_t firstTextureSlot = 0;
+	/** @brief Descriptor set for read-only `StorageBufferInput` bindings (Lotte default: 3). */
+	std::uint32_t storageBufferDescriptorSet = 3;
+	/** @brief First binding index assigned to live `StorageBufferInput` resources. */
+	std::uint32_t firstStorageBufferSlot = 0;
 	/** @brief Binding index for `GraphFrameUniforms` when `Time` is reachable. */
 	std::uint32_t frameUniformBinding = 0;
 	/** @brief Binding index for `GraphMaterialUniforms` when `UniformParam` is reachable. */
@@ -57,9 +61,22 @@ struct GeneratedTextureBinding {
 	std::uint32_t textureBinding = 0; ///< Image binding index.
 	std::uint32_t samplerSet = 1;     ///< Paired sampler descriptor set.
 	std::uint32_t samplerBinding = 0; ///< Paired sampler binding index.
+	PortType resourceType = PortType::Texture2D; ///< `Texture2D`, `TextureCube` or `Texture2DArray`.
 
 	/** @brief Member-wise equality. */
 	bool operator==(const GeneratedTextureBinding&) const = default;
+};
+
+/** @brief Reflection record for one live read-only `StorageBufferInput` resource. */
+struct GeneratedStorageBufferBinding {
+	std::uint32_t paramIndex = 0;    ///< Logical parameter index from `Node::parameters[0]`.
+	std::uint32_t set = 3;           ///< Descriptor set holding the SSBO.
+	std::uint32_t binding = 0;       ///< Binding index inside @ref set.
+	std::uint32_t elementStride = 16; ///< Stride in bytes (`16` for `vec4[]`, `4` for `uint[]`).
+	bool isUint = false;             ///< True when elements are `uint32_t` (read as `float`).
+
+	/** @brief Member-wise equality. */
+	bool operator==(const GeneratedStorageBufferBinding&) const = default;
 };
 
 /** @brief Reflection record for one live `UniformParam` slot inside `GraphMaterialUniforms`. */
@@ -81,6 +98,7 @@ struct GeneratedUniformBinding {
 struct GeneratedLayout {
 	Stage stage = Stage::Fragment;                 ///< Shader stage this binary implements.
 	std::vector<GeneratedTextureBinding> textures; ///< Live texture/sampler bindings in slot order.
+	std::vector<GeneratedStorageBufferBinding> storageBuffers; ///< Live read-only SSBO bindings in slot order.
 	std::vector<GeneratedUniformBinding> uniforms; ///< Live material uniform slots in offset order.
 	std::vector<std::uint32_t> stageInputLocations; ///< Emitted stage input `@location`s (sorted).
 	std::vector<std::uint32_t> stageOutputLocations; ///< Emitted stage output `@location`s (sorted).

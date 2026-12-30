@@ -52,8 +52,20 @@ void addOrMergeUniform(std::vector<Kld::UniformBufferBindingLayout>& out,
 	out.push_back(Kld::UniformBufferBindingLayout { slot, size, stage });
 }
 
+Kld::TextureBindingType toKldTextureType(Spirv::Graph::PortType type) noexcept
+{
+	switch (type) {
+	case Spirv::Graph::PortType::TextureCube:
+		return Kld::TextureBindingType::TextureCube;
+	case Spirv::Graph::PortType::Texture2DArray:
+		return Kld::TextureBindingType::ArrayTexture2D;
+	default:
+		return Kld::TextureBindingType::Texture2D;
+	}
+}
+
 void addOrMergeTexture(std::vector<Kld::SampledTextureBindingLayout>& out,
-					   std::uint32_t slot, Kld::ShaderStage stage)
+					   std::uint32_t slot, Kld::TextureBindingType type, Kld::ShaderStage stage)
 {
 	for (auto& entry : out) {
 		if (entry.slot == slot) {
@@ -61,8 +73,20 @@ void addOrMergeTexture(std::vector<Kld::SampledTextureBindingLayout>& out,
 			return;
 		}
 	}
-	out.push_back(Kld::SampledTextureBindingLayout {
-		slot, Kld::TextureBindingType::Texture2D, 1u, stage });
+	out.push_back(Kld::SampledTextureBindingLayout { slot, type, 1u, stage });
+}
+
+void addOrMergeStorageBuffer(std::vector<Kld::StorageBufferBindingLayout>& out,
+							 std::uint32_t slot, Kld::ShaderStage stage)
+{
+	for (auto& entry : out) {
+		if (entry.slot == slot) {
+			entry.stages = mergeStages(entry.stages, stage);
+			return;
+		}
+	}
+	out.push_back(Kld::StorageBufferBindingLayout {
+		slot, 0u, Kld::StorageAccess::ReadOnly, stage });
 }
 
 void addOrMergeSampler(std::vector<Kld::SamplerBindingLayout>& out,
@@ -113,6 +137,7 @@ GraphBindingStorage::GraphBindingStorage(const GraphBindingStorage& other)
 	: sampledTextures(other.sampledTextures)
 	, samplers(other.samplers)
 	, uniformBuffers(other.uniformBuffers)
+	, storageBuffers(other.storageBuffers)
 	, binding(other.binding)
 {
 	rebuildPointers();
@@ -124,6 +149,7 @@ GraphBindingStorage& GraphBindingStorage::operator=(const GraphBindingStorage& o
 		sampledTextures = other.sampledTextures;
 		samplers = other.samplers;
 		uniformBuffers = other.uniformBuffers;
+		storageBuffers = other.storageBuffers;
 		binding = other.binding;
 		rebuildPointers();
 	}
@@ -134,6 +160,7 @@ GraphBindingStorage::GraphBindingStorage(GraphBindingStorage&& other) noexcept
 	: sampledTextures(std::move(other.sampledTextures))
 	, samplers(std::move(other.samplers))
 	, uniformBuffers(std::move(other.uniformBuffers))
+	, storageBuffers(std::move(other.storageBuffers))
 	, binding(other.binding)
 {
 	rebuildPointers();
@@ -145,6 +172,7 @@ GraphBindingStorage& GraphBindingStorage::operator=(GraphBindingStorage&& other)
 		sampledTextures = std::move(other.sampledTextures);
 		samplers = std::move(other.samplers);
 		uniformBuffers = std::move(other.uniformBuffers);
+		storageBuffers = std::move(other.storageBuffers);
 		binding = other.binding;
 		rebuildPointers();
 	}
@@ -159,8 +187,8 @@ void GraphBindingStorage::rebuildPointers() noexcept
 	binding.samplerCount = static_cast<std::uint32_t>(samplers.size());
 	binding.uniformBuffers = uniformBuffers.empty() ? nullptr : uniformBuffers.data();
 	binding.uniformBufferCount = static_cast<std::uint32_t>(uniformBuffers.size());
-	binding.storageBuffers = nullptr;
-	binding.storageBufferCount = 0u;
+	binding.storageBuffers = storageBuffers.empty() ? nullptr : storageBuffers.data();
+	binding.storageBufferCount = static_cast<std::uint32_t>(storageBuffers.size());
 	binding.storageImages = nullptr;
 	binding.storageImageCount = 0u;
 }
@@ -194,9 +222,13 @@ GraphBindingStorage buildGraphBindingLayout(
 		}
 		for (const auto& tex : vertexLayout->textures) {
 			addOrMergeTexture(storage.sampledTextures, tex.textureBinding,
-							  Kld::ShaderStage::Vertex);
+							  toKldTextureType(tex.resourceType), Kld::ShaderStage::Vertex);
 			addOrMergeSampler(storage.samplers, tex.samplerBinding,
 							  Kld::ShaderStage::Vertex);
+		}
+		for (const auto& buf : vertexLayout->storageBuffers) {
+			addOrMergeStorageBuffer(storage.storageBuffers, buf.binding,
+									Kld::ShaderStage::Vertex);
 		}
 	} else if (pairWithLambertVert) {
 		addOrMergeUniform(storage.uniformBuffers, 0u,
@@ -210,9 +242,13 @@ GraphBindingStorage buildGraphBindingLayout(
 	// Fragment bindings (strictly only what survived dead-node pruning).
 	for (const auto& tex : fragmentLayout.textures) {
 		addOrMergeTexture(storage.sampledTextures, tex.textureBinding,
-						  Kld::ShaderStage::Fragment);
+						  toKldTextureType(tex.resourceType), Kld::ShaderStage::Fragment);
 		addOrMergeSampler(storage.samplers, tex.samplerBinding,
 						  Kld::ShaderStage::Fragment);
+	}
+	for (const auto& buf : fragmentLayout.storageBuffers) {
+		addOrMergeStorageBuffer(storage.storageBuffers, buf.binding,
+								Kld::ShaderStage::Fragment);
 	}
 	if (fragmentLayout.usesForwardFrameUniforms) {
 		addOrMergeUniform(storage.uniformBuffers, fragmentLayout.vertexFrameUniformBinding,
@@ -234,6 +270,8 @@ GraphBindingStorage buildGraphBindingLayout(
 	std::sort(storage.sampledTextures.begin(), storage.sampledTextures.end(),
 			  [](const auto& a, const auto& b) { return a.slot < b.slot; });
 	std::sort(storage.samplers.begin(), storage.samplers.end(),
+			  [](const auto& a, const auto& b) { return a.slot < b.slot; });
+	std::sort(storage.storageBuffers.begin(), storage.storageBuffers.end(),
 			  [](const auto& a, const auto& b) { return a.slot < b.slot; });
 
 	storage.rebuildPointers();
@@ -363,6 +401,17 @@ Kld::HandleId GraphMaterialInstance::samplerFor(
 		return it->second;
 	}
 	return fallback;
+}
+
+std::pair<Kld::HandleId, std::uint32_t> GraphMaterialInstance::storageBufferFor(
+	std::uint32_t paramIndex, Kld::HandleId fallbackHandle,
+	std::uint32_t fallbackBytes) const noexcept
+{
+	if (const auto it = storageBufferOverrides.find(paramIndex);
+		it != storageBufferOverrides.end() && it->second.first != 0) {
+		return it->second;
+	}
+	return { fallbackHandle, fallbackBytes };
 }
 
 } // namespace Gfx

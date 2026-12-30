@@ -234,6 +234,8 @@ TEST_CASE("Every port type has a name and a parser", "[spirv][graph][registry]")
 		Spirv::Graph::PortType::Vec3, Spirv::Graph::PortType::Vec4,
 		Spirv::Graph::PortType::Colour, Spirv::Graph::PortType::Mat4,
 		Spirv::Graph::PortType::Texture2D, Spirv::Graph::PortType::Sampler,
+		Spirv::Graph::PortType::TextureCube, Spirv::Graph::PortType::Texture2DArray,
+		Spirv::Graph::PortType::StorageBuffer,
 	};
 	for (const Spirv::Graph::PortType type : types) {
 		const std::string name = Spirv::Graph::portTypeName(type);
@@ -955,7 +957,7 @@ TEST_CASE("Builtin composite groups validate, round-trip JSON, flatten and compi
 {
 	namespace Builtins = Spirv::Graph::Builtins;
 	const auto groups = Builtins::allBuiltinGroups();
-	REQUIRE(groups.size() == 14);
+	REQUIRE(groups.size() == 33);
 
 	Graph holder;
 	Builtins::installBuiltinGroups(holder);
@@ -1111,4 +1113,286 @@ TEST_CASE("lambert_core-equivalent node graph compiles across feature variants",
 	CHECK(minRes.layout.textures.size() == 2);
 	CHECK(minRes.words.size() < fullRes.words.size());
 	CHECK_FALSE(GL::spirvToGlsl(minRes.words).empty());
+}
+
+TEST_CASE("IBL cubemap and Texture2DArray sampling validate, cross-compile and reflect",
+		"[spirv][graph][ibl]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+	Graph graph;
+	Builtins::installBuiltinGroups(graph);
+	graph.nodes = {
+		makeNode(1, NodeKind::Output),
+		makeNode(2, NodeKind::TextureCubeInput, {10.0f}),
+		makeNode(3, NodeKind::Texture2DArrayInput, {11.0f}),
+		makeNode(4, NodeKind::Texture2DArrayInput, {12.0f}),
+		makeNode(5, NodeKind::TextureInput, {13.0f}),
+		makeNode(6, NodeKind::FrameLighting),
+		makeNode(7, NodeKind::Geometry),
+		makeNode(8, NodeKind::ConstantVec3, {0.5f, 0.4f, 0.3f}),
+		makeNode(9, NodeKind::ConstantFloat, {0.1f}),
+		makeNode(10, NodeKind::ConstantFloat, {0.4f}),
+		makeNode(11, NodeKind::ConstantVec3, {0.04f, 0.04f, 0.04f}),
+		makeNode(12, NodeKind::ConstantVec3, {0.0f, 0.0f, 1.0f}),
+		makeNode(13, NodeKind::GroupInstance, {}, "Lotte.Ibl.EvaluatePrefiltered"),
+		makeNode(14, NodeKind::SeparateVec3),
+		makeNode(15, NodeKind::CombineColour),
+	};
+	graph.links = {
+		Link{2, 0, 13, 0}, Link{3, 0, 13, 1}, Link{4, 0, 13, 2}, Link{5, 0, 13, 3},
+		Link{6, 9, 13, 4}, Link{8, 0, 13, 5}, Link{9, 0, 13, 6}, Link{10, 0, 13, 7},
+		Link{11, 0, 13, 8}, Link{7, 1, 13, 9}, Link{7, 1, 13, 10}, Link{12, 0, 13, 11},
+		Link{13, 0, 14, 0},
+		Link{14, 0, 15, 0}, Link{14, 1, 15, 1}, Link{14, 2, 15, 2}, Link{13, 1, 15, 3},
+		Link{15, 0, 1, 0},
+	};
+	REQUIRE(Spirv::Graph::validateGraph(graph).empty());
+	const auto res = Spirv::Graph::generate(graph);
+	INFO("diagnostic: " << res.diagnostic);
+	REQUIRE(res.ok);
+	INFO("spirv-val:\n" << validateSpirv(res.words));
+	CHECK(validateSpirv(res.words).empty());
+	REQUIRE(res.layout.textures.size() == 4);
+	CHECK(res.layout.textures[0].resourceType == PortType::TextureCube);
+	CHECK(res.layout.textures[1].resourceType == PortType::Texture2DArray);
+	CHECK(res.layout.textures[2].resourceType == PortType::Texture2DArray);
+	CHECK(res.layout.textures[3].resourceType == PortType::Texture2D);
+
+	const std::string glsl = GL::spirvToGlsl(res.words);
+	CHECK(glsl.find("samplerCube") != std::string::npos);
+	CHECK(glsl.find("sampler2DArray") != std::string::npos);
+
+	Lotte::Gfx::GraphMaterialCache cache;
+	const auto compiled = cache.compile(graph);
+	INFO("cache diag: " << compiled->diagnostic);
+	REQUIRE(compiled->ok());
+	REQUIRE(compiled->bindings.sampledTextures.size() == 4);
+	CHECK(compiled->bindings.sampledTextures[0].type == Kld::TextureBindingType::TextureCube);
+	CHECK(compiled->bindings.sampledTextures[1].type == Kld::TextureBindingType::ArrayTexture2D);
+	CHECK(compiled->bindings.sampledTextures[2].type == Kld::TextureBindingType::ArrayTexture2D);
+	CHECK(compiled->bindings.sampledTextures[3].type == Kld::TextureBindingType::Texture2D);
+}
+
+TEST_CASE("StorageBuffer and RepeatLoop validate, nest and emit Vulkan 1.0 SPIR-V",
+		"[spirv][graph][loop]")
+{
+	SECTION("validation catches unknown loop body, bad signature and group cycle")
+	{
+		Graph badUnknown;
+		badUnknown.nodes = {makeNode(1, NodeKind::Output),
+			makeNode(2, NodeKind::RepeatLoop, {8.0f}, "MissingBody")};
+		badUnknown.links = {Link{2, 0, 1, 0}};
+		const auto p1 = Spirv::Graph::validateGraph(badUnknown);
+		REQUIRE_FALSE(p1.empty());
+		CHECK(p1.front().issue == GraphIssue::UnknownGroup);
+
+		Graph badSig;
+		CompositeNodeDef wrong;
+		wrong.name = "WrongSig";
+		wrong.inputs = {{"onlyFloat", PortType::Float}};
+		wrong.outputs = {{"out", PortType::Float}};
+		wrong.nodes = {makeNode(1, NodeKind::GroupInput), makeNode(2, NodeKind::GroupOutput)};
+		wrong.links = {Link{1, 0, 2, 0}};
+		badSig.groups = {wrong};
+		badSig.nodes = {makeNode(1, NodeKind::Output),
+			makeNode(2, NodeKind::RepeatLoop, {4.0f}, "WrongSig")};
+		const auto p2 = Spirv::Graph::validateGraph(badSig);
+		REQUIRE_FALSE(p2.empty());
+		CHECK(p2.front().issue == GraphIssue::TypeMismatch);
+
+		Graph cycle;
+		CompositeNodeDef a;
+		a.name = "LoopA";
+		a.inputs = {{"i", PortType::Float}, {"s", PortType::Vec4}};
+		a.outputs = {{"s", PortType::Vec4}};
+		a.nodes = {makeNode(1, NodeKind::GroupInput),
+			makeNode(2, NodeKind::RepeatLoop, {2.0f}, "LoopA"),
+			makeNode(3, NodeKind::GroupOutput)};
+		a.links = {Link{1, 0, 2, 0}, Link{1, 1, 2, 1}, Link{2, 0, 3, 0}};
+		cycle.groups = {a};
+		cycle.nodes = {makeNode(1, NodeKind::Output)};
+		const auto p3 = Spirv::Graph::validateGraph(cycle);
+		CHECK(std::any_of(p3.begin(), p3.end(),
+				[](const auto& p) { return p.issue == GraphIssue::GroupCycle; }));
+	}
+
+	SECTION("nested RepeatLoop reading StorageBuffer compiles and validates")
+	{
+		Graph g;
+		CompositeNodeDef inner;
+		inner.name = "InnerStep";
+		inner.inputs = {
+			{"i", PortType::Float},
+			{"state", PortType::Vec4},
+			{"buf", PortType::StorageBuffer},
+		};
+		inner.outputs = {{"next", PortType::Vec4}};
+		inner.nodes = {
+			makeNode(1, NodeKind::GroupInput),
+			makeNode(2, NodeKind::StorageBufferLoadVec4),
+			makeNode(3, NodeKind::Add),
+			makeNode(4, NodeKind::GroupOutput),
+		};
+		inner.links = {
+			Link{1, 2, 2, 0}, Link{1, 0, 2, 1},
+			Link{1, 1, 3, 0}, Link{2, 0, 3, 1},
+			Link{3, 0, 4, 0},
+		};
+
+		CompositeNodeDef outer;
+		outer.name = "OuterStep";
+		outer.inputs = {
+			{"j", PortType::Float},
+			{"state", PortType::Vec4},
+			{"buf", PortType::StorageBuffer},
+			{"innerCount", PortType::Float},
+		};
+		outer.outputs = {{"next", PortType::Vec4}};
+		outer.nodes = {
+			makeNode(1, NodeKind::GroupInput),
+			makeNode(2, NodeKind::RepeatLoop, {4.0f}, "InnerStep"),
+			makeNode(3, NodeKind::GroupOutput),
+		};
+		outer.links = {
+			Link{1, 3, 2, 0}, Link{1, 1, 2, 1}, Link{1, 2, 2, 2},
+			Link{2, 0, 3, 0},
+		};
+
+		g.groups = {inner, outer};
+		g.nodes = {
+			makeNode(1, NodeKind::Output),
+			makeNode(2, NodeKind::ConstantFloat, {2.0f}),
+			makeNode(3, NodeKind::Constant, {0.0f, 0.0f, 0.0f, 1.0f}),
+			makeNode(4, NodeKind::StorageBufferInput, {0.0f, 0.0f}),
+			makeNode(5, NodeKind::ConstantFloat, {3.0f}),
+			makeNode(6, NodeKind::RepeatLoop, {8.0f}, "OuterStep"),
+		};
+		g.links = {
+			Link{2, 0, 6, 0}, Link{3, 0, 6, 1}, Link{4, 0, 6, 2}, Link{5, 0, 6, 3},
+			Link{6, 0, 1, 0},
+		};
+		REQUIRE(Spirv::Graph::validateGraph(g).empty());
+		const auto res = Spirv::Graph::generate(g);
+		INFO("diagnostic: " << res.diagnostic);
+		REQUIRE(res.ok);
+		INFO("spirv-val:\n" << validateSpirv(res.words));
+		CHECK(validateSpirv(res.words).empty());
+		REQUIRE(res.layout.storageBuffers.size() == 1);
+		CHECK(res.layout.storageBuffers[0].elementStride == 16);
+		CHECK_FALSE(res.layout.storageBuffers[0].isUint);
+
+		const std::string glsl = GL::spirvToGlsl(res.words);
+		CAPTURE(glsl);
+		CHECK(glsl.find("readonly buffer") != std::string::npos);
+		CHECK((glsl.find("while") != std::string::npos || glsl.find("for") != std::string::npos));
+	}
+}
+
+TEST_CASE("Full lambert_core graph with IBL and clustered punctual lights compiles",
+		"[spirv][graph][builtins][ibl][loop]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+	Builtins::LambertCoreOptions opts;
+	opts.useIbl = true;
+	opts.useClusteredLights = true;
+	const Graph graph = Builtins::buildLambertCoreGraph(opts);
+	const auto problems = Spirv::Graph::validateGraph(graph);
+	REQUIRE(problems.empty());
+
+	const auto res = Spirv::Graph::generate(graph);
+	INFO("diagnostic: " << res.diagnostic);
+	REQUIRE(res.ok);
+	INFO("spirv-val:\n" << validateSpirv(res.words));
+	CHECK(validateSpirv(res.words).empty());
+	CHECK(res.layout.outputAttachmentCount == 5);
+	CHECK(res.layout.textures.size() == 10);
+	CHECK(res.layout.storageBuffers.size() == 3);
+
+	const std::string glsl = GL::spirvToGlsl(res.words);
+	CHECK(glsl.find("samplerCube") != std::string::npos);
+	CHECK(glsl.find("sampler2DArray") != std::string::npos);
+	CHECK(glsl.find("readonly buffer") != std::string::npos);
+
+	Lotte::Gfx::GraphMaterialCache cache;
+	const auto compiled = cache.compile(graph);
+	INFO("cache diag: " << compiled->diagnostic);
+	REQUIRE(compiled->ok());
+	CHECK(compiled->bindings.layout()->sampledTextureCount == 10);
+	CHECK(compiled->bindings.layout()->storageBufferCount == 3);
+}
+
+TEST_CASE("Standard shader node groups and new math/derivative nodes compile",
+		"[spirv][graph][builtins][standard]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+	Graph g;
+	Builtins::installBuiltinGroups(g);
+	g.nodes = {
+		makeNode(1, NodeKind::Output),
+		makeNode(2, NodeKind::TexCoord),
+		makeNode(3, NodeKind::Geometry),
+		makeNode(4, NodeKind::ConstantFloat, {0.25f}),
+		makeNode(5, NodeKind::ConstantFloat, {0.5f}),
+		makeNode(6, NodeKind::ConstantFloat, {1.0f}),
+		makeNode(7, NodeKind::ConstantFloat, {0.0f}),
+		makeNode(8, NodeKind::Constant, {0.8f, 0.2f, 0.1f, 1.0f}),
+		makeNode(9, NodeKind::Constant, {0.1f, 0.6f, 0.9f, 1.0f}),
+		makeNode(10, NodeKind::GroupInstance, {}, "Shader.Math.MapRange"),
+		makeNode(11, NodeKind::GroupInstance, {}, "Shader.Color.Invert"),
+		makeNode(12, NodeKind::GroupInstance, {}, "Shader.Color.BrightContrast"),
+		makeNode(13, NodeKind::GroupInstance, {}, "Shader.Color.Gamma"),
+		makeNode(14, NodeKind::GroupInstance, {}, "Shader.Color.HueSaturationValue"),
+		makeNode(15, NodeKind::GroupInstance, {}, "Shader.Color.Ramp3"),
+		makeNode(16, NodeKind::GroupInstance, {}, "Shader.Input.LayerWeight"),
+		makeNode(17, NodeKind::GroupInstance, {}, "Shader.Texture.Gradient"),
+		makeNode(18, NodeKind::GroupInstance, {}, "Shader.Texture.Wave"),
+		makeNode(19, NodeKind::GroupInstance, {}, "Shader.Texture.Brick"),
+		makeNode(20, NodeKind::GroupInstance, {}, "Shader.Vector.Bump"),
+		makeNode(21, NodeKind::GroupInstance, {}, "Shader.Vector.RotateZ"),
+		makeNode(22, NodeKind::GroupInstance, {}, "Lotte.Pbr.RefractionDirection"),
+		makeNode(23, NodeKind::FloatAtan2),
+		makeNode(24, NodeKind::FloatMod),
+		makeNode(25, NodeKind::SeparateVec2),
+		makeNode(26, NodeKind::Add),
+		makeNode(27, NodeKind::Mix),
+		makeNode(28, NodeKind::DdxFloat),
+		makeNode(29, NodeKind::DdyFloat),
+	};
+	g.links = {
+		Link{2, 0, 25, 0},
+		Link{25, 0, 23, 0}, Link{25, 1, 23, 1}, // FloatAtan2
+		Link{23, 0, 24, 0}, Link{6, 0, 24, 1},   // FloatMod
+		Link{24, 0, 10, 0}, Link{7, 0, 10, 1}, Link{6, 0, 10, 2},
+		Link{7, 0, 10, 3}, Link{6, 0, 10, 4}, Link{6, 0, 10, 5}, // MapRange
+		Link{8, 0, 11, 0}, Link{10, 0, 11, 1},                   // InvertColor
+		Link{11, 0, 12, 0}, Link{4, 0, 12, 1}, Link{4, 0, 12, 2}, // BrightContrast
+		Link{12, 0, 13, 0}, Link{5, 0, 13, 1},                    // Gamma
+		Link{13, 0, 14, 0}, Link{4, 0, 14, 1}, Link{6, 0, 14, 2},
+		Link{6, 0, 14, 3}, Link{5, 0, 14, 4},                     // HSV
+		Link{2, 0, 17, 0},                                        // Gradient
+		Link{2, 0, 18, 0}, Link{6, 0, 18, 1}, Link{4, 0, 18, 2}, Link{7, 0, 18, 3}, // Wave
+		Link{17, 0, 15, 0}, Link{5, 0, 15, 1}, Link{8, 0, 15, 2},
+		Link{14, 0, 15, 3}, Link{9, 0, 15, 4},                    // ColorRamp3
+		Link{2, 0, 19, 0}, Link{6, 0, 19, 1}, Link{4, 0, 19, 2},
+		Link{15, 0, 19, 3}, Link{9, 0, 19, 4},                    // Brick
+		Link{18, 0, 28, 0}, Link{28, 0, 29, 0},                   // DdxFloat / DdyFloat
+		Link{18, 0, 20, 0}, Link{3, 0, 20, 1}, Link{3, 1, 20, 2},
+		Link{5, 0, 20, 3}, Link{4, 0, 20, 4},                     // Bump
+		Link{20, 0, 21, 0}, Link{29, 0, 21, 1},                   // VectorRotateZ
+		Link{21, 0, 22, 0}, Link{3, 1, 22, 1}, Link{6, 0, 22, 2}, // RefractionDirection
+		Link{5, 0, 16, 0}, Link{22, 0, 16, 1}, Link{3, 1, 16, 2}, // LayerWeight
+		Link{19, 0, 26, 0}, Link{14, 0, 26, 1},
+		Link{26, 0, 27, 0}, Link{8, 0, 27, 1}, Link{16, 0, 27, 2},
+		Link{27, 0, 1, 0},
+	};
+	REQUIRE(Spirv::Graph::validateGraph(g).empty());
+	const auto res = Spirv::Graph::generate(g);
+	INFO("diagnostic: " << res.diagnostic);
+	REQUIRE(res.ok);
+	INFO("spirv-val:\n" << validateSpirv(res.words));
+	CHECK(validateSpirv(res.words).empty());
+	const std::string glsl = GL::spirvToGlsl(res.words);
+	CHECK(glsl.find("refract") != std::string::npos);
+	CHECK(glsl.find("dFdx") != std::string::npos);
+	CHECK(glsl.find("dFdy") != std::string::npos);
 }

@@ -53,6 +53,46 @@ namespace Spirv::Graph::Builtins {
 [[nodiscard]] CompositeNodeDef shadowVisibility2x2PcfGroup();
 /** @brief `"Lotte.Pbr.ShadeDirectional"`: nested directional GGX + multi-bounce AO composite. */
 [[nodiscard]] CompositeNodeDef shadeDirectionalPbrGroup();
+/** @brief `"Lotte.Ibl.CubeFaceUv"`: `(direction)` -> `(uv, face)` matching `ibl_common.hlsl`. */
+[[nodiscard]] CompositeNodeDef iblCubeFaceUvGroup();
+/** @brief `"Lotte.Ibl.EvaluatePrefiltered"`: evaluates raw cube or prefiltered IBL arrays + BRDF LUT. */
+[[nodiscard]] CompositeNodeDef iblEvaluatePrefilteredGroup();
+/** @brief `"Lotte.Lighting.PunctualLightStep"`: `RepeatLoop` body evaluating one clustered punctual light. */
+[[nodiscard]] CompositeNodeDef punctualLightStepGroup();
+/** @brief `"Lotte.Lighting.ClusteredPunctual"`: computes logarithmic cluster cell and invokes `RepeatLoop`. */
+[[nodiscard]] CompositeNodeDef clusteredPunctualGroup();
+/** @brief `"Lotte.Pbr.RefractionDirection"`: Snell refraction with TIR reflection fallback. */
+[[nodiscard]] CompositeNodeDef refractionDirectionGroup();
+
+// --- Standard math, colour, procedural and vector shader node groups ---
+/** @brief `"Shader.Math.MapRange"`: remaps `value` from `[fromMin, fromMax]` to `[toMin, toMax]`. */
+[[nodiscard]] CompositeNodeDef mapRangeGroup();
+/** @brief `"Shader.Color.Invert"`: blends `colour` towards `1 - colour` by `factor`. */
+[[nodiscard]] CompositeNodeDef invertColorGroup();
+/** @brief `"Shader.Color.BrightContrast"`: adjusts RGB brightness and linear contrast around 0.5. */
+[[nodiscard]] CompositeNodeDef brightContrastGroup();
+/** @brief `"Shader.Color.Gamma"`: raises RGB channels to `gamma`. */
+[[nodiscard]] CompositeNodeDef gammaGroup();
+/** @brief `"Shader.Color.RgbToHsv"`: converts RGB `[0, 1]` to HSV `(h, s, v)`. */
+[[nodiscard]] CompositeNodeDef rgbToHsvGroup();
+/** @brief `"Shader.Color.HsvToRgb"`: converts HSV `(h, s, v)` to RGB `[0, 1]`. */
+[[nodiscard]] CompositeNodeDef hsvToRgbGroup();
+/** @brief `"Shader.Color.HueSaturationValue"`: shifts hue, scales saturation and value with blend factor. */
+[[nodiscard]] CompositeNodeDef hueSaturationValueGroup();
+/** @brief `"Shader.Color.Ramp3"`: three-stop linear RGB gradient ramp. */
+[[nodiscard]] CompositeNodeDef colorRamp3Group();
+/** @brief `"Shader.Input.LayerWeight"`: outputs `(fresnel, facing)` view-angle weights. */
+[[nodiscard]] CompositeNodeDef layerWeightGroup();
+/** @brief `"Shader.Texture.Gradient"`: linear gradient factor along `uv.x`. */
+[[nodiscard]] CompositeNodeDef gradientTextureGroup();
+/** @brief `"Shader.Texture.Wave"`: sinusoidal wave bands with distortion. */
+[[nodiscard]] CompositeNodeDef waveTextureGroup();
+/** @brief `"Shader.Texture.Brick"`: staggered procedural brick mask and colour. */
+[[nodiscard]] CompositeNodeDef brickTextureGroup();
+/** @brief `"Shader.Vector.Bump"`: derives perturbed world normal from scalar height via `dFdx`/`dFdy`. */
+[[nodiscard]] CompositeNodeDef bumpGroup();
+/** @brief `"Shader.Vector.RotateZ"`: rotates a `vec3` around the Z axis by `angle` radians. */
+[[nodiscard]] CompositeNodeDef vectorRotateZGroup();
 
 /** @brief Returns all builtin `CompositeNodeDef` groups in dependency order. */
 [[nodiscard]] std::vector<CompositeNodeDef> allBuiltinGroups();
@@ -67,12 +107,14 @@ void installBuiltinGroups(Graph& graph);
 
 /** @brief Feature toggles for @ref buildLambertCoreGraph(). */
 struct LambertCoreOptions {
-	bool alphaMasked = false; ///< Wires `alphaCutoff` into `ForwardOutput` (omits `EarlyFragmentTests`).
-	bool useShadows = true;   ///< Samples directional shadow map (`TextureInput(0)`) via `DirectionalPcf2x2`.
-	bool useNormalMap = true; ///< Samples tangent-space normal map (`TextureInput(3)`).
-	bool useOcclusion = true; ///< Samples occlusion map (`TextureInput(4)`).
-	bool useEmissive = true;  ///< Samples emissive map (`TextureInput(5)`).
-	bool useFog = true;       ///< Applies `DistanceFog` from `FrameLighting`.
+	bool alphaMasked = false;       ///< Wires `alphaCutoff` into `ForwardOutput` (omits `EarlyFragmentTests`).
+	bool useShadows = true;         ///< Samples directional shadow map (`TextureInput(0)`) via `DirectionalPcf2x2`.
+	bool useNormalMap = true;       ///< Samples tangent-space normal map (`TextureInput(3)`).
+	bool useOcclusion = true;       ///< Samples occlusion map (`TextureInput(4)`).
+	bool useEmissive = true;        ///< Samples emissive map (`TextureInput(5)`).
+	bool useFog = true;             ///< Applies `DistanceFog` from `FrameLighting`.
+	bool useIbl = false;            ///< Samples raw cube or prefiltered IBL arrays + BRDF LUT (`t10..t13`).
+	bool useClusteredLights = false; ///< Evaluates clustered punctual lights via SSBOs (`0..2`) + `RepeatLoop`.
 };
 
 /**
