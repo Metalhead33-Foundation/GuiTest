@@ -1529,7 +1529,7 @@ TEST_CASE("ForwardPass::recordBatch emits one render pass and deduplicates state
 	CHECK(bindsTex == ForwardPassSampledTextureSlotCount); // all 32 slots bound once, zero rebinds
 	CHECK(surfaceBuf1 != 0u);
 
-	// Calls 2 and 3 rotate through distinct ring slots; call 4 wraps around and reuses slot 0.
+	// Calls 2..6 rotate through distinct ring slots; call 7 wraps around and reuses slot 0.
 	const auto findSurfaceBuf = [&](std::size_t from) {
 		const std::vector<Kld::GfxOp> opsN = writeOps(commands);
 		for (std::size_t i = from; i < opsN.size(); ++i) {
@@ -1540,24 +1540,24 @@ TEST_CASE("ForwardPass::recordBatch emits one render pass and deduplicates state
 		}
 		return Kld::HandleId{ 0u };
 	};
-	const std::size_t beforeSecond = writeOps(commands).size();
-	pass.recordBatch(target, frameFromPlusZ(), draws, {});
-	const Kld::HandleId surfaceBuf2 = findSurfaceBuf(beforeSecond);
-	const std::size_t beforeThird = writeOps(commands).size();
-	pass.recordBatch(target, frameFromPlusZ(), draws, {});
-	const Kld::HandleId surfaceBuf3 = findSurfaceBuf(beforeThird);
-	CHECK(surfaceBuf2 != 0u);
-	CHECK(surfaceBuf3 != 0u);
-	CHECK(surfaceBuf2 != surfaceBuf1);
-	CHECK(surfaceBuf3 != surfaceBuf1);
-	CHECK(surfaceBuf3 != surfaceBuf2);
+	std::array<Kld::HandleId, 6> ringBuffers {};
+	ringBuffers[0] = surfaceBuf1;
+	for (std::size_t slot = 1u; slot < ringBuffers.size(); ++slot) {
+		const std::size_t beforeCall = writeOps(commands).size();
+		pass.recordBatch(target, frameFromPlusZ(), draws, {});
+		ringBuffers[slot] = findSurfaceBuf(beforeCall);
+		CHECK(ringBuffers[slot] != 0u);
+		for (std::size_t prev = 0u; prev < slot; ++prev) {
+			CHECK(ringBuffers[slot] != ringBuffers[prev]);
+		}
+	}
 
-	const std::size_t beforeFourth = writeOps(commands).size();
+	const std::size_t beforeWrap = writeOps(commands).size();
 	pass.recordBatch(target, frameFromPlusZ(), draws, {});
-	const std::vector<Kld::GfxOp> ops4 = writeOps(commands);
+	const std::vector<Kld::GfxOp> opsWrap = writeOps(commands);
 	bool reusedViaUpdate = false;
-	for (std::size_t i = beforeFourth; i < ops4.size(); ++i) {
-		const Kld::GfxOp& op = ops4[i];
+	for (std::size_t i = beforeWrap; i < opsWrap.size(); ++i) {
+		const Kld::GfxOp& op = opsWrap[i];
 		if (op.opcode == Kld::Opcode::UpdateBufferObject
 			&& op.opt.opUpdateBufferObject.id == surfaceBuf1) {
 			reusedViaUpdate = true;

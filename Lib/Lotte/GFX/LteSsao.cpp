@@ -83,9 +83,9 @@ SsaoPass SsaoPass::create(ResourceFactory& factory, ClipSpaceConventions convent
 		&layout->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::NEAREST,
 		Kld::SamplerWrapping::CLAMP_TO_EDGE);
-	pass.uniformData_ = std::make_shared<Uniforms>();
+	pass.uniformRing_[0] = std::make_shared<Uniforms>();
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
-		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
+		Kld::BUFFER_USAGE_UNIFORM, pass.uniformRing_[0].get(), pass.uniformRing_[0]);
 	return pass;
 }
 
@@ -100,36 +100,42 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SsaoPass: the pass is invalid");
 	}
-	uniformData_ = std::make_shared<Uniforms>();
-	uniformData_->inverseViewProjection = inverseViewProjection;
-	uniformData_->viewProjection = glm::inverse(inverseViewProjection);
-	uniformData_->parameters = glm::fvec4(std::max(settings.radius, 0.001f),
+	const std::size_t slot = uniformRingSlot_;
+	uniformRingSlot_ = (uniformRingSlot_ + 1u) % kUniformRingSize;
+	std::shared_ptr<Uniforms>& data = uniformRing_[slot];
+	if (!data || data.use_count() > 1) {
+		data = std::make_shared<Uniforms>();
+	}
+	data->inverseViewProjection = inverseViewProjection;
+	data->viewProjection = glm::inverse(inverseViewProjection);
+	data->parameters = glm::fvec4(std::max(settings.radius, 0.001f),
 		std::max(settings.intensity, 0.0f), std::max(settings.bias, 0.0f),
 		float(std::min<std::uint32_t>(settings.sampleCount, 24u)));
-	uniformData_->texelSize = glm::fvec4(width > 0 ? 1.0f / float(width) : 0.0f,
+	data->texelSize = glm::fvec4(width > 0 ? 1.0f / float(width) : 0.0f,
 		height > 0 ? 1.0f / float(height) : 0.0f,
 		conventions_.yDown() ? 0.0f : 1.0f, std::max(settings.worldRadius, 0.01f));
 	// The variant's direction/ring counts are the CPU reference's (`SsaoDetail::horizonEstimate`):
 	// HBAO 8x2, SAO 6x3, GTAO 6x4; the base spiral ignores the field.
 	switch (settings.variant) {
 	case SsaoVariant::Hbao:
-		uniformData_->variantInfo = glm::fvec4(1.0f, 8.0f, 2.0f, 0.0f);
+		data->variantInfo = glm::fvec4(1.0f, 8.0f, 2.0f, 0.0f);
 		break;
 	case SsaoVariant::Sao:
-		uniformData_->variantInfo = glm::fvec4(2.0f, 6.0f, 3.0f, 0.0f);
+		data->variantInfo = glm::fvec4(2.0f, 6.0f, 3.0f, 0.0f);
 		break;
 	case SsaoVariant::Gtao:
-		uniformData_->variantInfo = glm::fvec4(3.0f, 6.0f, 4.0f, 0.0f);
+		data->variantInfo = glm::fvec4(3.0f, 6.0f, 4.0f, 0.0f);
 		break;
 	case SsaoVariant::DepthDifference:
+		data->variantInfo = glm::fvec4(0.0f, 8.0f, 2.0f, 0.0f);
 		break;
 	}
-	factory_->retain(uniformData_);
+	factory_->retain(data);
 	CommandBuffer& commands = factory_->commands();
 	commands.push({ Kld::Opcode::UpdateBufferObject,
 		{ .opUpdateBufferObject = { uniforms_.id(), 0u,
 									static_cast<std::uint32_t>(sizeof(Uniforms)),
-									uniformData_.get() } } });
+									data.get() } } });
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,

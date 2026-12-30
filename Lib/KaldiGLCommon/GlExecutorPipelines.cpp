@@ -505,7 +505,8 @@ Kld::HalStatus CommandExecutor::destroyComputePipeline(const Kld::OpDestroyCompu
 
 void CommandExecutor::reapplyVertexState()
 {
-	for (std::size_t binding = 0; binding < vertexBindings_.size(); ++binding) {
+	const std::size_t limit = std::min(activeVertexBindingCount_, vertexBindings_.size());
+	for (std::size_t binding = 0; binding < limit; ++binding) {
 		const VertexBindingState& state = vertexBindings_[binding];
 		if (!state.valid) {
 			continue;
@@ -515,7 +516,7 @@ void CommandExecutor::reapplyVertexState()
 			continue;
 		}
 		glBindVertexBuffer(static_cast<GLuint>(binding), object->name, state.offset, state.stride);
-		if (glVertexBindingDivisor != nullptr) {
+		if (glVertexBindingDivisor != nullptr && state.divisor != 0u) {
 			glVertexBindingDivisor(static_cast<GLuint>(binding), state.divisor);
 		}
 	}
@@ -634,9 +635,8 @@ Kld::HalStatus CommandExecutor::bindTexture(const Kld::OpBindTexture& op)
 	    && boundTextures_[op.slot].name == object->name) {
 		return Kld::HalOk;
 	}
-	glActiveTexture(GL_TEXTURE0 + op.slot);
+	activateTextureUnit(op.slot);
 	glBindTexture(target, object->name);
-	glActiveTexture(GL_TEXTURE0);
 	if (op.slot < boundTextures_.size()) {
 		boundTextures_[op.slot] = CachedTextureBinding { target, object->name };
 	}
@@ -783,14 +783,19 @@ Kld::HalStatus CommandExecutor::bindVertexBuffer(const Kld::OpBindVertexBuffer& 
 	    && state.divisor == op.instanceDivisor) {
 		return Kld::HalOk;
 	}
+	const std::uint32_t previousDivisor = state.divisor;
 	state.buffer = op.buffer;
 	state.offset = op.offset;
 	state.stride = op.stride;
 	state.divisor = op.instanceDivisor;
 	state.valid = true;
+	if (static_cast<std::size_t>(op.binding) + 1u > activeVertexBindingCount_) {
+		activeVertexBindingCount_ = static_cast<std::size_t>(op.binding) + 1u;
+	}
 	if (currentVertexArray_ != 0) {
 		glBindVertexBuffer(op.binding, object->name, op.offset, op.stride);
-		if (glVertexBindingDivisor != nullptr) {
+		if (glVertexBindingDivisor != nullptr
+			&& (op.instanceDivisor != 0u || previousDivisor != 0u)) {
 			glVertexBindingDivisor(op.binding, op.instanceDivisor);
 		}
 	}

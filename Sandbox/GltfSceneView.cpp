@@ -3252,6 +3252,13 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	// The new chain owns fresh passes; their pipelines have to be installed again.
 	installWboitEmit();
 	installOutlineMask();
+	outlineMaskPopulated_ = false;
+	if (hdr_) {
+		const bool ssdEnabled = hdr_->description().screenSpaceDisplacement.enabled;
+		configureForwardPasses([ssdEnabled](Lotte::Gfx::ForwardPass& pass) {
+			pass.setScreenSpaceDisplacementEnabled(ssdEnabled);
+		});
+	}
 	if (hiZConsumer_)
 		hiZConsumer_->clearVerdicts();
 	previousOcclusionPoseValid_ = false;
@@ -4078,12 +4085,10 @@ void GltfSceneView::render()
 		return bd;
 	};
 	(void)bindMorph;
-	struct VisibleRef {
-		std::size_t draw = 0;
-		std::size_t item = 0;
-	};
-	std::vector<VisibleRef> opaqueRefs;
-	std::vector<VisibleRef> transparentRefs;
+	opaqueRefs_.clear();
+	transparentRefs_.clear();
+	std::vector<VisibleRef>& opaqueRefs = opaqueRefs_;
+	std::vector<VisibleRef>& transparentRefs = transparentRefs_;
 	// Rebuild the flat candidate list whenever draw/item topology changes so Hi-Z indices stay aligned.
 	std::size_t totalItems = 0u;
 	for (const std::unique_ptr<MaterialDraw>& draw : draws_)
@@ -4522,8 +4527,8 @@ void GltfSceneView::render()
 	const auto recordPost = [&] {
 	const auto postCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
 	// Selection outline: draw the selected item's visible fragments into the mask target
-	// (depth-tested against the scene depth). An empty list still clears the mask, so a miss
-	// cannot leave the previous selection outlined.
+	// (depth-tested against the scene depth). Clear once on deselection and skip both the mask
+	// clear pass and the full-screen composite dispatch while nothing is selected.
 	if (hdr_ && hdr_->outline().isValid()) {
 		std::vector<Lotte::Gfx::OutlineDraw> outlineDraws;
 		if (selectedDraw_ < draws_.size()) {
@@ -4538,7 +4543,17 @@ void GltfSceneView::render()
 				outlineDraws.push_back(outlineDraw);
 			}
 		}
-		hdr_->outline().recordMask(frame_, outlineDraws);
+		if (!outlineDraws.empty()) {
+			hdr_->outline().recordMask(frame_, outlineDraws);
+			outlineMaskPopulated_ = true;
+			hdr_->setOutlineActive(true);
+		} else {
+			if (outlineMaskPopulated_) {
+				hdr_->outline().recordMask(frame_, outlineDraws);
+				outlineMaskPopulated_ = false;
+			}
+			hdr_->setOutlineActive(false);
+		}
 	}
 	// The scene pass may have left a material cull mode behind. The post chain's fullscreen
 	// triangle/quad must not be culled, and its targets have no depth attachment: reset both

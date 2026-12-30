@@ -26,33 +26,61 @@ static const uint kSpotAtlasRows = 2u;
 static const uint kPointAtlasColumns = 6u;
 static const uint kPointAtlasRows = 4u;
 
-float2 cascadeAtlasUv(uint cascade, float2 localUv) {
+void cascadeAtlasTransform(uint cascade, out bool useAtlas, out float2 tileOffset,
+                           out float2 tileScale) {
     if (shadowAtlas.x < 0.5 || shadowAtlas.y < 0.5) {
-        return localUv;
+        useAtlas = false;
+        tileOffset = float2(0.0, 0.0);
+        tileScale = float2(1.0, 1.0);
+        return;
     }
+    useAtlas = true;
     const uint columns = max(uint(shadowAtlas.x + 0.5), 1u);
     const uint rows = max(uint(shadowAtlas.y + 0.5), 1u);
     const uint column = cascade % columns;
     const uint row = cascade / columns;
-    const float2 tile = float2(float(column), float(rows - 1u - row));
-    return (tile + localUv) / float2(float(columns), float(rows));
+    tileScale = 1.0 / float2(float(columns), float(rows));
+    tileOffset = float2(float(column), float(rows - 1u - row)) * tileScale;
+}
+
+float2 cascadeAtlasUv(uint cascade, float2 localUv) {
+    bool useAtlas;
+    float2 tileOffset;
+    float2 tileScale;
+    cascadeAtlasTransform(cascade, useAtlas, tileOffset, tileScale);
+    return tileOffset + localUv * tileScale;
+}
+
+float sampleCascadeAtlasDepth(uint cascade, bool useAtlas, float2 localUv,
+                              float2 tileOffset, float2 tileScale) {
+    if (useAtlas) {
+        return shadowMap.SampleLevel(shadowSampler, tileOffset + localUv * tileScale, 0);
+    }
+    if (cascade == 0u) {
+        return shadowMap.SampleLevel(shadowSampler, localUv, 0);
+    }
+    if (cascade == 1u) {
+        return shadowMap1.SampleLevel(shadowSampler, localUv, 0);
+    }
+    return shadowMap2.SampleLevel(shadowSampler, localUv, 0);
 }
 
 float sampleCascadeDepth(uint cascade, float2 localUv) {
-    const float2 atlasUv = cascadeAtlasUv(cascade, localUv);
-    if (cascade == 0u) {
-        return shadowMap.SampleLevel(shadowSampler, atlasUv, 0);
-    }
-    if (cascade == 1u) {
-        return shadowMap1.SampleLevel(shadowSampler, atlasUv, 0);
-    }
-    return shadowMap2.SampleLevel(shadowSampler, atlasUv, 0);
+    bool useAtlas;
+    float2 tileOffset;
+    float2 tileScale;
+    cascadeAtlasTransform(cascade, useAtlas, tileOffset, tileScale);
+    return sampleCascadeAtlasDepth(cascade, useAtlas, localUv, tileOffset, tileScale);
 }
 
 // PCSS: blocker search followed by a variable-penumbra spiral, mirroring
 // `DirectionalShadowMap::visibilityPcss`. `shadowFilterParameters` carries
 // (lightSize, blockerSearchRadius, samples, maxPenumbra).
 float cascadePcss(uint cascade, float2 uv, float compare) {
+    bool useAtlas;
+    float2 tileOffset;
+    float2 tileScale;
+    cascadeAtlasTransform(cascade, useAtlas, tileOffset, tileScale);
     const int samples = max(int(shadowFilterParameters.z + 0.5), 1);
     const float lightSize = max(shadowFilterParameters.x, 0.0);
     const float searchRadius = max(shadowFilterParameters.y, 0.0);
@@ -64,7 +92,8 @@ float cascadePcss(uint cascade, float2 uv, float compare) {
         const float distance = searchRadius * sqrt((float(i) + 0.5) / float(samples));
         const float2 sampleUv = clamp(uv + float2(cos(angle), sin(angle)) * distance,
                                       float2(0.0, 0.0), float2(1.0, 1.0));
-        const float stored = sampleCascadeDepth(cascade, sampleUv);
+        const float stored = sampleCascadeAtlasDepth(cascade, useAtlas, sampleUv,
+                                                     tileOffset, tileScale);
         if (stored < compare) {
             blockerSum += stored;
             ++blockers;
@@ -82,7 +111,8 @@ float cascadePcss(uint cascade, float2 uv, float compare) {
         const float distance = penumbra * sqrt((float(i) + 0.5) / float(samples));
         const float2 sampleUv = clamp(uv + float2(cos(angle), sin(angle)) * distance,
                                       float2(0.0, 0.0), float2(1.0, 1.0));
-        const float stored = sampleCascadeDepth(cascade, sampleUv);
+        const float stored = sampleCascadeAtlasDepth(cascade, useAtlas, sampleUv,
+                                                     tileOffset, tileScale);
         if (compare <= stored) {
             lit += 1.0;
         }
@@ -94,6 +124,10 @@ float cascadePcss(uint cascade, float2 uv, float compare) {
 // `DirectionalShadowMap::visibilityVsm`. `shadowFilterParameters` carries
 // (minVariance, lightBleedReduction, 0, 0).
 float cascadeVsm(uint cascade, float2 uv, float compare, float texel) {
+    bool useAtlas;
+    float2 tileOffset;
+    float2 tileScale;
+    cascadeAtlasTransform(cascade, useAtlas, tileOffset, tileScale);
     float sum = 0.0;
     float squareSum = 0.0;
     float count = 0.0;
@@ -101,7 +135,8 @@ float cascadeVsm(uint cascade, float2 uv, float compare, float texel) {
         for (int x = -1; x <= 1; ++x) {
             const float2 sampleUv = clamp(uv + float2(float(x), float(y)) * texel,
                                           float2(0.0, 0.0), float2(1.0, 1.0));
-            const float stored = sampleCascadeDepth(cascade, sampleUv);
+            const float stored = sampleCascadeAtlasDepth(cascade, useAtlas, sampleUv,
+                                                         tileOffset, tileScale);
             sum += stored;
             squareSum += stored * stored;
             count += 1.0;
@@ -169,17 +204,28 @@ float cascadeVisibility(float3 world, float nDotL, uint cascade, float2 screenPo
     if (filterMode == 2u) {
         return cascadeVsm(cascade, uv, compare, texel);
     }
+    bool useAtlas;
+    float2 tileOffset;
+    float2 tileScale;
+    cascadeAtlasTransform(cascade, useAtlas, tileOffset, tileScale);
     const int grid = max(int(shadowQuality.x + 0.5), 2);
     if (grid > 2) {
         const int half = (grid - 1) / 2;
+        const float noise = frac(52.9829189 * frac(
+            dot(screenPosition, float2(0.06711056, 0.00583715))));
+        const float angle = noise * 6.2831853;
+        const float sine = sin(angle);
+        const float cosine = cos(angle);
+        const float2 stepX = float2(cosine, sine) * texel;
+        const float2 stepY = float2(-sine, cosine) * texel;
         float lit = 0.0;
         for (int y = -half; y <= half; ++y) {
+            const float2 rowUv = uv + float(y) * stepY;
             for (int x = -half; x <= half; ++x) {
-                const float2 offset = pcfRotatedOffset(
-                    float2(float(x), float(y)), screenPosition);
-                const float2 sampleUv = clamp(uv + offset * texel,
+                const float2 sampleUv = clamp(rowUv + float(x) * stepX,
                                               float2(0.0, 0.0), float2(1.0, 1.0));
-                const float stored = sampleCascadeDepth(cascade, sampleUv);
+                const float stored = sampleCascadeAtlasDepth(cascade, useAtlas, sampleUv,
+                                                             tileOffset, tileScale);
                 lit += compare <= stored ? 1.0 : 0.0;
             }
         }
@@ -193,7 +239,8 @@ float cascadeVisibility(float3 world, float nDotL, uint cascade, float2 screenPo
     [unroll] for (int y = 0; y < 2; ++y) {
         [unroll] for (int x = 0; x < 2; ++x) {
             const float2 sampleUv = (base + float2(x, y) + 0.5) * texel;
-            const float stored = sampleCascadeDepth(cascade, sampleUv);
+            const float stored = sampleCascadeAtlasDepth(cascade, useAtlas, sampleUv,
+                                                         tileOffset, tileScale);
             const float wx = x == 0 ? 1.0 - blend.x : blend.x;
             const float wy = y == 0 ? 1.0 - blend.y : blend.y;
             lit += wx * wy * (compare <= stored ? 1.0 : 0.0);
@@ -293,11 +340,13 @@ float spotVisibility(float3 world, float nDotL, uint lightIndex) {
         // same way `spotShadowAtlasTile` records it.
         const float2 tile = float2(float(slot % kSpotAtlasColumns),
                                    float(kSpotAtlasRows - 1u - slot / kSpotAtlasColumns));
+        const float2 invAtlas = 1.0 / float2(kSpotAtlasColumns, kSpotAtlasRows);
+        const float2 tileOffset = tile * invAtlas;
         float lit = 0.0;
         [unroll] for (int y = 0; y < 2; ++y) {
             [unroll] for (int x = 0; x < 2; ++x) {
                 const float2 sampleUv = (base + float2(x, y) + 0.5) * texel;
-                const float2 atlasUv = (tile + sampleUv) / float2(kSpotAtlasColumns, kSpotAtlasRows);
+                const float2 atlasUv = tileOffset + sampleUv * invAtlas;
                 const float stored = spotShadowMap.SampleLevel(shadowSampler, atlasUv, 0);
                 const float wx = x == 0 ? 1.0 - blend.x : blend.x;
                 const float wy = y == 0 ? 1.0 - blend.y : blend.y;
@@ -349,11 +398,13 @@ float pointVisibility(float3 world, float3 lightPosition, float nDotL, uint ligh
         const uint column = (slot % 2u) * 3u + (face % 3u);
         const uint row = (slot / 2u) * 2u + (face / 3u);
         const float2 tile = float2(float(column), float(kPointAtlasRows - 1u - row));
+        const float2 invAtlas = 1.0 / float2(kPointAtlasColumns, kPointAtlasRows);
+        const float2 tileOffset = tile * invAtlas;
         float lit = 0.0;
         [unroll] for (int y = 0; y < 2; ++y) {
             [unroll] for (int x = 0; x < 2; ++x) {
                 const float2 sampleUv = (base + float2(x, y) + 0.5) * texel;
-                const float2 atlasUv = (tile + sampleUv) / float2(kPointAtlasColumns, kPointAtlasRows);
+                const float2 atlasUv = tileOffset + sampleUv * invAtlas;
                 const float stored = pointShadowAtlas.SampleLevel(shadowSampler, atlasUv, 0);
                 const float wx = x == 0 ? 1.0 - blend.x : blend.x;
                 const float wy = y == 0 ? 1.0 - blend.y : blend.y;

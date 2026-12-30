@@ -1686,7 +1686,7 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//      the scene depth, so the mask holds only its visible fragments; the composite tints the
 	//      mask's inner silhouette boundary over the scene colour. It runs after the exposure
 	//      measurement, so selecting an object never moves the exposure adaptation.
-	if (description_.outlineEnabled && outline_.isValid()) {
+	if (description_.outlineEnabled && outlineActive_ && outline_.isValid()) {
 		outline_.record(sceneColour, description_.outline);
 		sceneColour = outline_.resultImage();
 	}

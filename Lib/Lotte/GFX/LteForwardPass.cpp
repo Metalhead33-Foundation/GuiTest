@@ -299,23 +299,40 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.anisotropy = glm::fvec4(material.anisotropyStrength, material.anisotropyRotation,
 								   0.0f, 0.0f);
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
-	// `surface.z` packs shader flags (`lambert.frag`'s `refractionFlags`): bit 0 a
-	// `RefractionType::Thin` shell, bit 1 the `RefractionMode::Cubemap` environment tier (§5.6),
-	// bit 2 a `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN),
-	// bit 3 a bound normal/bump map (enables SSD micro-relief), bit 4 a bound height map
-	// (enables SSD height-driven displacement).
+	// `surface.z` packs shader flags (`lambert.frag`):
+	//   bit 0 (1):    `RefractionType::Thin` shell
+	//   bit 1 (2):    `RefractionMode::Cubemap` environment tier (§5.6)
+	//   bit 2 (4):    `DetailNormalBlend::Reoriented` detail normal (§5.1 - clear is UDN)
+	//   bit 3 (8):    bound normal/bump map
+	//   bit 4 (16):   bound height map
+	//   bit 5 (32):   bound specular factor texture
+	//   bit 6 (64):   bound specular colour texture
+	//   bit 7 (128):  bound metallic-roughness texture
+	//   bit 8 (256):  non-identity UV transform or UV1 selection on any slot
+	//   bit 9 (512):  Screen-Space Displacement active
+	//   bit 10 (1024): flags populated by ForwardPass (clear -> conservative legacy sampling)
 	const bool hasNormalMap =
 		material.textures[static_cast<std::size_t>(Material::TextureSlot::Normal)].isBound()
 		|| material.detail.normalStrength > 0.0f;
 	const bool hasHeightMap =
 		material.textures[static_cast<std::size_t>(Material::TextureSlot::HeightMap)].isBound()
 		|| material.heightScale > 0.0f;
+	const bool hasSpecularMap =
+		material.textures[static_cast<std::size_t>(Material::TextureSlot::Specular)].isBound();
+	const bool hasSpecularColourMap =
+		material.textures[static_cast<std::size_t>(Material::TextureSlot::SpecularColour)].isBound();
+	const bool hasMetallicRoughnessMap =
+		material.textures[static_cast<std::size_t>(Material::TextureSlot::MetallicRoughness)].isBound();
 	const std::uint32_t shaderFlags =
 		(material.refractionType == Material::RefractionType::Thin ? 1u : 0u)
 		| (material.refractionMode == Material::RefractionMode::Cubemap ? 2u : 0u)
 		| (material.detail.normalBlend == Material::DetailNormalBlend::Reoriented ? 4u : 0u)
 		| (hasNormalMap ? 8u : 0u)
-		| (hasHeightMap ? 16u : 0u);
+		| (hasHeightMap ? 16u : 0u)
+		| (hasSpecularMap ? 32u : 0u)
+		| (hasSpecularColourMap ? 64u : 0u)
+		| (hasMetallicRoughnessMap ? 128u : 0u)
+		| 1024u;
 	values.surface = glm::fvec4(material.ior, material.dispersion, float(shaderFlags),
 		material.heightScale);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
@@ -799,6 +816,7 @@ void ForwardPass::uploadLights(const PunctualLightBlock& lights)
 		Kld::BUFFER_USAGE_UNIFORM, lightsData_.get(), lightsData_);
 	lastLights_ = lights;
 	hasLights_ = true;
+	++lightsVersion_;
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -985,6 +1003,59 @@ Kld::HandleId ForwardPass::samplerHandle(const Material::SamplerDescription& des
 	return id;
 }
 
+namespace {
+
+bool hasNonIdentityUvTransform(const MaterialSurfaceUniforms& m) noexcept
+{
+	for (std::size_t i = 0u; i < 20u; ++i) {
+		const glm::fvec4& r0 = m.uvRow0[i];
+		const glm::fvec4& r1 = m.uvRow1[i];
+		if (r0.x != 1.0f || r0.y != 0.0f || r0.z != 0.0f || r0.w != 0.0f
+			|| r1.x != 0.0f || r1.y != 1.0f || r1.z != 0.0f || r1.w != 0.0f) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void populateShaderFlags(MaterialSurfaceUniforms& m, const MaterialTextureHandles& textures,
+						 bool ssdEnabled) noexcept
+{
+	constexpr std::uint32_t kManagedBits = 8u | 16u | 32u | 64u | 128u | 256u | 512u | 1024u;
+	std::uint32_t flags =
+		static_cast<std::uint32_t>(std::max(m.surface.z, 0.0f) + 0.5f) & ~kManagedBits;
+	if (textures.normal != 0u || m.detail.w > 0.0f) {
+		flags |= 8u;
+	}
+	if (textures.heightMap != 0u || m.surface.w > 0.0f) {
+		flags |= 16u;
+	}
+	if (textures.specular != 0u) {
+		flags |= 32u;
+	}
+	if (textures.specularColour != 0u) {
+		flags |= 64u;
+	}
+	if (textures.metallicRoughness != 0u) {
+		flags |= 128u;
+	}
+	if (hasNonIdentityUvTransform(m)) {
+		flags |= 256u;
+	}
+	if (ssdEnabled) {
+		flags |= 512u;
+	}
+	flags |= 1024u;
+	m.surface.z = static_cast<float>(flags);
+}
+
+bool sameRenderState(const Material::RenderState& a, const Material::RenderState& b) noexcept
+{
+	return std::memcmp(&a, &b, sizeof(Material::RenderState)) == 0;
+}
+
+} // namespace
+
 void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 							 const Material::SurfaceConstants& surface, const MeshView& mesh,
 							 const MeshDrawRange& range, UploadedSkinPalette* palette,
@@ -1039,7 +1110,11 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		// drawing zero triangles, and it belongs to the caller.
 		return;
 	}
-	uploadFrame(frame);
+	const bool hasCascadeForFrame = cascadeLadder_ != 0 && cascadeLadderBytes_ != 0
+		&& cascadeIntervals_ != 0 && cascadeIntervalBytes_ != 0;
+	FrameUniforms patchedFrame = frame;
+	patchedFrame.probeCounts.w = hasCascadeForFrame ? 1.0f : 0.0f;
+	uploadFrame(patchedFrame);
 	uploadSurface(surface);
 	// A texture cannot be created inside a render pass either, so the fallback (if this frame needs
 	// one) is recorded before the pass opens, exactly like the two uniform uploads.
@@ -1055,18 +1130,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		effectiveSurface.portal.y = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
 		effectiveSurface.portal.z = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
 	}
-	const bool hasNormalBound = textures.normal != 0 || effectiveSurface.detail.w > 0.0f;
-	const bool hasHeightBound = textures.heightMap != 0 || effectiveSurface.surface.w > 0.0f;
-	std::uint32_t effectiveFlags =
-		static_cast<std::uint32_t>(std::max(effectiveSurface.surface.z, 0.0f) + 0.5f)
-		& ~(8u | 16u);
-	if (hasNormalBound) {
-		effectiveFlags |= 8u;
-	}
-	if (hasHeightBound) {
-		effectiveFlags |= 16u;
-	}
-	effectiveSurface.surface.z = static_cast<float>(effectiveFlags);
+	populateShaderFlags(effectiveSurface, textures, ssdEnabled_);
 	if (!hasMaterialSurface_ || !sameMaterialSurface(baseSurface, effectiveSurface)) {
 		uploadMaterialSurface(effectiveSurface);
 	}
@@ -1602,6 +1666,13 @@ void emitBatchDraws(CommandBuffer& commands, const BatchBindContext& ctx,
 
 } // namespace
 
+struct ForwardPass::BatchScratch {
+	std::vector<PreparedDrawItem> resolved;
+	std::vector<Material::SurfaceConstants> uniqueSurfaces;
+	std::vector<MaterialSurfaceUniforms> uniqueMatSurfaces;
+	std::vector<MorphUniforms> uniqueMorphs;
+};
+
 struct ForwardPass::PreparedBatch::Data {
 	Buffer frameBuffer;
 	Buffer lightsBuffer;
@@ -1710,7 +1781,9 @@ ForwardPass::PreparedBatch ForwardPass::prepareBatch(
 
 	// Snapshot per-batch frame, lights, and object uniforms into dedicated buffers so multiple
 	// prepared batches can coexist inside one render pass without clobbering each other.
-	auto framePayload = std::make_shared<FrameUniforms>(frame);
+	FrameUniforms patchedFrame = frame;
+	patchedFrame.probeCounts.w = hasCascade ? 1.0f : 0.0f;
+	auto framePayload = std::make_shared<FrameUniforms>(patchedFrame);
 	data->frameBuffer = factory_->createBuffer(
 		static_cast<std::uint32_t>(sizeof(FrameUniforms)), Kld::BUFFER_USAGE_UNIFORM,
 		framePayload.get(), framePayload);
@@ -1745,6 +1818,12 @@ ForwardPass::PreparedBatch ForwardPass::prepareBatch(
 	const Kld::HandleId defaultPipeline = borrowedPipeline_ != 0 ? borrowedPipeline_ : pipelineHandle_.id();
 	const float invW = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
 	const float invH = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
+	bool hasLastPipe = false;
+	Material::RenderState lastPipeState {};
+	Kld::FrontFace lastPipeFrontFace = Kld::FrontFace::CounterClockwise;
+	const Pipeline* lastPipeCustom = nullptr;
+	MaterialPipelineCache* lastPipeCache = nullptr;
+	Kld::HandleId lastPipeId = 0u;
 
 	for (const BatchDraw& draw : draws) {
 		if (!draw.mesh.isValid() || draw.range.indexCount == 0u) {
@@ -1759,24 +1838,38 @@ ForwardPass::PreparedBatch ForwardPass::prepareBatch(
 		r.textures = draw.textures;
 		r.instanceBuffer = draw.instanceBuffer;
 		r.instanceCount = draw.instanceCount;
-		if (draw.customPipeline != nullptr) {
-			if (draw.pipelineCache != nullptr) {
-				const PipelineKey customKey = pipelineKeyFor(
-					*draw.customPipeline, &layout_->binding, 0, skinning_);
-				r.pipelineId = draw.pipelineCache->acquireFixedWithKey(
-					*factory_, "LotteForwardPassCustom", *draw.customPipeline, customKey,
-					pipelineStateFor(draw.state, draw.frontFace), &layout_->binding);
-			} else {
-				throw std::logic_error(
-					"ForwardPass::prepareBatch: BatchDraw::customPipeline requires pipelineCache");
-			}
+		if (hasLastPipe
+			&& lastPipeCustom == draw.customPipeline
+			&& lastPipeCache == draw.pipelineCache
+			&& lastPipeFrontFace == draw.frontFace
+			&& sameRenderState(lastPipeState, draw.state)) {
+			r.pipelineId = lastPipeId;
 		} else {
-			r.pipelineId = draw.pipelineCache != nullptr
-				? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
-														  batchPipelineKey_,
-														  pipelineStateFor(draw.state, draw.frontFace),
-														  &layout_->binding)
-				: defaultPipeline;
+			if (draw.customPipeline != nullptr) {
+				if (draw.pipelineCache != nullptr) {
+					const PipelineKey customKey = pipelineKeyFor(
+						*draw.customPipeline, &layout_->binding, 0, skinning_);
+					r.pipelineId = draw.pipelineCache->acquireFixedWithKey(
+						*factory_, "LotteForwardPassCustom", *draw.customPipeline, customKey,
+						pipelineStateFor(draw.state, draw.frontFace), &layout_->binding);
+				} else {
+					throw std::logic_error(
+						"ForwardPass::prepareBatch: BatchDraw::customPipeline requires pipelineCache");
+				}
+			} else {
+				r.pipelineId = draw.pipelineCache != nullptr
+					? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
+															  batchPipelineKey_,
+															  pipelineStateFor(draw.state, draw.frontFace),
+															  &layout_->binding)
+					: defaultPipeline;
+			}
+			hasLastPipe = true;
+			lastPipeCustom = draw.customPipeline;
+			lastPipeCache = draw.pipelineCache;
+			lastPipeFrontFace = draw.frontFace;
+			lastPipeState = draw.state;
+			lastPipeId = r.pipelineId;
 		}
 
 		if (!uniqueSurfaces.empty() && sameSurface(uniqueSurfaces.back(), draw.surface)) {
@@ -1792,18 +1885,7 @@ ForwardPass::PreparedBatch ForwardPass::prepareBatch(
 			matSurface.portal.y = invW;
 			matSurface.portal.z = invH;
 		}
-		const bool hasNormalBound = draw.textures.normal != 0u || matSurface.detail.w > 0.0f;
-		const bool hasHeightBound = draw.textures.heightMap != 0u || matSurface.surface.w > 0.0f;
-		std::uint32_t batchFlags =
-			static_cast<std::uint32_t>(std::max(matSurface.surface.z, 0.0f) + 0.5f)
-			& ~(8u | 16u);
-		if (hasNormalBound) {
-			batchFlags |= 8u;
-		}
-		if (hasHeightBound) {
-			batchFlags |= 16u;
-		}
-		matSurface.surface.z = static_cast<float>(batchFlags);
+		populateShaderFlags(matSurface, draw.textures, ssdEnabled_);
 		r.detailNormalActive = matSurface.detail.w > 0.0f;
 		if (!uniqueMatSurfaces.empty() && sameMaterialSurface(uniqueMatSurfaces.back(), matSurface)) {
 			r.matSurfaceOffset = static_cast<std::uint32_t>(uniqueMatSurfaces.size() - 1u) * kBatchMatSurfaceStride;
@@ -1984,19 +2066,21 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 		: static_cast<std::uint32_t>(sizeof(glm::fvec4) * 3u * (ForwardPassCascadeMaxLevels + 1u));
 
 	// Upload frame/light/object constants into persistent buffers via UpdateBufferObject.
+	FrameUniforms patchedFrame = frame;
+	patchedFrame.probeCounts.w = hasCascade ? 1.0f : 0.0f;
 	if (batchFrameBuffer_.id() == 0u) {
 		batchFrameBuffer_ = factory_->createBuffer(
 			static_cast<std::uint32_t>(sizeof(FrameUniforms)), Kld::BUFFER_USAGE_UNIFORM);
 		hasBatchFrame_ = false;
 	}
-	if (!hasBatchFrame_ || !sameFrame(lastBatchFrame_, frame)) {
-		auto framePayload = std::make_shared<FrameUniforms>(frame);
+	if (!hasBatchFrame_ || !sameFrame(lastBatchFrame_, patchedFrame)) {
+		auto framePayload = std::make_shared<FrameUniforms>(patchedFrame);
 		factory_->retain(framePayload);
 		commands.push({ Kld::Opcode::UpdateBufferObject,
 			{ .opUpdateBufferObject = { batchFrameBuffer_.id(), 0u,
 										static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 										framePayload.get() } } });
-		lastBatchFrame_ = frame;
+		lastBatchFrame_ = patchedFrame;
 		hasBatchFrame_ = true;
 	}
 	ctx.frameBuffer = batchFrameBuffer_.id();
@@ -2005,14 +2089,14 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 			static_cast<std::uint32_t>(sizeof(PunctualLightBlock)), Kld::BUFFER_USAGE_UNIFORM);
 		hasBatchLights_ = false;
 	}
-	if (!hasBatchLights_ || std::memcmp(&lastBatchLights_, &lastLights_, sizeof(PunctualLightBlock)) != 0) {
+	if (!hasBatchLights_ || lastBatchLightsVersion_ != lightsVersion_) {
 		auto lightsPayload = std::make_shared<PunctualLightBlock>(lastLights_);
 		factory_->retain(lightsPayload);
 		commands.push({ Kld::Opcode::UpdateBufferObject,
 			{ .opUpdateBufferObject = { batchLightsBuffer_.id(), 0u,
 										static_cast<std::uint32_t>(sizeof(PunctualLightBlock)),
 										lightsPayload.get() } } });
-		lastBatchLights_ = lastLights_;
+		lastBatchLightsVersion_ = lightsVersion_;
 		hasBatchLights_ = true;
 	}
 	ctx.lightsBuffer = batchLightsBuffer_.id();
@@ -2022,25 +2106,41 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 	ctx.objectBuffer = objectBuffer_.id();
 
 	// Pre-resolve pipelines, samplers, morph updates, and deduplicated material uniform slabs.
-	std::vector<PreparedDrawItem> resolved;
-	resolved.reserve(drawableCount);
-	std::vector<Material::SurfaceConstants> uniqueSurfaces;
-	uniqueSurfaces.reserve(64u);
-	std::vector<MaterialSurfaceUniforms> uniqueMatSurfaces;
-	uniqueMatSurfaces.reserve(64u);
-	std::vector<MorphUniforms> uniqueMorphs;
-	if (morphing_) {
+	if (!batchScratch_) {
+		batchScratch_ = std::make_unique<BatchScratch>();
+	}
+	auto& resolved = batchScratch_->resolved;
+	auto& uniqueSurfaces = batchScratch_->uniqueSurfaces;
+	auto& uniqueMatSurfaces = batchScratch_->uniqueMatSurfaces;
+	auto& uniqueMorphs = batchScratch_->uniqueMorphs;
+	resolved.clear();
+	if (resolved.capacity() < drawableCount) {
+		resolved.reserve(drawableCount);
+	}
+	uniqueSurfaces.clear();
+	if (uniqueSurfaces.capacity() < 64u) {
+		uniqueSurfaces.reserve(64u);
+	}
+	uniqueMatSurfaces.clear();
+	if (uniqueMatSurfaces.capacity() < 64u) {
+		uniqueMatSurfaces.reserve(64u);
+	}
+	uniqueMorphs.clear();
+	if (morphing_ && uniqueMorphs.capacity() < 16u) {
 		uniqueMorphs.reserve(16u);
 	}
-	// Advance the 3-slot uniform slab ring so back-to-back batches never overwrite in-flight reads.
+	// Advance the uniform slab ring so back-to-back batches never overwrite in-flight reads.
 	const std::size_t ringSlot = batchRingSlot_;
 	batchRingSlot_ = (batchRingSlot_ + 1u) % kBatchRingSize;
 	Buffer& batchSurfaceBuffer = batchSurfaceBuffers_[ringSlot];
 	std::uint32_t& batchSurfaceCapacity = batchSurfaceCapacities_[ringSlot];
+	auto& batchSurfaceStaging = batchSurfaceStaging_[ringSlot];
 	Buffer& batchMaterialSurfaceBuffer = batchMaterialSurfaceBuffers_[ringSlot];
 	std::uint32_t& batchMaterialSurfaceCapacity = batchMaterialSurfaceCapacities_[ringSlot];
+	auto& batchMaterialSurfaceStaging = batchMaterialSurfaceStaging_[ringSlot];
 	Buffer& batchMorphUniformBuffer = batchMorphUniformBuffers_[ringSlot];
 	std::uint32_t& batchMorphUniformCapacity = batchMorphUniformCapacities_[ringSlot];
+	auto& batchMorphStaging = batchMorphStaging_[ringSlot];
 	if (!hasBatchPipelineKey_) {
 		batchPipelineKey_ = pipelineKeyFor(pipeline_, &layout_->binding, 0, skinning_);
 		hasBatchPipelineKey_ = true;
@@ -2049,6 +2149,12 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 	const Kld::HandleId defaultPipeline = borrowedPipeline_ != 0 ? borrowedPipeline_ : pipelineHandle_.id();
 	const float invW = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
 	const float invH = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
+	bool hasLastPipe = false;
+	Material::RenderState lastPipeState {};
+	Kld::FrontFace lastPipeFrontFace = Kld::FrontFace::CounterClockwise;
+	const Pipeline* lastPipeCustom = nullptr;
+	MaterialPipelineCache* lastPipeCache = nullptr;
+	Kld::HandleId lastPipeId = 0u;
 
 	for (const BatchDraw& draw : draws) {
 		if (!draw.mesh.isValid() || draw.range.indexCount == 0u) {
@@ -2063,24 +2169,38 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 		r.textures = draw.textures;
 		r.instanceBuffer = draw.instanceBuffer;
 		r.instanceCount = draw.instanceCount;
-		if (draw.customPipeline != nullptr) {
-			if (draw.pipelineCache != nullptr) {
-				const PipelineKey customKey = pipelineKeyFor(
-					*draw.customPipeline, &layout_->binding, 0, skinning_);
-				r.pipelineId = draw.pipelineCache->acquireFixedWithKey(
-					*factory_, "LotteForwardPassCustom", *draw.customPipeline, customKey,
-					pipelineStateFor(draw.state, draw.frontFace), &layout_->binding);
-			} else {
-				throw std::logic_error(
-					"ForwardPass::recordBatch: BatchDraw::customPipeline requires pipelineCache");
-			}
+		if (hasLastPipe
+			&& lastPipeCustom == draw.customPipeline
+			&& lastPipeCache == draw.pipelineCache
+			&& lastPipeFrontFace == draw.frontFace
+			&& sameRenderState(lastPipeState, draw.state)) {
+			r.pipelineId = lastPipeId;
 		} else {
-			r.pipelineId = draw.pipelineCache != nullptr
-				? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
-														  batchPipelineKey_,
-														  pipelineStateFor(draw.state, draw.frontFace),
-														  &layout_->binding)
-				: defaultPipeline;
+			if (draw.customPipeline != nullptr) {
+				if (draw.pipelineCache != nullptr) {
+					const PipelineKey customKey = pipelineKeyFor(
+						*draw.customPipeline, &layout_->binding, 0, skinning_);
+					r.pipelineId = draw.pipelineCache->acquireFixedWithKey(
+						*factory_, "LotteForwardPassCustom", *draw.customPipeline, customKey,
+						pipelineStateFor(draw.state, draw.frontFace), &layout_->binding);
+				} else {
+					throw std::logic_error(
+						"ForwardPass::recordBatch: BatchDraw::customPipeline requires pipelineCache");
+				}
+			} else {
+				r.pipelineId = draw.pipelineCache != nullptr
+					? draw.pipelineCache->acquireFixedWithKey(*factory_, "LotteForwardPass", pipeline_,
+															  batchPipelineKey_,
+															  pipelineStateFor(draw.state, draw.frontFace),
+															  &layout_->binding)
+					: defaultPipeline;
+			}
+			hasLastPipe = true;
+			lastPipeCustom = draw.customPipeline;
+			lastPipeCache = draw.pipelineCache;
+			lastPipeFrontFace = draw.frontFace;
+			lastPipeState = draw.state;
+			lastPipeId = r.pipelineId;
 		}
 
 		if (!uniqueSurfaces.empty() && sameSurface(uniqueSurfaces.back(), draw.surface)) {
@@ -2096,18 +2216,7 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 			matSurface.portal.y = invW;
 			matSurface.portal.z = invH;
 		}
-		const bool hasNormalBound = draw.textures.normal != 0u || matSurface.detail.w > 0.0f;
-		const bool hasHeightBound = draw.textures.heightMap != 0u || matSurface.surface.w > 0.0f;
-		std::uint32_t batchFlags =
-			static_cast<std::uint32_t>(std::max(matSurface.surface.z, 0.0f) + 0.5f)
-			& ~(8u | 16u);
-		if (hasNormalBound) {
-			batchFlags |= 8u;
-		}
-		if (hasHeightBound) {
-			batchFlags |= 16u;
-		}
-		matSurface.surface.z = static_cast<float>(batchFlags);
+		populateShaderFlags(matSurface, draw.textures, ssdEnabled_);
 		r.detailNormalActive = matSurface.detail.w > 0.0f;
 		if (!uniqueMatSurfaces.empty() && sameMaterialSurface(uniqueMatSurfaces.back(), matSurface)) {
 			r.matSurfaceOffset = static_cast<std::uint32_t>(uniqueMatSurfaces.size() - 1u) * kBatchMatSurfaceStride;
@@ -2141,15 +2250,24 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 			if (slot == 0u || slot == 6u) {
 				continue;
 			}
-			r.samplerHandles[slot] = samplerHandle(draw.samplers.slots[slot]);
+			r.samplerHandles[slot] = (draw.samplers.slots[slot] == Material::defaultSampler)
+				? baseSampler_.id() : samplerHandle(draw.samplers.slots[slot]);
 		}
 		resolved.push_back(std::move(r));
 	}
 
-	// Upload slab buffers once outside the render pass.
+	// Upload slab buffers once outside the render pass, reusing staging memory when unreferenced.
+	const auto acquireStaging = [](std::shared_ptr<std::vector<std::byte>>& slot, std::uint32_t bytes) {
+		if (!slot || slot.use_count() > 1) {
+			slot = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		} else if (slot->size() < bytes) {
+			slot->resize(bytes, std::byte{ 0 });
+		}
+		return slot;
+	};
 	{
 		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueSurfaces.size()) * kBatchSurfaceStride;
-		auto payload = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		auto payload = acquireStaging(batchSurfaceStaging, bytes);
 		for (std::size_t i = 0u; i < uniqueSurfaces.size(); ++i) {
 			std::memcpy(payload->data() + i * kBatchSurfaceStride, &uniqueSurfaces[i],
 						sizeof(Material::SurfaceConstants));
@@ -2169,7 +2287,7 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 	}
 	{
 		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueMatSurfaces.size()) * kBatchMatSurfaceStride;
-		auto payload = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		auto payload = acquireStaging(batchMaterialSurfaceStaging, bytes);
 		for (std::size_t i = 0u; i < uniqueMatSurfaces.size(); ++i) {
 			std::memcpy(payload->data() + i * kBatchMatSurfaceStride, &uniqueMatSurfaces[i],
 						sizeof(MaterialSurfaceUniforms));
@@ -2189,7 +2307,7 @@ void ForwardPass::recordBatch(const RenderTarget& target, const FrameUniforms& f
 	}
 	if (morphing_) {
 		const std::uint32_t bytes = static_cast<std::uint32_t>(uniqueMorphs.size()) * kBatchMorphStride;
-		auto payload = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		auto payload = acquireStaging(batchMorphStaging, bytes);
 		for (std::size_t i = 0u; i < uniqueMorphs.size(); ++i) {
 			std::memcpy(payload->data() + i * kBatchMorphStride, &uniqueMorphs[i], sizeof(MorphUniforms));
 		}

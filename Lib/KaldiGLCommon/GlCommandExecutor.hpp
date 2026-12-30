@@ -511,6 +511,7 @@ private:
 					    const Kld::OpCreateComputePipeline& op);
 
 	void applyDefaultTextureParameters(GlTextureObject& object);
+	void activateTextureUnit(GLuint unit) noexcept;
 	void reapplyVertexState();
 	void resetStateCache() noexcept;
 	Kld::HalStatus attachImage(const GlTextureObject& object, GLenum framebufferTarget,
@@ -578,6 +579,7 @@ private:
 	/** @brief The open pass's subpass list; empty for the implicit single subpass. */
 	Kld::RenderPassPlan passPlan_;
 	std::vector<VertexBindingState> vertexBindings_;
+	std::size_t activeVertexBindingCount_ = 0u;
 	IndexBindingState indexBinding_;
 
 	// ── Redundant GL state-change cache ──────────────────────────────────
@@ -590,12 +592,20 @@ private:
 		GLintptr offset = 0;
 		GLsizeiptr size = 0;
 	};
+	GLuint activeTextureUnit_ = 0u;
+	bool hasActiveTextureUnit_ = false;
 	std::array<CachedTextureBinding, 64> boundTextures_ {};
 	std::array<GLuint, 64> boundSamplers_ {};
 	std::array<CachedBufferRange, 32> boundUbos_ {};
 	std::array<CachedBufferRange, 32> boundSsbos_ {};
 	GLuint boundIndexBufferVao_ = 0;
 	GLuint boundIndexBufferName_ = 0;
+	bool hasBoundFramebuffer_ = false;
+	bool hasCachedViewport_ = false;
+	Kld::OpSetViewport cachedViewport_ {};
+	bool hasCachedScissor_ = false;
+	bool scissorEnabled_ = false;
+	Kld::OpSetScissor cachedScissor_ {};
 	bool hasCachedBlend_ = false;
 	Kld::OpSetBlendState cachedBlend_ {};
 	bool hasCachedDepthStencil_ = false;

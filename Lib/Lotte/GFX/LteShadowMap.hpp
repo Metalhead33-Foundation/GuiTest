@@ -877,11 +877,15 @@ private:
 	SkinPaletteBinding paletteBinding_ = SkinPaletteBinding::StorageBuffer;
 	bool instanced_ = false;
 	Buffer paletteFallback_;
-	static constexpr std::size_t kBatchRingSize = 3u;
+	static constexpr std::size_t kBatchRingSize = 6u;
 	std::array<Buffer, kBatchRingSize> batchUniformBuffers_ {};
 	std::array<std::uint32_t, kBatchRingSize> batchUniformCapacities_ {};
+	std::array<std::shared_ptr<std::vector<std::byte>>, kBatchRingSize> batchUniformStaging_ {};
 	std::array<Buffer, kBatchRingSize> batchMorphUniformBuffers_ {};
 	std::array<std::uint32_t, kBatchRingSize> batchMorphUniformCapacities_ {};
+	std::array<std::shared_ptr<std::vector<std::byte>>, kBatchRingSize> batchMorphStaging_ {};
+	std::vector<std::uint32_t> scratchMorphOffsets_;
+	std::vector<MorphUniforms> scratchUniqueMorphs_;
 	std::size_t batchRingSlot_ = 0u;
 };
 

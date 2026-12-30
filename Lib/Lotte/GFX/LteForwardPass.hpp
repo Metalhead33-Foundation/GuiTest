@@ -847,7 +847,15 @@ public:
 	 * Defaults to identity; a caller that draws world-space geometry can leave it untouched.
 	 * The block is uploaded before the next render pass opens, like the material block.
 	 */
+	/** @brief Selects the per-object transform/tint block used by subsequent draws. */
 	void setObjectUniforms(const ObjectUniforms& object);
+	/**
+	 * @brief Enables or disables Screen-Space Displacement metadata generation in the forward shader.
+	 * @param enabled When true, non-transmissive fragments emit SSD height/weight into `surfaceData.zw`.
+	 */
+	void setScreenSpaceDisplacementEnabled(bool enabled) noexcept { ssdEnabled_ = enabled; }
+	/** @brief Returns whether Screen-Space Displacement metadata generation is enabled. */
+	[[nodiscard]] bool screenSpaceDisplacementEnabled() const noexcept { return ssdEnabled_; }
 	/** @brief The current per-object block (identity unless set). */
 	[[nodiscard]] const ObjectUniforms& objectUniforms() const noexcept { return lastObject_; }
 	/**
@@ -1306,6 +1314,9 @@ private:
 	std::shared_ptr<PunctualLightBlock> lightsData_;
 	bool hasLights_ = false;
 	PunctualLightBlock lastLights_ {};
+	std::uint64_t lightsVersion_ = 0u;
+	/// @brief Enables SSD height/curvature metadata writes in `lambert.frag` (flag bit 512).
+	bool ssdEnabled_ = false;
 	/// @brief The separate material-surface factor block at binding 3.
 	Buffer materialSurfaceBuffer_;
 	std::shared_ptr<MaterialSurfaceUniforms> materialSurfaceData_;
@@ -1416,15 +1427,20 @@ private:
 	FrameUniforms lastBatchFrame_ {};
 	Buffer batchLightsBuffer_;
 	bool hasBatchLights_ = false;
-	PunctualLightBlock lastBatchLights_ {};
-	static constexpr std::size_t kBatchRingSize = 3u;
+	std::uint64_t lastBatchLightsVersion_ = 0u;
+	static constexpr std::size_t kBatchRingSize = 6u;
 	std::array<Buffer, kBatchRingSize> batchSurfaceBuffers_ {};
 	std::array<std::uint32_t, kBatchRingSize> batchSurfaceCapacities_ {};
+	std::array<std::shared_ptr<std::vector<std::byte>>, kBatchRingSize> batchSurfaceStaging_ {};
 	std::array<Buffer, kBatchRingSize> batchMaterialSurfaceBuffers_ {};
 	std::array<std::uint32_t, kBatchRingSize> batchMaterialSurfaceCapacities_ {};
+	std::array<std::shared_ptr<std::vector<std::byte>>, kBatchRingSize> batchMaterialSurfaceStaging_ {};
 	std::array<Buffer, kBatchRingSize> batchMorphUniformBuffers_ {};
 	std::array<std::uint32_t, kBatchRingSize> batchMorphUniformCapacities_ {};
+	std::array<std::shared_ptr<std::vector<std::byte>>, kBatchRingSize> batchMorphStaging_ {};
 	std::size_t batchRingSlot_ = 0u;
+	struct BatchScratch;
+	std::unique_ptr<BatchScratch> batchScratch_;
 	PipelineKey batchPipelineKey_ {};
 	bool hasBatchPipelineKey_ = false;
 };

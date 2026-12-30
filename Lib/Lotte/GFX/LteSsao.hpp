@@ -23,6 +23,7 @@
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 
@@ -67,7 +68,9 @@ private:
 	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
-	std::shared_ptr<Uniforms> uniformData_;
+	static constexpr std::size_t kUniformRingSize = 3u;
+	std::array<std::shared_ptr<Uniforms>, kUniformRingSize> uniformRing_ {};
+	std::size_t uniformRingSlot_ = 0u;
 	ClipSpaceConventions conventions_;
 };
 

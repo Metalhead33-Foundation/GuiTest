@@ -96,7 +96,10 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         float2(0.83, 0.11), float2(-0.70, 0.49), float2(0.19, -0.85)
     };
     const float worldRadius = max(texelSize.w, 0.01f);
+    const float worldRadiusSq = worldRadius * worldRadius;
+    const float invWorldRadius = 1.0 / worldRadius;
     const float bias = max(parameters.z, 0.0f);
+    const float biasSq = bias * bias;
     const uint sampleCount = uint(clamp(parameters.w, 1.0, 24.0));
     // Projected size of the world-space radius at the centre depth. `viewProjection[1][1]` carries
     // the vertical focal scale; the vertical resolution turns that into pixels. Clamped to the
@@ -125,19 +128,21 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
             }
             const float3 neighbourWorld = worldAt(neighbourTopLeft, neighbourDepth);
             const float3 toNeighbour = neighbourWorld - centreWorld;
-            const float distance = length(toNeighbour);
-            if (distance <= bias || distance >= worldRadius) {
+            const float distSq = dot(toNeighbour, toNeighbour);
+            if (distSq <= biasSq || distSq >= worldRadiusSq) {
                 continue;
             }
+            const float invDist = rsqrt(max(distSq, 1e-10));
+            const float distance = distSq * invDist;
             // Normal-oriented hemisphere test: an occluder has to sit in front of the tangent plane
             // (the same side as the surface normal). Depth-only AO darkened flat walls and columns
             // where a grazing neighbour was on the wrong side of the plane; the G-buffer normal
             // removes that halo and keeps the contact shadow only where geometry actually covers it.
-            const float hemisphere = dot(centreNormal, toNeighbour / max(distance, 1e-5));
+            const float hemisphere = dot(centreNormal, toNeighbour * invDist);
             if (hemisphere <= 0.0) {
                 continue;
             }
-            const float falloff = saturate(1.0 - distance / worldRadius);
+            const float falloff = saturate(1.0 - distance * invWorldRadius);
             occlusion += saturate(hemisphere) * falloff;
         }
         ao = saturate(1.0 - parameters.y * occlusion / float(sampleCount));
@@ -173,11 +178,13 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
                 }
                 const float3 neighbourWorld = worldAt(neighbourTopLeft, neighbourDepth);
                 const float3 toNeighbour = neighbourWorld - centreWorld;
-                const float distance = length(toNeighbour);
-                if (distance <= bias || distance >= worldRadius) {
+                const float distSq = dot(toNeighbour, toNeighbour);
+                if (distSq <= biasSq || distSq >= worldRadiusSq) {
                     continue;
                 }
-                const float hemisphere = dot(centreNormal, toNeighbour / max(distance, 1e-5));
+                const float invDist = rsqrt(max(distSq, 1e-10));
+                const float distance = distSq * invDist;
+                const float hemisphere = dot(centreNormal, toNeighbour * invDist);
                 if (hemisphere <= 0.0) {
                     continue;
                 }
@@ -189,7 +196,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
                 } else {
                     weight = max(0.0, 1.0 - t) * (0.5 + 0.5 * abs(axis.x));
                 }
-                const float separation = saturate(1.0 - distance / worldRadius);
+                const float separation = saturate(1.0 - distance * invWorldRadius);
                 occlusion += saturate(hemisphere) * separation * weight;
                 weightSum += weight;
             }

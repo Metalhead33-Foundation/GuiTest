@@ -304,6 +304,9 @@ public:
 		const Lotte::Gfx::ScreenSpaceDisplacementSettings& settings) override
 	{
 		if (hdr_) hdr_->setScreenSpaceDisplacement(settings);
+		configureForwardPasses([&settings](Lotte::Gfx::ForwardPass& pass) {
+			pass.setScreenSpaceDisplacementEnabled(settings.enabled);
+		});
 	}
 	[[nodiscard]] Lotte::Gfx::ScreenSpaceDisplacementSettings screenSpaceDisplacement()
 		const noexcept override
@@ -591,6 +594,8 @@ private:
 	bool hiZOcclusion_ = false;
 	/// @brief True when any uploaded draw uses the transmission/refraction target.
 	bool hasTransmissiveDraws_ = false;
+	/// @brief True when the outline mask holds a drawn selection and needs clearing on deselect.
+	bool outlineMaskPopulated_ = true;
 	/// @brief Per-pass GPU + CPU profiler state (disabled unless `--profile`, `bProfile`, or `F4`).
 	bool profileEnabled_ = false;
 	bool profilePoolsReady_ = false;
@@ -619,6 +624,12 @@ private:
 	static void onProfileQueryResults(const std::uint64_t* values, std::uint32_t count,
 		void* userData);
 	/// @brief Reusable per-frame batch vectors to avoid heap churn inside `render()`.
+	struct VisibleRef {
+		std::size_t draw = 0;
+		std::size_t item = 0;
+	};
+	std::vector<VisibleRef> opaqueRefs_;
+	std::vector<VisibleRef> transparentRefs_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchTile> shadowBatchTiles_;
 	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> shadowBatchTileDraws_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchTile> instShadowBatchTiles_;

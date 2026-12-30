@@ -204,7 +204,7 @@ Kld::HalStatus CommandExecutor::createVertexArray(const Kld::OpCreateVertexArray
 
 void CommandExecutor::applyDefaultTextureParameters(GlTextureObject& object)
 {
-	glActiveTexture(GL_TEXTURE0);
+	activateTextureUnit(0u);
 	glBindTexture(object.target, object.name);
 	boundTextures_[0] = CachedTextureBinding {};
 	pendingBarrierMask_ = 0;
@@ -1088,7 +1088,7 @@ Kld::HalStatus CommandExecutor::resizeImage2D(const Kld::OpResizeImage2D& op)
 		}
 		return Kld::HalOk;
 	}
-	glActiveTexture(GL_TEXTURE0);
+	activateTextureUnit(0u);
 	glBindTexture(GL_TEXTURE_2D, object->name);
 	boundTextures_[0] = CachedTextureBinding {};
 	for (std::uint8_t level = 0; level < object->levels; ++level) {
@@ -1215,6 +1215,7 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 	}
 	const Kld::HandleId previousFramebuffer = boundFramebuffer_;
 	glBindFramebuffer(GL_FRAMEBUFFER, object.name);
+	hasBoundFramebuffer_ = false;
 	std::vector<GLenum> drawBuffers;
 	for (std::uint32_t index = 0; index < op.attachmentCount; ++index) {
 		const Kld::FramebufferAttachment& attachment = op.attachments[index];
@@ -1223,6 +1224,7 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 			glBindFramebuffer(GL_FRAMEBUFFER, 0);
 			glDeleteFramebuffers(1, &object.name);
 			boundFramebuffer_ = Kld::DefaultFramebuffer;
+			hasBoundFramebuffer_ = true;
 			return failInvalidHandle("image", attachment.image);
 		}
 		(void)attachImage(*target, GL_FRAMEBUFFER,
@@ -1246,6 +1248,7 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		glDeleteFramebuffers(1, &object.name);
 		boundFramebuffer_ = Kld::DefaultFramebuffer;
+		hasBoundFramebuffer_ = true;
 		return fail(Kld::HalStatusCode::BackendError,
 			    "glCheckFramebufferStatus reported 0x" + std::to_string(status));
 	}
@@ -1262,6 +1265,7 @@ Kld::HalStatus CommandExecutor::destroyFramebuffer(const Kld::OpDestroyFramebuff
 	if (boundFramebuffer_ == op.id) {
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		boundFramebuffer_ = Kld::DefaultFramebuffer;
+		hasBoundFramebuffer_ = true;
 	}
 	glDeleteFramebuffers(1, &found->second.name);
 	framebuffers_.erase(found);

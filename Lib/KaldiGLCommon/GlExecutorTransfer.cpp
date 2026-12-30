@@ -437,11 +437,13 @@ Kld::HalStatus CommandExecutor::copyBufferToImage2D(const Kld::OpCopyBufferToIma
 			      static_cast<GLint>(op.bufferRowPitch / pixelSize));
 	}
 	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, source->name);
+	activateTextureUnit(0u);
 	glBindTexture(GL_TEXTURE_2D, destination->name);
 	glTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height,
 			translated->format, translated->type,
 			reinterpret_cast<const void*>(static_cast<std::uintptr_t>(op.bufferOffset)));
 	glBindTexture(GL_TEXTURE_2D, 0);
+	boundTextures_[0] = CachedTextureBinding {};
 	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 	return Kld::HalOk;

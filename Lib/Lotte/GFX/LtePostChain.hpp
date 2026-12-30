@@ -948,6 +948,10 @@ public:
 	/** @brief The selection-outline pass, for a caller that fills its mask before @ref resolve. */
 	[[nodiscard]] OutlinePass& outline() noexcept { return outline_; }
 	[[nodiscard]] const OutlinePass& outline() const noexcept { return outline_; }
+	/** @brief Controls whether @ref resolve executes the outline composite pass. */
+	void setOutlineActive(bool active) noexcept { outlineActive_ = active; }
+	/** @brief Returns whether @ref resolve executes the outline composite pass. */
+	[[nodiscard]] bool outlineActive() const noexcept { return outlineActive_; }
 	/** @brief The selection mask target when enabled; invalid otherwise. */
 	[[nodiscard]] const RenderTarget& outlineMaskTarget() const noexcept
 	{
@@ -990,6 +994,8 @@ private:
 	bool depthHierarchyRecorded_ = false;
 	/// @brief Allows callers with no transmissive geometry to skip the transmission resolve.
 	bool transmissionActive_ = true;
+	/// @brief Allows callers with no active selection to skip the outline composite.
+	bool outlineActive_ = true;
 	/// @brief Optional timestamp query pool for profiling @ref resolve stages.
 	Kld::HandleId timestampPool_ = 0u;
 	/// @brief First of four consecutive timestamp slots written inside @ref resolve.

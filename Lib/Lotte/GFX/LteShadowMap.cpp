@@ -977,18 +977,28 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 		uploadObject(ObjectUniforms {});
 	}
 
-	// Advance the 3-slot uniform slab ring so back-to-back batches never overwrite in-flight reads.
+	// Advance the uniform slab ring so back-to-back batches never overwrite in-flight reads.
 	const std::size_t ringSlot = batchRingSlot_;
 	batchRingSlot_ = (batchRingSlot_ + 1u) % kBatchRingSize;
 	Buffer& batchUniformBuffer = batchUniformBuffers_[ringSlot];
 	std::uint32_t& batchUniformCapacity = batchUniformCapacities_[ringSlot];
+	auto& batchUniformStaging = batchUniformStaging_[ringSlot];
 	Buffer& batchMorphUniformBuffer = batchMorphUniformBuffers_[ringSlot];
 	std::uint32_t& batchMorphUniformCapacity = batchMorphUniformCapacities_[ringSlot];
+	auto& batchMorphStaging = batchMorphStaging_[ringSlot];
+	const auto acquireStaging = [](std::shared_ptr<std::vector<std::byte>>& slot, std::uint32_t bytes) {
+		if (!slot || slot.use_count() > 1) {
+			slot = std::make_shared<std::vector<std::byte>>(bytes, std::byte{ 0 });
+		} else if (slot->size() < bytes) {
+			slot->resize(bytes, std::byte{ 0 });
+		}
+		return slot;
+	};
 
 	// 256-byte stride satisfies D3D12 / Vulkan minUniformBufferOffsetAlignment across GPUs.
 	constexpr std::uint32_t kUniformStride = 256u;
 	const std::uint32_t tileBufferBytes = static_cast<std::uint32_t>(tiles.size()) * kUniformStride;
-	auto tileData = std::make_shared<std::vector<std::byte>>(tileBufferBytes, std::byte{ 0 });
+	auto tileData = acquireStaging(batchUniformStaging, tileBufferBytes);
 	for (std::size_t i = 0u; i < tiles.size(); ++i) {
 		ShadowUniforms u {};
 		u.lightViewProjection = tiles[i].lightViewProjection;
@@ -1009,18 +1019,22 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 									tileData->data() } } });
 
 	// Pre-pack morph uniforms and update morph weight buffers before opening the pass.
-	std::vector<std::uint32_t> drawMorphOffsets;
+	scratchMorphOffsets_.clear();
 	if (morphing_) {
-		drawMorphOffsets.reserve(totalDraws);
-		std::vector<MorphUniforms> uniqueMorphs;
-		uniqueMorphs.reserve(16u);
+		if (scratchMorphOffsets_.capacity() < totalDraws) {
+			scratchMorphOffsets_.reserve(totalDraws);
+		}
+		scratchUniqueMorphs_.clear();
+		if (scratchUniqueMorphs_.capacity() < 16u) {
+			scratchUniqueMorphs_.reserve(16u);
+		}
 		auto addMorphUniform = [&](const MorphUniforms& m) -> std::uint32_t {
-			if (!uniqueMorphs.empty()
-				&& std::memcmp(&uniqueMorphs.back(), &m, sizeof(MorphUniforms)) == 0) {
-				return static_cast<std::uint32_t>(uniqueMorphs.size() - 1u) * kUniformStride;
+			if (!scratchUniqueMorphs_.empty()
+				&& std::memcmp(&scratchUniqueMorphs_.back(), &m, sizeof(MorphUniforms)) == 0) {
+				return static_cast<std::uint32_t>(scratchUniqueMorphs_.size() - 1u) * kUniformStride;
 			}
-			const std::uint32_t offset = static_cast<std::uint32_t>(uniqueMorphs.size()) * kUniformStride;
-			uniqueMorphs.push_back(m);
+			const std::uint32_t offset = static_cast<std::uint32_t>(scratchUniqueMorphs_.size()) * kUniformStride;
+			scratchUniqueMorphs_.push_back(m);
 			return offset;
 		};
 		for (const BatchTile& tile : tiles) {
@@ -1037,13 +1051,13 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 					}
 					m = draw.morph->uniforms(draw.morphVertexBase);
 				}
-				drawMorphOffsets.push_back(addMorphUniform(m));
+				scratchMorphOffsets_.push_back(addMorphUniform(m));
 			}
 		}
-		const std::uint32_t morphBytes = static_cast<std::uint32_t>(uniqueMorphs.size()) * kUniformStride;
-		auto morphData = std::make_shared<std::vector<std::byte>>(morphBytes, std::byte{ 0 });
-		for (std::size_t i = 0u; i < uniqueMorphs.size(); ++i) {
-			std::memcpy(morphData->data() + i * kUniformStride, &uniqueMorphs[i], sizeof(MorphUniforms));
+		const std::uint32_t morphBytes = static_cast<std::uint32_t>(scratchUniqueMorphs_.size()) * kUniformStride;
+		auto morphData = acquireStaging(batchMorphStaging, morphBytes);
+		for (std::size_t i = 0u; i < scratchUniqueMorphs_.size(); ++i) {
+			std::memcpy(morphData->data() + i * kUniformStride, &scratchUniqueMorphs_[i], sizeof(MorphUniforms));
 		}
 		if (batchMorphUniformBuffer.id() == 0u || batchMorphUniformCapacity < morphBytes) {
 			std::uint32_t newCap = std::max<std::uint32_t>(batchMorphUniformCapacity * 2u, kUniformStride * 16u);
@@ -1134,7 +1148,7 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 				}
 			}
 			if (morphing_) {
-				const std::uint32_t mOffset = drawMorphOffsets[morphCursor++];
+				const std::uint32_t mOffset = scratchMorphOffsets_[morphCursor++];
 				if (mOffset != lastMorphOffset) {
 					commands.push({ Kld::Opcode::BindUniformBuffer,
 									{ .opBindUniformBuffer = { 5u, batchMorphUniformBuffer.id(),

@@ -153,6 +153,7 @@ void CommandExecutor::releaseAll() noexcept
 	fences_.clear();
 	queryPools_.clear();
 	vertexBindings_.assign(vertexBindings_.size(), VertexBindingState{});
+	activeVertexBindingCount_ = 0u;
 	indexBinding_ = IndexBindingState{};
 	streamOutputActive_ = false;
 	streamOutputQueryPool_ = 0;
@@ -438,9 +439,14 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 
 Kld::HalStatus CommandExecutor::setViewport(const Kld::OpSetViewport& op)
 {
+	if (hasCachedViewport_ && std::memcmp(&cachedViewport_, &op, sizeof(op)) == 0) {
+		return Kld::HalOk;
+	}
 	glViewport(static_cast<GLint>(op.x), static_cast<GLint>(op.y),
 		   static_cast<GLsizei>(op.width), static_cast<GLsizei>(op.height));
 	glDepthRangef(op.minDepth, op.maxDepth);
+	cachedViewport_ = op;
+	hasCachedViewport_ = true;
 	return Kld::HalOk;
 }
 
@@ -448,19 +454,43 @@ Kld::HalStatus CommandExecutor::setScissor(const Kld::OpSetScissor& op)
 {
 	// Kaldi has no separate "enable scissor test" command, so using a scissor
 	// rectangle implies the test is on.
-	glEnable(GL_SCISSOR_TEST);
+	if (!scissorEnabled_) {
+		glEnable(GL_SCISSOR_TEST);
+		scissorEnabled_ = true;
+	}
+	if (hasCachedScissor_ && std::memcmp(&cachedScissor_, &op, sizeof(op)) == 0) {
+		return Kld::HalOk;
+	}
 	glScissor(op.x, op.y, static_cast<GLsizei>(op.width), static_cast<GLsizei>(op.height));
+	cachedScissor_ = op;
+	hasCachedScissor_ = true;
 	return Kld::HalOk;
+}
+
+void CommandExecutor::activateTextureUnit(GLuint unit) noexcept
+{
+	if (!hasActiveTextureUnit_ || activeTextureUnit_ != unit) {
+		glActiveTexture(GL_TEXTURE0 + unit);
+		activeTextureUnit_ = unit;
+		hasActiveTextureUnit_ = true;
+	}
 }
 
 void CommandExecutor::resetStateCache() noexcept
 {
+	hasActiveTextureUnit_ = false;
 	boundTextures_.fill(CachedTextureBinding {});
 	boundSamplers_.fill(0u);
 	boundUbos_.fill(CachedBufferRange {});
 	boundSsbos_.fill(CachedBufferRange {});
 	boundIndexBufferVao_ = 0;
 	boundIndexBufferName_ = 0;
+	hasBoundFramebuffer_ = false;
+	hasCachedViewport_ = false;
+	cachedViewport_ = Kld::OpSetViewport {};
+	hasCachedScissor_ = false;
+	scissorEnabled_ = false;
+	cachedScissor_ = Kld::OpSetScissor {};
 	hasCachedBlend_ = false;
 	cachedBlend_ = Kld::OpSetBlendState {};
 	hasCachedDepthStencil_ = false;
@@ -634,9 +664,13 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 
 Kld::HalStatus CommandExecutor::bindFramebuffer(const Kld::OpBindFramebuffer& op)
 {
+	if (hasBoundFramebuffer_ && boundFramebuffer_ == op.id) {
+		return Kld::HalOk;
+	}
 	if (op.id == Kld::DefaultFramebuffer) {
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		boundFramebuffer_ = op.id;
+		hasBoundFramebuffer_ = true;
 		return Kld::HalOk;
 	}
 	GlFramebufferObject* target = framebuffer(op.id);
@@ -645,6 +679,7 @@ Kld::HalStatus CommandExecutor::bindFramebuffer(const Kld::OpBindFramebuffer& op
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, target->name);
 	boundFramebuffer_ = op.id;
+	hasBoundFramebuffer_ = true;
 	return Kld::HalOk;
 }
 
