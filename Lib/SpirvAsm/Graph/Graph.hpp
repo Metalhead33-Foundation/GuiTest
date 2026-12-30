@@ -139,6 +139,32 @@ enum class NodeKind : std::uint8_t {
 	Mat4MulPoint,     ///< `(matrix * vec4(point, 1.0)).xyz`.
 	Mat4MulDirection, ///< `(matrix * vec4(direction, 0.0)).xyz`.
 	VertexOutput,     ///< Vertex stage sink (`clipPosition` plus `VsOutput` locations `0..6`).
+
+	// Transcendental / fast math.
+	FloatExp,   ///< `exp(value)`.
+	FloatExp2,  ///< `exp2(value)`.
+	FloatLog,   ///< `log(max(value, 1e-6))`.
+	FloatRsqrt, ///< `inversesqrt(max(value, 1e-12))`.
+
+	// Branchless SSA selection and comparison.
+	FloatLessThan, ///< `a < b ? 1.0 : 0.0`.
+	FloatSelect,   ///< `condition > 0.5 ? trueValue : falseValue` (`float`).
+	Vec3Select,    ///< `condition > 0.5 ? trueValue : falseValue` (`vec3`).
+	Vec4Select,    ///< `condition > 0.5 ? trueValue : falseValue` (`vec4`).
+
+	// Fragment hardware inputs and screen-space derivatives.
+	ScreenPosition, ///< Fragment `gl_FragCoord` (`pixelCoord: vec2, depth: float`).
+	DdxVec3,        ///< Screen-space X derivative `dFdx(value)` (`vec3`, fragment-only).
+	DdyVec3,        ///< Screen-space Y derivative `dFdy(value)` (`vec3`, fragment-only).
+	DdxVec2,        ///< Screen-space X derivative `dFdx(value)` (`vec2`, fragment-only).
+	DdyVec2,        ///< Screen-space Y derivative `dFdy(value)` (`vec2`, fragment-only).
+
+	// Explicit-LOD texture fetch (valid in both Fragment and Vertex stages).
+	TextureSampleLod, ///< Fetch `texture` at `uv` with explicit mip `lod`.
+
+	// Lotte forward PBR contract (`frame_constants.hlsl` b0 + `lambert_core.frag.hlsl` 5-MRT).
+	FrameLighting, ///< Reads Lotte `FrameUniforms` (`b0`) lighting, fog and shadow fields.
+	ForwardOutput, ///< Lotte 5-MRT forward fragment sink matching `lambert_core.frag.hlsl`.
 };
 
 /** @brief One static port of a built-in node kind: a stable name and a payload type. */

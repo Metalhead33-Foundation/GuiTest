@@ -12,6 +12,7 @@ add_library(SpirvAsm STATIC
     ModuleWriter.cpp
     BuiltinModules.cpp
     Graph/NodeRegistry.cpp
+    Graph/BuiltinGroups.cpp
     Graph/CodeGen.cpp
 )
 add_library(MhLib::SpirvAsm ALIAS SpirvAsm)

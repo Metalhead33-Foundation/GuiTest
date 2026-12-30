@@ -57,7 +57,7 @@ std::string formatProblem(const GraphProblem& problem)
 bool isSinkKind(NodeKind kind)
 {
 	return kind == NodeKind::Output || kind == NodeKind::SurfaceOutput ||
-			kind == NodeKind::VertexOutput;
+			kind == NodeKind::VertexOutput || kind == NodeKind::ForwardOutput;
 }
 
 float paramOr(const Node& node, std::size_t index, float fallback)
@@ -371,6 +371,7 @@ struct SpirvBuilder {
 	std::map<StageAttr, Word> stageInputVars;
 	std::map<std::uint32_t, Word> vertexInputVars;
 	Word vertexIndexVar = 0;
+	Word fragCoordVar = 0;
 	std::vector<Word> interfaceVars;
 	std::map<std::uint32_t, std::pair<Word, Word>> textureVars; // paramIndex -> (image, sampler)
 	std::map<std::uint32_t, std::uint32_t> uniformSlots;        // paramIndex -> slot index
@@ -378,6 +379,7 @@ struct SpirvBuilder {
 	Word materialUboVar = 0;
 	Word vertexFrameUboVar = 0;
 	Word vertexObjectUboVar = 0;
+	Word forwardFrameUboVar = 0;
 
 	// Node output value map `(nodeId, outPort) -> SSA value id`.
 	std::unordered_map<std::uint64_t, Word> valueIds;
@@ -957,6 +959,106 @@ struct SpirvBuilder {
 		names.opWithName(spv::Op::OpName, {}, vertexObjectUboVar, "vertexObjectUniforms");
 	}
 
+	Word loadFragCoord()
+	{
+		if (fragCoordVar == 0) {
+			fragCoordVar = alloc();
+			const Word pTy = ptrType(spv::StorageClass::Input, vec4Ty);
+			typesConstsVars.op(spv::Op::OpVariable,
+					{pTy, fragCoordVar, Spirv::word(spv::StorageClass::Input)});
+			decorations.op(spv::Op::OpDecorate,
+					{fragCoordVar, Spirv::word(spv::Decoration::BuiltIn),
+							Spirv::word(spv::BuiltIn::FragCoord)});
+			names.opWithName(spv::Op::OpName, {}, fragCoordVar, "gl_FragCoord");
+			interfaceVars.push_back(fragCoordVar);
+		}
+		return unaryOp(spv::Op::OpLoad, vec4Ty, fragCoordVar);
+	}
+
+	void ensureForwardFrameUbo()
+	{
+		if (forwardFrameUboVar != 0) {
+			return;
+		}
+		layout.usesForwardFrameUniforms = true;
+		const Word structTy = alloc();
+		// Matches Lotte::Gfx::FrameUniforms (LteForwardPass.hpp) up through environmentParameters.
+		std::vector<Word> members = {
+			structTy,
+			mat4Ty, // 0: viewProjection (0)
+			mat4Ty, // 1: lightViewProjection (64)
+			mat4Ty, // 2: lightViewProjection1 (128)
+			mat4Ty, // 3: lightViewProjection2 (192)
+			vec4Ty, // 4: lightDirection (256)
+			vec4Ty, // 5: lightColour (272)
+			vec4Ty, // 6: ambient (288)
+			vec4Ty, // 7: cameraPosition (304)
+			vec4Ty, // 8: shadowParameters (320)
+			vec4Ty, // 9: shadowCascadeSplits (336)
+			mat4Ty, // 10: spotViewProjection (352)
+			vec4Ty, // 11: spotShadowParameters (416)
+			vec4Ty, // 12: fogParameters (432)
+			vec4Ty, // 13: environmentParameters (448)
+		};
+		typesConstsVars.opSpan(spv::Op::OpTypeStruct, members);
+		decorations.op(spv::Op::OpDecorate, {structTy, Spirv::word(spv::Decoration::Block)});
+
+		const auto decorateMat = [&](Word m, Word offset) {
+			decorations.op(spv::Op::OpMemberDecorate,
+					{structTy, m, Spirv::word(spv::Decoration::Offset), offset});
+			decorations.op(spv::Op::OpMemberDecorate,
+					{structTy, m, Spirv::word(spv::Decoration::ColMajor)});
+			decorations.op(spv::Op::OpMemberDecorate,
+					{structTy, m, Spirv::word(spv::Decoration::MatrixStride), 16u});
+		};
+		const auto decorateVec = [&](Word m, Word offset) {
+			decorations.op(spv::Op::OpMemberDecorate,
+					{structTy, m, Spirv::word(spv::Decoration::Offset), offset});
+		};
+		decorateMat(0u, 0u);
+		decorateMat(1u, 64u);
+		decorateMat(2u, 128u);
+		decorateMat(3u, 192u);
+		decorateVec(4u, 256u);
+		decorateVec(5u, 272u);
+		decorateVec(6u, 288u);
+		decorateVec(7u, 304u);
+		decorateVec(8u, 320u);
+		decorateVec(9u, 336u);
+		decorateMat(10u, 352u);
+		decorateVec(11u, 416u);
+		decorateVec(12u, 432u);
+		decorateVec(13u, 448u);
+
+		names.opWithName(spv::Op::OpName, {}, structTy, "ForwardFrameUniforms");
+		names.opMemberName(structTy, 0u, "viewProjection");
+		names.opMemberName(structTy, 1u, "lightViewProjection");
+		names.opMemberName(structTy, 2u, "lightViewProjection1");
+		names.opMemberName(structTy, 3u, "lightViewProjection2");
+		names.opMemberName(structTy, 4u, "lightDirection");
+		names.opMemberName(structTy, 5u, "lightColour");
+		names.opMemberName(structTy, 6u, "ambient");
+		names.opMemberName(structTy, 7u, "cameraPosition");
+		names.opMemberName(structTy, 8u, "shadowParameters");
+		names.opMemberName(structTy, 9u, "shadowCascadeSplits");
+		names.opMemberName(structTy, 10u, "spotViewProjection");
+		names.opMemberName(structTy, 11u, "spotShadowParameters");
+		names.opMemberName(structTy, 12u, "fogParameters");
+		names.opMemberName(structTy, 13u, "environmentParameters");
+
+		const Word pStruct = ptrType(spv::StorageClass::Uniform, structTy);
+		forwardFrameUboVar = alloc();
+		typesConstsVars.op(spv::Op::OpVariable,
+				{pStruct, forwardFrameUboVar, Spirv::word(spv::StorageClass::Uniform)});
+		decorations.op(spv::Op::OpDecorate,
+				{forwardFrameUboVar, Spirv::word(spv::Decoration::DescriptorSet),
+						options.uniformDescriptorSet});
+		decorations.op(spv::Op::OpDecorate,
+				{forwardFrameUboVar, Spirv::word(spv::Decoration::Binding),
+						options.vertexFrameUniformBinding});
+		names.opWithName(spv::Op::OpName, {}, forwardFrameUboVar, "forwardFrameUniforms");
+	}
+
 	bool emitNode(const Node& node)
 	{
 		const Word id = node.id;
@@ -964,6 +1066,7 @@ struct SpirvBuilder {
 		case NodeKind::Output:
 		case NodeKind::SurfaceOutput:
 		case NodeKind::VertexOutput:
+		case NodeKind::ForwardOutput:
 			return true; // Handled after all producers.
 
 		case NodeKind::Constant:
@@ -1055,6 +1158,174 @@ struct SpirvBuilder {
 			} else {
 				const Word uv = inputOr(id, 1, loadStageAttr(StageAttr::Uv0));
 				setOut(id, 0, binOp(spv::Op::OpImageSampleImplicitLod, vec4Ty, combined, uv));
+			}
+			return true;
+		}
+
+		case NodeKind::TextureSampleLod: {
+			const Link* texLink = findIncomingLink(flat.links, id, 0);
+			if (texLink == nullptr) {
+				error = "TextureSampleLod node has unconnected texture input";
+				return false;
+			}
+			const auto pIt = texInputParamByNode.find(texLink->fromNode);
+			if (pIt == texInputParamByNode.end()) {
+				error = "TextureSampleLod texture input must come from a TextureInput node";
+				return false;
+			}
+			const auto [imgVar, smpVar] = textureVars.at(pIt->second);
+			const Word img = unaryOp(spv::Op::OpLoad, image2DTy, imgVar);
+			const Word smp = unaryOp(spv::Op::OpLoad, samplerTy, smpVar);
+			const Word combined = binOp(spv::Op::OpSampledImage, sampledImage2DTy, img, smp);
+			const Word uv = options.stage == Stage::Vertex
+					? inputOr(id, 1, constVec2(0.0f, 0.0f))
+					: inputOr(id, 1, loadStageAttr(StageAttr::Uv0));
+			const Word lod = inputOr(id, 2, constFloat(0.0f));
+			const Word res = alloc();
+			body.op(spv::Op::OpImageSampleExplicitLod,
+					{vec4Ty, res, combined, uv,
+							Spirv::word(spv::ImageOperandsMask::Lod), lod});
+			setOut(id, 0, res);
+			return true;
+		}
+
+		// --- Transcendental / fast math ---
+		case NodeKind::FloatExp:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Exp, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatExp2:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Exp2, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatLog: {
+			const Word safe = extInst(floatTy, GLSLstd450FMax,
+					{inputOr(id, 0, constFloat(1.0f)), constFloat(1e-6f)});
+			setOut(id, 0, extInst(floatTy, GLSLstd450Log, {safe}));
+			return true;
+		}
+		case NodeKind::FloatRsqrt: {
+			const Word safe = extInst(floatTy, GLSLstd450FMax,
+					{inputOr(id, 0, constFloat(1.0f)), constFloat(1e-12f)});
+			setOut(id, 0, extInst(floatTy, GLSLstd450InverseSqrt, {safe}));
+			return true;
+		}
+
+		// --- Branchless SSA selection and comparison ---
+		case NodeKind::FloatLessThan: {
+			const Word cond = binOp(spv::Op::OpFOrdLessThan, boolTy,
+					inputOr(id, 0, constFloat(0.0f)), inputOr(id, 1, constFloat(0.0f)));
+			setOut(id, 0, selectFloat(cond, constFloat(1.0f), constFloat(0.0f)));
+			return true;
+		}
+		case NodeKind::FloatSelect: {
+			const Word cond = binOp(spv::Op::OpFOrdGreaterThan, boolTy,
+					inputOr(id, 0, constFloat(0.0f)), constFloat(0.5f));
+			setOut(id, 0,
+					selectFloat(cond, inputOr(id, 1, constFloat(0.0f)),
+							inputOr(id, 2, constFloat(0.0f))));
+			return true;
+		}
+		case NodeKind::Vec3Select: {
+			const Word cond = binOp(spv::Op::OpFOrdGreaterThan, boolTy,
+					inputOr(id, 0, constFloat(0.0f)), constFloat(0.5f));
+			const Word bv = construct(bvec3Ty, {cond, cond, cond});
+			const Word res = alloc();
+			body.op(spv::Op::OpSelect,
+					{vec3Ty, res, bv, inputOr(id, 1, constVec3(0, 0, 0)),
+							inputOr(id, 2, constVec3(0, 0, 0))});
+			setOut(id, 0, res);
+			return true;
+		}
+		case NodeKind::Vec4Select: {
+			const Word cond = binOp(spv::Op::OpFOrdGreaterThan, boolTy,
+					inputOr(id, 0, constFloat(0.0f)), constFloat(0.5f));
+			const Word bv = construct(bvec4Ty, {cond, cond, cond, cond});
+			const Word res = alloc();
+			body.op(spv::Op::OpSelect,
+					{vec4Ty, res, bv, inputOr(id, 1, constVec4(0, 0, 0, 0)),
+							inputOr(id, 2, constVec4(0, 0, 0, 0))});
+			setOut(id, 0, res);
+			return true;
+		}
+
+		// --- Fragment hardware inputs and derivatives ---
+		case NodeKind::ScreenPosition: {
+			const Word fc = loadFragCoord();
+			if (usedOutputs.count(portKey(id, 0)) != 0) {
+				setOut(id, 0,
+						construct(vec2Ty, {extract(floatTy, fc, 0), extract(floatTy, fc, 1)}));
+			}
+			if (usedOutputs.count(portKey(id, 1)) != 0) {
+				setOut(id, 1, extract(floatTy, fc, 2));
+			}
+			return true;
+		}
+		case NodeKind::DdxVec3:
+			setOut(id, 0, unaryOp(spv::Op::OpDPdx, vec3Ty, inputOr(id, 0, constVec3(0, 0, 0))));
+			return true;
+		case NodeKind::DdyVec3:
+			setOut(id, 0, unaryOp(spv::Op::OpDPdy, vec3Ty, inputOr(id, 0, constVec3(0, 0, 0))));
+			return true;
+		case NodeKind::DdxVec2:
+			setOut(id, 0, unaryOp(spv::Op::OpDPdx, vec2Ty, inputOr(id, 0, constVec2(0, 0))));
+			return true;
+		case NodeKind::DdyVec2:
+			setOut(id, 0, unaryOp(spv::Op::OpDPdy, vec2Ty, inputOr(id, 0, constVec2(0, 0))));
+			return true;
+
+		// --- Lotte forward FrameUniforms (`b0`) ---
+		case NodeKind::FrameLighting: {
+			const auto loadVec4 = [&](Word member) {
+				ensureForwardFrameUbo();
+				const Word pVec4 = ptrType(spv::StorageClass::Uniform, vec4Ty);
+				const Word ptr = alloc();
+				body.op(spv::Op::OpAccessChain, {pVec4, ptr, forwardFrameUboVar, constUint(member)});
+				return unaryOp(spv::Op::OpLoad, vec4Ty, ptr);
+			};
+			const auto loadMat4 = [&](Word member) {
+				ensureForwardFrameUbo();
+				const Word pMat4 = ptrType(spv::StorageClass::Uniform, mat4Ty);
+				const Word ptr = alloc();
+				body.op(spv::Op::OpAccessChain, {pMat4, ptr, forwardFrameUboVar, constUint(member)});
+				return unaryOp(spv::Op::OpLoad, mat4Ty, ptr);
+			};
+			const auto xyz = [&](Word v) {
+				return construct(vec3Ty,
+						{extract(floatTy, v, 0), extract(floatTy, v, 1), extract(floatTy, v, 2)});
+			};
+			if (usedOutputs.count(portKey(id, 0)) != 0) {
+				setOut(id, 0, xyz(loadVec4(4u))); // lightDirection.xyz
+			}
+			if (usedOutputs.count(portKey(id, 1)) != 0) {
+				setOut(id, 1, xyz(loadVec4(5u))); // lightColour.rgb
+			}
+			if (usedOutputs.count(portKey(id, 2)) != 0 ||
+					usedOutputs.count(portKey(id, 3)) != 0) {
+				const Word amb = loadVec4(6u);
+				if (usedOutputs.count(portKey(id, 2)) != 0) {
+					setOut(id, 2, xyz(amb)); // ambient.rgb
+				}
+				if (usedOutputs.count(portKey(id, 3)) != 0) {
+					setOut(id, 3, extract(floatTy, amb, 3)); // ambient.a
+				}
+			}
+			if (usedOutputs.count(portKey(id, 4)) != 0) {
+				setOut(id, 4, xyz(loadVec4(7u))); // cameraPosition.xyz
+			}
+			if (usedOutputs.count(portKey(id, 5)) != 0 ||
+					usedOutputs.count(portKey(id, 6)) != 0) {
+				const Word fog = loadVec4(12u);
+				if (usedOutputs.count(portKey(id, 5)) != 0) {
+					setOut(id, 5, xyz(fog)); // fogParameters.rgb
+				}
+				if (usedOutputs.count(portKey(id, 6)) != 0) {
+					setOut(id, 6, extract(floatTy, fog, 3)); // fogParameters.a
+				}
+			}
+			if (usedOutputs.count(portKey(id, 7)) != 0) {
+				setOut(id, 7, loadMat4(1u)); // lightViewProjection
+			}
+			if (usedOutputs.count(portKey(id, 8)) != 0) {
+				setOut(id, 8, loadVec4(8u)); // shadowParameters
 			}
 			return true;
 		}
@@ -1596,6 +1867,83 @@ struct SpirvBuilder {
 			return true;
 		}
 
+		if (sink.kind == NodeKind::ForwardOutput) {
+			// 5-MRT forward output matching Lib/Lotte/Shaders/lambert_core.frag.hlsl::makeOutput.
+			const Word outColour = makeOutputVar(0u, "outColour");
+			const Word outNormal = makeOutputVar(1u, "outNormal");
+			const Word outAmbient = makeOutputVar(2u, "outAmbient");
+			const Word outSurfaceData = makeOutputVar(3u, "outSurfaceData");
+			const Word outVolumeData = makeOutputVar(4u, "outVolumeData");
+
+			const Word radiance = inputOr(sink.id, 0, constVec3(0.0f, 0.0f, 0.0f));
+			const Word opacityRaw = inputOr(sink.id, 1, constFloat(1.0f));
+			const Word normalRaw = inputIfLinked(sink.id, 2).has_value()
+					? *inputIfLinked(sink.id, 2)
+					: loadStageAttr(StageAttr::Normal);
+			const Word roughnessRaw = inputOr(sink.id, 3, constFloat(0.5f));
+			const Word ambientRaw = inputOr(sink.id, 4, constVec3(0.0f, 0.0f, 0.0f));
+			const Word ambientShareRaw = inputOr(sink.id, 5, constFloat(0.0f));
+			const Word iorRaw = inputOr(sink.id, 6, constFloat(1.5f));
+			const std::optional<Word> cutoffOpt = inputIfLinked(sink.id, 7);
+
+			if (cutoffOpt.has_value()) {
+				layout.usesEarlyFragmentTests = false;
+				const Word cmp = binOp(spv::Op::OpFOrdLessThan, boolTy, opacityRaw, *cutoffOpt);
+				const Word killBlock = alloc();
+				const Word mergeBlock = alloc();
+				body.op(spv::Op::OpSelectionMerge,
+						{mergeBlock, Spirv::word(spv::SelectionControlMask::MaskNone)});
+				body.op(spv::Op::OpBranchConditional, {cmp, killBlock, mergeBlock});
+				body.op(spv::Op::OpLabel, {killBlock});
+				body.op(spv::Op::OpKill);
+				body.op(spv::Op::OpLabel, {mergeBlock});
+			} else {
+				layout.usesEarlyFragmentTests = true;
+			}
+
+			const Word opacity = extInst(floatTy, GLSLstd450FClamp,
+					{opacityRaw, constFloat(0.0f), constFloat(1.0f)});
+			body.op(spv::Op::OpStore,
+					{outColour,
+							construct(vec4Ty,
+									{extract(floatTy, radiance, 0), extract(floatTy, radiance, 1),
+											extract(floatTy, radiance, 2), opacity})});
+
+			const Word n = normalizeOr(normalRaw, constVec3(0.0f, 1.0f, 0.0f));
+			const Word nEnc = binOp(spv::Op::OpFAdd, vec3Ty,
+					binOp(spv::Op::OpVectorTimesScalar, vec3Ty, n, constFloat(0.5f)),
+					constVec3(0.5f, 0.5f, 0.5f));
+			const Word rough = extInst(floatTy, GLSLstd450FClamp,
+					{roughnessRaw, constFloat(kMinRoughness), constFloat(1.0f)});
+			body.op(spv::Op::OpStore,
+					{outNormal,
+							construct(vec4Ty,
+									{extract(floatTy, nEnc, 0), extract(floatTy, nEnc, 1),
+											extract(floatTy, nEnc, 2), rough})});
+
+			const Word ar = extInst(floatTy, GLSLstd450FMax,
+					{extract(floatTy, ambientRaw, 0), constFloat(0.0f)});
+			const Word ag = extInst(floatTy, GLSLstd450FMax,
+					{extract(floatTy, ambientRaw, 1), constFloat(0.0f)});
+			const Word ab = extInst(floatTy, GLSLstd450FMax,
+					{extract(floatTy, ambientRaw, 2), constFloat(0.0f)});
+			const Word share = extInst(floatTy, GLSLstd450FClamp,
+					{ambientShareRaw, constFloat(0.0f), constFloat(1.0f)});
+			body.op(spv::Op::OpStore, {outAmbient, construct(vec4Ty, {ar, ag, ab, share})});
+
+			const Word safeIor = extInst(floatTy, GLSLstd450FMax, {iorRaw, constFloat(1.0f)});
+			body.op(spv::Op::OpStore,
+					{outSurfaceData,
+							construct(vec4Ty,
+									{constFloat(0.0f), safeIor, constFloat(0.0f),
+											constFloat(0.0f)})});
+			body.op(spv::Op::OpStore, {outVolumeData, constVec4(1.0f, 1.0f, 1.0f, 0.0f)});
+
+			layout.outputAttachmentCount = 5u;
+			layout.stageOutputLocations = {0u, 1u, 2u, 3u, 4u};
+			return true;
+		}
+
 		// SurfaceOutput: Lotte 4-MRT G-buffer matching Lib/Lotte/Shaders/gbuffer.frag.hlsl.
 		const Word outAlbedoMetal = makeOutputVar(0u, "outAlbedoMetal");
 		const Word outNormalRough = makeOutputVar(1u, "outNormalRoughness");
@@ -1955,7 +2303,11 @@ CodeGenResult generate(const Graph& graph, const CodeGenOptions& options)
 			}
 		} else {
 			if (node.kind == NodeKind::Output || node.kind == NodeKind::SurfaceOutput ||
-					node.kind == NodeKind::TexCoord || node.kind == NodeKind::Geometry) {
+					node.kind == NodeKind::ForwardOutput || node.kind == NodeKind::TexCoord ||
+					node.kind == NodeKind::Geometry || node.kind == NodeKind::ScreenPosition ||
+					node.kind == NodeKind::DdxVec3 || node.kind == NodeKind::DdyVec3 ||
+					node.kind == NodeKind::DdxVec2 || node.kind == NodeKind::DdyVec2 ||
+					node.kind == NodeKind::FrameLighting) {
 				result.diagnostic =
 						std::string("fragment-stage node is invalid in Stage::Vertex: ") +
 						nodeKindName(node.kind);

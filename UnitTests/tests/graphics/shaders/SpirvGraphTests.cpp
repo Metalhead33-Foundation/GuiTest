@@ -12,6 +12,7 @@
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
+#include <SpirvAsm/Graph/BuiltinGroups.hpp>
 #include <SpirvAsm/Graph/CodeGen.hpp>
 #include <SpirvAsm/Graph/Graph.hpp>
 #include <SpirvAsm/Graph/NodeRegistry.hpp>
@@ -947,4 +948,167 @@ TEST_CASE("Lotte GraphMaterialCache, bindings and DeferredPass integration",
 		CHECK(sawMatUbo);
 		CHECK(sawDraw);
 	}
+}
+
+TEST_CASE("Builtin composite groups validate, round-trip JSON, flatten and compile",
+		"[spirv][graph][builtins]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+	const auto groups = Builtins::allBuiltinGroups();
+	REQUIRE(groups.size() == 14);
+
+	Graph holder;
+	Builtins::installBuiltinGroups(holder);
+	holder.nodes = {makeNode(1, NodeKind::Output)};
+	REQUIRE(Spirv::Graph::validateGraph(holder).empty());
+
+	// Idempotent install.
+	const std::size_t before = holder.groups.size();
+	Builtins::installBuiltinGroups(holder);
+	CHECK(holder.groups.size() == before);
+
+	// Full JSON round-trip of all 14 builtin groups.
+	const std::string json = Sandbox::SpirvGraphJson::toJson(holder);
+	std::string error;
+	const auto parsed = Sandbox::SpirvGraphJson::fromJson(json, &error);
+	INFO("parse failed: " << error);
+	REQUIRE(parsed.has_value());
+	CHECK(*parsed == holder);
+
+	SECTION("standalone helper groups compile to valid Vulkan 1.0 SPIR-V")
+	{
+		Graph helper;
+		Builtins::installBuiltinGroups(helper);
+		helper.nodes = {
+			makeNode(1, NodeKind::Output),
+			makeNode(2, NodeKind::Geometry),
+			makeNode(3, NodeKind::ScreenPosition),
+			makeNode(4, NodeKind::ConstantFloat, {0.5f}),
+			makeNode(5, NodeKind::ConstantFloat, {3.0f}),
+			makeNode(6, NodeKind::GroupInstance, {}, "Lotte.Pbr.BlendDetailNormalRnm"),
+			makeNode(7, NodeKind::GroupInstance, {}, "Lotte.Pbr.HorizonFade"),
+			makeNode(8, NodeKind::GroupInstance, {}, "Lotte.Pbr.SpecularOcclusion"),
+			makeNode(9, NodeKind::GroupInstance, {}, "Lotte.Noise.InterleavedGradient"),
+			makeNode(10, NodeKind::GroupInstance, {}, "Lotte.Forward.DistanceFog"),
+			makeNode(11, NodeKind::ConstantVec3, {0.2f, 0.3f, 0.4f}),
+			makeNode(12, NodeKind::ConstantFloat, {0.05f}),
+			makeNode(13, NodeKind::ConstantFloat, {10.0f}),
+			makeNode(14, NodeKind::SeparateVec3),
+			makeNode(15, NodeKind::CombineColour),
+		};
+		helper.links = {
+			Link{2, 1, 6, 0}, Link{2, 1, 6, 1}, Link{4, 0, 6, 2}, // BlendDetailNormalRnm
+			Link{6, 0, 7, 0}, Link{2, 1, 7, 1},                   // HorizonFade
+			Link{7, 0, 8, 0}, Link{4, 0, 8, 1}, Link{4, 0, 8, 2}, // SpecularOcclusion
+			Link{3, 0, 9, 0}, Link{5, 0, 9, 1},                   // InterleavedGradient
+			Link{6, 0, 10, 0}, Link{11, 0, 10, 1}, Link{12, 0, 10, 2}, Link{13, 0, 10, 3},
+			Link{10, 0, 14, 0},
+			Link{14, 0, 15, 0}, Link{14, 1, 15, 1}, Link{14, 2, 15, 2},
+			Link{9, 0, 15, 3},
+			Link{15, 0, 1, 0},
+		};
+		const auto res = Spirv::Graph::generate(helper);
+		INFO("diagnostic: " << res.diagnostic);
+		REQUIRE(res.ok);
+		INFO("spirv-val:\n" << validateSpirv(res.words));
+		CHECK(validateSpirv(res.words).empty());
+		CHECK(GL::spirvToGlsl(res.words).find("gl_FragCoord") != std::string::npos);
+	}
+
+	SECTION("ScreenPosition and derivatives work in Fragment and are rejected in Vertex")
+	{
+		Graph deriv;
+		deriv.nodes = {
+			makeNode(1, NodeKind::Output),
+			makeNode(2, NodeKind::Geometry),
+			makeNode(3, NodeKind::DdxVec3),
+			makeNode(4, NodeKind::DdyVec3),
+			makeNode(5, NodeKind::Vec3Add),
+			makeNode(6, NodeKind::SeparateVec3),
+			makeNode(7, NodeKind::CombineColour),
+			makeNode(8, NodeKind::ScreenPosition),
+		};
+		deriv.links = {
+			Link{2, 0, 3, 0}, Link{2, 0, 4, 0},
+			Link{3, 0, 5, 0}, Link{4, 0, 5, 1},
+			Link{5, 0, 6, 0},
+			Link{6, 0, 7, 0}, Link{6, 1, 7, 1}, Link{6, 2, 7, 2},
+			Link{8, 1, 7, 3},
+			Link{7, 0, 1, 0},
+		};
+		const auto res = Spirv::Graph::generate(deriv);
+		INFO("diagnostic: " << res.diagnostic);
+		REQUIRE(res.ok);
+		INFO("spirv-val:\n" << validateSpirv(res.words));
+		CHECK(validateSpirv(res.words).empty());
+		const std::string glsl = GL::spirvToGlsl(res.words);
+		CHECK(glsl.find("dFdx") != std::string::npos);
+		CHECK(glsl.find("dFdy") != std::string::npos);
+
+		Spirv::Graph::CodeGenOptions vOpts;
+		vOpts.stage = Spirv::Graph::Stage::Vertex;
+		Graph badV;
+		badV.nodes = {makeNode(1, NodeKind::VertexOutput), makeNode(2, NodeKind::Geometry),
+			makeNode(3, NodeKind::DdxVec3), makeNode(4, NodeKind::ScreenPosition)};
+		badV.links = {Link{2, 0, 3, 0}, Link{3, 0, 1, 1}};
+		CHECK_FALSE(Spirv::Graph::generate(badV, vOpts).ok);
+	}
+}
+
+TEST_CASE("lambert_core-equivalent node graph compiles across feature variants",
+		"[spirv][graph][builtins]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+
+	Builtins::LambertCoreOptions fullOpts;
+	const Graph fullOpaque = Builtins::buildLambertCoreGraph(fullOpts);
+	REQUIRE(Spirv::Graph::validateGraph(fullOpaque).empty());
+
+	const auto fullRes = Spirv::Graph::generate(fullOpaque);
+	INFO("full diagnostic: " << fullRes.diagnostic);
+	REQUIRE(fullRes.ok);
+	INFO("full spirv-val:\n" << validateSpirv(fullRes.words));
+	CHECK(validateSpirv(fullRes.words).empty());
+	CHECK(fullRes.layout.outputAttachmentCount == 5);
+	CHECK(fullRes.layout.usesEarlyFragmentTests);
+	CHECK(fullRes.layout.usesForwardFrameUniforms);
+	CHECK(fullRes.layout.textures.size() == 6);
+	const std::string fullGlsl = GL::spirvToGlsl(fullRes.words);
+	CAPTURE(fullGlsl);
+	CHECK(fullGlsl.find("discard") == std::string::npos);
+
+	// Compiles cleanly through Lotte::Gfx::GraphMaterialCache with tight binding layout.
+	Lotte::Gfx::GraphMaterialCache cache;
+	const auto compiled = cache.compile(fullOpaque);
+	INFO("cache diag: " << compiled->diagnostic);
+	REQUIRE(compiled->ok());
+	CHECK(compiled->bindings.layout()->sampledTextureCount == 6);
+	CHECK(compiled->bindings.layout()->samplerCount == 6);
+
+	// Alpha-masked variant emits structured OpKill and omits EarlyFragmentTests.
+	Builtins::LambertCoreOptions maskOpts = fullOpts;
+	maskOpts.alphaMasked = true;
+	const auto maskRes = Spirv::Graph::generate(Builtins::buildLambertCoreGraph(maskOpts));
+	INFO("mask diagnostic: " << maskRes.diagnostic);
+	REQUIRE(maskRes.ok);
+	INFO("mask spirv-val:\n" << validateSpirv(maskRes.words));
+	CHECK(validateSpirv(maskRes.words).empty());
+	CHECK_FALSE(maskRes.layout.usesEarlyFragmentTests);
+	CHECK(GL::spirvToGlsl(maskRes.words).find("discard") != std::string::npos);
+
+	// Minimal variant strips disabled textures and emits strictly fewer SPIR-V words.
+	Builtins::LambertCoreOptions minOpts;
+	minOpts.useShadows = false;
+	minOpts.useNormalMap = false;
+	minOpts.useOcclusion = false;
+	minOpts.useEmissive = false;
+	minOpts.useFog = false;
+	const auto minRes = Spirv::Graph::generate(Builtins::buildLambertCoreGraph(minOpts));
+	INFO("min diagnostic: " << minRes.diagnostic);
+	REQUIRE(minRes.ok);
+	INFO("min spirv-val:\n" << validateSpirv(minRes.words));
+	CHECK(validateSpirv(minRes.words).empty());
+	CHECK(minRes.layout.textures.size() == 2);
+	CHECK(minRes.words.size() < fullRes.words.size());
+	CHECK_FALSE(GL::spirvToGlsl(minRes.words).empty());
 }

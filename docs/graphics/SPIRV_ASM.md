@@ -93,6 +93,20 @@ exercises the real codec rather than a copy of it.
   - Composite node groups: `GroupInput`, `GroupOutput`, `GroupInstance`.
   - Vertex-stage nodes (`Stage::Vertex`): `VertexInput`, `VertexTransform`, `Mat4MulVec4`,
     `Mat4MulPoint`, `Mat4MulDirection`, `VertexOutput`.
+  - Transcendental, selection, derivative, LOD & forward contract nodes: `FloatExp`,
+    `FloatExp2`, `FloatLog`, `FloatRsqrt`, `FloatLessThan`, `FloatSelect`, `Vec3Select`,
+    `Vec4Select`, `ScreenPosition`, `DdxVec3`, `DdyVec3`, `DdxVec2`, `DdyVec2`,
+    `TextureSampleLod`, `FrameLighting` (`b0` `FrameUniforms`), and `ForwardOutput`
+    (5-MRT `lambert_core.frag.hlsl` sink).
+- `Lib/SpirvAsm/Graph/BuiltinGroups.{hpp,cpp}` - 14 reusable pure-graph
+  `CompositeNodeDef` groups mirroring `pbr_shading.hlsl`, `procedural_noise.hlsl`,
+  `shadow_visibility.hlsl` and `lambert_core.frag.hlsl` (`Lotte.Pbr.GgxAlpha`,
+  `DistributionGgx`, `VisibilitySmithGgx`, `FresnelSchlickRgb`, `IntegrateBrdf`,
+  `SpecularMultiscatter`, `MultiBounceAO`, `HorizonFade`, `SpecularOcclusion`,
+  `BlendDetailNormalRnm`, `ShadeDirectional`, `Lotte.Noise.InterleavedGradient`,
+  `Lotte.Forward.DistanceFog`, `Lotte.Shadow.DirectionalPcf2x2`), plus
+  `buildLambertCoreGraph()` which emits a branch-free 5-MRT `lambert_core`-equivalent
+  fragment graph containing only the enabled texture slots and shading stages.
 - `CompositeNodeDef { name, inputs, outputs, nodes, links }` - user-supplied reusable
   sub-graphs that may nest arbitrarily (depth limit 32; cycles rejected). `flattenGraph()`
   expands every `GroupInstance` inline, prunes nodes unreachable from the sink, and

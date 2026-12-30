@@ -20,6 +20,7 @@ and `UnitTests` exercises both stages and the `DeferredPass` integration.
 | `BuiltinModules.hpp/.cpp` | Milestones (i)-(iii): the do-nothing compute module, the storage-buffer vertex module and the constant-colour fragment module, one comment per opcode |
 | `Graph/Graph.hpp` | The node model: `PortType`, Blender-style `NodeKind` catalogue, `DynamicPort`, `CompositeNodeDef`, `Node`, `Link`, `Graph`. Data only |
 | `Graph/NodeRegistry.hpp/.cpp` | The node catalogue, its name tables (`nodeKindName`/`parseNodeKind`, ...), `findGroup()` and `validateGraph()` (including cycle and group checks) |
+| `Graph/BuiltinGroups.hpp/.cpp` | 14 reusable composite node groups mirroring Lotte's HLSL commons (`pbr_shading.hlsl`, `procedural_noise.hlsl`, `shadow_visibility.hlsl`) plus `buildLambertCoreGraph()` |
 | `Graph/CodeGen.hpp/.cpp` | Milestone (v): `flattenGraph()`, `computeTopologyHash()` and pure-SSA Vulkan 1.0 SPIR-V emission returning `GeneratedLayout` |
 
 ## The rule this module lives under

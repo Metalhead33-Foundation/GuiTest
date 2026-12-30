@@ -222,6 +222,11 @@ GraphBindingStorage buildGraphBindingLayout(
 		addOrMergeSampler(storage.samplers, tex.samplerBinding,
 						  Kld::ShaderStage::Fragment);
 	}
+	if (fragmentLayout.usesForwardFrameUniforms) {
+		addOrMergeUniform(storage.uniformBuffers, fragmentLayout.vertexFrameUniformBinding,
+						  static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+						  Kld::ShaderStage::Fragment);
+	}
 	if (fragmentLayout.usesFrameUniforms) {
 		addOrMergeUniform(storage.uniformBuffers, fragmentLayout.frameUniformBinding,
 						  16u, Kld::ShaderStage::Fragment);

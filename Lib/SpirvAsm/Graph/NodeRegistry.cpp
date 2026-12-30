@@ -277,6 +277,62 @@ constexpr PortDeclaration kVertexOutputInputs[] = {
 	{"objectPosition", PortType::Vec3},
 };
 
+// --- Branchless selection, derivatives, explicit-LOD & Lotte forward signatures ---
+constexpr PortDeclaration kFloatSelectInputs[] = {
+	{"condition", PortType::Float},
+	{"trueValue", PortType::Float},
+	{"falseValue", PortType::Float},
+};
+constexpr PortDeclaration kVec3SelectInputs[] = {
+	{"condition", PortType::Float},
+	{"trueValue", PortType::Vec3},
+	{"falseValue", PortType::Vec3},
+};
+constexpr PortDeclaration kVec4SelectInputs[] = {
+	{"condition", PortType::Float},
+	{"trueValue", PortType::Vec4},
+	{"falseValue", PortType::Vec4},
+};
+constexpr PortDeclaration kScreenPositionOutputs[] = {
+	{"pixelCoord", PortType::Vec2},
+	{"depth", PortType::Float},
+};
+constexpr PortDeclaration kVec2UnaryInputs[] = {
+	{"value", PortType::Vec2},
+};
+constexpr PortDeclaration kVec2DerivOutputs[] = {
+	{"result", PortType::Vec2},
+};
+constexpr PortDeclaration kVec3DerivInputs[] = {
+	{"value", PortType::Vec3},
+};
+constexpr PortDeclaration kTextureSampleLodInputs[] = {
+	{"texture", PortType::Texture2D},
+	{"uv", PortType::Vec2},
+	{"lod", PortType::Float},
+};
+constexpr PortDeclaration kFrameLightingOutputs[] = {
+	{"lightDirection", PortType::Vec3},
+	{"lightColour", PortType::Vec3},
+	{"ambient", PortType::Vec3},
+	{"ambientShadowStrength", PortType::Float},
+	{"cameraPosition", PortType::Vec3},
+	{"fogColour", PortType::Vec3},
+	{"fogDensity", PortType::Float},
+	{"lightViewProjection", PortType::Mat4},
+	{"shadowParameters", PortType::Vec4},
+};
+constexpr PortDeclaration kForwardOutputInputs[] = {
+	{"radiance", PortType::Vec3},
+	{"opacity", PortType::Float},
+	{"normal", PortType::Vec3},
+	{"roughness", PortType::Float},
+	{"ambient", PortType::Vec3},
+	{"ambientSpecularShare", PortType::Float},
+	{"ior", PortType::Float},
+	{"alphaCutoff", PortType::Float},
+};
+
 constexpr NodeType kNodeTypes[] = {
 	// `labelKey` values are localisation keys, not captions: the UI looks them up.
 	{NodeKind::Output, "spirv_graph.node.output", kOutputInputs, {}},
@@ -367,6 +423,34 @@ constexpr NodeType kNodeTypes[] = {
 	{NodeKind::Mat4MulDirection, "spirv_graph.node.mat4_mul_direction", kMat4MulDirectionInputs,
 			kVec3Outputs},
 	{NodeKind::VertexOutput, "spirv_graph.node.vertex_output", kVertexOutputInputs, {}},
+
+	// Transcendental / fast math.
+	{NodeKind::FloatExp, "spirv_graph.node.float_exp", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatExp2, "spirv_graph.node.float_exp2", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatLog, "spirv_graph.node.float_log", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatRsqrt, "spirv_graph.node.float_rsqrt", kFloatUnaryInputs, kFloatOutputs},
+
+	// Branchless SSA selection and comparison.
+	{NodeKind::FloatLessThan, "spirv_graph.node.float_less_than", kFloatBinaryInputs,
+			kFloatOutputs},
+	{NodeKind::FloatSelect, "spirv_graph.node.float_select", kFloatSelectInputs, kFloatOutputs},
+	{NodeKind::Vec3Select, "spirv_graph.node.vec3_select", kVec3SelectInputs, kVec3Outputs},
+	{NodeKind::Vec4Select, "spirv_graph.node.vec4_select", kVec4SelectInputs, kAddOutputs},
+
+	// Fragment hardware inputs and derivatives.
+	{NodeKind::ScreenPosition, "spirv_graph.node.screen_position", {}, kScreenPositionOutputs},
+	{NodeKind::DdxVec3, "spirv_graph.node.ddx_vec3", kVec3DerivInputs, kVec3Outputs},
+	{NodeKind::DdyVec3, "spirv_graph.node.ddy_vec3", kVec3DerivInputs, kVec3Outputs},
+	{NodeKind::DdxVec2, "spirv_graph.node.ddx_vec2", kVec2UnaryInputs, kVec2DerivOutputs},
+	{NodeKind::DdyVec2, "spirv_graph.node.ddy_vec2", kVec2UnaryInputs, kVec2DerivOutputs},
+
+	// Explicit-LOD texture sampling.
+	{NodeKind::TextureSampleLod, "spirv_graph.node.texture_sample_lod", kTextureSampleLodInputs,
+			kTextureSampleOutputs},
+
+	// Lotte forward PBR contract.
+	{NodeKind::FrameLighting, "spirv_graph.node.frame_lighting", {}, kFrameLightingOutputs},
+	{NodeKind::ForwardOutput, "spirv_graph.node.forward_output", kForwardOutputInputs, {}},
 };
 
 /** @brief One row of a kind/name table. */
@@ -454,6 +538,22 @@ constexpr KindName kKindNames[] = {
 	{NodeKind::Mat4MulPoint, "Mat4MulPoint"},
 	{NodeKind::Mat4MulDirection, "Mat4MulDirection"},
 	{NodeKind::VertexOutput, "VertexOutput"},
+	{NodeKind::FloatExp, "FloatExp"},
+	{NodeKind::FloatExp2, "FloatExp2"},
+	{NodeKind::FloatLog, "FloatLog"},
+	{NodeKind::FloatRsqrt, "FloatRsqrt"},
+	{NodeKind::FloatLessThan, "FloatLessThan"},
+	{NodeKind::FloatSelect, "FloatSelect"},
+	{NodeKind::Vec3Select, "Vec3Select"},
+	{NodeKind::Vec4Select, "Vec4Select"},
+	{NodeKind::ScreenPosition, "ScreenPosition"},
+	{NodeKind::DdxVec3, "DdxVec3"},
+	{NodeKind::DdyVec3, "DdyVec3"},
+	{NodeKind::DdxVec2, "DdxVec2"},
+	{NodeKind::DdyVec2, "DdyVec2"},
+	{NodeKind::TextureSampleLod, "TextureSampleLod"},
+	{NodeKind::FrameLighting, "FrameLighting"},
+	{NodeKind::ForwardOutput, "ForwardOutput"},
 };
 
 constexpr TypeName kTypeNames[] = {

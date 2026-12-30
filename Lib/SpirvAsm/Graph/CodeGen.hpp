@@ -94,6 +94,7 @@ struct GeneratedLayout {
 	bool usesFrameUniforms = false;                ///< True when `GraphFrameUniforms` (`Time`) is bound.
 	bool usesVertexFrameUniforms = false;          ///< True when `VertexFrameUniforms` (`b0`) is bound.
 	bool usesVertexObjectUniforms = false;         ///< True when `VertexObjectUniforms` (`b4`) is bound.
+	bool usesForwardFrameUniforms = false;         ///< True when fragment `FrameLighting` binds `b0`.
 	std::uint32_t materialUniformBytes = 0;        ///< Byte size of `GraphMaterialUniforms` (0 if unused).
 	std::uint32_t outputAttachmentCount = 0;       ///< 1 for `Output`, 4 for `SurfaceOutput`, 0 for vertex.
 };
