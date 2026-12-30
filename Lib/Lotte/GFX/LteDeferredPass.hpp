@@ -121,7 +121,15 @@ struct DeferredLightingUniforms {
 	glm::uvec4 clusterGrid { 0u, 0u, 0u, 0u };
 	glm::fvec4 clusterSliceDepth { 0.0f, 0.0f, 0.0f, 0.0f };
 	glm::fvec4 clearColour { 0.0f };
+	/** @brief `(mode, intensity, diffuseMip, maxSpecularMip)` where mode 0=ambient, 1=raw cube, 2=prefiltered IBL. */
+	glm::fvec4 environmentParameters { 0.0f, 1.0f, 6.0f, 9.0f };
+	/** @brief `(enableSkybox, skyboxIntensity, 0, 0)`. */
+	glm::fvec4 skyParameters { 0.0f, 1.0f, 0.0f, 0.0f };
+	/** @brief Exponential distance fog `(rgb linear colour, w density)`. */
+	glm::fvec4 fogParameters { 0.0f };
 };
+static_assert(sizeof(DeferredLightingUniforms) == 240,
+			  "DeferredLightingUniforms must match std140 layout");
 
 /** @brief Optional precompiled SPIR-V overrides for @ref DeferredPass. */
 struct DeferredShaderOverrides {
@@ -215,6 +223,61 @@ struct DeferredShadowInputs {
 		Kld::HandleId cascadeMap2 = 0) noexcept;
 };
 
+/** @brief Environment IBL, skybox and exponential fog inputs for @ref DeferredPass::recordLighting(). */
+struct DeferredEnvironmentInputs {
+	/** @brief Optional environment `TextureCube` used for skybox background and mode-1 IBL. */
+	Kld::HandleId environmentCube = 0;
+	/** @brief Optional precomputed diffuse irradiance `Texture2DArray` (6 layers) for mode-2 IBL. */
+	Kld::HandleId irradianceCube = 0;
+	/** @brief Optional precomputed specular prefiltered `Texture2DArray` (6 layers) for mode-2 IBL. */
+	Kld::HandleId prefilteredCube = 0;
+	/** @brief Optional split-sum BRDF LUT `Texture2D` for mode-2 IBL. */
+	Kld::HandleId brdfLut = 0;
+	/** @brief `(mode, intensity, diffuseMip, maxSpecularMip)` matching `FrameUniforms::environmentParameters`. */
+	glm::fvec4 environmentParameters { 0.0f, 1.0f, 6.0f, 9.0f };
+	/** @brief Exponential distance fog `(rgb linear colour, w density)` matching `FrameUniforms::fogParameters`. */
+	glm::fvec4 fogParameters { 0.0f };
+	/** @brief Linear radiance multiplier applied to background skybox pixels. */
+	float skyboxIntensity = 1.0f;
+	/** @brief When true and @ref environmentCube is non-zero, background depth pixels sample the skybox cubemap. */
+	bool renderSkybox = false;
+
+	/**
+	 * @brief Populates environment, skybox and fog inputs from a @ref FrameUniforms block.
+	 *
+	 * Falls back cleanly from prefiltered IBL (mode 2) to raw cubemap IBL (mode 1) when any
+	 * prefiltered handle is `0`, and to constant ambient (mode 0) when @p environmentCubeHandle is `0`.
+	 */
+	[[nodiscard]] MH_LOTTE_API static DeferredEnvironmentInputs fromFrame(
+		const FrameUniforms& frame,
+		Kld::HandleId environmentCubeHandle,
+		Kld::HandleId irradianceHandle = 0,
+		Kld::HandleId prefilteredHandle = 0,
+		Kld::HandleId brdfLutHandle = 0,
+		bool enableSkybox = true,
+		float skyIntensity = 1.0f) noexcept;
+};
+
+/** @brief Rectangular area-light uniform block matching `deferred_lighting.comp.hlsl` `b2`. */
+struct DeferredAreaLightUniforms {
+	/** @brief `x`: active rectangular area light count (`<= MaxAreaLights`). */
+	glm::uvec4 areaCount { 0u };
+	/** @brief Per-light `(centre.xyz, width)`. */
+	std::array<glm::fvec4, MaxAreaLights> areaPositionWidth {};
+	/** @brief Per-light `(right.xyz, height)`. */
+	std::array<glm::fvec4, MaxAreaLights> areaRightHeight {};
+	/** @brief Per-light `(up.xyz, 0)`. */
+	std::array<glm::fvec4, MaxAreaLights> areaUp {};
+	/** @brief Per-light linear RGB radiance. */
+	std::array<glm::fvec4, MaxAreaLights> areaColour {};
+
+	/** @brief Copies rectangular area lights from a @ref PunctualLightBlock, clamping count to @ref MaxAreaLights. */
+	[[nodiscard]] MH_LOTTE_API static DeferredAreaLightUniforms fromLights(
+		const PunctualLightBlock& lights) noexcept;
+};
+static_assert(sizeof(DeferredAreaLightUniforms) == 528,
+			  "DeferredAreaLightUniforms must match std140 layout");
+
 /** @brief Frame lighting inputs for @ref DeferredPass::recordLighting(). */
 struct DeferredLightingSettings {
 	Camera camera;
@@ -223,6 +286,8 @@ struct DeferredLightingSettings {
 	ClusterGrid clusterGrid;
 	const ClusterLightLists* clusterLists = nullptr;
 	DeferredShadowInputs shadows {};
+	DeferredEnvironmentInputs environment {};
+	DeferredAreaLightUniforms areaLights {};
 	glm::vec3 clearColor { 0.0f };
 };
 
@@ -265,10 +330,10 @@ public:
 		Kld::TextureFormat hdrFormat = Kld::TextureFormat::RGBA16F,
 		Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24);
 
-	/** @brief True when G-buffer, HDR target and both pipelines are valid. */
+	/** @brief True when G-buffer, HDR/ambient targets and both pipelines are valid. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
-		return gbuffer_.isValid() && litTarget_.isValid()
+		return gbuffer_.isValid() && litTarget_.isValid() && ambientTarget_.isValid()
 			&& gbufferPipeline_.id() != 0 && lightingPipeline_.id() != 0;
 	}
 	/** @brief Render width in pixels. */
@@ -279,6 +344,8 @@ public:
 	[[nodiscard]] const RenderTarget& gbuffer() const noexcept { return gbuffer_; }
 	/** @brief The lit HDR storage target written by @ref recordLighting(). */
 	[[nodiscard]] const StorageTarget& litTarget() const noexcept { return litTarget_; }
+	/** @brief The indirect ambient + specular-share storage target written by @ref recordLighting() for SSAO. */
+	[[nodiscard]] const StorageTarget& ambientTarget() const noexcept { return ambientTarget_; }
 	/** @brief Depth image handle shared with @ref WboitPass and post-processing passes. */
 	[[nodiscard]] Kld::HandleId depthImageHandle() const noexcept
 	{
@@ -286,6 +353,8 @@ public:
 	}
 	/** @brief Lit HDR image handle written by @ref recordLighting(). */
 	[[nodiscard]] Kld::HandleId litImageHandle() const noexcept { return litTarget_.imageHandle(); }
+	/** @brief Indirect ambient + specular-share image handle consumed by `HdrChain::resolveWithInputs()` SSAO. */
+	[[nodiscard]] Kld::HandleId ambientImageHandle() const noexcept { return ambientTarget_.imageHandle(); }
 
 	/**
 	 * @brief Records the opaque G-buffer geometry pass.
@@ -325,24 +394,31 @@ private:
 
 	RenderTarget gbuffer_;
 	StorageTarget litTarget_;
+	StorageTarget ambientTarget_;
 	std::shared_ptr<GBufferLayout> gbufferLayout_;
 	Lotte::Pipeline gbufferPipeline_;
 	Lotte::ComputePipeline lightingPipeline_;
 	Lotte::Sampler linearSampler_;
 	Lotte::Sampler shadowSampler_;
+	Lotte::Sampler environmentSampler_;
 	Lotte::Sampler materialSampler_;
 	Lotte::Texture whiteFallback_;
 	Lotte::Texture flatNormalFallback_;
 	Lotte::Texture blackFallback_;
 	Lotte::Texture shadowFallback_;
+	Lotte::Texture environmentFallback_;
+	Lotte::Texture environmentArrayFallback_;
 
 	std::shared_ptr<Buffer> frameBuffer_;
 	std::vector<Buffer> lastGeometryBuffers_;
 	std::shared_ptr<Buffer> lightingUniformBuffer_;
 	std::shared_ptr<Buffer> shadowUniformBuffer_;
+	std::shared_ptr<Buffer> areaLightUniformBuffer_;
 	std::shared_ptr<Buffer> punctualBuffer_;
 	std::shared_ptr<Buffer> clusterCountBuffer_;
 	std::shared_ptr<Buffer> clusterIndexBuffer_;
+	std::shared_ptr<std::vector<glm::fvec4>> ltcTableData_;
+	Lotte::Buffer ltcTableBuffer_;
 };
 
 } // namespace Gfx

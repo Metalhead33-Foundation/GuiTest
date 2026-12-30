@@ -2,6 +2,7 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
+#include <Lotte/Material/LteLtc.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <array>
@@ -180,10 +181,51 @@ DeferredShadowInputs DeferredShadowInputs::fromFrame(
 	return out;
 }
 
+DeferredEnvironmentInputs DeferredEnvironmentInputs::fromFrame(
+	const FrameUniforms& frame,
+	Kld::HandleId environmentCubeHandle,
+	Kld::HandleId irradianceHandle,
+	Kld::HandleId prefilteredHandle,
+	Kld::HandleId brdfLutHandle,
+	bool enableSkybox,
+	float skyIntensity) noexcept
+{
+	DeferredEnvironmentInputs out;
+	out.environmentCube = environmentCubeHandle;
+	out.irradianceCube = irradianceHandle;
+	out.prefilteredCube = prefilteredHandle;
+	out.brdfLut = brdfLutHandle;
+	out.environmentParameters = frame.environmentParameters;
+	out.fogParameters = frame.fogParameters;
+	out.skyboxIntensity = skyIntensity;
+	out.renderSkybox = enableSkybox && (environmentCubeHandle != 0);
+
+	if (environmentCubeHandle == 0) {
+		out.environmentParameters.x = 0.0f;
+	} else if (out.environmentParameters.x > 1.5f
+		&& (irradianceHandle == 0 || prefilteredHandle == 0 || brdfLutHandle == 0)) {
+		out.environmentParameters.x = 1.0f;
+	}
+	return out;
+}
+
+DeferredAreaLightUniforms DeferredAreaLightUniforms::fromLights(
+	const PunctualLightBlock& lights) noexcept
+{
+	DeferredAreaLightUniforms out;
+	out.areaCount.x = std::min<std::uint32_t>(lights.areaCount.x,
+											  static_cast<std::uint32_t>(MaxAreaLights));
+	out.areaPositionWidth = lights.areaPositionWidth;
+	out.areaRightHeight = lights.areaRightHeight;
+	out.areaUp = lights.areaUp;
+	out.areaColour = lights.areaColour;
+	return out;
+}
+
 struct DeferredPass::LightingLayout {
 	ShaderBinary computeBinary;
 	Kld::ShaderBinaryDescriptor shader {};
-	std::array<Kld::SampledTextureBindingLayout, 10> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 14> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
@@ -194,24 +236,36 @@ struct DeferredPass::LightingLayout {
 		Kld::SampledTextureBindingLayout { 7, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 8, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 9, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 10, Kld::TextureBindingType::TextureCube, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::ArrayTexture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 12, Kld::TextureBindingType::ArrayTexture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 13, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::SamplerBindingLayout, 2> samplers { {
+	std::array<Kld::SamplerBindingLayout, 3> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Compute },
+		Kld::SamplerBindingLayout { 2, 1, Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::UniformBufferBindingLayout, 2> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 3> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(DeferredLightingUniforms)),
 										  Kld::ShaderStage::Compute },
 		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(DeferredShadowUniforms)),
 										  Kld::ShaderStage::Compute },
+		Kld::UniformBufferBindingLayout { 2, static_cast<std::uint32_t>(sizeof(DeferredAreaLightUniforms)),
+										  Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::StorageBufferBindingLayout, 3> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 4> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Compute },
 		Kld::StorageBufferBindingLayout { 1, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Compute },
 		Kld::StorageBufferBindingLayout { 2, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Compute },
+		Kld::StorageBufferBindingLayout { 3,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * Material::LtcTable::Size
+										   * Material::LtcTable::Size * 2u),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::StorageImageBindingLayout, 1> storageImages { {
+	std::array<Kld::StorageImageBindingLayout, 2> storageImages { {
 		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly, Kld::ShaderStage::Compute },
+		Kld::StorageImageBindingLayout { 1, Kld::StorageAccess::WriteOnly, Kld::ShaderStage::Compute },
 	} };
 	Kld::PipelineBindingLayout binding {};
 };
@@ -294,6 +348,7 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 	litDesc.height = height;
 	litDesc.format = hdrFormat;
 	pass.litTarget_ = StorageTarget::create(factory, litDesc);
+	pass.ambientTarget_ = StorageTarget::create(factory, litDesc);
 
 	const EmbeddedShader& vert = embeddedShader("lambert.vert");
 	const EmbeddedShader& frag = embeddedShader("gbuffer.frag");
@@ -354,6 +409,8 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 												Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	pass.shadowSampler_ = factory.createSampler(Kld::SamplerFiltering::NEAREST,
 												Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.environmentSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR,
+													 Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	pass.materialSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 												  Kld::SamplerWrapping::REPEAT);
 	pass.whiteFallback_ = makeSolid1x1(factory, 255, 255, 255, 255);
@@ -365,6 +422,38 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 		factory.retain(std::move(depthOne));
 		pass.shadowFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1u, 1u, ptr);
 	}
+	{
+		auto blackFace = std::make_shared<std::array<std::uint8_t, 4>>(
+			std::array<std::uint8_t, 4> { 0u, 0u, 0u, 255u });
+		const void* facePtr = blackFace->data();
+		factory.retain(std::move(blackFace));
+		Lotte::Texture cube = Lotte::KldOopDetail::createTextureCube(
+			factory.commands(), Kld::TextureFormat::RGBA8U, 1, false, 1);
+		const std::array<Kld::TextureCubeFace, 6> faces {
+			Kld::TextureCubeFace::PositiveX, Kld::TextureCubeFace::NegativeX,
+			Kld::TextureCubeFace::PositiveY, Kld::TextureCubeFace::NegativeY,
+			Kld::TextureCubeFace::PositiveZ, Kld::TextureCubeFace::NegativeZ,
+		};
+		for (const Kld::TextureCubeFace face : faces) {
+			cube.updateCubeFace(face, Kld::TextureFormat::RGBA8U, 0, 0, 0, 1, 1, facePtr);
+		}
+		pass.environmentFallback_ = std::move(cube);
+	}
+	{
+		auto blackArray = std::make_shared<std::array<std::uint8_t, 6u * 4u>>(
+			std::array<std::uint8_t, 6u * 4u> {
+				0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u,
+				0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u,
+			});
+		const void* arrayPtr = blackArray->data();
+		factory.retain(std::move(blackArray));
+		pass.environmentArrayFallback_ = factory.createTexture2DArray(
+			Kld::TextureFormat::RGBA8U, 1, 1, 6, arrayPtr);
+	}
+	pass.ltcTableData_ = std::make_shared<std::vector<glm::fvec4>>(Material::ltcTableTexels());
+	pass.ltcTableBuffer_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * pass.ltcTableData_->size()),
+		Kld::BUFFER_USAGE_STORAGE, pass.ltcTableData_->data(), pass.ltcTableData_);
 	return pass;
 }
 
@@ -459,6 +548,9 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 			}
 		} else {
 			auto surfData = std::make_shared<DeferredSurfaceUniforms>(draw.surface);
+			if (draw.normalTexture == 0) {
+				surfData->mrEmissive.z = 0.0f;
+			}
 			const void* surfPtr = surfData.get();
 			factory_->retain(std::move(surfData));
 			Buffer surfBuf = factory_->createBuffer(
@@ -578,7 +670,7 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		const Kld::HandleId t2 = draw.metallicRoughnessTexture != 0 ? draw.metallicRoughnessTexture : whiteFallback_.id();
 		const Kld::HandleId t3 = draw.normalTexture != 0 ? draw.normalTexture : flatNormalFallback_.id();
 		const Kld::HandleId t4 = draw.occlusionTexture != 0 ? draw.occlusionTexture : whiteFallback_.id();
-		const Kld::HandleId t5 = draw.emissiveTexture != 0 ? draw.emissiveTexture : blackFallback_.id();
+		const Kld::HandleId t5 = draw.emissiveTexture != 0 ? draw.emissiveTexture : whiteFallback_.id();
 		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 1u, t1, Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 2u, t2, Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 3u, t3, Kld::TextureBindingType::Texture2D } } });
@@ -669,6 +761,13 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 		settings.clusterGrid.slices == ClusterSliceDistribution::Logarithmic ? 1.0f : 0.0f,
 		static_cast<float>(settings.punctualLights.size()));
 	uniforms->clearColour = glm::fvec4(settings.clearColor, 1.0f);
+	uniforms->environmentParameters = settings.environment.environmentParameters;
+	const bool renderSky = settings.environment.renderSkybox
+		&& (settings.environment.environmentCube != 0);
+	uniforms->skyParameters = glm::fvec4(renderSky ? 1.0f : 0.0f,
+										 settings.environment.skyboxIntensity,
+										 0.0f, 0.0f);
+	uniforms->fogParameters = settings.environment.fogParameters;
 	const void* uPtr = uniforms.get();
 	factory_->retain(std::move(uniforms));
 	lightingUniformBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
@@ -681,6 +780,13 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	shadowUniformBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
 		static_cast<std::uint32_t>(sizeof(DeferredShadowUniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, suPtr));
+
+	auto areaUniforms = std::make_shared<DeferredAreaLightUniforms>(settings.areaLights);
+	const void* auPtr = areaUniforms.get();
+	factory_->retain(std::move(areaUniforms));
+	areaLightUniformBuffer_ = std::make_shared<Buffer>(factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(DeferredAreaLightUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, auPtr));
 
 	auto lightsVec = std::make_shared<std::vector<GpuPunctualLight>>();
 	if (settings.punctualLights.empty()) {
@@ -729,7 +835,16 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	lightingPipeline_.bind();
 	linearSampler_.bind(0);
 	shadowSampler_.bind(1);
+	environmentSampler_.bind(2);
 	const Kld::HandleId fallbackDepth = shadowFallback_.id();
+	const Kld::HandleId envCube = settings.environment.environmentCube != 0
+		? settings.environment.environmentCube : environmentFallback_.id();
+	const Kld::HandleId irrArray = settings.environment.irradianceCube != 0
+		? settings.environment.irradianceCube : environmentArrayFallback_.id();
+	const Kld::HandleId prefArray = settings.environment.prefilteredCube != 0
+		? settings.environment.prefilteredCube : environmentArrayFallback_.id();
+	const Kld::HandleId brdfLut = settings.environment.brdfLut != 0
+		? settings.environment.brdfLut : blackFallback_.id();
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 0u, gbuffer_.colorImage(0).id(), Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 1u, gbuffer_.colorImage(1).id(), Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 2u, gbuffer_.colorImage(2).id(), Kld::TextureBindingType::Texture2D } } });
@@ -740,6 +855,10 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 7u, settings.shadows.directionalMap2 != 0 ? settings.shadows.directionalMap2 : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 8u, settings.shadows.spotAtlas != 0 ? settings.shadows.spotAtlas : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 9u, settings.shadows.pointAtlas != 0 ? settings.shadows.pointAtlas : fallbackDepth, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 10u, envCube, Kld::TextureBindingType::TextureCube } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 11u, irrArray, Kld::TextureBindingType::ArrayTexture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 12u, prefArray, Kld::TextureBindingType::ArrayTexture2D } } });
+	commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 13u, brdfLut, Kld::TextureBindingType::Texture2D } } });
 
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0u, lightingUniformBuffer_->id(), 0u,
@@ -747,13 +866,20 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 1u, shadowUniformBuffer_->id(), 0u,
 			static_cast<std::uint32_t>(sizeof(DeferredShadowUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 2u, areaLightUniformBuffer_->id(), 0u,
+			static_cast<std::uint32_t>(sizeof(DeferredAreaLightUniforms)) } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 		{ .opBindStorageBuffer = { 0u, punctualBuffer_->id(), 0u, lightsBytes } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 		{ .opBindStorageBuffer = { 1u, clusterCountBuffer_->id(), 0u, countsBytes } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 		{ .opBindStorageBuffer = { 2u, clusterIndexBuffer_->id(), 0u, indicesBytes } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+		{ .opBindStorageBuffer = { 3u, ltcTableBuffer_.id(), 0u,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ltcTableData_->size()) } } });
 	litTarget_.bindStorage(0, Kld::StorageAccess::WriteOnly);
+	ambientTarget_.bindStorage(1, Kld::StorageAccess::WriteOnly);
 
 	const std::uint32_t groupsX = (std::uint32_t(width_) + 7u) / 8u;
 	const std::uint32_t groupsY = (std::uint32_t(height_) + 7u) / 8u;
@@ -761,6 +887,11 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 		{ .opDispatchCompute = { groupsX, groupsY, 1u } } });
 
 	recordImageBarrier(commands, litTarget_.imageHandle(),
+		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::PIPELINE_STAGE_FRAGMENT_SHADER | Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+	recordImageBarrier(commands, ambientTarget_.imageHandle(),
 		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
 		Kld::PIPELINE_STAGE_COMPUTE_SHADER,
 		Kld::PIPELINE_STAGE_FRAGMENT_SHADER | Kld::PIPELINE_STAGE_COMPUTE_SHADER,

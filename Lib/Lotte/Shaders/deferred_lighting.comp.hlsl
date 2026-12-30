@@ -4,6 +4,9 @@
 // plus the directional sun and clustered punctual point/spot lights, sharing all GGX math
 // with `lambert.frag.hlsl` through `pbr_shading.hlsl`.
 #include "pbr_shading.hlsl"
+#include "ibl_common.hlsl"
+#include "luminance.hlsl"
+#include "ltc_quad.hlsl"
 
 [[vk::binding(0, 0)]] Texture2D<float4> gbufferAlbedoMetal : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float4> gbufferNormalRoughness : register(t1);
@@ -15,8 +18,13 @@
 [[vk::binding(7, 0)]] Texture2D<float> shadowMap2 : register(t7);
 [[vk::binding(8, 0)]] Texture2D<float> spotShadowMap : register(t8);
 [[vk::binding(9, 0)]] Texture2D<float> pointShadowAtlas : register(t9);
+[[vk::binding(10, 0)]] TextureCube<float4> environmentCube : register(t10);
+[[vk::binding(11, 0)]] Texture2DArray<float4> irradianceCube : register(t11);
+[[vk::binding(12, 0)]] Texture2DArray<float4> prefilteredCube : register(t12);
+[[vk::binding(13, 0)]] Texture2D<float4> brdfLutTexture : register(t13);
 [[vk::binding(0, 1)]] SamplerState gbufferSampler : register(s0);
 [[vk::binding(1, 1)]] SamplerState shadowSampler : register(s1);
+[[vk::binding(2, 1)]] SamplerState environmentSampler : register(s2);
 
 [[vk::binding(0, 2)]] cbuffer DeferredLightingConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
@@ -28,6 +36,9 @@
     uint4 clusterGrid;        // x/y/z dims, w maxLightsPerCluster (0 = linear over all lights)
     float4 clusterSliceDepth; // x nearPlane, y farPlane, z logarithmic (>0.5), w punctualCount
     float4 clearColour;       // rgb background fallback for sky pixels
+    float4 environmentParameters; // x mode (0 ambient, 1 raw cube, 2 prefiltered IBL), y intensity, z diffuse mip, w max spec mip
+    float4 skyParameters;         // x > 0.5 renders environmentCube skybox on background, y intensity, zw reserved
+    float4 fogParameters;         // rgb linear fog colour, w exponential density
 };
 
 [[vk::binding(1, 2)]] cbuffer DeferredShadowConstants : register(b1) {
@@ -43,6 +54,14 @@
     column_major float4x4 spotShadowViewProjections[4];
     float4 pointShadowArrayParameters[4];
     column_major float4x4 pointShadowViewProjections[24];
+};
+
+[[vk::binding(2, 2)]] cbuffer DeferredAreaLightConstants : register(b2) {
+    uint4 areaCount;               // x active rectangular area lights (<= 8)
+    float4 areaPositionWidth[8];   // xyz centre, w width
+    float4 areaRightHeight[8];     // xyz right axis, w height
+    float4 areaUp[8];              // xyz up axis
+    float4 areaColour[8];          // rgb linear radiance
 };
 
 static const uint kSpotShadowSlots = 4u;
@@ -399,6 +418,23 @@ float pointVisibility(float3 world, float3 lightPosition, float nDotL, uint ligh
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterIndices : register(t2, space3);
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
+[[vk::binding(1, 4)]] RWTexture2D<float4> ambientImage : register(u1);
+
+float3 skySrgbToLinear(float3 value) {
+    return float3(value.x <= 0.04045 ? value.x / 12.92 : pow((value.x + 0.055) / 1.055, 2.4),
+                  value.y <= 0.04045 ? value.y / 12.92 : pow((value.y + 0.055) / 1.055, 2.4),
+                  value.z <= 0.04045 ? value.z / 12.92 : pow((value.z + 0.055) / 1.055, 2.4));
+}
+
+float3 environmentSample(float3 direction, float mip) {
+    if (environmentParameters.x > 1.5) {
+        uint face = 0u;
+        const float2 uv = iblCubeFaceUv(direction, face);
+        return prefilteredCube.SampleLevel(environmentSampler,
+            float3(uv, float(face)), mip).rgb;
+    }
+    return environmentCube.SampleLevel(environmentSampler, direction, mip).rgb;
+}
 
 float3 reconstructWorld(float2 topLeftUv, float depth) {
     const float clipZ = viewportInfo.w > 0.5 ? depth : (depth * 2.0 - 1.0);
@@ -413,9 +449,12 @@ uint selectCluster(float2 topLeftUv, float depth, float3 worldPos) {
     float sliceFrac = saturate(depth);
     if (clusterSliceDepth.z > 0.5 && clusterSliceDepth.x > 0.0
         && clusterSliceDepth.y > clusterSliceDepth.x) {
-        const float dist = max(length(worldPos - cameraPosition.xyz), clusterSliceDepth.x);
-        const float denom = max(log(clusterSliceDepth.y / clusterSliceDepth.x), 1e-6);
-        sliceFrac = saturate(log(dist / clusterSliceDepth.x) / denom);
+        const float nearP = clusterSliceDepth.x;
+        const float farP = clusterSliceDepth.y;
+        const float denomDepth = max(farP - saturate(depth) * (farP - nearP), 1e-6);
+        const float viewDepth = clamp((nearP * farP) / denomDepth, nearP, farP);
+        const float logRatio = max(log(farP / nearP), 1e-6);
+        sliceFrac = saturate(log(viewDepth / nearP) / logRatio);
     }
     const uint cz = min(uint(sliceFrac * float(clusterGrid.z)), clusterGrid.z - 1u);
     return (cz * clusterGrid.y + cy) * clusterGrid.x + cx;
@@ -498,7 +537,20 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
 
     const float depth = sceneDepth.SampleLevel(gbufferSampler, sampleUv, 0);
     if (depth >= 0.999999) {
-        destinationImage[pixel] = float4(clearColour.rgb, 1.0);
+        if (skyParameters.x > 0.5) {
+            const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
+            const float4 nearPoint = mul(inverseViewProjection, float4(ndc, 0.0, 1.0));
+            const float4 farPoint = mul(inverseViewProjection, float4(ndc, 1.0, 1.0));
+            const float3 rayDir = normalizeOr(
+                farPoint.xyz / max(abs(farPoint.w), 1e-6) - nearPoint.xyz / max(abs(nearPoint.w), 1e-6),
+                float3(0.0, 0.0, 1.0));
+            const float3 sky = skySrgbToLinear(
+                environmentCube.SampleLevel(environmentSampler, rayDir, 0.0).rgb) * skyParameters.y;
+            destinationImage[pixel] = float4(sky, 1.0);
+        } else {
+            destinationImage[pixel] = float4(clearColour.rgb, 1.0);
+        }
+        ambientImage[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -512,6 +564,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     const float3 emissive = max(float3(0.0, 0.0, 0.0), rt2.rgb);
     if (rt3.z > 0.5) {
         destinationImage[pixel] = float4(albedo + emissive, 1.0);
+        ambientImage[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -520,6 +573,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     const float roughness = clamp(rt1.a, kMinRoughness, 1.0);
     const float ao = saturate(rt2.a);
     const float3 viewDir = normalizeOr(cameraPosition.xyz - worldPos, float3(0.0, 0.0, 1.0));
+    const float nDotV = saturate(dot(normal, viewDir));
     const float3 f0 = lerp(float3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
 
     const float3 sunDir = normalizeOr(lightDirection.xyz, float3(0.0, 1.0, 0.0));
@@ -528,12 +582,47 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     const float sunVis = (lightDirection.w > 0.0 && (sunNDotL > 0.0 || ambientShadowStrength > 0.0))
         ? shadowVisibility(worldPos, sunNDotL, float2(pixel) + 0.5) : 1.0;
     const float3 sunRadiance = lightDirection.w > 0.0 ? lightColour.rgb * sunVis : float3(0.0, 0.0, 0.0);
-    const float ambientScale = ambientShadowStrength > 0.0
-        ? lerp(1.0, sunVis, ambientShadowStrength) : 1.0;
-    const float3 multiAo = multiBounceAO(ao, albedo);
+
+    float3 ambientRadiance;
+    float ambientSpecularShare = 0.0;
+    const bool prefilteredEnvironment = environmentParameters.x > 1.5;
+    if (environmentParameters.x > 0.5) {
+        uint irradianceFace = 0u;
+        const float2 irradianceUv = iblCubeFaceUv(normal, irradianceFace);
+        const float3 diffuseIrradiance = prefilteredEnvironment
+            ? irradianceCube.SampleLevel(environmentSampler,
+                float3(irradianceUv, float(irradianceFace)), 0.0).rgb
+            : environmentCube.SampleLevel(environmentSampler, normal,
+                environmentParameters.z).rgb;
+        const float mip = roughness * environmentParameters.w;
+        const float3 reflection = reflect(-viewDir, normal);
+        const float3 prefiltered = environmentSample(reflection, mip);
+        const float2 brdf = prefilteredEnvironment
+            ? brdfLutTexture.SampleLevel(environmentSampler, float2(roughness, nDotV), 0.0).xy
+            : integrateBrdf(nDotV, roughness);
+        const float3 specularIblScale = specularMultiscatterScale(f0, brdf);
+        const float3 diffuseIbl = albedo * (1.0 - metallic) * diffuseIrradiance *
+            environmentParameters.y;
+        const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) * specularIblScale *
+            environmentParameters.y * horizonFade(reflection, normal);
+        ambientRadiance = diffuseIbl + specularIbl;
+        const float diffuseLuminance = rec709Luminance(diffuseIbl);
+        const float specularLuminance = rec709Luminance(specularIbl);
+        ambientSpecularShare = specularLuminance /
+            max(diffuseLuminance + specularLuminance, 1e-5);
+    } else {
+        const float3 constantAmbient = ambient.rgb * (0.75 + 0.35 * normal.y);
+        ambientRadiance = albedo * (1.0 - metallic) * constantAmbient;
+    }
+    if (ambientShadowStrength > 0.0) {
+        ambientRadiance *= lerp(1.0, sunVis, ambientShadowStrength);
+    }
+
+    const float3 ambientContribution = ambientRadiance * multiBounceAO(ao, albedo);
     float3 colour = shadeDirectionalPbr(albedo, metallic, roughness, normal, viewDir,
                                         lightDirection.xyz, sunRadiance,
-                                        ambient.rgb * ambientScale * multiAo, 1.0);
+                                        float3(0.0, 0.0, 0.0), 1.0)
+                  + ambientContribution;
 
     const uint punctualCount = uint(max(clusterSliceDepth.w, 0.0) + 0.5);
     if (punctualCount > 0u) {
@@ -556,6 +645,71 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         }
     }
 
+    // Rectangular area lights via LTC (matching `lambert_core.frag.hlsl`).
+    [loop] for (uint areaIndex = 0u; areaIndex < areaCount.x; ++areaIndex) {
+        const float4 positionWidth = areaPositionWidth[areaIndex];
+        const float4 rightHeight = areaRightHeight[areaIndex];
+        const float4 upValue = areaUp[areaIndex];
+        const float4 colourValue = areaColour[areaIndex];
+        const float3 centre = positionWidth.xyz;
+        const float3 right = normalizeOr(rightHeight.xyz, float3(1.0, 0.0, 0.0));
+        const float3 up = normalizeOr(upValue.xyz, float3(0.0, 1.0, 0.0));
+        const float halfWidth = 0.5 * positionWidth.w;
+        const float halfHeight = 0.5 * rightHeight.w;
+        const float3 offset = worldPos - centre;
+        const float s = clamp(dot(offset, right), -halfWidth, halfWidth);
+        const float t = clamp(dot(offset, up), -halfHeight, halfHeight);
+        const float3 closest = centre + right * s + up * t;
+        const float3 toLight = closest - worldPos;
+        const float areaDistance = length(toLight);
+        if (areaDistance <= 1e-6) {
+            continue;
+        }
+        const float areaNdotL = saturate(dot(normal, toLight / areaDistance));
+        const float3 corners[4] = {
+            centre - right * halfWidth - up * halfHeight,
+            centre + right * halfWidth - up * halfHeight,
+            centre + right * halfWidth + up * halfHeight,
+            centre - right * halfWidth + up * halfHeight,
+        };
+        bool frontSide = false;
+        [unroll] for (int corner = 0; corner < 4; ++corner) {
+            if (dot(normal, corners[corner] - worldPos) >= 0.0) {
+                frontSide = true;
+            }
+        }
+        if (!frontSide) {
+            continue;
+        }
+        float solidAngle = 0.0;
+        [unroll] for (int edge = 0; edge < 4; ++edge) {
+            const float3 a = corners[edge] - worldPos;
+            const float3 b = corners[(edge + 1) % 4] - worldPos;
+            const float denominator = max(length(a) * length(b), 1e-6);
+            solidAngle += acos(clamp(dot(a, b) / denominator, -1.0, 1.0));
+        }
+        solidAngle = abs(solidAngle);
+        if (solidAngle <= 1e-6) {
+            continue;
+        }
+        float4 ltcTransform;
+        float2 ltcTerms;
+        ltcLookup(roughness, nDotV, ltcTransform, ltcTerms);
+        const float ltcIntegral = ltcEvaluateQuad(normal, viewDir, worldPos,
+            ltcTransform, corners);
+        const float3 ltcFresnel = f0 * ltcTerms.x + (1.0 - f0) * ltcTerms.y;
+        const float3 areaSpecular = ltcFresnel * ltcIntegral;
+        const float3 areaDiffuse = (1.0 - metallic) * albedo * kPiInverse;
+        colour += (areaDiffuse * (areaNdotL * solidAngle) + areaSpecular) * colourValue.rgb;
+    }
+
     colour += emissive;
+    float fogAmount = 0.0;
+    if (fogParameters.w > 0.0) {
+        const float fogDistance = length(cameraPosition.xyz - worldPos);
+        fogAmount = saturate((1.0 - exp(-fogDistance * fogParameters.w)) * 0.35);
+        colour = lerp(colour, fogParameters.rgb, fogAmount);
+    }
     destinationImage[pixel] = float4(colour, 1.0);
+    ambientImage[pixel] = float4(ambientContribution * (1.0 - fogAmount), ambientSpecularShare);
 }

@@ -756,7 +756,7 @@ void DaggerfallScene::render()
 		Lotte::Gfx::RenderPassScope clearPass = hdr_->sceneTarget().beginPass(commands, clearOptions);
 		(void)clearPass;
 	}
-	if (skybox_.isValid() && skyCube_.id() != 0) {
+	if (!deferredEnabled_ && skybox_.isValid() && skyCube_.id() != 0) {
 		skybox_.prepare(glm::inverse(canonicalViewProjection));
 		skybox_.record(hdr_->sceneTarget(), skyCube_.id());
 	}
@@ -901,11 +901,16 @@ void DaggerfallScene::render()
 			lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
 			lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
 			lSettings.sun.ambient = glm::vec3(frame_.ambient);
-			if (frame_.environmentParameters.x > 0.5f)
-				lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
 			lSettings.shadows = Lotte::Gfx::DeferredShadowInputs::fromFrame(
 				frame_,
 				cascadeShadowAtlas_.isValid() ? cascadeShadowAtlas_.depthImage() : Kld::HandleId { 0 });
+			lSettings.environment = Lotte::Gfx::DeferredEnvironmentInputs::fromFrame(
+				frame_,
+				skyCube_.id(),
+				(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->irradianceTexture() : Kld::HandleId { 0 },
+				(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->prefilteredTexture() : Kld::HandleId { 0 },
+				(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->brdfLutTexture() : Kld::HandleId { 0 },
+				skybox_.isValid() && skyCube_.id() != 0);
 			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
 			deferredPass_->recordLighting(lSettings);
 		} else if (fancyWater_ && waterIndices.size() >= 3u) {
@@ -957,6 +962,13 @@ void DaggerfallScene::render()
 			deferredPass_->recordGeometry({}, camera, true);
 			Lotte::Gfx::DeferredLightingSettings lSettings;
 			lSettings.camera = camera;
+			lSettings.environment = Lotte::Gfx::DeferredEnvironmentInputs::fromFrame(
+				frame_,
+				skyCube_.id(),
+				(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->irradianceTexture() : Kld::HandleId { 0 },
+				(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->prefilteredTexture() : Kld::HandleId { 0 },
+				(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->brdfLutTexture() : Kld::HandleId { 0 },
+				skybox_.isValid() && skyCube_.id() != 0);
 			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
 			deferredPass_->recordLighting(lSettings);
 		}
@@ -964,6 +976,7 @@ void DaggerfallScene::render()
 		inputs.colour = deferredPass_->litImageHandle();
 		inputs.depth = deferredPass_->depthImageHandle();
 		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		inputs.ambient = deferredPass_->ambientImageHandle();
 		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),
 			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
 	} else {

@@ -58,11 +58,31 @@ PsOutput main(PsInput input) {
 
     const float3 geomNormal = normalizeOr(input.normal, float3(0.0, 1.0, 0.0));
     float3 shadingNormal = geomNormal;
-    const float tangentLenSq = dot(input.tangent.xyz, input.tangent.xyz);
-    if (mrEmissive.z > 0.0 && tangentLenSq > 1e-8) {
-        const float3 t = normalizeOr(input.tangent.xyz - geomNormal * dot(geomNormal, input.tangent.xyz),
-                                     float3(1.0, 0.0, 0.0));
-        const float3 b = cross(geomNormal, t) * (input.tangent.w < 0.0 ? -1.0 : 1.0);
+    if (mrEmissive.z > 0.0) {
+        float3 tangent = input.tangent.xyz - geomNormal * dot(geomNormal, input.tangent.xyz);
+        float tangentSign = input.tangent.w < 0.0 ? -1.0 : 1.0;
+        if (dot(tangent, tangent) < 1e-8) {
+            const float3 dp1 = ddx(input.worldPosition);
+            const float3 dp2 = ddy(input.worldPosition);
+            const float2 duv1 = ddx(input.uv);
+            const float2 duv2 = ddy(input.uv);
+            const float3 dp2perp = cross(dp2, geomNormal);
+            const float3 dp1perp = cross(geomNormal, dp1);
+            const float3 uvT = dp2perp * duv1.x + dp1perp * duv2.x;
+            const float3 uvB = dp2perp * duv1.y + dp1perp * duv2.y;
+            const float uvMax = max(dot(uvT, uvT), dot(uvB, uvB));
+            if (uvMax > 1e-12) {
+                tangent = uvT * rsqrt(uvMax);
+                tangentSign = dot(cross(geomNormal, tangent), uvB) >= 0.0 ? 1.0 : -1.0;
+            } else {
+                const float3 helper = abs(geomNormal.y) < 0.999
+                    ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                tangent = normalizeOr(cross(helper, geomNormal), float3(1.0, 0.0, 0.0));
+                tangentSign = 1.0;
+            }
+        }
+        const float3 t = normalizeOr(tangent, float3(1.0, 0.0, 0.0));
+        const float3 b = cross(geomNormal, t) * tangentSign;
         const float3 sampled = normalMap.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
         const float3 scaled = float3(sampled.xy * mrEmissive.z, sampled.z);
         shadingNormal = normalizeOr(t * scaled.x + b * scaled.y + geomNormal * scaled.z, geomNormal);

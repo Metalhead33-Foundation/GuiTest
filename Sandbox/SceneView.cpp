@@ -267,6 +267,7 @@ void SceneView::render()
 		inputs.colour = deferredPass_->litImageHandle();
 		inputs.depth = deferredPass_->depthImageHandle();
 		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		inputs.ambient = deferredPass_->ambientImageHandle();
 		deferredHdr_->resolveWithInputs(inputs, deferredGrade_, target_, 0,
 			glm::inverse(camera.canonicalViewProjection()), eye);
 		return;

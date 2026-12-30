@@ -548,3 +548,184 @@ TEST_CASE("DeferredShadowInputs copies frame shadow data and DeferredPass binds 
 	CHECK(boundShadowTex[3] == spotAtlas.depthImage().id());
 	CHECK(boundShadowTex[4] == pointAtlas.depthImage().id());
 }
+
+TEST_CASE("DeferredEnvironmentInputs gates IBL/skybox/fog and DeferredPass binds environment slots and ambient UAV",
+		  "[deferred][post][batch8c]")
+{
+	using namespace Lotte::Gfx;
+
+	FrameUniforms frame {};
+	frame.environmentParameters = glm::fvec4(2.0f, 0.75f, 0.0f, 4.0f);
+	frame.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0035f);
+
+	// Full prefiltered IBL mode.
+	const DeferredEnvironmentInputs mode2 =
+		DeferredEnvironmentInputs::fromFrame(frame, 10u, 20u, 30u, 40u, true, 1.25f);
+	CHECK(mode2.environmentParameters.x == 2.0f);
+	CHECK(mode2.environmentParameters.y == Catch::Approx(0.75f));
+	CHECK(mode2.environmentParameters.w == Catch::Approx(4.0f));
+	CHECK(mode2.fogParameters.w == Catch::Approx(0.0035f));
+	CHECK(mode2.renderSkybox);
+	CHECK(mode2.skyboxIntensity == Catch::Approx(1.25f));
+
+	// Missing prefiltered textures fall back to raw cubemap mode (1).
+	const DeferredEnvironmentInputs fallbackRaw =
+		DeferredEnvironmentInputs::fromFrame(frame, 10u, 20u, 0u, 40u, true);
+	CHECK(fallbackRaw.environmentParameters.x == 1.0f);
+	CHECK(fallbackRaw.renderSkybox);
+
+	// Missing environment cubemap falls back to constant ambient mode (0) and disables skybox.
+	const DeferredEnvironmentInputs fallbackNone =
+		DeferredEnvironmentInputs::fromFrame(frame, 0u, 20u, 30u, 40u, true);
+	CHECK(fallbackNone.environmentParameters.x == 0.0f);
+	CHECK_FALSE(fallbackNone.renderSkybox);
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DeferredPass deferred = DeferredPass::create(factory, 64, 64);
+	REQUIRE(deferred.isValid());
+	CHECK(deferred.ambientImageHandle() != 0u);
+
+	const std::array<std::uint8_t, 4> px { 128u, 128u, 128u, 255u };
+	Lotte::Texture envCube = Lotte::KldOopDetail::createTextureCube(
+		commands, Kld::TextureFormat::RGBA8U, 1, false, 1);
+	const std::array<std::uint8_t, 6u * 4u> arrPx {};
+	Lotte::Texture irrArr = factory.createTexture2DArray(Kld::TextureFormat::RGBA8U, 1, 1, 6, arrPx.data());
+	Lotte::Texture prefArr = factory.createTexture2DArray(Kld::TextureFormat::RGBA8U, 1, 1, 6, arrPx.data());
+	Lotte::Texture brdfTex = factory.createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1, px.data());
+
+	Camera camera(factory.conventions());
+	camera.lookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(1.0f, 1.0f, 0.1f, 100.0f);
+
+	DeferredLightingSettings lighting;
+	lighting.camera = camera;
+	lighting.sun.directional.direction = glm::normalize(glm::vec3(0.5f, 1.0f, 0.3f));
+	lighting.sun.directional.colour = glm::vec3(2.0f);
+	lighting.sun.ambient = glm::vec3(0.05f);
+	lighting.environment = DeferredEnvironmentInputs::fromFrame(
+		frame, envCube.id(), irrArr.id(), prefArr.id(), brdfTex.id(), true, 1.0f);
+
+	deferred.recordGeometry({}, camera, true);
+	clearOps(commands);
+	deferred.recordLighting(lighting);
+
+	const std::vector<Kld::GfxOp> ops = recordedOps(commands);
+	bool boundEnvSampler = false;
+	bool boundAmbientUav = false;
+	bool ambientBarrier = false;
+	std::array<std::pair<Kld::HandleId, Kld::TextureBindingType>, 4> boundEnv {};
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindSampler && op.opt.opBindSampler.slot == 2u) {
+			boundEnvSampler = (op.opt.opBindSampler.sampler != 0u);
+		} else if (op.opcode == Kld::Opcode::BindStorageImage
+				   && op.opt.opBindStorageImage.slot == 1u) {
+			boundAmbientUav = (op.opt.opBindStorageImage.image == deferred.ambientImageHandle());
+		} else if (op.opcode == Kld::Opcode::ImageBarrier
+				   && op.opt.opImageBarrier.image == deferred.ambientImageHandle()) {
+			ambientBarrier = true;
+		} else if (op.opcode == Kld::Opcode::BindTexture) {
+			const std::uint32_t slot = op.opt.opBindTexture.slot;
+			if (slot >= 10u && slot <= 13u) {
+				boundEnv[slot - 10u] = { op.opt.opBindTexture.texture, op.opt.opBindTexture.type };
+			}
+		}
+	}
+	CHECK(boundEnvSampler);
+	CHECK(boundAmbientUav);
+	CHECK(ambientBarrier);
+	CHECK(boundEnv[0].first == envCube.id());
+	CHECK(boundEnv[0].second == Kld::TextureBindingType::TextureCube);
+	CHECK(boundEnv[1].first == irrArr.id());
+	CHECK(boundEnv[1].second == Kld::TextureBindingType::ArrayTexture2D);
+	CHECK(boundEnv[2].first == prefArr.id());
+	CHECK(boundEnv[2].second == Kld::TextureBindingType::ArrayTexture2D);
+	CHECK(boundEnv[3].first == brdfTex.id());
+	CHECK(boundEnv[3].second == Kld::TextureBindingType::Texture2D);
+
+	// Verify HdrChain runs SSAO when DeferredPass provides ambientImageHandle().
+	HdrChainDescription hdrDesc;
+	hdrDesc.width = 64;
+	hdrDesc.height = 64;
+	hdrDesc.outputFormat = Kld::TextureFormat::RGBA8U;
+	hdrDesc.aoEnabled = true;
+	HdrChain hdr = HdrChain::create(factory, hdrDesc);
+	REQUIRE(hdr.isValid());
+	RenderTargetDescription outDesc;
+	outDesc.width = 64;
+	outDesc.height = 64;
+	outDesc.colorFormat = Kld::TextureFormat::RGBA8U;
+	outDesc.depth = false;
+	outDesc.sampleable = true;
+	RenderTarget output = RenderTarget::create(factory, outDesc);
+	REQUIRE(output.isValid());
+
+	HdrSceneInputs inputs;
+	inputs.colour = deferred.litImageHandle();
+	inputs.depth = deferred.depthImageHandle();
+	inputs.normal = deferred.gbuffer().colorImage(1).id();
+	inputs.ambient = deferred.ambientImageHandle();
+	clearOps(commands);
+	GradeSettings grade;
+	hdr.resolveWithInputs(inputs, grade, output, 0u, glm::inverse(camera.canonicalViewProjection()),
+						  camera.position());
+	std::size_t dispatches = 0u;
+	for (const Kld::GfxOp& op : recordedOps(commands)) {
+		if (op.opcode == Kld::Opcode::DispatchCompute) {
+			++dispatches;
+		}
+	}
+	// SSAO + bloom/grade dispatches all execute when ambient is supplied.
+	CHECK(dispatches >= 3u);
+}
+
+TEST_CASE("DeferredAreaLightUniforms copies area lights and DeferredPass binds LTC slots",
+		  "[deferred][batch8c]")
+{
+	using namespace Lotte::Gfx;
+
+	PunctualLightBlock block {};
+	block.areaCount.x = 99u; // deliberately over MaxAreaLights
+	block.areaPositionWidth[0] = glm::fvec4(0.0f, 5.5f, 0.0f, 3.0f);
+	block.areaRightHeight[0] = glm::fvec4(1.0f, 0.0f, 0.0f, 3.0f);
+	block.areaUp[0] = glm::fvec4(0.0f, 0.0f, 1.0f, 0.0f);
+	block.areaColour[0] = glm::fvec4(0.70f, 0.42f, 0.20f, 0.0f);
+
+	const DeferredAreaLightUniforms area = DeferredAreaLightUniforms::fromLights(block);
+	CHECK(area.areaCount.x == MaxAreaLights);
+	CHECK(area.areaPositionWidth[0] == block.areaPositionWidth[0]);
+	CHECK(area.areaRightHeight[0] == block.areaRightHeight[0]);
+	CHECK(area.areaUp[0] == block.areaUp[0]);
+	CHECK(area.areaColour[0] == block.areaColour[0]);
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DeferredPass deferred = DeferredPass::create(factory, 64, 64);
+	REQUIRE(deferred.isValid());
+
+	Camera camera(factory.conventions());
+	camera.lookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(1.0f, 1.0f, 0.1f, 100.0f);
+
+	DeferredLightingSettings lighting;
+	lighting.camera = camera;
+	lighting.areaLights = area;
+	deferred.recordGeometry({}, camera, true);
+	clearOps(commands);
+	deferred.recordLighting(lighting);
+
+	bool boundAreaUbo = false;
+	bool boundLtcSsbo = false;
+	for (const Kld::GfxOp& op : recordedOps(commands)) {
+		if (op.opcode == Kld::Opcode::BindUniformBuffer
+			&& op.opt.opBindUniformBuffer.slot == 2u) {
+			boundAreaUbo = (op.opt.opBindUniformBuffer.size == sizeof(DeferredAreaLightUniforms));
+		} else if (op.opcode == Kld::Opcode::BindStorageBuffer
+				   && op.opt.opBindStorageBuffer.slot == 3u) {
+			boundLtcSsbo = (op.opt.opBindStorageBuffer.buffer != 0u
+							&& op.opt.opBindStorageBuffer.size > 0u);
+		}
+	}
+	CHECK(boundAreaUbo);
+	CHECK(boundLtcSsbo);
+}

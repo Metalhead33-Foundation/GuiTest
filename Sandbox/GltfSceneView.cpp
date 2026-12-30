@@ -4571,14 +4571,17 @@ void GltfSceneView::render()
 			dd.cull = draw.state.cull;
 			dd.surface.baseColour = draw.surface.baseColour;
 			dd.surface.mrEmissive = glm::fvec4(draw.surface.surfaceParameters.x,
-				draw.surface.surfaceParameters.y, draw.surface.surfaceParameters.z, 1.0f);
+				draw.surface.surfaceParameters.y, draw.surface.surfaceParameters.z,
+				(draw.surface.flags.z != 0u) ? 1.0f : 0.0f);
 			std::uint32_t dFlags = 0u;
 			if ((draw.surface.flags.x & Lotte::Material::SurfaceConstants::UnlitFlag) != 0u)
 				dFlags |= 1u;
 			if ((draw.surface.flags.y & Lotte::Material::SurfaceConstants::AlphaTestFlag) != 0u)
 				dFlags |= 2u;
 			dd.surface.emissiveFlags = glm::fvec4(
-				glm::vec3(draw.surface.emissive) * draw.surface.emissive.w, float(dFlags));
+				glm::vec3(draw.surface.emissive)
+					* (draw.surface.emissive.w * Lotte::Material::EmissiveReferenceNits),
+				float(dFlags));
 			dd.surface.alphaCutoff = glm::fvec4(draw.surface.surfaceParameters.w, 0.0f, 0.0f, 0.0f);
 			dd.baseColourTexture = handleFor(draw.textures.baseColour);
 			dd.metallicRoughnessTexture = handleFor(draw.textures.metallicRoughness);
@@ -4606,20 +4609,19 @@ void GltfSceneView::render()
 		lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
 		lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
 		lSettings.sun.ambient = glm::vec3(frame_.ambient);
-		if (frame_.environmentParameters.x > 0.5f) {
-			// Deferred does not sample the IBL cubemap yet; scale the flat sky approximation by the
-			// inverse residual shadow factor so `ambientShadowStrength` (`frame_.ambient.w`) darkens
-			// shadowed aisles to readable shade (~0.12 linear) rather than crushing them to near-black.
-			const float residual = std::max(1.0f - std::clamp(frame_.ambient.w, 0.0f, 0.9f), 0.15f);
-			const glm::vec3 iblApprox = glm::vec3(0.12f, 0.115f, 0.11f) / residual;
-			lSettings.sun.ambient = glm::max(lSettings.sun.ambient, iblApprox);
-		}
 		lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
 		lSettings.shadows = Lotte::Gfx::DeferredShadowInputs::fromFrame(
 			frame_,
 			cascadeShadowAtlas_.isValid() ? cascadeShadowAtlas_.depthImage() : Kld::HandleId { 0 },
 			spotShadowTarget_.isValid() ? spotShadowTarget_.depthImage().id() : Kld::HandleId { 0 },
 			pointShadowAtlas_.isValid() ? pointShadowAtlas_.depthImage().id() : Kld::HandleId { 0 });
+		lSettings.environment = Lotte::Gfx::DeferredEnvironmentInputs::fromFrame(
+			frame_,
+			skyCube_.id(),
+			(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->irradianceTexture() : Kld::HandleId { 0 },
+			(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->prefilteredTexture() : Kld::HandleId { 0 },
+			(environmentIbl_ && iblPrefilter_) ? iblPrefilter_->brdfLutTexture() : Kld::HandleId { 0 },
+			skybox_.isValid() && skyCube_.id() != 0);
 		std::vector<Lotte::Material::PunctualLight> punctuals;
 		std::vector<Lotte::Gfx::LightBounds> lightBounds;
 		const std::uint32_t lightCount = lights_.count.x;
@@ -4642,6 +4644,7 @@ void GltfSceneView::render()
 				pl.position - glm::vec3(ext), pl.position + glm::vec3(ext) });
 		}
 		lSettings.punctualLights = punctuals;
+		lSettings.areaLights = Lotte::Gfx::DeferredAreaLightUniforms::fromLights(lights_);
 		Lotte::Gfx::ClusterLightLists clusterLists;
 		if (!punctuals.empty()) {
 			lSettings.clusterGrid.x = 16;
@@ -4652,8 +4655,11 @@ void GltfSceneView::render()
 			lSettings.clusterGrid.nearPlane = nearPlane_;
 			lSettings.clusterGrid.farPlane = farPlane_;
 			clusterLists = Lotte::Gfx::assignLightsToClusters(
-				lSettings.clusterGrid, lightBounds, canonicalViewProjection, 8u);
-			lSettings.clusterLists = &clusterLists;
+				lSettings.clusterGrid, lightBounds, canonicalViewProjection,
+				Lotte::Gfx::MaxPunctualLights);
+			if (clusterLists.totalDropped() == 0u) {
+				lSettings.clusterLists = &clusterLists;
+			}
 		}
 		deferredPass_->recordLighting(lSettings);
 		deferredLitImage_ = deferredPass_->litImageHandle();
@@ -5034,7 +5040,7 @@ void GltfSceneView::render()
 		inputs.colour = deferredLitImage_ != 0u ? deferredLitImage_ : deferredPass_->litImageHandle();
 		inputs.depth = deferredPass_->depthImageHandle();
 		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
-		inputs.ambient = 0u;
+		inputs.ambient = deferredPass_->ambientImageHandle();
 		inputs.surface = 0u;
 		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),
 			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
