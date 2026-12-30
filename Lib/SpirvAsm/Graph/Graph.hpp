@@ -4,7 +4,7 @@
  * @file Graph.hpp
  * @brief The node-graph data model: ports, nodes, composite groups, links and the graph.
  *
- * Milestone (v) of `docs/graphics/SPIRV_ASM.md`: a Blender-style material node graph
+ * Milestone (v) of `docs/graphics/SPIRV_ASM.md`: a procedural material node graph
  * with user-supplied composite node groups (`CompositeNodeDef` + `GroupInput` /
  * `GroupOutput` / `GroupInstance`). `CodeGen.hpp` flattens composite groups,
  * prunes unreachable nodes, allocates tight descriptor bindings for only the live
@@ -186,6 +186,23 @@ enum class NodeKind : std::uint8_t {
 	DdxFloat,                ///< Screen-space X derivative `dFdx(value)` (`float`, fragment-only).
 	DdyFloat,                ///< Screen-space Y derivative `dFdy(value)` (`float`, fragment-only).
 	FloatAcos,               ///< Inverse cosine `acos(clamp(x, -1, 1))`.
+
+	// Additional standard scalar & vec3 math primitives.
+	FloatTan,                ///< Tangent `tan(x)`.
+	FloatAsin,               ///< Inverse sine `asin(clamp(x, -1, 1))`.
+	FloatAtan,               ///< Arctangent `atan(x)`.
+	FloatCeil,               ///< Ceiling `ceil(x)`.
+	FloatRound,              ///< Round-to-nearest-even `roundEven(x)`.
+	FloatSign,               ///< Sign `sign(x)` (`-1`, `0`, `+1`).
+	Vec3Distance,            ///< Euclidean distance `distance(a, b)` (`float`).
+	Vec3Project,             ///< Projection of `a` onto `b` (`b * dot(a,b)/max(dot(b,b), 1e-12)`).
+	Vec3Floor,               ///< Component-wise `floor(v)`.
+	Vec3Fract,               ///< Component-wise `fract(v)`.
+	Vec3Abs,                 ///< Component-wise `abs(v)`.
+	Vec3Min,                 ///< Component-wise `min(a, b)`.
+	Vec3Max,                 ///< Component-wise `max(a, b)`.
+	Vec3Clamp,               ///< Component-wise `clamp(v, lo, hi)`.
+	Vec3Smoothstep,          ///< Component-wise `smoothstep(edge0, edge1, x)`.
 };
 
 /** @brief One static port of a built-in node kind: a stable name and a payload type. */

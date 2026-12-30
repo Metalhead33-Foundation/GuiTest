@@ -960,7 +960,7 @@ TEST_CASE("Builtin composite groups validate, round-trip JSON, flatten and compi
 {
 	namespace Builtins = Spirv::Graph::Builtins;
 	const auto groups = Builtins::allBuiltinGroups();
-	REQUIRE(groups.size() == 35);
+	REQUIRE(groups.size() == 51);
 
 	Graph holder;
 	Builtins::installBuiltinGroups(holder);
@@ -1649,4 +1649,146 @@ TEST_CASE("Specialized IBL modes and RectAreaLight emit minimal bindings and val
 	}
 	CHECK(rawSawCube);
 	CHECK_FALSE(rawSawArray);
+}
+
+TEST_CASE("Extended math/vector primitives, 16 procedural/colour/shading groups and editorLayout JSON work",
+		"[spirv][graph][builtins][json]")
+{
+	namespace Builtins = Spirv::Graph::Builtins;
+	Graph g;
+	Builtins::installBuiltinGroups(g);
+	g.nodes = {
+		makeNode(1, NodeKind::Output),
+		makeNode(2, NodeKind::TexCoord),
+		makeNode(3, NodeKind::Geometry),
+		makeNode(4, NodeKind::ConstantFloat, {0.3f}),
+		makeNode(5, NodeKind::ConstantFloat, {0.7f}),
+		makeNode(6, NodeKind::ConstantFloat, {2.0f}),
+		makeNode(7, NodeKind::ConstantFloat, {550.0f}),
+		makeNode(8, NodeKind::ConstantFloat, {6500.0f}),
+		makeNode(9, NodeKind::Constant, {0.8f, 0.3f, 0.2f, 1.0f}),
+		makeNode(10, NodeKind::Constant, {0.2f, 0.6f, 0.9f, 1.0f}),
+		// Scalar primitives
+		makeNode(11, NodeKind::FloatTan),
+		makeNode(12, NodeKind::FloatAsin),
+		makeNode(13, NodeKind::FloatAtan),
+		makeNode(14, NodeKind::FloatCeil),
+		makeNode(15, NodeKind::FloatRound),
+		makeNode(16, NodeKind::FloatSign),
+		// Vec3 primitives
+		makeNode(17, NodeKind::Vec3Distance),
+		makeNode(18, NodeKind::Vec3Project),
+		makeNode(19, NodeKind::Vec3Floor),
+		makeNode(20, NodeKind::Vec3Fract),
+		makeNode(21, NodeKind::Vec3Abs),
+		makeNode(22, NodeKind::Vec3Min),
+		makeNode(23, NodeKind::Vec3Max),
+		makeNode(24, NodeKind::Vec3Clamp),
+		makeNode(25, NodeKind::Vec3Smoothstep),
+		// 16 new builtin composite groups
+		makeNode(30, NodeKind::GroupInstance, {}, "Shader.Texture.WhiteNoise2D"),
+		makeNode(31, NodeKind::GroupInstance, {}, "Shader.Texture.WhiteNoise3D"),
+		makeNode(32, NodeKind::GroupInstance, {}, "Shader.Texture.FbmNoise2D"),
+		makeNode(33, NodeKind::GroupInstance, {}, "Shader.Texture.Voronoi2D"),
+		makeNode(34, NodeKind::GroupInstance, {}, "Shader.Texture.MagicTexture"),
+		makeNode(35, NodeKind::GroupInstance, {}, "Shader.Texture.RadialGradient"),
+		makeNode(36, NodeKind::GroupInstance, {}, "Shader.Color.BlendMultiply"),
+		makeNode(37, NodeKind::GroupInstance, {}, "Shader.Color.BlendScreen"),
+		makeNode(38, NodeKind::GroupInstance, {}, "Shader.Color.BlendOverlay"),
+		makeNode(39, NodeKind::GroupInstance, {}, "Shader.Color.Blackbody"),
+		makeNode(40, NodeKind::GroupInstance, {}, "Shader.Color.Wavelength"),
+		makeNode(41, NodeKind::GroupInstance, {}, "Shader.Math.Squeeze"),
+		makeNode(42, NodeKind::GroupInstance, {}, "Shader.Math.SmoothMapRange"),
+		makeNode(43, NodeKind::GroupInstance, {}, "Shader.Vector.Mapping3D"),
+		makeNode(44, NodeKind::GroupInstance, {}, "Shader.Vector.RotateAxisAngle"),
+		makeNode(45, NodeKind::GroupInstance, {}, "Shader.Shading.ToonDiffuse"),
+		makeNode(50, NodeKind::CombineVec4),
+		makeNode(51, NodeKind::FloatAdd),
+		makeNode(52, NodeKind::FloatAdd),
+		makeNode(53, NodeKind::FloatAdd),
+		makeNode(54, NodeKind::FloatAdd),
+		makeNode(55, NodeKind::FloatAdd),
+		makeNode(56, NodeKind::FloatAdd),
+		makeNode(57, NodeKind::Vec3Add),
+		makeNode(58, NodeKind::Vec3Add),
+		makeNode(59, NodeKind::Vec3Add),
+		makeNode(60, NodeKind::Vec3Add),
+		makeNode(61, NodeKind::Vec3Add),
+		makeNode(62, NodeKind::Vec3Add),
+		makeNode(63, NodeKind::Vec3Add),
+		makeNode(64, NodeKind::SeparateVec3),
+		makeNode(65, NodeKind::SeparateVec4),
+		makeNode(66, NodeKind::CombineVec3),
+	};
+	g.links = {
+		Link{4, 0, 11, 0}, Link{11, 0, 12, 0}, Link{12, 0, 13, 0},
+		Link{13, 0, 14, 0}, Link{14, 0, 15, 0}, Link{15, 0, 16, 0},
+		Link{3, 0, 17, 0}, Link{3, 1, 17, 1},
+		Link{3, 0, 18, 0}, Link{3, 1, 18, 1},
+		Link{18, 0, 19, 0}, Link{19, 0, 20, 0}, Link{20, 0, 21, 0},
+		Link{21, 0, 22, 0}, Link{3, 1, 22, 1},
+		Link{22, 0, 23, 0}, Link{3, 0, 23, 1},
+		Link{23, 0, 24, 0}, Link{19, 0, 24, 1}, Link{23, 0, 24, 2},
+		Link{19, 0, 25, 0}, Link{23, 0, 25, 1}, Link{24, 0, 25, 2},
+		Link{2, 0, 30, 0},
+		Link{25, 0, 31, 0},
+		Link{2, 0, 32, 0}, Link{6, 0, 32, 1}, Link{5, 0, 32, 2}, Link{6, 0, 32, 3},
+		Link{2, 0, 33, 0}, Link{6, 0, 33, 1}, Link{5, 0, 33, 2},
+		Link{2, 0, 34, 0}, Link{6, 0, 34, 1}, Link{4, 0, 34, 2},
+		Link{2, 0, 35, 0},
+		Link{9, 0, 36, 0}, Link{10, 0, 36, 1}, Link{32, 0, 36, 2},
+		Link{36, 0, 37, 0}, Link{10, 0, 37, 1}, Link{33, 0, 37, 2},
+		Link{37, 0, 38, 0}, Link{9, 0, 38, 1}, Link{35, 0, 38, 2},
+		Link{8, 0, 39, 0},
+		Link{7, 0, 40, 0},
+		Link{16, 0, 41, 0}, Link{6, 0, 41, 1}, Link{4, 0, 41, 2},
+		Link{41, 0, 42, 0}, Link{4, 0, 42, 1}, Link{5, 0, 42, 2}, Link{4, 0, 42, 3}, Link{6, 0, 42, 4},
+		Link{3, 0, 43, 0}, Link{39, 0, 43, 1}, Link{40, 0, 43, 2}, Link{30, 1, 43, 3},
+		Link{43, 0, 44, 0}, Link{3, 1, 44, 1}, Link{42, 0, 44, 2},
+		Link{44, 0, 45, 0}, Link{3, 1, 45, 1}, Link{5, 0, 45, 2}, Link{4, 0, 45, 3},
+		// Combine everything into the sink so dead-node pruning keeps every node live.
+		Link{17, 0, 51, 0}, Link{30, 0, 51, 1},
+		Link{51, 0, 52, 0}, Link{31, 0, 52, 1},
+		Link{52, 0, 53, 0}, Link{34, 1, 53, 1},
+		Link{53, 0, 54, 0}, Link{45, 0, 54, 1},
+		Link{54, 0, 55, 0}, Link{35, 1, 55, 1},
+		Link{55, 0, 56, 0}, Link{35, 2, 56, 1},
+		Link{31, 1, 57, 0}, Link{33, 1, 57, 1},
+		Link{57, 0, 58, 0}, Link{34, 0, 58, 1},
+		Link{58, 0, 59, 0}, Link{39, 0, 59, 1},
+		Link{59, 0, 60, 0}, Link{40, 0, 60, 1},
+		Link{60, 0, 61, 0}, Link{44, 0, 61, 1},
+		Link{61, 0, 62, 0}, Link{25, 0, 62, 1},
+		Link{62, 0, 63, 0}, Link{38, 0, 65, 0},
+		Link{65, 0, 66, 0}, Link{65, 1, 66, 1}, Link{65, 2, 66, 2},
+		Link{66, 0, 63, 1},
+		Link{63, 0, 64, 0},
+		Link{64, 0, 50, 0}, Link{64, 1, 50, 1}, Link{64, 2, 50, 2}, Link{56, 0, 50, 3},
+		Link{50, 0, 1, 0},
+	};
+	REQUIRE(Spirv::Graph::validateGraph(g).empty());
+	const auto res = Spirv::Graph::generate(g);
+	INFO("diag: " << res.diagnostic);
+	REQUIRE(res.ok);
+	INFO("spirv-val:\n" << validateSpirv(res.words));
+	CHECK(validateSpirv(res.words).empty());
+	const std::string glsl = GL::spirvToGlsl(res.words);
+	CHECK(glsl.find("tan(") != std::string::npos);
+	CHECK(glsl.find("asin(") != std::string::npos);
+	CHECK(glsl.find("atan(") != std::string::npos);
+	CHECK(glsl.find("ceil(") != std::string::npos);
+	CHECK(glsl.find("sign(") != std::string::npos);
+	CHECK(glsl.find("distance(") != std::string::npos);
+
+	// Verify `Sandbox::SpirvGraphJson::fromJson` safely ignores optional `"editorLayout"`.
+	std::string jsonText = Sandbox::SpirvGraphJson::toJson(g);
+	const std::size_t closeBrace = jsonText.rfind('}');
+	REQUIRE(closeBrace != std::string::npos);
+	jsonText.insert(closeBrace, ",\"editorLayout\":{\"1\":[300.0,0.0],\"2\":[0.0,0.0]}\n");
+	std::string parseErr;
+	const auto roundTrip = Sandbox::SpirvGraphJson::fromJson(jsonText, &parseErr);
+	INFO("parseErr: " << parseErr);
+	REQUIRE(roundTrip.has_value());
+	CHECK(roundTrip->nodes.size() == g.nodes.size());
+	CHECK(roundTrip->links.size() == g.links.size());
 }

@@ -97,6 +97,38 @@ namespace Spirv::Graph::Builtins {
 [[nodiscard]] CompositeNodeDef bumpGroup();
 /** @brief `"Shader.Vector.RotateZ"`: rotates a `vec3` around the Z axis by `angle` radians. */
 [[nodiscard]] CompositeNodeDef vectorRotateZGroup();
+/** @brief `"Shader.Texture.WhiteNoise2D"`: deterministic 2D scalar + RGB hash noise. */
+[[nodiscard]] CompositeNodeDef whiteNoise2dGroup();
+/** @brief `"Shader.Texture.WhiteNoise3D"`: deterministic 3D scalar + RGB hash noise. */
+[[nodiscard]] CompositeNodeDef whiteNoise3dGroup();
+/** @brief `"Shader.Texture.FbmNoise2D"`: 4-octave normalized fractal Brownian motion over `ValueNoise2D`. */
+[[nodiscard]] CompositeNodeDef fbmNoise2dGroup();
+/** @brief `"Shader.Texture.Voronoi2D"`: 3x3 cellular distance, cell colour and feature position. */
+[[nodiscard]] CompositeNodeDef voronoi2dGroup();
+/** @brief `"Shader.Texture.MagicTexture"`: trigonometric interference RGB colour and factor. */
+[[nodiscard]] CompositeNodeDef magicTextureGroup();
+/** @brief `"Shader.Texture.RadialGradient"`: radial, spherical and quadratic-sphere factors from `(0.5, 0.5)`. */
+[[nodiscard]] CompositeNodeDef radialGradientGroup();
+/** @brief `"Shader.Color.BlendMultiply"`: blends `colourA` towards `colourA * colourB` by `factor`. */
+[[nodiscard]] CompositeNodeDef colorBlendMultiplyGroup();
+/** @brief `"Shader.Color.BlendScreen"`: blends `colourA` towards `1 - (1-a)(1-b)` by `factor`. */
+[[nodiscard]] CompositeNodeDef colorBlendScreenGroup();
+/** @brief `"Shader.Color.BlendOverlay"`: piecewise overlay blend of two colours by `factor`. */
+[[nodiscard]] CompositeNodeDef colorBlendOverlayGroup();
+/** @brief `"Shader.Color.Blackbody"`: analytic Planckian colour temperature (`1000..15000 K`). */
+[[nodiscard]] CompositeNodeDef blackbodyGroup();
+/** @brief `"Shader.Color.Wavelength"`: piecewise visible-spectrum RGB (`380..780 nm`). */
+[[nodiscard]] CompositeNodeDef wavelengthGroup();
+/** @brief `"Shader.Math.Squeeze"`: logistic sigmoid `1 / (1 + exp(-(value - center) * width))`. */
+[[nodiscard]] CompositeNodeDef squeezeValueGroup();
+/** @brief `"Shader.Math.SmoothMapRange"`: cubic Hermite smoothstepped remap between ranges. */
+[[nodiscard]] CompositeNodeDef smoothMapRangeGroup();
+/** @brief `"Shader.Vector.Mapping3D"`: scale -> XYZ Euler rotation -> translation transform. */
+[[nodiscard]] CompositeNodeDef mapping3dGroup();
+/** @brief `"Shader.Vector.RotateAxisAngle"`: Rodrigues axis-angle rotation of a `vec3`. */
+[[nodiscard]] CompositeNodeDef vectorRotateAxisAngleGroup();
+/** @brief `"Shader.Shading.ToonDiffuse"`: smoothstepped diffuse termination factor. */
+[[nodiscard]] CompositeNodeDef toonDiffuseGroup();
 
 /** @brief Returns all builtin `CompositeNodeDef` groups in dependency order. */
 [[nodiscard]] std::vector<CompositeNodeDef> allBuiltinGroups();

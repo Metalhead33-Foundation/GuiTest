@@ -1697,6 +1697,78 @@ struct SpirvBuilder {
 			setOut(id, 0, extInst(floatTy, GLSLstd450Acos, {clamped}));
 			return true;
 		}
+		case NodeKind::FloatTan:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Tan, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatAsin: {
+			const Word clamped = extInst(floatTy, GLSLstd450FClamp,
+					{inputOr(id, 0, constFloat(0.0f)), constFloat(-1.0f), constFloat(1.0f)});
+			setOut(id, 0, extInst(floatTy, GLSLstd450Asin, {clamped}));
+			return true;
+		}
+		case NodeKind::FloatAtan:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Atan, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatCeil:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Ceil, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatRound:
+			setOut(id, 0, extInst(floatTy, GLSLstd450RoundEven, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatSign:
+			setOut(id, 0, extInst(floatTy, GLSLstd450FSign, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::Vec3Distance:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450Distance,
+							{inputOr(id, 0, constVec3(0, 0, 0)),
+									inputOr(id, 1, constVec3(0, 0, 0))}));
+			return true;
+		case NodeKind::Vec3Project: {
+			const Word a = inputOr(id, 0, constVec3(0, 0, 0));
+			const Word b = inputOr(id, 1, constVec3(1, 0, 0));
+			const Word denom = extInst(floatTy, GLSLstd450FMax,
+					{binOp(spv::Op::OpDot, floatTy, b, b), constFloat(1e-12f)});
+			const Word scale = binOp(spv::Op::OpFDiv, floatTy,
+					binOp(spv::Op::OpDot, floatTy, a, b), denom);
+			setOut(id, 0, binOp(spv::Op::OpVectorTimesScalar, vec3Ty, b, scale));
+			return true;
+		}
+		case NodeKind::Vec3Floor:
+			setOut(id, 0, extInst(vec3Ty, GLSLstd450Floor, {inputOr(id, 0, constVec3(0, 0, 0))}));
+			return true;
+		case NodeKind::Vec3Fract:
+			setOut(id, 0, extInst(vec3Ty, GLSLstd450Fract, {inputOr(id, 0, constVec3(0, 0, 0))}));
+			return true;
+		case NodeKind::Vec3Abs:
+			setOut(id, 0, extInst(vec3Ty, GLSLstd450FAbs, {inputOr(id, 0, constVec3(0, 0, 0))}));
+			return true;
+		case NodeKind::Vec3Min:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450FMin,
+							{inputOr(id, 0, constVec3(0, 0, 0)),
+									inputOr(id, 1, constVec3(0, 0, 0))}));
+			return true;
+		case NodeKind::Vec3Max:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450FMax,
+							{inputOr(id, 0, constVec3(0, 0, 0)),
+									inputOr(id, 1, constVec3(0, 0, 0))}));
+			return true;
+		case NodeKind::Vec3Clamp:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450FClamp,
+							{inputOr(id, 0, constVec3(0, 0, 0)),
+									inputOr(id, 1, constVec3(0, 0, 0)),
+									inputOr(id, 2, constVec3(1, 1, 1))}));
+			return true;
+		case NodeKind::Vec3Smoothstep:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450SmoothStep,
+							{inputOr(id, 0, constVec3(0, 0, 0)),
+									inputOr(id, 1, constVec3(1, 1, 1)),
+									inputOr(id, 2, constVec3(0, 0, 0))}));
+			return true;
 
 		// --- Transcendental / fast math ---
 		case NodeKind::FloatExp:

@@ -151,6 +151,16 @@ constexpr PortDeclaration kVec3ReflectInputs[] = {
 	{"incident", PortType::Vec3},
 	{"normal", PortType::Vec3},
 };
+constexpr PortDeclaration kVec3ClampInputs[] = {
+	{"value", PortType::Vec3},
+	{"min", PortType::Vec3},
+	{"max", PortType::Vec3},
+};
+constexpr PortDeclaration kVec3SmoothstepInputs[] = {
+	{"edge0", PortType::Vec3},
+	{"edge1", PortType::Vec3},
+	{"x", PortType::Vec3},
+};
 constexpr PortDeclaration kVec3Outputs[] = {
 	{"result", PortType::Vec3},
 };
@@ -519,6 +529,22 @@ constexpr NodeType kNodeTypes[] = {
 	{NodeKind::DdxFloat, "spirv_graph.node.ddx_float", kFloatUnaryInputs, kFloatOutputs},
 	{NodeKind::DdyFloat, "spirv_graph.node.ddy_float", kFloatUnaryInputs, kFloatOutputs},
 	{NodeKind::FloatAcos, "spirv_graph.node.float_acos", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatTan, "spirv_graph.node.float_tan", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatAsin, "spirv_graph.node.float_asin", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatAtan, "spirv_graph.node.float_atan", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatCeil, "spirv_graph.node.float_ceil", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatRound, "spirv_graph.node.float_round", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::FloatSign, "spirv_graph.node.float_sign", kFloatUnaryInputs, kFloatOutputs},
+	{NodeKind::Vec3Distance, "spirv_graph.node.vec3_distance", kVec3BinaryInputs, kFloatOutputs},
+	{NodeKind::Vec3Project, "spirv_graph.node.vec3_project", kVec3BinaryInputs, kVec3Outputs},
+	{NodeKind::Vec3Floor, "spirv_graph.node.vec3_floor", kVec3UnaryInputs, kVec3Outputs},
+	{NodeKind::Vec3Fract, "spirv_graph.node.vec3_fract", kVec3UnaryInputs, kVec3Outputs},
+	{NodeKind::Vec3Abs, "spirv_graph.node.vec3_abs", kVec3UnaryInputs, kVec3Outputs},
+	{NodeKind::Vec3Min, "spirv_graph.node.vec3_min", kVec3BinaryInputs, kVec3Outputs},
+	{NodeKind::Vec3Max, "spirv_graph.node.vec3_max", kVec3BinaryInputs, kVec3Outputs},
+	{NodeKind::Vec3Clamp, "spirv_graph.node.vec3_clamp", kVec3ClampInputs, kVec3Outputs},
+	{NodeKind::Vec3Smoothstep, "spirv_graph.node.vec3_smoothstep", kVec3SmoothstepInputs,
+			kVec3Outputs},
 };
 
 /** @brief One row of a kind/name table. */
@@ -636,6 +662,21 @@ constexpr KindName kKindNames[] = {
 	{NodeKind::DdxFloat, "DdxFloat"},
 	{NodeKind::DdyFloat, "DdyFloat"},
 	{NodeKind::FloatAcos, "FloatAcos"},
+	{NodeKind::FloatTan, "FloatTan"},
+	{NodeKind::FloatAsin, "FloatAsin"},
+	{NodeKind::FloatAtan, "FloatAtan"},
+	{NodeKind::FloatCeil, "FloatCeil"},
+	{NodeKind::FloatRound, "FloatRound"},
+	{NodeKind::FloatSign, "FloatSign"},
+	{NodeKind::Vec3Distance, "Vec3Distance"},
+	{NodeKind::Vec3Project, "Vec3Project"},
+	{NodeKind::Vec3Floor, "Vec3Floor"},
+	{NodeKind::Vec3Fract, "Vec3Fract"},
+	{NodeKind::Vec3Abs, "Vec3Abs"},
+	{NodeKind::Vec3Min, "Vec3Min"},
+	{NodeKind::Vec3Max, "Vec3Max"},
+	{NodeKind::Vec3Clamp, "Vec3Clamp"},
+	{NodeKind::Vec3Smoothstep, "Vec3Smoothstep"},
 };
 
 constexpr TypeName kTypeNames[] = {
