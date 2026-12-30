@@ -392,6 +392,9 @@ private:
 	/// @brief Per-frame `FrameUniforms` upload and its payload (retained until submission).
 	Buffer emitFrameBuffer_;
 	std::shared_ptr<FrameUniforms> emitFrameData_;
+	/// @brief Identity `ObjectUniforms` block bound at vertex slot `b4` for `lambert.vert`.
+	Buffer emitObjectBuffer_;
+	std::shared_ptr<ObjectUniforms> emitObjectData_;
 	/// @brief Per-draw surface blocks for the last @ref recordEmit, kept alive until submission.
 	std::vector<Buffer> emitSurfaceBuffers_;
 	/// @brief Per-draw custom emit pipeline handles resolved before opening render passes.

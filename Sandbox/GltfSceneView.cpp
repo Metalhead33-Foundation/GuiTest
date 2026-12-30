@@ -3273,6 +3273,8 @@ void GltfSceneView::createDeferredResources()
 		fail("the deferred G-buffer/lighting pass could not be created");
 		return;
 	}
+	if (!wboit_)
+		return;
 	deferredWboit_ = std::make_unique<Lotte::Gfx::WboitPass>(
 		Lotte::Gfx::WboitPass::create(context_->resources(), target_.width(), target_.height(),
 			context_->resources().conventions(), wboitLayers_, deferredPass_->depthImageHandle()));
@@ -4216,7 +4218,7 @@ void GltfSceneView::render()
 		clearOptions.clearDepth = true;
 		Lotte::Gfx::RenderPassScope clearPass = hdr_->sceneTarget().beginPass(commands, clearOptions);
 	}
-	if (!deferredEnabled_ && hasTransmissiveDraws_ && hdr_->transmissionSurfaceTarget().isValid()) {
+	if (hasTransmissiveDraws_ && hdr_->transmissionSurfaceTarget().isValid()) {
 		Lotte::Gfx::RenderPassOptions clearOptions;
 		clearOptions.clearColor = true;
 		clearOptions.clearDepth = true;
@@ -4599,6 +4601,7 @@ void GltfSceneView::render()
 	};
 	const bool useTransmissionTarget = hdr_->transmissionSurfaceTarget().isValid();
 	const bool ssdActive = hdr_ && hdr_->description().screenSpaceDisplacement.enabled;
+	if (!deferredEnabled_) {
 	for (const VisibleRef& reference : opaqueRefs) {
 		const MaterialDraw& draw = *draws_[reference.draw];
 		const DrawItem& item = draw.items[reference.item];
@@ -4663,6 +4666,7 @@ void GltfSceneView::render()
 			else
 				opaqueBatchDraws_.push_back(std::move(bd));
 		}
+	}
 	}
 
 	Lotte::Gfx::RenderPassOptions noClearOptions;
@@ -4736,56 +4740,189 @@ void GltfSceneView::render()
 		profPrepassMs_ += msBetween(prepassCpuStart, forwardCpuStart);
 	}
 
+	const auto recordTransparentForward = [&](const Lotte::Gfx::RenderTarget& target) {
+		transparentBatchDraws_.clear();
+		coreTransparentBatchDraws_.clear();
+		instTransparentBatchDraws_.clear();
+		coreInstTransparentBatchDraws_.clear();
+		bool allTranspCore = true;
+		bool allInstTranspCore = true;
+		for (const VisibleRef& reference : transparentRefs) {
+			const MaterialDraw& draw = *draws_[reference.draw];
+			const DrawItem& item = draw.items[reference.item];
+			const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
+			Lotte::Gfx::ForwardPass::BatchDraw bd =
+				makeForwardBatchDraw(draw, item, instancedItem, false);
+			const bool coreEligible = Lotte::Gfx::isCorePbrEligible(
+				frame_, bd.surface, bd.materialSurface, bd.textures, ssdActive);
+			if (instancedItem) {
+				if (!coreEligible || !coreInstancedPass_.isValid())
+					allInstTranspCore = false;
+				instTransparentBatchDraws_.push_back(std::move(bd));
+			} else {
+				if (!coreEligible || item.uploadedMorph != nullptr || !corePass_.isValid())
+					allTranspCore = false;
+				transparentBatchDraws_.push_back(std::move(bd));
+			}
+		}
+		if (!transparentBatchDraws_.empty()) {
+			const bool useCore = allTranspCore && corePass_.isValid();
+			if (profileEnabled_ && useCore)
+				profCoreTranspDraws_ += transparentBatchDraws_.size();
+			Lotte::Gfx::ForwardPass& tp = useCore ? corePass_ : pass_;
+			tp.recordBatch(target, frame_, transparentBatchDraws_,
+				cascadeShadowHandles, noClearOptions);
+		}
+		if (!instTransparentBatchDraws_.empty() && instancedPass_.isValid()) {
+			const bool useCore = allInstTranspCore && coreInstancedPass_.isValid();
+			if (profileEnabled_ && useCore)
+				profCoreTranspDraws_ += instTransparentBatchDraws_.size();
+			Lotte::Gfx::ForwardPass& itp = useCore ? coreInstancedPass_ : instancedPass_;
+			itp.recordBatch(target, frame_, instTransparentBatchDraws_,
+				cascadeShadowHandles, noClearOptions);
+		}
+	};
+	const bool grassActive = grassEnabled_ && grassDraw_.isValid() && grassScatter_.isValid()
+		&& !grassChunks_.empty() && grassBladeMesh_ && grassQuadMesh_
+		&& grassBladeMesh_->isValid() && grassQuadMesh_->isValid()
+		&& !grassBladeRanges_.empty() && !grassQuadRanges_.empty();
+	const auto recordGrassOverlay = [&](const Lotte::Gfx::RenderTarget& target) {
+		if (!grassActive)
+			return;
+		Lotte::Material::SurfaceConstants grassSurface;
+		grassSurface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, 1.0f);
+		grassSurface.surfaceParameters = glm::fvec4(0.0f, 0.85f, 1.0f, 0.0f);
+		Lotte::Gfx::GrassDrawOptions grassOptions;
+		grassOptions.time = float(animFrame_) / 60.0f;
+		grassDraw_.record(target, frame_, grassSurface, camera, grassScatter_,
+			grassChunks_, grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(),
+			grassQuadMesh_->view(*grassQuadData_), grassQuadRanges_.front(), grassOptions);
+	};
+	const bool waterActive = waterEnabled_ && waterPass_.isValid() && oceanPass_.isValid()
+		&& waterGridMesh_ && waterGridMesh_->isValid() && !waterGridRanges_.empty();
+	const auto recordWaterOverlay = [&](const Lotte::Gfx::RenderTarget& target,
+										Kld::HandleId normalImage,
+										const std::function<void()>& beforeWaterDraw) {
+		if (!waterActive)
+			return;
+		Lotte::Gfx::WaterDrawOptions waterOptions;
+		waterOptions.cascades = oceanSettings_.cascades;
+		waterOptions.patchSize = oceanSettings_.patchSize;
+		waterOptions.environmentCube = skyCube_.id();
+		waterOptions.foamTexture = oceanPass_.foamTexture();
+		{
+			const glm::fvec3 sun(std::max(frame_.lightColour.x, 1.0e-3f),
+				std::max(frame_.lightColour.y, 1.0e-3f), std::max(frame_.lightColour.z, 1.0e-3f));
+			const Lotte::Material::WaterSettings reference {};
+			waterOptions.settings.scatterColour = reference.scatterColour / sun;
+			waterOptions.settings.bubbleColour = reference.bubbleColour / sun;
+		}
+		const float texel0 = oceanSettings_.patchSize / float(oceanSettings_.size);
+		const float vertexSpacing = 100.0f / 64.0f;
+		waterOptions.vertexLodBias = std::log2(std::max(vertexSpacing / texel0, 1.0e-3f));
+		const bool traceReflection = reflectionPass_.isValid() && reflectionTarget_.has_value()
+			&& reflectionSurface_.has_value();
+		if (traceReflection) {
+			Lotte::Gfx::WaterDrawOptions surfaceOptions = waterOptions;
+			surfaceOptions.pass = Lotte::Gfx::RenderPassOptions { true, true };
+			waterPass_.recordSurface(*reflectionSurface_, frame_, oceanPass_.displacementTexture(),
+				oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
+				waterGridRanges_.front(), surfaceOptions);
+			Lotte::Gfx::ReflectionSettings reflectionSettings;
+			reflectionSettings.maxSteps = 32u;
+			reflectionSettings.stepLength = 0.35f;
+			reflectionSettings.hitTolerance = 0.02f;
+			reflectionSettings.thickness = 0.1f;
+			reflectionSettings.maxDistance = 60.0f;
+			hdr_->recordDepthHierarchy(target.depthImage().id() != 0u
+				? target.depthImage().id() : deferredPass_->depthImageHandle());
+			reflectionPass_.record(target.colorImageHandle(0),
+				target.depthImage().id() != 0u ? target.depthImage().id() : deferredPass_->depthImageHandle(),
+				normalImage,
+				glm::inverse(canonicalViewProjection), glm::vec3(frame_.cameraPosition),
+				reflectionSettings, reflectionTarget_->width(), reflectionTarget_->height(),
+				reflectionTarget_->colorImage().id(), reflectionSurface_->colorImage().id(),
+				reflectionSurface_->depthImage().id(),
+				hdr_->depthHierarchyNearestImage(), hdr_->depthHierarchyLevels());
+			waterOptions.reflectionTexture = reflectionTarget_->colorImage().id();
+			waterOptions.reflectionStrength = 0.7f;
+		}
+		if (beforeWaterDraw) {
+			beforeWaterDraw();
+		}
+		waterPass_.record(target, frame_, oceanPass_.displacementTexture(),
+			oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
+			waterGridRanges_.front(), waterOptions);
+	};
+
 	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
-		const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
-			if (asset == 0)
-				return 0;
-			const std::optional<Kld::HandleId> handle = gpuStreamer_.handle(asset);
-			return handle ? *handle : 0;
-		};
 		std::vector<Lotte::Gfx::DeferredDraw> deferredDraws;
 		deferredDraws.reserve(opaqueRefs.size());
+		std::vector<Lotte::Gfx::ForwardPass::BatchDraw> deferredForwardOpaqueDraws;
+		std::vector<Lotte::Gfx::ForwardPass::BatchDraw> deferredForwardInstOpaqueDraws;
+		std::vector<Lotte::Gfx::ForwardPass::BatchDraw> deferredInstTransmissiveDraws;
 		for (const VisibleRef& reference : opaqueRefs) {
 			const MaterialDraw& draw = *draws_[reference.draw];
 			const DrawItem& item = draw.items[reference.item];
+			const bool toTransmission = draw.transmissive && useTransmissionTarget;
+			const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
+			Lotte::Gfx::ForwardPass::BatchDraw bd =
+				makeForwardBatchDraw(draw, item, instancedItem, /*depthPrepassed=*/false);
+			if (toTransmission) {
+				bd.state.depth = draw.state.depth;
+				if (instancedItem) {
+					deferredInstTransmissiveDraws.push_back(std::move(bd));
+				} else {
+					transmissiveBatchDraws_.push_back(std::move(bd));
+				}
+				continue;
+			}
+			const bool gbufferEligible = Lotte::Gfx::isDeferredGBufferEligible(
+				frame_, bd.surface, bd.materialSurface, bd.textures, ssdActive);
+			if (!gbufferEligible) {
+				if (instancedItem) {
+					deferredForwardInstOpaqueDraws.push_back(std::move(bd));
+				} else {
+					deferredForwardOpaqueDraws.push_back(std::move(bd));
+				}
+				continue;
+			}
 			Lotte::Gfx::DeferredDraw dd;
-			dd.mesh = draw.uploaded->view(*draw.mesh);
+			dd.mesh = bd.mesh;
 			dd.range = item.range;
-			dd.range.instanceCount = 1u;
+			if (instancedItem) {
+				dd.instanceBuffer = item.instances.handle();
+				dd.instanceCount = item.instances.count();
+			} else {
+				dd.range.instanceCount = 1u;
+				dd.morph = item.uploadedMorph.get();
+				dd.morphSet = item.morphTargets.get();
+				dd.morphVertexBase = item.vertexBase;
+			}
 			dd.cull = draw.state.cull;
-			dd.surface.baseColour = draw.surface.baseColour;
-			dd.surface.mrEmissive = glm::fvec4(draw.surface.surfaceParameters.x,
-				draw.surface.surfaceParameters.y, draw.surface.surfaceParameters.z,
-				(draw.surface.flags.z != 0u) ? 1.0f : 0.0f);
+			dd.surface.baseColour = bd.surface.baseColour;
+			dd.surface.mrEmissive = glm::fvec4(bd.surface.surfaceParameters.x,
+				bd.surface.surfaceParameters.y, bd.surface.surfaceParameters.z,
+				(bd.surface.flags.z != 0u) ? 1.0f : 0.0f);
 			std::uint32_t dFlags = 0u;
-			if ((draw.surface.flags.x & Lotte::Material::SurfaceConstants::UnlitFlag) != 0u)
+			if ((bd.surface.flags.x & Lotte::Material::SurfaceConstants::UnlitFlag) != 0u)
 				dFlags |= 1u;
-			if ((draw.surface.flags.y & Lotte::Material::SurfaceConstants::AlphaTestFlag) != 0u)
+			if ((bd.surface.flags.y & Lotte::Material::SurfaceConstants::AlphaTestFlag) != 0u)
 				dFlags |= 2u;
 			dd.surface.emissiveFlags = glm::fvec4(
-				glm::vec3(draw.surface.emissive)
-					* (draw.surface.emissive.w * Lotte::Material::EmissiveReferenceNits),
+				glm::vec3(bd.surface.emissive)
+					* (bd.surface.emissive.w * Lotte::Material::EmissiveReferenceNits),
 				float(dFlags));
-			dd.surface.alphaCutoff = glm::fvec4(draw.surface.surfaceParameters.w, 0.0f, 0.0f, 0.0f);
-			dd.baseColourTexture = handleFor(draw.textures.baseColour);
-			dd.metallicRoughnessTexture = handleFor(draw.textures.metallicRoughness);
-			dd.normalTexture = handleFor(draw.textures.normal);
-			dd.occlusionTexture = handleFor(draw.textures.occlusion);
-			dd.emissiveTexture = handleFor(draw.textures.emissive);
-			if (proceduralReady_) {
-				const Lotte::Gfx::MaterialTextureHandles procedural = proceduralTextures_.handles();
-				dd.baseColourTexture = procedural.baseColour;
-				dd.metallicRoughnessTexture = procedural.metallicRoughness;
-				dd.normalTexture = procedural.normal;
-				dd.occlusionTexture = procedural.occlusion;
-				dd.emissiveTexture = procedural.emissive;
-				dd.surface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, dd.surface.baseColour.a);
-				dd.surface.mrEmissive.x = 1.0f;
-				dd.surface.mrEmissive.y = 1.0f;
-				dd.surface.mrEmissive.z = 1.0f;
-			}
+			dd.surface.alphaCutoff = glm::fvec4(bd.surface.surfaceParameters.w, 0.0f, 0.0f, 0.0f);
+			dd.baseColourTexture = bd.textures.baseColour;
+			dd.metallicRoughnessTexture = bd.textures.metallicRoughness;
+			dd.normalTexture = bd.textures.normal;
+			dd.occlusionTexture = bd.textures.occlusion;
+			dd.emissiveTexture = bd.textures.emissive;
 			deferredDraws.push_back(dd);
 		}
+		deferredHasTransmissiveDraws_ =
+			!transmissiveBatchDraws_.empty() || !deferredInstTransmissiveDraws.empty();
 		deferredPass_->recordGeometry(deferredDraws, camera, true);
 
 		Lotte::Gfx::DeferredLightingSettings lSettings;
@@ -4847,8 +4984,43 @@ void GltfSceneView::render()
 		}
 		deferredPass_->recordLighting(lSettings);
 		deferredLitImage_ = deferredPass_->litImageHandle();
-		if (deferredWboit_ && deferredWboit_->isValid() && deferredWboit_->hasEmit()
-			&& !transparentRefs.empty()) {
+
+		const bool deferredWboitActive = wboit_ && deferredWboit_ && deferredWboit_->isValid()
+			&& deferredWboit_->hasEmit();
+		const bool hasPreWaterOverlay = !deferredForwardOpaqueDraws.empty()
+			|| !deferredForwardInstOpaqueDraws.empty()
+			|| (!deferredWboitActive && !transparentRefs.empty())
+			|| grassActive;
+		if (hasPreWaterOverlay) {
+			deferredPass_->recordPrepareForwardOverlay();
+			if (!deferredForwardOpaqueDraws.empty()) {
+				pass_.recordBatch(deferredPass_->litTarget(), frame_, deferredForwardOpaqueDraws,
+					cascadeShadowHandles, noClearOptions);
+			}
+			if (!deferredForwardInstOpaqueDraws.empty() && instancedPass_.isValid()) {
+				instancedPass_.recordBatch(deferredPass_->litTarget(), frame_,
+					deferredForwardInstOpaqueDraws, cascadeShadowHandles, noClearOptions);
+			}
+			if (!deferredWboitActive && !transparentRefs.empty()) {
+				recordTransparentForward(deferredPass_->litTarget());
+			}
+			recordGrassOverlay(deferredPass_->litTarget());
+			deferredPass_->recordPreparePostResolve();
+		}
+		if (!transmissiveBatchDraws_.empty() && useTransmissionTarget) {
+			pass_.recordBatch(hdr_->transmissionSurfaceTarget(), frame_, transmissiveBatchDraws_,
+				cascadeShadowHandles, noClearOptions);
+		}
+		if (!deferredInstTransmissiveDraws.empty() && useTransmissionTarget && instancedPass_.isValid()) {
+			instancedPass_.recordBatch(hdr_->transmissionSurfaceTarget(), frame_,
+				deferredInstTransmissiveDraws, cascadeShadowHandles, noClearOptions);
+		}
+		if (waterActive) {
+			recordWaterOverlay(deferredPass_->litTarget(), deferredPass_->normalImageHandle(),
+				[this]() { deferredPass_->recordPrepareForwardOverlay(); });
+			deferredPass_->recordPreparePostResolve();
+		}
+		if (deferredWboitActive && !transparentRefs.empty()) {
 			deferredWboit_->setLayerSeed(animFrame_);
 			deferredWboit_->setWeightRange(
 				Lotte::Material::WboitWeightRange { nearPlane_, farPlane_ }, camera_->forward());
@@ -4872,7 +5044,9 @@ void GltfSceneView::render()
 			deferredLitImage_ = deferredWboit_->resultImage();
 		}
 		if (profileEnabled_) {
-			profOpaqueDraws_ = deferredDraws.size();
+			profOpaqueDraws_ = deferredDraws.size() + deferredForwardOpaqueDraws.size()
+				+ deferredForwardInstOpaqueDraws.size() + transmissiveBatchDraws_.size()
+				+ deferredInstTransmissiveDraws.size();
 			profCoreOpaqueDraws_ = 0u;
 			profTranspDraws_ = transparentRefs.size();
 			profCoreTranspDraws_ = 0u;
@@ -5028,128 +5202,10 @@ void GltfSceneView::render()
 		// last frame's accumulation or revealage.
 		hdr_->wboit().recordEmit(frame_, emits);
 	} else {
-		transparentBatchDraws_.clear();
-		coreTransparentBatchDraws_.clear();
-		instTransparentBatchDraws_.clear();
-		coreInstTransparentBatchDraws_.clear();
-		bool allTranspCore = true;
-		bool allInstTranspCore = true;
-		for (const VisibleRef& reference : transparentRefs) {
-			const MaterialDraw& draw = *draws_[reference.draw];
-			const DrawItem& item = draw.items[reference.item];
-			const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
-			Lotte::Gfx::ForwardPass::BatchDraw bd =
-				makeForwardBatchDraw(draw, item, instancedItem, false);
-			const bool coreEligible = Lotte::Gfx::isCorePbrEligible(
-				frame_, bd.surface, bd.materialSurface, bd.textures, ssdActive);
-			if (instancedItem) {
-				if (!coreEligible || !coreInstancedPass_.isValid())
-					allInstTranspCore = false;
-				instTransparentBatchDraws_.push_back(std::move(bd));
-			} else {
-				if (!coreEligible || item.uploadedMorph != nullptr || !corePass_.isValid())
-					allTranspCore = false;
-				transparentBatchDraws_.push_back(std::move(bd));
-			}
-		}
-		if (!transparentBatchDraws_.empty()) {
-			const bool useCore = allTranspCore && corePass_.isValid();
-			if (profileEnabled_ && useCore)
-				profCoreTranspDraws_ += transparentBatchDraws_.size();
-			Lotte::Gfx::ForwardPass& tp = useCore ? corePass_ : pass_;
-			tp.recordBatch(hdr_->sceneTarget(), frame_, transparentBatchDraws_,
-				cascadeShadowHandles, noClearOptions);
-		}
-		if (!instTransparentBatchDraws_.empty() && instancedPass_.isValid()) {
-			const bool useCore = allInstTranspCore && coreInstancedPass_.isValid();
-			if (profileEnabled_ && useCore)
-				profCoreTranspDraws_ += instTransparentBatchDraws_.size();
-			Lotte::Gfx::ForwardPass& itp = useCore ? coreInstancedPass_ : instancedPass_;
-			itp.recordBatch(hdr_->sceneTarget(), frame_, instTransparentBatchDraws_,
-				cascadeShadowHandles, noClearOptions);
-		}
+		recordTransparentForward(hdr_->sceneTarget());
 	}
-	// The grass field's main draws: the compaction was recorded per view already (the shadow
-	// cascades above and here), so this records the cull, the vote, the scan and the two
-	// indexed-indirect draws over the scene colour.
-	if (grassEnabled_ && grassDraw_.isValid() && grassScatter_.isValid() && !grassChunks_.empty()
-			&& grassBladeMesh_ && grassQuadMesh_ && grassBladeMesh_->isValid()
-			&& grassQuadMesh_->isValid() && !grassBladeRanges_.empty() && !grassQuadRanges_.empty()) {
-		Lotte::Material::SurfaceConstants grassSurface;
-		grassSurface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, 1.0f);
-		grassSurface.surfaceParameters = glm::fvec4(0.0f, 0.85f, 1.0f, 0.0f);
-		Lotte::Gfx::GrassDrawOptions grassOptions;
-		grassOptions.time = float(animFrame_) / 60.0f;
-		grassDraw_.record(hdr_->sceneTarget(), frame_, grassSurface, camera, grassScatter_,
-			grassChunks_, grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(),
-			grassQuadMesh_->view(*grassQuadData_), grassQuadRanges_.front(), grassOptions);
-	}
-	// The water surface (`bWater`): the `OceanFftPass` cascade arrays, the sky cube as the
-	// environment, the diffused foam array and the screen-space reflection target (slot 17).
-	// The order matters: (1) the water surface prepass writes the meso normal + depth into
-	// `reflectionSurface_`; (2) the reflection resolve reads the opaque scene colour/depth/encoded
-	// normal written above plus that surface pair, so its rays start at the water and hit the
-	// scene; (3) the shading pass draws the water over the opaque scene with the resolve bound.
-	// The resolve is a compute dispatch outside any render pass (the forward, grass and water
-	// recorders open and close their own passes).
-	if (waterEnabled_ && waterPass_.isValid() && oceanPass_.isValid() && waterGridMesh_
-			&& waterGridMesh_->isValid() && !waterGridRanges_.empty()) {
-		Lotte::Gfx::WaterDrawOptions waterOptions;
-		waterOptions.cascades = oceanSettings_.cascades;
-		waterOptions.patchSize = oceanSettings_.patchSize;
-		waterOptions.environmentCube = skyCube_.id();
-		waterOptions.foamTexture = oceanPass_.foamTexture();
-		// `WaterSettings` carries the reference scene's scatter/bubble tints against its sun
-		// irradiance (1, 0.694, 0.32). This frame's sun (`frame_.lightColour`) is brighter, and
-		// the scatter term is `sunIrradiance * tint`: dividing the tints by the sun keeps the
-		// scatter radiance at the reference's balance against the Fresnel-weighted sky reflection
-		// (without it the scatter drowned the reflection and the surface read as flat cyan).
-		{
-			const glm::fvec3 sun(std::max(frame_.lightColour.x, 1.0e-3f),
-				std::max(frame_.lightColour.y, 1.0e-3f), std::max(frame_.lightColour.z, 1.0e-3f));
-			const Lotte::Material::WaterSettings reference {};
-			waterOptions.settings.scatterColour = reference.scatterColour / sun;
-			waterOptions.settings.bubbleColour = reference.bubbleColour / sun;
-		}
-		// The vertex lattice (100 units / 64 cells = 1.5625) equals cascade 0's texel
-		// (100 / 64): the vertex stage reads cascade c at mip c. Expressed as the bias the
-		// shader adds: log2(spacing / texel_0).
-		const float texel0 = oceanSettings_.patchSize / float(oceanSettings_.size);
-		const float vertexSpacing = 100.0f / 64.0f;
-		waterOptions.vertexLodBias = std::log2(std::max(vertexSpacing / texel0, 1.0e-3f));
-		const bool traceReflection = reflectionPass_.isValid() && reflectionTarget_.has_value()
-			&& reflectionSurface_.has_value();
-		if (traceReflection) {
-			Lotte::Gfx::WaterDrawOptions surfaceOptions = waterOptions;
-			surfaceOptions.pass = Lotte::Gfx::RenderPassOptions { true, true };
-			waterPass_.recordSurface(*reflectionSurface_, frame_, oceanPass_.displacementTexture(),
-				oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
-				waterGridRanges_.front(), surfaceOptions);
-			Lotte::Gfx::ReflectionSettings reflectionSettings;
-			reflectionSettings.maxSteps = 32u;
-			reflectionSettings.stepLength = 0.35f;
-			reflectionSettings.hitTolerance = 0.02f;
-			reflectionSettings.thickness = 0.1f;
-			reflectionSettings.maxDistance = 60.0f;
-			// The scene's Hi-Z chain first (one dispatch per level over the scene depth), through
-			// the chain the resolve also skips the transmission march with: recording it here
-			// reuses the one build for both passes. `resolve` re-checks the flag, so it is not
-			// built twice in the same frame.
-			hdr_->recordDepthHierarchy(hdr_->sceneTarget().depthImage().id());
-			reflectionPass_.record(hdr_->sceneTarget().colorImage().id(),
-				hdr_->sceneTarget().depthImage().id(), hdr_->sceneTarget().colorImage(1).id(),
-				glm::inverse(canonicalViewProjection), glm::vec3(frame_.cameraPosition),
-				reflectionSettings, reflectionTarget_->width(), reflectionTarget_->height(),
-				reflectionTarget_->colorImage().id(), reflectionSurface_->colorImage().id(),
-				reflectionSurface_->depthImage().id(),
-				hdr_->depthHierarchyNearestImage(), hdr_->depthHierarchyLevels());
-			waterOptions.reflectionTexture = reflectionTarget_->colorImage().id();
-			waterOptions.reflectionStrength = 0.7f;
-		}
-		waterPass_.record(hdr_->sceneTarget(), frame_, oceanPass_.displacementTexture(),
-			oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
-			waterGridRanges_.front(), waterOptions);
-	}
+	recordGrassOverlay(hdr_->sceneTarget());
+	recordWaterOverlay(hdr_->sceneTarget(), hdr_->sceneTarget().colorImage(1).id(), {});
 	// A low visible count is the signature of either a near-plane fill or a culling error.
 	const std::uint32_t drawnItems = static_cast<std::uint32_t>(
 		opaqueRefs.size() + transparentRefs.size());
@@ -5250,12 +5306,14 @@ void GltfSceneView::render()
 		screenFlares = Lotte::Gfx::resolveScreenFlares(sprites, canonicalViewProjection,
 			glm::fvec2(float(target_.width()), float(target_.height())), nullptr);
 	}
-	hdr_->setTransmissionActive(!deferredEnabled_ && !transmissiveBatchDraws_.empty());
+	hdr_->setTransmissionActive(deferredEnabled_
+		? deferredHasTransmissiveDraws_
+		: !transmissiveBatchDraws_.empty());
 	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
 		Lotte::Gfx::HdrSceneInputs inputs;
 		inputs.colour = deferredLitImage_ != 0u ? deferredLitImage_ : deferredPass_->litImageHandle();
 		inputs.depth = deferredPass_->depthImageHandle();
-		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		inputs.normal = deferredPass_->normalImageHandle();
 		inputs.ambient = deferredPass_->ambientImageHandle();
 		inputs.surface = 0u;
 		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),

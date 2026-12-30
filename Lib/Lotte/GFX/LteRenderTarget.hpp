@@ -123,6 +123,17 @@ struct RenderTargetDescription {
 	/** @brief Create a depth attachment. */
 	bool depth = true;
 	/**
+	 * @brief Optional externally owned colour images to attach instead of creating them.
+	 *
+	 * Entry `i` corresponds to attachment `i` (`0` is @ref colorFormat, `1..N` are
+	 * @ref extraColorFormats). A zero entry (or an index past the end) keeps owned creation.
+	 * A non-zero handle attaches the caller's image as that attachment without owning or
+	 * destroying it, allowing a pass to share an attachment created by an earlier target
+	 * (e.g. `DeferredPass::litTarget()` sharing the G-buffer's normal image). Disallowed when
+	 * @ref samples is greater than 1.
+	 */
+	std::vector<Kld::HandleId> externalColors;
+	/**
 	 * @brief Externally owned depth image to attach instead of creating one.
 	 *
 	 * `0` (the default) keeps the owned-depth behaviour: a fresh depth image is created when
@@ -274,7 +285,7 @@ public:
 	/** @brief True when the colour image and the framebuffer exist. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
-		return framebuffer_.id() != 0 && !colors_.empty() && colors_.front().id() != 0;
+		return framebuffer_.id() != 0 && !colors_.empty() && colorImageHandle(0) != 0;
 	}
 	/** @brief Width in pixels. */
 	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
@@ -300,6 +311,18 @@ public:
 	[[nodiscard]] const Image& colorImage(std::size_t index = 0) const noexcept
 	{
 		return colors_[index];
+	}
+	/**
+	 * @brief The handle of colour attachment @p index, whether owned or supplied via
+	 *        @ref RenderTargetDescription::externalColors.
+	 */
+	[[nodiscard]] Kld::HandleId colorImageHandle(std::size_t index = 0) const noexcept
+	{
+		if (index < colors_.size() && colors_[index].id() != 0) {
+			return colors_[index].id();
+		}
+		return index < description_.externalColors.size()
+			? description_.externalColors[index] : Kld::HandleId(0);
 	}
 	/**
 	 * @brief The multisampled colour attachment @p index, or @ref colorImage when the target is

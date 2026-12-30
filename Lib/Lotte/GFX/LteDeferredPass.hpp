@@ -27,8 +27,10 @@
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteGraphMaterial.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
+#include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
@@ -97,6 +99,20 @@ struct GBufferEncoded {
 	const glm::vec3& cameraPosition, const Material::LightSet& sun,
 	std::span<const Material::PunctualLight> lights) noexcept;
 
+/**
+ * @brief True when a draw can be shaded accurately by the Tier-5 G-buffer + deferred lighting pass.
+ *
+ * Returns @c false for frame-level or extended material features handled only by the forward
+ * uber-shader (probes, hashed alpha, SSD, custom IOR/specular/dispersion, clearcoat, sheen,
+ * iridescence, anisotropy, transmission/volume, scatter/multiscatter, parallax/height maps,
+ * detail/macro layers, portals, or non-identity UV transforms / UV1 selection) so a hybrid
+ * renderer can route them straight to `ForwardPass` targeting @ref DeferredPass::litTarget().
+ */
+[[nodiscard]] MH_LOTTE_API bool isDeferredGBufferEligible(
+	const FrameUniforms& frame, const Material::SurfaceConstants& surface,
+	const MaterialSurfaceUniforms& materialSurface, const MaterialTextureHandles& textures,
+	bool ssdEnabled) noexcept;
+
 /** @brief Per-draw material uniform block matching `gbuffer.frag.hlsl` `b1` (64 bytes). */
 struct DeferredSurfaceUniforms {
 	/** @brief Linear base colour RGBA factor. */
@@ -160,6 +176,16 @@ struct DeferredDraw {
 	const GraphMaterialInstance* graphMaterial = nullptr;
 	/** @brief Pipeline cache used when @ref customPipeline or @ref graphMaterial is non-null. */
 	MaterialPipelineCache* pipelineCache = nullptr;
+	/** @brief Optional morph target buffer for animated blend-shape meshes (`lambert_morph.vert`). */
+	UploadedMorphTargets* morph = nullptr;
+	/** @brief CPU morph target set paired with @ref morph (weights updated before the pass). */
+	const MorphTargetSet* morphSet = nullptr;
+	/** @brief First vertex index of this draw inside @ref morph's vertex buffer. */
+	std::uint32_t morphVertexBase = 0u;
+	/** @brief Optional `InstanceBuffer` handle for instanced draws (`lambert_instanced.vert`). */
+	Kld::HandleId instanceBuffer = 0u;
+	/** @brief Number of instance records uploaded in @ref instanceBuffer. */
+	std::uint32_t instanceCount = 0u;
 };
 
 /** @brief Shadow uniform block matching `deferred_lighting.comp.hlsl` `b1`. */
@@ -330,11 +356,12 @@ public:
 		Kld::TextureFormat hdrFormat = Kld::TextureFormat::RGBA16F,
 		Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24);
 
-	/** @brief True when G-buffer, HDR/ambient targets and both pipelines are valid. */
+	/** @brief True when G-buffer, HDR lit target and all deferred pipelines are valid. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
-		return gbuffer_.isValid() && litTarget_.isValid() && ambientTarget_.isValid()
-			&& gbufferPipeline_.id() != 0 && lightingPipeline_.id() != 0;
+		return gbuffer_.isValid() && litTarget_.isValid()
+			&& gbufferPipeline_.id() != 0 && gbufferMorphPipeline_.id() != 0
+			&& gbufferInstancedPipeline_.id() != 0 && lightingPipeline_.id() != 0;
 	}
 	/** @brief Render width in pixels. */
 	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
@@ -342,19 +369,39 @@ public:
 	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
 	/** @brief The four-attachment MRT G-buffer render target. */
 	[[nodiscard]] const RenderTarget& gbuffer() const noexcept { return gbuffer_; }
-	/** @brief The lit HDR storage target written by @ref recordLighting(). */
-	[[nodiscard]] const StorageTarget& litTarget() const noexcept { return litTarget_; }
-	/** @brief The indirect ambient + specular-share storage target written by @ref recordLighting() for SSAO. */
-	[[nodiscard]] const StorageTarget& ambientTarget() const noexcept { return ambientTarget_; }
-	/** @brief Depth image handle shared with @ref WboitPass and post-processing passes. */
+	/**
+	 * @brief The 5-MRT lit HDR render target written by @ref recordLighting() and shared with
+	 *        hybrid forward overlays (`ForwardPass`, `WaterPass`, `GrassDraw`).
+	 *
+	 * Attachment 0 is linear HDR colour, attachment 1 aliases `gbuffer().colorImage(1)` (world
+	 * normal), attachment 2 is indirect ambient + specular share, attachments 3/4 are the
+	 * forward transmission/volume slots, and depth aliases `gbuffer().depthImage()`.
+	 */
+	[[nodiscard]] const RenderTarget& litTarget() const noexcept { return litTarget_; }
+	/** @brief Depth image handle shared with @ref WboitPass, @ref litTarget(), and post-processing passes. */
 	[[nodiscard]] Kld::HandleId depthImageHandle() const noexcept
 	{
 		return gbuffer_.depthImage().id();
 	}
-	/** @brief Lit HDR image handle written by @ref recordLighting(). */
-	[[nodiscard]] Kld::HandleId litImageHandle() const noexcept { return litTarget_.imageHandle(); }
+	/** @brief Lit HDR image handle written by @ref recordLighting() (attachment 0 of @ref litTarget()). */
+	[[nodiscard]] Kld::HandleId litImageHandle() const noexcept { return litTarget_.colorImageHandle(0); }
+	/** @brief Shared world-space normal image handle (G-buffer attachment 1 / @ref litTarget() attachment 1). */
+	[[nodiscard]] Kld::HandleId normalImageHandle() const noexcept { return gbuffer_.colorImage(1).id(); }
 	/** @brief Indirect ambient + specular-share image handle consumed by `HdrChain::resolveWithInputs()` SSAO. */
-	[[nodiscard]] Kld::HandleId ambientImageHandle() const noexcept { return ambientTarget_.imageHandle(); }
+	[[nodiscard]] Kld::HandleId ambientImageHandle() const noexcept { return litTarget_.colorImageHandle(2); }
+
+	/**
+	 * @brief Transitions @ref litTarget() attachments for forward rendering after @ref recordLighting().
+	 *
+	 * Moves colour/ambient/normal from `ShaderRead` to `ColorAttachment` and depth from
+	 * `ShaderRead` to `DepthStencilAttachment` so hybrid forward draws can load and update them.
+	 */
+	void recordPrepareForwardOverlay();
+
+	/**
+	 * @brief Transitions @ref litTarget() attachments back to `ShaderRead` for SSR or post-processing.
+	 */
+	void recordPreparePostResolve();
 
 	/**
 	 * @brief Records the opaque G-buffer geometry pass.
@@ -386,18 +433,29 @@ public:
 
 private:
 	struct GBufferLayout;
+	struct GBufferMorphLayout;
+	struct GBufferInstancedLayout;
 	struct LightingLayout;
 
 	ResourceFactory* factory_ = nullptr;
 	std::uint16_t width_ = 0;
 	std::uint16_t height_ = 0;
 
+	// `gbuffer_` MUST be declared before `litTarget_` because `litTarget_` borrows
+	// `gbuffer_.colorImage(1)` and `gbuffer_.depthImage()` as non-owning external attachments.
 	RenderTarget gbuffer_;
-	StorageTarget litTarget_;
-	StorageTarget ambientTarget_;
+	RenderTarget litTarget_;
 	std::shared_ptr<GBufferLayout> gbufferLayout_;
+	std::shared_ptr<GBufferMorphLayout> gbufferMorphLayout_;
+	std::shared_ptr<GBufferInstancedLayout> gbufferInstancedLayout_;
 	Lotte::Pipeline gbufferPipeline_;
+	Lotte::Pipeline gbufferMorphPipeline_;
+	Lotte::Pipeline gbufferInstancedPipeline_;
 	Lotte::ComputePipeline lightingPipeline_;
+	std::shared_ptr<glm::fvec4> morphFallbackData_;
+	Lotte::Buffer morphFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> instanceFallbackData_;
+	Lotte::Buffer instanceFallback_;
 	Lotte::Sampler linearSampler_;
 	Lotte::Sampler shadowSampler_;
 	Lotte::Sampler environmentSampler_;

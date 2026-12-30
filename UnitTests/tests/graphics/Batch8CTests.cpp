@@ -729,3 +729,339 @@ TEST_CASE("DeferredAreaLightUniforms copies area lights and DeferredPass binds L
 	CHECK(boundAreaUbo);
 	CHECK(boundLtcSsbo);
 }
+
+TEST_CASE("RenderTarget supports externalColors sharing and rejects multisampled externalColors",
+		  "[deferred][batch8c]")
+{
+	using namespace Lotte::Gfx;
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+
+	RenderTargetDescription baseDesc;
+	baseDesc.width = 32;
+	baseDesc.height = 16;
+	baseDesc.colorFormat = Kld::TextureFormat::RGBA16F;
+	baseDesc.depth = true;
+	baseDesc.sampleable = true;
+	baseDesc.storage = true;
+	RenderTarget base = RenderTarget::create(factory, baseDesc);
+	REQUIRE(base.isValid());
+
+	RenderTargetDescription sharedDesc;
+	sharedDesc.width = 32;
+	sharedDesc.height = 16;
+	sharedDesc.colorFormat = Kld::TextureFormat::RGBA16F;
+	sharedDesc.extraColorFormats = { Kld::TextureFormat::RGBA16F };
+	sharedDesc.externalColors = { 0u, base.colorImage(0).id() };
+	sharedDesc.externalDepth = base.depthImage().id();
+	sharedDesc.sampleable = true;
+	sharedDesc.storage = true;
+	RenderTarget shared = RenderTarget::create(factory, sharedDesc);
+	REQUIRE(shared.isValid());
+	CHECK(shared.colorImageHandle(0) != 0u);
+	CHECK(shared.colorImageHandle(0) != base.colorImage(0).id());
+	CHECK(shared.colorImageHandle(1) == base.colorImage(0).id());
+
+	clearOps(commands);
+	{
+		RenderPassScope scope = shared.beginPass(commands, RenderPassOptions { false, false });
+		CHECK(scope.isOpen());
+	}
+	shared.bindStorage(commands, 0u, Kld::StorageAccess::WriteOnly, 1u);
+	bool sawExternalStorage = false;
+	for (const Kld::GfxOp& op : recordedOps(commands)) {
+		if (op.opcode == Kld::Opcode::BindStorageImage
+			&& op.opt.opBindStorageImage.image == base.colorImage(0).id()) {
+			sawExternalStorage = true;
+		}
+	}
+	CHECK(sawExternalStorage);
+
+	sharedDesc.samples = 4u;
+	sharedDesc.externalDepth = 0u;
+	CHECK_THROWS_AS(RenderTarget::create(factory, sharedDesc), std::invalid_argument);
+}
+
+TEST_CASE("DeferredPass shares 5-MRT litTarget, supports morph/instanced draws and overlay barriers",
+		  "[deferred][batch8c]")
+{
+	using namespace Lotte::Gfx;
+	using namespace Lotte::Material;
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DeferredPass deferred = DeferredPass::create(factory, 64, 32);
+	REQUIRE(deferred.isValid());
+	CHECK(deferred.litTarget().isValid());
+	CHECK(deferred.litTarget().colorAttachmentCount() == 5u);
+	CHECK(deferred.litTarget().colorImageHandle(0) == deferred.litImageHandle());
+	CHECK(deferred.litTarget().colorImageHandle(1) == deferred.normalImageHandle());
+	CHECK(deferred.litTarget().colorImageHandle(1) == deferred.gbuffer().colorImage(1).id());
+	CHECK(deferred.litTarget().colorImageHandle(2) == deferred.ambientImageHandle());
+	CHECK(deferred.litTarget().description().externalDepth == deferred.depthImageHandle());
+
+	const VertexLayout layout = VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	MeshData mesh(layout);
+	mesh.openSubmesh();
+	for (int i = 0; i < 3; ++i) {
+		const std::uint32_t v = mesh.pushVertex();
+		const float p[3] { float(i), 0.0f, 0.0f };
+		const float n[3] { 0.0f, 1.0f, 0.0f };
+		const float t[4] { 1.0f, 0.0f, 0.0f, 1.0f };
+		const float c[4] { 1.0f, 1.0f, 1.0f, 1.0f };
+		const float uv[2] { 0.0f, 0.0f };
+		mesh.setVertexChannel(v, VertexChannel::Position, p);
+		mesh.setVertexChannel(v, VertexChannel::Normal, n);
+		mesh.setVertexChannel(v, VertexChannel::Tangent, t);
+		mesh.setVertexChannel(v, VertexChannel::Colour0, c);
+		mesh.setVertexChannel(v, VertexChannel::TexCoord0, uv);
+		mesh.setVertexChannel(v, VertexChannel::TexCoord1, uv);
+		mesh.pushIndex(v);
+	}
+	mesh.closeSubmesh();
+	UploadedMesh uploaded = uploadMesh(commands, mesh);
+
+	MorphTargetSet morphSet;
+	morphSet.setVertexCount(3u);
+	MorphTarget target;
+	target.name = "smile";
+	target.positions.resize(3u, glm::fvec3(0.0f, 0.25f, 0.0f));
+	morphSet.addTarget(std::move(target), 0.75f);
+	UploadedMorphTargets uploadedMorph = UploadedMorphTargets::create(factory, morphSet);
+	REQUIRE(uploadedMorph.isValid());
+
+	const std::array<InstanceRecord, 2> instances {
+		InstanceRecord {},
+		InstanceRecord {},
+	};
+	InstanceBuffer instanceBuf = InstanceBuffer::create(factory, instances);
+	REQUIRE(instanceBuf.isValid());
+
+	DeferredDraw morphDraw;
+	morphDraw.mesh = uploaded.view(mesh);
+	morphDraw.range.indexCount = 3u;
+	morphDraw.range.instanceCount = 1u;
+	morphDraw.morph = &uploadedMorph;
+	morphDraw.morphSet = &morphSet;
+	morphDraw.morphVertexBase = 0u;
+
+	DeferredDraw instDraw;
+	instDraw.mesh = uploaded.view(mesh);
+	instDraw.range.indexCount = 3u;
+	instDraw.range.instanceCount = 2u;
+	instDraw.instanceBuffer = instanceBuf.handle();
+	instDraw.instanceCount = instanceBuf.count();
+
+	Camera camera(factory.conventions());
+	camera.lookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(1.0f, 2.0f, 0.1f, 100.0f);
+
+	const std::array<DeferredDraw, 2> draws { morphDraw, instDraw };
+	clearOps(commands);
+	deferred.recordGeometry(draws, camera, true);
+	deferred.recordPrepareForwardOverlay();
+	deferred.recordPreparePostResolve();
+
+	bool inPass = false;
+	std::size_t buffersInPass = 0u;
+	bool sawMorphUbo = false;
+	bool sawMorphSsbo = false;
+	bool sawInstSsbo = false;
+	bool sawInstancedDraw = false;
+	std::size_t overlayBarriers = 0u;
+	for (const Kld::GfxOp& op : recordedOps(commands)) {
+		if (op.opcode == Kld::Opcode::BeginRenderPass) inPass = true;
+		else if (op.opcode == Kld::Opcode::EndRenderPass) inPass = false;
+		else if (op.opcode == Kld::Opcode::CreateBufferObject && inPass) ++buffersInPass;
+		else if (op.opcode == Kld::Opcode::BindUniformBuffer
+				 && op.opt.opBindUniformBuffer.slot == 5u
+				 && op.opt.opBindUniformBuffer.size == sizeof(MorphUniforms)) {
+			sawMorphUbo = true;
+		} else if (op.opcode == Kld::Opcode::BindStorageBuffer
+				   && op.opt.opBindStorageBuffer.slot == 6u
+				   && op.opt.opBindStorageBuffer.buffer == uploadedMorph.handle()) {
+			sawMorphSsbo = true;
+		} else if (op.opcode == Kld::Opcode::BindStorageBuffer
+				   && op.opt.opBindStorageBuffer.slot == 1u
+				   && op.opt.opBindStorageBuffer.buffer == instanceBuf.handle()) {
+			sawInstSsbo = true;
+		} else if (op.opcode == Kld::Opcode::DrawIndexedTrianglesInstanced
+				   && op.opt.opDrawIndexedTrianglesInstanced.instanceCount == 2u) {
+			sawInstancedDraw = true;
+		} else if (op.opcode == Kld::Opcode::ImageBarrier && !inPass) {
+			const Kld::HandleId img = op.opt.opImageBarrier.image;
+			if (img == deferred.litImageHandle() || img == deferred.normalImageHandle()
+				|| img == deferred.ambientImageHandle() || img == deferred.depthImageHandle()) {
+				++overlayBarriers;
+			}
+		}
+	}
+	CHECK(buffersInPass == 0u);
+	CHECK(sawMorphUbo);
+	CHECK(sawMorphSsbo);
+	CHECK(sawInstSsbo);
+	CHECK(sawInstancedDraw);
+	CHECK(overlayBarriers == 8u);
+}
+
+TEST_CASE("isDeferredGBufferEligible accepts Core-PBR and rejects extended forward-only features",
+		  "[deferred][batch8c]")
+{
+	using namespace Lotte::Gfx;
+	using namespace Lotte::Material;
+
+	const auto defaultMatSurface = []() {
+		MaterialDescription desc;
+		return materialSurfaceUniforms(desc);
+	};
+
+	FrameUniforms frame {};
+	SurfaceConstants surface {};
+	MaterialTextureHandles textures {};
+	textures.baseColour = 1u;
+	textures.metallicRoughness = 2u;
+	textures.normal = 3u;
+	textures.occlusion = 4u;
+	textures.emissive = 5u;
+
+	CHECK(isDeferredGBufferEligible(frame, surface, defaultMatSurface(), textures, false));
+	CHECK_FALSE(isDeferredGBufferEligible(frame, surface, defaultMatSurface(), textures, true));
+
+	{
+		FrameUniforms f = frame;
+		f.alphaTestParameters.x = 1.0f;
+		CHECK_FALSE(isDeferredGBufferEligible(f, surface, defaultMatSurface(), textures, false));
+	}
+	{
+		FrameUniforms f = frame;
+		f.probeBoundsMin.w = 1.0f;
+		f.probeCounts.x = 4.0f;
+		CHECK_FALSE(isDeferredGBufferEligible(f, surface, defaultMatSurface(), textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.surface.x = 1.33f; // custom IOR
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.surface.y = 0.5f; // dispersion
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.specular.x = 0.5f; // specular factor
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.specular.y = 0.8f; // specular colour
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialTextureHandles t = textures;
+		t.specular = 10u;
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, defaultMatSurface(), t, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.clearcoat.x = 1.0f;
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.sheen.x = 0.5f;
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.anisotropy.x = 0.5f;
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.transmission.x = 0.5f;
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.transmission.y = 0.2f; // thickness / volume
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.transmission.w = 1.0f; // iridescence
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.scatter.w = 0.5f; // scatter
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialTextureHandles t = textures;
+		t.multiscatterColour = 11u;
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, defaultMatSurface(), t, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.surface.w = 0.05f; // parallax height scale
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+	{
+		MaterialTextureHandles t = textures;
+		t.heightMap = 12u;
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, defaultMatSurface(), t, false));
+	}
+	{
+		MaterialSurfaceUniforms m = defaultMatSurface();
+		m.uvRow0[0] = glm::fvec4(2.0f, 0.0f, 0.0f, 0.0f);
+		CHECK_FALSE(isDeferredGBufferEligible(frame, surface, m, textures, false));
+	}
+}
+
+TEST_CASE("WboitPass recordEmit binds ObjectUniforms at vertex slot b4",
+		  "[wboit][deferred][batch8c]")
+{
+	using namespace Lotte::Gfx;
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	WboitPass wboit = WboitPass::create(factory, 64, 32, factory.conventions(), 1u, 0u);
+	REQUIRE(wboit.isValid());
+
+	const VertexLayout layout = VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	const EmbeddedShader& vert = embeddedShader("lambert.vert");
+	const EmbeddedShader& frag = embeddedShader("wboit_accumulate.frag");
+	const std::span<const Kld::AttributeDescriptor> attrs = layout.attributes();
+	wboit.setEmitPipeline(Pipeline(
+		{ ShaderBinary(vert.stage, vert.wordSpan()), ShaderBinary(frag.stage, frag.wordSpan()) },
+		std::vector<Kld::AttributeDescriptor>(attrs.begin(), attrs.end()), layout.stride()));
+
+	clearOps(commands);
+	wboit.recordEmit(FrameUniforms {}, {});
+	bool sawObjectUbo = false;
+	for (const Kld::GfxOp& op : recordedOps(commands)) {
+		if (op.opcode == Kld::Opcode::BindUniformBuffer
+			&& op.opt.opBindUniformBuffer.slot == 4u
+			&& op.opt.opBindUniformBuffer.size == sizeof(ObjectUniforms)) {
+			sawObjectUbo = true;
+		}
+	}
+	CHECK(sawObjectUbo);
+}

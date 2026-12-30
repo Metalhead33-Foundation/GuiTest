@@ -629,6 +629,8 @@ private:
 	bool hiZOcclusion_ = false;
 	/// @brief True when any uploaded draw uses the transmission/refraction target.
 	bool hasTransmissiveDraws_ = false;
+	/// @brief True when the last Deferred frame queued at least one transmissive surface draw.
+	bool deferredHasTransmissiveDraws_ = false;
 	/// @brief True when the outline mask holds a drawn selection and needs clearing on deselect.
 	bool outlineMaskPopulated_ = true;
 	/// @brief Per-pass GPU + CPU profiler state (disabled unless `--profile`, `bProfile`, or `F4`).

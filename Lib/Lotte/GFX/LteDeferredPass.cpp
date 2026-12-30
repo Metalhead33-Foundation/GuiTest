@@ -111,6 +111,55 @@ glm::vec3 shadeDeferredSample(const GBufferSample& sample,
 	return radiance;
 }
 
+bool isDeferredGBufferEligible(const FrameUniforms& frame,
+							   const Material::SurfaceConstants& /*surface*/,
+							   const MaterialSurfaceUniforms& m,
+							   const MaterialTextureHandles& textures,
+							   bool ssdEnabled) noexcept
+{
+	if (ssdEnabled) {
+		return false;
+	}
+	// Frame-level features handled only by the forward uber-shader.
+	if ((frame.probeBoundsMin.w > 0.5f && frame.probeCounts.x > 0.5f)
+		|| frame.probeCounts.w > 0.5f
+		|| frame.alphaTestParameters.x > 0.5f) {
+		return false;
+	}
+	// Extended material lobes / properties not represented in the 4-MRT G-buffer.
+	if (m.clearcoat.x > 0.0f
+		|| m.sheen.x > 0.0f || m.sheen.y > 0.0f || m.sheen.z > 0.0f
+		|| m.transmission.x > 0.0f || m.transmission.y > 0.0f || m.transmission.w > 0.0f
+		|| m.anisotropy.x > 0.0f
+		|| m.scatter.w > 0.0f || textures.multiscatterColour != 0u
+		|| std::abs(m.surface.x - 1.5f) > 0.01f
+		|| m.surface.y > 0.0f
+		|| m.surface.w > 0.0f || textures.heightMap != 0u
+		|| std::abs(m.specular.x - 1.0f) > 1e-3f
+		|| std::abs(m.specular.y - 1.0f) > 1e-3f
+		|| std::abs(m.specular.z - 1.0f) > 1e-3f
+		|| std::abs(m.specular.w - 1.0f) > 1e-3f
+		|| textures.specular != 0u
+		|| textures.specularColour != 0u
+		|| (m.detail.z >= 0.5f && ((m.detail.x > 0.0f && textures.detail != 0u)
+			|| (m.detail.w > 0.0f && textures.detailNormal != 0u)))
+		|| (m.macro.x > 0.0f && textures.macro != 0u)
+		|| m.portal.x > 0.5f) {
+		return false;
+	}
+	const std::uint32_t shaderFlags = static_cast<std::uint32_t>(std::max(m.surface.z, 0.0f) + 0.5f);
+	if ((shaderFlags & 256u) != 0u) {
+		return false;
+	}
+	for (std::size_t s = 0u; s < Material::MaterialUniformSlotCount; ++s) {
+		if (m.uvRow0[s] != glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f)
+			|| m.uvRow1[s] != glm::fvec4(0.0f, 1.0f, 0.0f, 0.0f)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 struct DeferredPass::GBufferLayout {
 	Pipeline shaderProgram;
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
@@ -129,6 +178,64 @@ struct DeferredPass::GBufferLayout {
 		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+struct DeferredPass::GBufferMorphLayout {
+	Pipeline shaderProgram;
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::UniformBufferBindingLayout, 4> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
+										  Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 5, static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+										  Kld::ShaderStage::Vertex },
+	} };
+	std::array<Kld::SampledTextureBindingLayout, 5> sampledTextures { {
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::StorageBufferBindingLayout, 1> storageBuffers { {
+		Kld::StorageBufferBindingLayout { 6, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+struct DeferredPass::GBufferInstancedLayout {
+	Pipeline shaderProgram;
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::UniformBufferBindingLayout, 3> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
+										  Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
+	} };
+	std::array<Kld::SampledTextureBindingLayout, 5> sampledTextures { {
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::StorageBufferBindingLayout, 1> storageBuffers { {
+		Kld::StorageBufferBindingLayout { 1, 0u, Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
 		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
@@ -343,19 +450,51 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 	gbufDesc.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 0.0f);
 	pass.gbuffer_ = RenderTarget::create(factory, gbufDesc);
 
-	StorageTargetDescription litDesc;
+	RenderTargetDescription litDesc;
 	litDesc.width = width;
 	litDesc.height = height;
-	litDesc.format = hdrFormat;
-	pass.litTarget_ = StorageTarget::create(factory, litDesc);
-	pass.ambientTarget_ = StorageTarget::create(factory, litDesc);
+	litDesc.colorFormat = hdrFormat;
+	litDesc.extraColorFormats = {
+		Kld::TextureFormat::RGBA16F,
+		hdrFormat,
+		Kld::TextureFormat::RGBA16F,
+		Kld::TextureFormat::RGBA16F,
+	};
+	litDesc.extraClearColors = {
+		glm::fvec4(0.0f),
+		glm::fvec4(0.0f),
+		glm::fvec4(0.0f),
+		glm::fvec4(0.0f),
+	};
+	litDesc.externalColors = {
+		0u,
+		pass.gbuffer_.colorImage(1).id(),
+		0u,
+		0u,
+		0u,
+	};
+	litDesc.sampleable = true;
+	litDesc.storage = true;
+	litDesc.depth = true;
+	litDesc.depthFormat = depthFormat;
+	litDesc.externalDepth = pass.gbuffer_.depthImage().id();
+	litDesc.clearColor = glm::fvec4(0.0f);
+	pass.litTarget_ = RenderTarget::create(factory, litDesc);
 
 	const EmbeddedShader& vert = embeddedShader("lambert.vert");
+	const EmbeddedShader& morphVert = embeddedShader("lambert_morph.vert");
+	const EmbeddedShader& instVert = embeddedShader("lambert_instanced.vert");
 	const EmbeddedShader& frag = embeddedShader("gbuffer.frag");
 	ShaderBinary vertBin = shaders.gbufferVertex
 		? *shaders.gbufferVertex
 		: ShaderBinary(vert.stage, vert.wordSpan());
 	ShaderBinary fragBin = shaders.gbufferFragment
+		? *shaders.gbufferFragment
+		: ShaderBinary(frag.stage, frag.wordSpan());
+	ShaderBinary fragBinMorph = shaders.gbufferFragment
+		? *shaders.gbufferFragment
+		: ShaderBinary(frag.stage, frag.wordSpan());
+	ShaderBinary fragBinInst = shaders.gbufferFragment
 		? *shaders.gbufferFragment
 		: ShaderBinary(frag.stage, frag.wordSpan());
 
@@ -384,6 +523,76 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 		static_cast<std::uint32_t>(gLayout->binaries.size()),
 		&gLayout->vertexInput,
 		&gLayout->binding);
+
+	auto gmLayout = std::make_shared<GBufferMorphLayout>();
+	gmLayout->shaderProgram = Pipeline(
+		{ ShaderBinary(morphVert.stage, morphVert.wordSpan()), std::move(fragBinMorph) },
+		std::vector<Kld::AttributeDescriptor>(attrs.begin(), attrs.end()),
+		vertexLayout.stride());
+	gmLayout->binaries = gmLayout->shaderProgram.shaderDescriptors();
+	gmLayout->vertexInput = gmLayout->shaderProgram.vertexInput();
+	gmLayout->binding.uniformBuffers = gmLayout->uniformBuffers.data();
+	gmLayout->binding.uniformBufferCount = static_cast<std::uint32_t>(gmLayout->uniformBuffers.size());
+	gmLayout->binding.sampledTextures = gmLayout->sampledTextures.data();
+	gmLayout->binding.sampledTextureCount = static_cast<std::uint32_t>(gmLayout->sampledTextures.size());
+	gmLayout->binding.storageBuffers = gmLayout->storageBuffers.data();
+	gmLayout->binding.storageBufferCount = static_cast<std::uint32_t>(gmLayout->storageBuffers.size());
+	gmLayout->binding.samplers = gmLayout->samplers.data();
+	gmLayout->binding.samplerCount = static_cast<std::uint32_t>(gmLayout->samplers.size());
+	factory.retain(gmLayout);
+	pass.gbufferMorphLayout_ = gmLayout;
+	pass.gbufferMorphPipeline_ = factory.createPipeline(
+		"LotteDeferredGBufferMorph",
+		gmLayout->binaries.data(),
+		static_cast<std::uint32_t>(gmLayout->binaries.size()),
+		&gmLayout->vertexInput,
+		&gmLayout->binding);
+
+	auto giLayout = std::make_shared<GBufferInstancedLayout>();
+	giLayout->shaderProgram = Pipeline(
+		{ ShaderBinary(instVert.stage, instVert.wordSpan()), std::move(fragBinInst) },
+		std::vector<Kld::AttributeDescriptor>(attrs.begin(), attrs.end()),
+		vertexLayout.stride());
+	giLayout->binaries = giLayout->shaderProgram.shaderDescriptors();
+	giLayout->vertexInput = giLayout->shaderProgram.vertexInput();
+	giLayout->binding.uniformBuffers = giLayout->uniformBuffers.data();
+	giLayout->binding.uniformBufferCount = static_cast<std::uint32_t>(giLayout->uniformBuffers.size());
+	giLayout->binding.sampledTextures = giLayout->sampledTextures.data();
+	giLayout->binding.sampledTextureCount = static_cast<std::uint32_t>(giLayout->sampledTextures.size());
+	giLayout->binding.storageBuffers = giLayout->storageBuffers.data();
+	giLayout->binding.storageBufferCount = static_cast<std::uint32_t>(giLayout->storageBuffers.size());
+	giLayout->binding.samplers = giLayout->samplers.data();
+	giLayout->binding.samplerCount = static_cast<std::uint32_t>(giLayout->samplers.size());
+	factory.retain(giLayout);
+	pass.gbufferInstancedLayout_ = giLayout;
+	pass.gbufferInstancedPipeline_ = factory.createPipeline(
+		"LotteDeferredGBufferInstanced",
+		giLayout->binaries.data(),
+		static_cast<std::uint32_t>(giLayout->binaries.size()),
+		&giLayout->vertexInput,
+		&giLayout->binding);
+
+	pass.morphFallbackData_ = std::make_shared<glm::fvec4>(0.0f);
+	pass.morphFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+		Kld::BUFFER_USAGE_STORAGE, pass.morphFallbackData_.get(), pass.morphFallbackData_);
+	const InstanceRecord identityInstance {};
+	const std::array<glm::fvec4, InstanceTexels> packedIdentity =
+		instanceTexels(std::span<const InstanceRecord>(&identityInstance, 1u)).size() == InstanceTexels
+		? std::array<glm::fvec4, InstanceTexels> {
+			glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f),
+			glm::fvec4(0.0f, 1.0f, 0.0f, 0.0f),
+			glm::fvec4(0.0f, 0.0f, 1.0f, 0.0f),
+			glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f),
+			glm::fvec4(1.0f, 1.0f, 1.0f, 1.0f),
+		}
+		: std::array<glm::fvec4, InstanceTexels> {};
+	pass.instanceFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(
+		packedIdentity.begin(), packedIdentity.end());
+	pass.instanceFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(pass.instanceFallbackData_->size() * sizeof(glm::fvec4)),
+		Kld::BUFFER_USAGE_STORAGE, pass.instanceFallbackData_->data(),
+		pass.instanceFallbackData_);
 
 	const EmbeddedShader& comp = embeddedShader("deferred_lighting.comp");
 	auto lLayout = std::make_shared<LightingLayout>();
@@ -476,10 +685,13 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 	struct DrawBindings {
 		Kld::HandleId object = 0;
 		Kld::HandleId surface = 0;
+		Kld::HandleId morphUniforms = 0;
 		Kld::HandleId graphMaterialUniforms = 0;
 		Kld::HandleId graphFrameUniforms = 0;
 		Kld::HandleId pipelineId = 0;
 		bool isGraphMaterial = false;
+		bool isMorph = false;
+		bool isInstanced = false;
 	};
 	// Retain all per-draw Buffer handles on the pass until the next recordGeometry() call so
 	// OpDestroyBuffer is not emitted before factory.submit() executes the recorded draws.
@@ -488,6 +700,8 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 	std::vector<DrawBindings> perDraw;
 	perDraw.reserve(draws.size());
 	const Kld::HandleId defaultPipelineId = gbufferPipeline_.id();
+	const Kld::HandleId morphPipelineId = gbufferMorphPipeline_.id();
+	const Kld::HandleId instancedPipelineId = gbufferInstancedPipeline_.id();
 	const Kld::FrontFace frontFace =
 		factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise);
 	for (const DeferredDraw& draw : draws) {
@@ -568,6 +782,23 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 				bindings.pipelineId = draw.pipelineCache->acquire(
 					*factory_, "LotteDeferredGBufferCustom", *draw.customPipeline, state,
 					frontFace, &gbufferLayout_->binding);
+			} else if (draw.morph != nullptr && draw.morph->isValid() && draw.morphSet != nullptr) {
+				draw.morph->recordUpdateWeights(factory_->commands(), *draw.morphSet);
+				auto morphData = std::make_shared<MorphUniforms>(
+					draw.morph->uniforms(draw.morphVertexBase));
+				const void* morphPtr = morphData.get();
+				factory_->retain(std::move(morphData));
+				Buffer morphBuf = factory_->createBuffer(
+					static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+					Kld::BUFFER_USAGE_UNIFORM, morphPtr);
+				bindings.morphUniforms = morphBuf.id();
+				lastGeometryBuffers_.push_back(std::move(morphBuf));
+				bindings.isMorph = true;
+				bindings.pipelineId = morphPipelineId;
+			} else if (draw.instanceBuffer != 0u && draw.instanceCount > 0u
+				&& draw.range.instanceCount <= draw.instanceCount) {
+				bindings.isInstanced = true;
+				bindings.pipelineId = instancedPipelineId;
 			}
 		}
 		perDraw.push_back(bindings);
@@ -683,8 +914,30 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 4u, perDraw[i].object, 0u,
 				static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
-		recordBind(commands, draw.mesh);
-		recordDraw(commands, draw.mesh, draw.range);
+		if (perDraw[i].isMorph) {
+			commands.push({ Kld::Opcode::BindUniformBuffer,
+				{ .opBindUniformBuffer = { 5u, perDraw[i].morphUniforms, 0u,
+					static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+			if (draw.morph != nullptr && draw.morph->isValid()) {
+				draw.morph->recordBind(commands, 6u);
+			} else {
+				commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 6u, morphFallback_.id(), 0u,
+						static_cast<std::uint32_t>(sizeof(glm::fvec4)) } } });
+			}
+			recordBind(commands, draw.mesh);
+			recordDraw(commands, draw.mesh, draw.range);
+		} else if (perDraw[i].isInstanced) {
+			const std::uint32_t instBytes = static_cast<std::uint32_t>(
+				std::size_t(draw.instanceCount) * std::size_t(InstanceTexels) * sizeof(glm::fvec4));
+			commands.push({ Kld::Opcode::BindStorageBuffer,
+				{ .opBindStorageBuffer = { 1u, draw.instanceBuffer, 0u, instBytes } } });
+			recordBind(commands, draw.mesh);
+			recordDrawInstanced(commands, draw.mesh, draw.range);
+		} else {
+			recordBind(commands, draw.mesh);
+			recordDraw(commands, draw.mesh, draw.range);
+		}
 	}
 }
 
@@ -878,24 +1131,82 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 		{ .opBindStorageBuffer = { 3u, ltcTableBuffer_.id(), 0u,
 			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ltcTableData_->size()) } } });
-	litTarget_.bindStorage(0, Kld::StorageAccess::WriteOnly);
-	ambientTarget_.bindStorage(1, Kld::StorageAccess::WriteOnly);
+	litTarget_.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly, 0);
+	litTarget_.bindStorage(commands, 1, Kld::StorageAccess::WriteOnly, 2);
 
 	const std::uint32_t groupsX = (std::uint32_t(width_) + 7u) / 8u;
 	const std::uint32_t groupsY = (std::uint32_t(height_) + 7u) / 8u;
 	commands.push({ Kld::Opcode::DispatchCompute,
 		{ .opDispatchCompute = { groupsX, groupsY, 1u } } });
 
-	recordImageBarrier(commands, litTarget_.imageHandle(),
+	recordImageBarrier(commands, litImageHandle(),
 		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
 		Kld::PIPELINE_STAGE_COMPUTE_SHADER,
 		Kld::PIPELINE_STAGE_FRAGMENT_SHADER | Kld::PIPELINE_STAGE_COMPUTE_SHADER,
 		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
-	recordImageBarrier(commands, ambientTarget_.imageHandle(),
+	recordImageBarrier(commands, ambientImageHandle(),
 		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
 		Kld::PIPELINE_STAGE_COMPUTE_SHADER,
 		Kld::PIPELINE_STAGE_FRAGMENT_SHADER | Kld::PIPELINE_STAGE_COMPUTE_SHADER,
 		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+}
+
+void DeferredPass::recordPrepareForwardOverlay()
+{
+	if (!isValid()) {
+		throw std::logic_error("DeferredPass::recordPrepareForwardOverlay: pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+	recordImageBarrier(commands, litImageHandle(),
+		Kld::ResourceState::ShaderRead, Kld::ResourceState::ColorAttachment,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::ACCESS_SHADER_READ, Kld::ACCESS_COLOR_ATTACHMENT_WRITE);
+	recordImageBarrier(commands, normalImageHandle(),
+		Kld::ResourceState::ShaderRead, Kld::ResourceState::ColorAttachment,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::ACCESS_SHADER_READ, Kld::ACCESS_COLOR_ATTACHMENT_WRITE);
+	recordImageBarrier(commands, ambientImageHandle(),
+		Kld::ResourceState::ShaderRead, Kld::ResourceState::ColorAttachment,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::ACCESS_SHADER_READ, Kld::ACCESS_COLOR_ATTACHMENT_WRITE);
+	if (depthImageHandle() != 0) {
+		recordImageBarrier(commands, depthImageHandle(),
+			Kld::ResourceState::ShaderRead, Kld::ResourceState::DepthStencilAttachment,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::PIPELINE_STAGE_EARLY_FRAGMENT_TESTS | Kld::PIPELINE_STAGE_LATE_FRAGMENT_TESTS,
+			Kld::ACCESS_SHADER_READ,
+			Kld::ACCESS_DEPTH_STENCIL_READ | Kld::ACCESS_DEPTH_STENCIL_WRITE);
+	}
+}
+
+void DeferredPass::recordPreparePostResolve()
+{
+	if (!isValid()) {
+		throw std::logic_error("DeferredPass::recordPreparePostResolve: pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+	recordImageBarrier(commands, litImageHandle(),
+		Kld::ResourceState::ColorAttachment, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_COLOR_ATTACHMENT_WRITE, Kld::ACCESS_SHADER_READ);
+	recordImageBarrier(commands, normalImageHandle(),
+		Kld::ResourceState::ColorAttachment, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_COLOR_ATTACHMENT_WRITE, Kld::ACCESS_SHADER_READ);
+	recordImageBarrier(commands, ambientImageHandle(),
+		Kld::ResourceState::ColorAttachment, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_COLOR_ATTACHMENT_WRITE, Kld::ACCESS_SHADER_READ);
+	if (depthImageHandle() != 0) {
+		recordImageBarrier(commands, depthImageHandle(),
+			Kld::ResourceState::DepthStencilAttachment, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_LATE_FRAGMENT_TESTS,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+			Kld::ACCESS_DEPTH_STENCIL_WRITE, Kld::ACCESS_SHADER_READ);
+	}
 }
 
 void DeferredPass::recordWithWboit(std::span<const DeferredDraw> opaqueDraws,
@@ -908,7 +1219,7 @@ void DeferredPass::recordWithWboit(std::span<const DeferredDraw> opaqueDraws,
 	recordLighting(settings);
 	const FrameUniforms frame = frameUniformsOf(settings.camera, settings.sun);
 	wboit.recordEmit(frame, transparentDraws);
-	wboit.record(litTarget_.imageHandle());
+	wboit.record(litImageHandle());
 }
 
 } // namespace Gfx
