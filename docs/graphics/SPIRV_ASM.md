@@ -2,9 +2,8 @@
 
 *Building shader modules in `uint32_t` from code - no text in, no compiler anywhere*
 
-Status: experiment foundation - Milestones **(i)-(iv)** of §5 are implemented and tested; **code generation from the
-node graph is not**, and is deliberately left undesigned (§7). Audience: whoever
-picks this up next - and that is the point of the note.
+Status: Milestones **(i)-(v)** of §5 are implemented and tested on `feat/spirv-node-graph`.
+Audience: whoever picks this up next (integrating graph-assembled material pipelines into Lotte's renderer or editor).
 
 ## 1. What this is, and what it refuses to be
 
@@ -48,7 +47,11 @@ editor; never a production-grade shader compiler.
         ┌──────────────▼───────────────┐
         │ Graph model + registry       │   Lib/SpirvAsm/Graph/{Graph,NodeRegistry}.hpp
         └──────────────┬───────────────┘
-                       │ lower  ← milestone (v): NOT IMPLEMENTED
+                       │ lower  ← milestone (v): IMPLEMENTED
+        ┌──────────────▼───────────────┐
+        │ flattener + SPIR-V emitter   │   Lib/SpirvAsm/Graph/CodeGen.{hpp,cpp}
+        └──────────────┬───────────────┘
+                       │ uint32_t words + GeneratedLayout
         ┌──────────────▼───────────────┐
         │ module writer                │   Lib/SpirvAsm/ModuleWriter.{hpp,cpp}
         └──────────────┬───────────────┘
@@ -71,23 +74,50 @@ exercises the real codec rather than a copy of it.
 - `PortType` - `Float`, `Vec2`, `Vec3`, `Vec4`, `Colour`, `Mat4`, `Texture2D`, `Sampler`.
   `Colour` is a `Vec4` *with intent*: the validator lets one feed the other in either
   direction, so the editor can draw a colour picker without splitting the type system.
-- `NodeKind` - `Output`, `Constant`, `Time`, `Add`, `Multiply`, `TextureSample`.
-- `Node { id, kind, parameters }` - literals live in `parameters` (a `Constant` holds
-  its RGBA), which keeps the format stable when a kind gains a parameter.
-- `Link { fromNode, fromPort, toNode, toPort }` - port indices into the registry row.
-- `Graph { nodes, links }` with defaulted `operator==`.
-- `Stage` - `Fragment` (modelled) and `Vertex` (not modelled: its sink would be a clip
-  position, which is an open question in §7).
+- `NodeKind` - the original 6 kinds (`Output`, `Constant`, `Time`, `Add`, `Multiply`,
+  `TextureSample`) plus Milestone (v)'s Blender-style catalogue:
+  - Sink: `SurfaceOutput` (4-MRT G-buffer matching `Lib/Lotte/Shaders/gbuffer.frag.hlsl`).
+  - Inputs / parameters / resources: `ConstantFloat`, `ConstantVec2`, `ConstantVec3`,
+    `TexCoord`, `Geometry`, `UniformParam`, `TextureInput`.
+  - Scalar math: `FloatAdd`, `FloatSubtract`, `FloatMultiply`, `FloatDivide`, `FloatMin`,
+    `FloatMax`, `FloatClamp`, `FloatMix`, `FloatSmoothstep`, `FloatPower`, `FloatSqrt`,
+    `FloatAbs`, `FloatFloor`, `FloatFract`, `FloatSin`, `FloatCos`, `FloatStep`,
+    `FloatNegate`, `FloatOneMinus`.
+  - Vector & colour math: `Subtract`, `Divide`, `Mix`, `Clamp`, `Vec3Add`, `Vec3Subtract`,
+    `Vec3Multiply`, `Vec3Scale`, `Vec3Mix`, `Vec3Dot`, `Vec3Cross`, `Vec3Normalize`,
+    `Vec3Length`, `Vec3Reflect`, `CombineVec2`, `SeparateVec2`, `CombineVec3`,
+    `SeparateVec3`, `CombineVec4`, `SeparateVec4`, `CombineColour`, `SeparateColour`,
+    `SrgbToLinear`, `LinearToSrgb`, `Luminance`.
+  - Surface & procedural helpers: `NormalMap`, `UvTransform`, `Fresnel`, `CheckerTexture`,
+    `ValueNoise2D`.
+  - Composite node groups: `GroupInput`, `GroupOutput`, `GroupInstance`.
+- `CompositeNodeDef { name, inputs, outputs, nodes, links }` - user-supplied reusable
+  sub-graphs that may nest arbitrarily (depth limit 32; cycles rejected). `flattenGraph()`
+  expands every `GroupInstance` inline, prunes nodes unreachable from the sink, and
+  topologically sorts the DAG.
+- `Node { id, kind, parameters, groupName }` - literals live in `parameters`, and
+  `groupName` targets a `CompositeNodeDef` when `kind == NodeKind::GroupInstance`.
+- `Link { fromNode, fromPort, toNode, toPort }` - port indices into the registry row or
+  dynamic group port list.
+- `Graph { nodes, links, groups }` with defaulted `operator==`.
+- `Stage` - `Fragment` (modelled and lowered) and `Vertex` (not modelled yet; rejected cleanly).
 
 `Lib/SpirvAsm/Graph/NodeRegistry.hpp` holds the catalogue and one name table per
 vocabulary - `nodeKindName`/`parseNodeKind`, `portTypeName`/`parsePortType` - plus
-`validateGraph()`, which reports `DuplicateNodeId`, `UnknownNode`, `PortOutOfRange`
-and `TypeMismatch` as structured `GraphProblem`s (never formatted text: the UI decides
-how to show them). `NodeType::labelKey` is a **localisation key**
-(`spirv_graph.node.multiply`), never a caption - the same rule the GUI follows.
+`validateGraph()`, which reports `DuplicateNodeId`, `UnknownNode`, `PortOutOfRange`,
+`TypeMismatch`, `CycleDetected`, `UnknownGroup`, `GroupCycle` and `DuplicateGroupName` as
+structured `GraphProblem`s (never formatted text: the UI decides how to show them).
+`NodeType::labelKey` is a **localisation key** (`spirv_graph.node.multiply`), never a
+caption - the same rule the GUI follows.
 
-Deliberate omissions, all of them open for design: no control flow, no mutable state,
-no descriptor assignment, no type coercion beyond `Colour`↔`Vec4`.
+`Lib/SpirvAsm/Graph/CodeGen.hpp` exposes `flattenGraph()`, `computeTopologyHash()`, and
+`generate()`, returning both the SPIR-V 1.0 words and a reflected `GeneratedLayout`
+(`textures`, `uniforms`, `stageInputLocations`, `topologyHash`, `usesEarlyFragmentTests`,
+`usesFrameUniforms`, `materialUniformBytes`, `outputAttachmentCount`). Live `TextureInput`
+resources receive tight sequential bindings starting at `CodeGenOptions::firstTextureSlot`
+using Lotte's separate-texture (`set 0`) / separate-sampler (`set 1`) / UBO (`set 2`)
+convention. `topologyHash` is a 64-bit FNV-1a hash that intentionally excludes
+`UniformParam` default values so material instances share compiled binaries.
 
 ## 4. The JSON format
 
@@ -117,6 +147,7 @@ Rules the reader enforces, and why each one is strict:
 | `kind` goes through `parseNodeKind` | an unknown kind is an error; the format cannot invent vocabulary |
 | `id`, `fromNode`, `toNode` are `uint32`; port indices are `uint8` | the model's own types, so parsing cannot silently truncate |
 | `parameters` defaults to empty | a kind without literals writes nothing |
+| `groupName` and `groups` omitted when empty | keeps simple graphs byte-for-byte compatible with the original schema |
 | **unknown keys are ignored, missing required keys are errors** | forward-compatible for editors, strict about meaning |
 
 `fromJson()` does **not** validate structure: `validateGraph()` does, so a hand-built
@@ -135,7 +166,7 @@ on JSON.
 | (ii) | (i) plus reflection shows the SSBO binding; documented descriptor layout | **done** | `[spirv][asm][milestone-ii]`; `spirv-cross --reflect` on `storage_vertex.spv` |
 | (iii) | (ii) plus a fragment stage, reflection shows the colour output, SPIRV-Cross to GLSL succeeds | **done** | `[spirv][asm][milestone-iii]`; the tree's own `GL::spirvToGlsl` |
 | (iv) | 3-node graph -> JSON -> graph is `==`; schema documented; no codegen | **done** | `[spirv][graph][milestone-iv]`, `[spirv][graph][json]` |
-| (v) | generate a module from a graph | **not started, not designed** | `CodeGen.cpp` refuses with a diagnostic; `[spirv][graph][codegen]` asserts that |
+| (v) | generate a module from a graph | **done** | `[spirv][graph][codegen][milestone-v]`; `spirv-val`, SPIRV-Cross, `GL::spirvToGlsl` |
 
 Milestones (i)-(iii) are hand-assembled modules in `Lib/SpirvAsm/BuiltinModules.cpp`;
 they are not thrown away when (v) lands - they are the reference output a generator
@@ -231,62 +262,44 @@ Measured while building the milestones; each one cost time.
    `$$OUT_PWD/shaders/spirvasm/` so the CLI checks below can be re-run on the same
    bytes; nothing is written into the source tree.
 
-## 7. Open questions - the design space, deliberately undecided
+## 7. Design decisions resolved by Milestone (v) and remaining open questions
 
-These are the decisions the next session (or the user) should make. Each lists the
-options and what they cost; none is a recommendation.
+### 7.1 Types and coercion (resolved)
 
-### 7.1 Types and coercion
+- **Strict** for node links, except `Colour`↔`Vec4` (same 4-component representation).
+  Component packing/unpacking is explicit (`CombineVec*` / `SeparateVec*` /
+  `CombineColour` / `SeparateColour`).
 
-- **Strict** (only identical types connect): simplest, and the editor can grey out
-  illegal ports. Costs ergonomics - every `Float` would need an explicit `Splat` node.
-- **Implicit splat/widen** (`Float` -> `Vec4` replicates, `Vec3` -> `Vec4` appends 1.0):
-  matches how shader authors think, but a graph's meaning then depends on a rule table
-  that has to be documented and tested.
-- **Explicit conversion nodes** (`ToVec4`, `Swizzle`): no hidden rules, more nodes on
-  the canvas. This is what `Colour`↔`Vec4` already gestures at.
+### 7.2 Descriptor allocation (resolved)
 
-### 7.2 Descriptor allocation
+- **Generator-assigned tight sequential slots** for reachable `TextureInput` nodes
+  (starting at `CodeGenOptions::firstTextureSlot`), using Lotte's separate-texture
+  (`set 0`), separate-sampler (`set 1`), and uniform-buffer (`set 2`) convention.
+  Unreachable textures and `UniformParam`s are pruned before binding allocation. The host
+  consumes `GeneratedLayout` directly.
 
-- **Fixed slots per kind** (what the HAL does today: one flat `slot` per resource
-  kind, mapped to per-kind descriptor sets 0..5 on Vulkan): a `Texture2D` port becomes a slot
-  the registry declares. Simple, but two texture ports on one node collide unless the registry
-  carries the slot.
-- **Generator-assigned slots** in first-use order: no collisions, but the binding a
-  material uses then depends on graph topology, and the host must ask for the layout
-  instead of naming it.
-- **Declared slots in the graph** (a `Descriptor` node kind): the graph owns the
-  numbers, the generator only checks them. Closest to how Lotte writes shaders today.
+### 7.3 Control flow (partially resolved)
 
-### 7.3 Control flow
+- The graph remains a pure straight-line DAG with **nestable composite node groups**
+  (`CompositeNodeDef`), flattened inline with zero call overhead. The only branch emitted
+  is an optional structured `OpKill` on `SurfaceOutput::alphaCutoff`; when `alphaCutoff`
+  is unconnected, `EarlyFragmentTests` is emitted instead.
 
-The brief fixes the shape: structured only, no phi nodes, all mutation through
-`OpVariable`/`OpLoad`/`OpStore`. Open questions: does the model grow `If`/`For` nodes,
-sub-graphs (functions), or both? Where does the loop variable live - a variable node,
-which reintroduces state the model currently does not have?
+### 7.4 Serialization (unchanged)
 
-### 7.4 Serialization
+- JSON (`lotte-spirv-graph/1`) remains the authoring format; `groups` and `groupName` are
+  omitted when empty. A cooked binary format remains a future option.
 
-- **JSON (today)**: diffable, `nlohmann_json`, human-editable; ~3x the size of binary
-  and no canonical form (key order, float formatting).
-- **Bespoke binary**: canonical by construction, fast, opaque in a diff. Would need a
-  version tag, a string table and a round-trip test just like the JSON one.
-- **Both**, with JSON as the authoring format and binary as the cooked one - which is
-  how most engines end up, and which doubles the format surface now.
+### 7.5 Consumers (unchanged)
 
-### 7.5 Consumers
+- **C++ / `UnitTests`** today; integrating `GeneratedLayout` with Lotte's runtime
+  `GraphicsPipelineCache`, JavaScript bindings, and a GUI node editor are future steps.
 
-- **C++ only** for now (`UnitTests` links `libSpirvAsm.a`; nothing ships).
-- **JavaScript** next: the Sandbox binds C++ to QuickJS, and the graph is plain data
-  precisely so it can be built from a script - but the SPIR-V binding is not written.
-- **GUI third**: a Lotte editor needs node visuals, port hit-testing and undo; none of
-  that belongs in this library, which is why `labelKey` exists instead of captions.
+### 7.6 What "Output" means per stage (fragment resolved)
 
-### 7.6 What "Output" means per stage
-
-A fragment graph writes a colour. A vertex graph would write a clip position, which
-needs either a second sink kind (`PositionOutput`) or a parameter on `Output`. The
-stage enum exists; the sink does not. Undecided on purpose.
+- Fragment graphs choose between `Output` (single RGBA target at `location 0`) and
+  `SurfaceOutput` (4-MRT G-buffer matching `gbuffer.frag.hlsl` and `lambert.vert.hlsl`
+  stage input locations 0..6). Vertex graph lowering remains open.
 
 ## 8. Build, run, verify
 

@@ -1,37 +1,1683 @@
 /**
  * @file CodeGen.cpp
- * @brief The graph-to-SPIR-V stub: validate, then refuse with a reason.
- *
- * When milestone (v) starts, this file grows one lowering function per `NodeKind`
- * and the `TODO` markers below name the questions that have to be answered first.
+ * @brief Graph flattening, topology hashing and pure-SSA Vulkan 1.0 SPIR-V emitter.
  */
 #include "CodeGen.hpp"
 #include "NodeRegistry.hpp"
+#include "../ModuleWriter.hpp"
+#include <spirv/1.0/GLSL.std.450.h>
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace Spirv::Graph {
+namespace {
 
-CodeGenResult generate(const Graph& graph, const CodeGenOptions& options)
+constexpr std::uint32_t kMaxGroupDepth = 32;
+constexpr float kMinRoughness = 0.045f;
+
+// --- Stage input locations matching Lib/Lotte/Shaders/lambert.vert.hlsl ---
+enum class StageAttr : std::uint32_t {
+	Normal = 0,         // vec3
+	Colour = 1,         // vec4
+	WorldPosition = 2,  // vec3
+	Uv0 = 3,            // vec2
+	Tangent = 4,        // vec4
+	Uv1 = 5,            // vec2
+	ObjectPosition = 6, // vec3
+};
+
+/** @brief Reference to one node output port inside a flattened graph. */
+struct SourceRef {
+	std::uint32_t nodeId = 0;
+	std::uint8_t port = 0;
+};
+
+/** @brief Formats a GraphProblem concisely. */
+std::string formatProblem(const GraphProblem& problem)
 {
-	(void)options; // TODO(milestone-v): descriptor allocation is still undecided.
-	CodeGenResult result;
+	char line[160];
+	std::snprintf(line, sizeof(line), "graph is invalid: %s (node %u, link %u)",
+			graphIssueName(problem.issue), problem.nodeId, problem.linkIndex);
+	return line;
+}
+
+bool isSinkKind(NodeKind kind)
+{
+	return kind == NodeKind::Output || kind == NodeKind::SurfaceOutput;
+}
+
+float paramOr(const Node& node, std::size_t index, float fallback)
+{
+	return index < node.parameters.size() ? node.parameters[index] : fallback;
+}
+
+std::uint32_t paramIndexOf(const Node& node)
+{
+	if (node.parameters.empty()) {
+		return 0u;
+	}
+	const float raw = node.parameters[0];
+	return raw > 0.0f ? static_cast<std::uint32_t>(std::lround(raw)) : 0u;
+}
+
+/** @brief Finds the incoming link driving `(nodeId, inputPort)`, or nullptr. */
+const Link* findIncomingLink(const std::vector<Link>& links, std::uint32_t nodeId,
+		std::uint8_t inputPort)
+{
+	for (const Link& link : links) {
+		if (link.toNode == nodeId && link.toPort == inputPort) {
+			return &link;
+		}
+	}
+	return nullptr;
+}
+
+/** @brief Key for `(nodeId, port)` maps. */
+std::uint64_t portKey(std::uint32_t nodeId, std::uint8_t port)
+{
+	return (static_cast<std::uint64_t>(nodeId) << 8u) | static_cast<std::uint64_t>(port);
+}
+
+/** @brief Recursive inline expansion state for `flattenGraph()`. */
+struct Flattener {
+	const Graph& root;
+	std::uint32_t nextId = 1;
+	std::vector<Node> nodes;
+	std::vector<Link> links;
+	std::string error;
+
+	bool expandScope(const std::vector<Node>& scopeNodes, const std::vector<Link>& scopeLinks,
+			const std::unordered_map<std::uint8_t, SourceRef>& outerInputs,
+			std::uint32_t depth,
+			std::unordered_map<std::uint8_t, SourceRef>& outGroupOutputs)
+	{
+		if (depth > kMaxGroupDepth) {
+			error = "composite group nesting depth exceeded limit";
+			return false;
+		}
+
+		// Local node lookup for resolving GroupInput/GroupInstance wires.
+		std::unordered_map<std::uint32_t, const Node*> byId;
+		for (const Node& n : scopeNodes) {
+			byId[n.id] = &n;
+		}
+
+		// Map every local node's output port `(localId, outPort)` to a flat SourceRef.
+		std::unordered_map<std::uint64_t, SourceRef> resolvedOutputs;
+		std::unordered_map<std::uint32_t, std::uint32_t> flatIdByLocal;
+
+		// Topologically order the scope nodes so GroupInstance inputs are resolved first.
+		std::unordered_map<std::uint32_t, std::size_t> indegree;
+		std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> outgoing;
+		for (const Node& n : scopeNodes) {
+			indegree[n.id] = 0;
+		}
+		for (const Link& l : scopeLinks) {
+			outgoing[l.fromNode].push_back(l.toNode);
+			++indegree[l.toNode];
+		}
+
+		std::vector<std::uint32_t> order;
+		order.reserve(scopeNodes.size());
+		std::vector<std::uint32_t> queue;
+		for (const Node& n : scopeNodes) {
+			if (indegree[n.id] == 0) {
+				queue.push_back(n.id);
+			}
+		}
+		while (!queue.empty()) {
+			const std::uint32_t cur = queue.back();
+			queue.pop_back();
+			order.push_back(cur);
+			for (const std::uint32_t dst : outgoing[cur]) {
+				if (--indegree[dst] == 0) {
+					queue.push_back(dst);
+				}
+			}
+		}
+		if (order.size() != scopeNodes.size()) {
+			error = "cycle detected while flattening graph";
+			return false;
+		}
+
+		for (const std::uint32_t localId : order) {
+			const Node& node = *byId.at(localId);
+
+			if (node.kind == NodeKind::GroupInput) {
+				if (depth == 0) {
+					error = "GroupInput is only valid inside a CompositeNodeDef";
+					return false;
+				}
+				for (const auto& [inPort, ref] : outerInputs) {
+					resolvedOutputs[portKey(localId, inPort)] = ref;
+				}
+				continue;
+			}
+
+			if (node.kind == NodeKind::GroupOutput) {
+				if (depth == 0) {
+					error = "GroupOutput is only valid inside a CompositeNodeDef";
+					return false;
+				}
+				for (const Link& l : scopeLinks) {
+					if (l.toNode != localId) {
+						continue;
+					}
+					const auto it = resolvedOutputs.find(portKey(l.fromNode, l.fromPort));
+					if (it != resolvedOutputs.end()) {
+						outGroupOutputs[l.toPort] = it->second;
+					}
+				}
+				continue;
+			}
+
+			if (node.kind == NodeKind::GroupInstance) {
+				const CompositeNodeDef* group = findGroup(root, node.groupName);
+				if (group == nullptr) {
+					error = "unknown composite group: " + node.groupName;
+					return false;
+				}
+				std::unordered_map<std::uint8_t, SourceRef> calleeInputs;
+				for (const Link& l : scopeLinks) {
+					if (l.toNode != localId) {
+						continue;
+					}
+					const auto it = resolvedOutputs.find(portKey(l.fromNode, l.fromPort));
+					if (it != resolvedOutputs.end()) {
+						calleeInputs[l.toPort] = it->second;
+					}
+				}
+				std::unordered_map<std::uint8_t, SourceRef> calleeOutputs;
+				if (!expandScope(group->nodes, group->links, calleeInputs, depth + 1,
+							calleeOutputs)) {
+					return false;
+				}
+				for (const auto& [outPort, ref] : calleeOutputs) {
+					resolvedOutputs[portKey(localId, outPort)] = ref;
+				}
+				continue;
+			}
+
+			// Concrete built-in node: emit into flat graph with a fresh ID.
+			Node flatNode;
+			flatNode.id = nextId++;
+			flatNode.kind = node.kind;
+			flatNode.parameters = node.parameters;
+			flatIdByLocal[localId] = flatNode.id;
+			nodes.push_back(std::move(flatNode));
+
+			const NodeType* type = nodeType(node.kind);
+			if (type != nullptr) {
+				for (std::size_t p = 0; p < type->outputs.size(); ++p) {
+					resolvedOutputs[portKey(localId, static_cast<std::uint8_t>(p))] =
+							SourceRef{flatIdByLocal[localId], static_cast<std::uint8_t>(p)};
+				}
+			}
+
+			// Connect incoming links using already-resolved sources.
+			for (const Link& l : scopeLinks) {
+				if (l.toNode != localId) {
+					continue;
+				}
+				const auto it = resolvedOutputs.find(portKey(l.fromNode, l.fromPort));
+				if (it != resolvedOutputs.end()) {
+					links.push_back(Link{it->second.nodeId, it->second.port,
+							flatIdByLocal[localId], l.toPort});
+				}
+			}
+		}
+
+		return true;
+	}
+};
+
+// --- FNV-1a 64-bit hashing helpers ---
+constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
+constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+
+void hashU32(std::uint64_t& h, std::uint32_t v)
+{
+	h ^= static_cast<std::uint64_t>(v);
+	h *= kFnvPrime;
+}
+
+void hashFloat(std::uint64_t& h, float f)
+{
+	// Normalize -0.0f to +0.0f so equivalent constants hash identically.
+	const float normalized = (f == 0.0f) ? 0.0f : f;
+	hashU32(h, std::bit_cast<std::uint32_t>(normalized));
+}
+
+// --- Ordered section buffer for SPIR-V 1.0 emission ---
+struct SpirvSection {
+	std::vector<Word> words;
+
+	void op(spv::Op opcode, std::initializer_list<Word> operands = {})
+	{
+		const Word count = static_cast<Word>(operands.size() + 1);
+		words.push_back((count << 16u) | Spirv::word(opcode));
+		words.insert(words.end(), operands.begin(), operands.end());
+	}
+
+	void opSpan(spv::Op opcode, std::span<const Word> operands)
+	{
+		const Word count = static_cast<Word>(operands.size() + 1);
+		words.push_back((count << 16u) | Spirv::word(opcode));
+		words.insert(words.end(), operands.begin(), operands.end());
+	}
+
+	void opLiteralString(spv::Op opcode, std::string_view text)
+	{
+		std::vector<Word> ops;
+		const std::size_t bytes = text.size() + 1;
+		const std::size_t wordCount = (bytes + 3) / 4;
+		ops.resize(wordCount, 0u);
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			ops[i / 4] |= static_cast<Word>(static_cast<unsigned char>(text[i]))
+					<< ((i % 4) * 8u);
+		}
+		opSpan(opcode, ops);
+	}
+
+	void opWithName(spv::Op opcode, std::initializer_list<Word> prefix, Word id,
+			std::string_view text, std::initializer_list<Word> suffix = {})
+	{
+		std::vector<Word> ops(prefix.begin(), prefix.end());
+		ops.push_back(id);
+		const std::size_t base = ops.size();
+		const std::size_t bytes = text.size() + 1;
+		ops.resize(base + (bytes + 3) / 4, 0u);
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			ops[base + (i / 4)] |= static_cast<Word>(static_cast<unsigned char>(text[i]))
+					<< ((i % 4) * 8u);
+		}
+		ops.insert(ops.end(), suffix.begin(), suffix.end());
+		opSpan(opcode, ops);
+	}
+
+	void opMemberName(Word structId, Word member, std::string_view text)
+	{
+		std::vector<Word> ops{structId, member};
+		const std::size_t base = ops.size();
+		const std::size_t bytes = text.size() + 1;
+		ops.resize(base + (bytes + 3) / 4, 0u);
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			ops[base + (i / 4)] |= static_cast<Word>(static_cast<unsigned char>(text[i]))
+					<< ((i % 4) * 8u);
+		}
+		opSpan(spv::Op::OpMemberName, ops);
+	}
+};
+
+/** @brief Emits a complete Vulkan 1.0 fragment SPIR-V module from a flattened DAG. */
+struct SpirvBuilder {
+	const Graph& flat;
+	const CodeGenOptions& options;
+	GeneratedLayout layout;
+
+	Word nextId = 1;
+	SpirvSection capabilities;
+	SpirvSection extInstImports;
+	SpirvSection memoryModel;
+	SpirvSection entryPoints;
+	SpirvSection executionModes;
+	SpirvSection names;
+	SpirvSection decorations;
+	SpirvSection typesConstsVars;
+	SpirvSection body;
+
+	// Core type ids.
+	Word voidTy = 0;
+	Word boolTy = 0;
+	Word floatTy = 0;
+	Word uintTy = 0;
+	Word vec2Ty = 0;
+	Word vec3Ty = 0;
+	Word vec4Ty = 0;
+	Word bvec2Ty = 0;
+	Word bvec3Ty = 0;
+	Word bvec4Ty = 0;
+	Word image2DTy = 0;
+	Word samplerTy = 0;
+	Word sampledImage2DTy = 0;
+	Word glslStd450 = 0;
+	bool usesGlslStd450 = false;
+
+	// Caches.
+	std::map<std::pair<Word, Word>, Word> ptrTypes;
+	std::unordered_map<std::uint32_t, Word> floatConsts;
+	std::unordered_map<std::uint32_t, Word> uintConsts;
+	std::map<std::tuple<std::uint32_t, std::uint32_t>, Word> vec2Consts;
+	std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Word> vec3Consts;
+	std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>, Word>
+			vec4Consts;
+
+	// Interfaces and resources.
+	std::map<StageAttr, Word> stageInputVars;
+	std::vector<Word> interfaceVars;
+	std::map<std::uint32_t, std::pair<Word, Word>> textureVars; // paramIndex -> (image, sampler)
+	std::map<std::uint32_t, std::uint32_t> uniformSlots;        // paramIndex -> slot index
+	Word frameUboVar = 0;
+	Word materialUboVar = 0;
+
+	// Node output value map `(nodeId, outPort) -> SSA value id`.
+	std::unordered_map<std::uint64_t, Word> valueIds;
+	// TextureInput node id -> paramIndex (for TextureSample pairing).
+	std::unordered_map<std::uint32_t, std::uint32_t> texInputParamByNode;
+	// Output ports actually consumed by at least one link in the flattened graph.
+	std::unordered_set<std::uint64_t> usedOutputs;
+
+	std::string error;
+
+	SpirvBuilder(const Graph& g, const CodeGenOptions& opt) : flat(g), options(opt) {}
+
+	Word alloc() { return nextId++; }
+
+	void ensureBaseTypes()
+	{
+		voidTy = alloc();
+		boolTy = alloc();
+		floatTy = alloc();
+		uintTy = alloc();
+		vec2Ty = alloc();
+		vec3Ty = alloc();
+		vec4Ty = alloc();
+		bvec2Ty = alloc();
+		bvec3Ty = alloc();
+		bvec4Ty = alloc();
+		typesConstsVars.op(spv::Op::OpTypeVoid, {voidTy});
+		typesConstsVars.op(spv::Op::OpTypeBool, {boolTy});
+		typesConstsVars.op(spv::Op::OpTypeFloat, {floatTy, 32u});
+		typesConstsVars.op(spv::Op::OpTypeInt, {uintTy, 32u, 0u});
+		typesConstsVars.op(spv::Op::OpTypeVector, {vec2Ty, floatTy, 2u});
+		typesConstsVars.op(spv::Op::OpTypeVector, {vec3Ty, floatTy, 3u});
+		typesConstsVars.op(spv::Op::OpTypeVector, {vec4Ty, floatTy, 4u});
+		typesConstsVars.op(spv::Op::OpTypeVector, {bvec2Ty, boolTy, 2u});
+		typesConstsVars.op(spv::Op::OpTypeVector, {bvec3Ty, boolTy, 3u});
+		typesConstsVars.op(spv::Op::OpTypeVector, {bvec4Ty, boolTy, 4u});
+	}
+
+	Word ensureGlslStd450()
+	{
+		if (!usesGlslStd450) {
+			usesGlslStd450 = true;
+			glslStd450 = alloc();
+			extInstImports.opWithName(spv::Op::OpExtInstImport, {}, glslStd450, "GLSL.std.450");
+		}
+		return glslStd450;
+	}
+
+	Word ptrType(spv::StorageClass sc, Word pointee)
+	{
+		const auto key = std::make_pair(Spirv::word(sc), pointee);
+		if (const auto it = ptrTypes.find(key); it != ptrTypes.end()) {
+			return it->second;
+		}
+		const Word id = alloc();
+		typesConstsVars.op(spv::Op::OpTypePointer, {id, Spirv::word(sc), pointee});
+		ptrTypes[key] = id;
+		return id;
+	}
+
+	Word constFloat(float v)
+	{
+		const float norm = (v == 0.0f) ? 0.0f : v;
+		const std::uint32_t bits = std::bit_cast<std::uint32_t>(norm);
+		if (const auto it = floatConsts.find(bits); it != floatConsts.end()) {
+			return it->second;
+		}
+		const Word id = alloc();
+		typesConstsVars.op(spv::Op::OpConstant, {floatTy, id, bits});
+		floatConsts[bits] = id;
+		return id;
+	}
+
+	Word constUint(std::uint32_t v)
+	{
+		if (const auto it = uintConsts.find(v); it != uintConsts.end()) {
+			return it->second;
+		}
+		const Word id = alloc();
+		typesConstsVars.op(spv::Op::OpConstant, {uintTy, id, v});
+		uintConsts[v] = id;
+		return id;
+	}
+
+	Word constVec2(float x, float y)
+	{
+		const auto key = std::make_tuple(std::bit_cast<std::uint32_t>(x == 0.0f ? 0.0f : x),
+				std::bit_cast<std::uint32_t>(y == 0.0f ? 0.0f : y));
+		if (const auto it = vec2Consts.find(key); it != vec2Consts.end()) {
+			return it->second;
+		}
+		const Word cx = constFloat(x);
+		const Word cy = constFloat(y);
+		const Word id = alloc();
+		typesConstsVars.op(spv::Op::OpConstantComposite, {vec2Ty, id, cx, cy});
+		vec2Consts[key] = id;
+		return id;
+	}
+
+	Word constVec3(float x, float y, float z)
+	{
+		const auto key = std::make_tuple(std::bit_cast<std::uint32_t>(x == 0.0f ? 0.0f : x),
+				std::bit_cast<std::uint32_t>(y == 0.0f ? 0.0f : y),
+				std::bit_cast<std::uint32_t>(z == 0.0f ? 0.0f : z));
+		if (const auto it = vec3Consts.find(key); it != vec3Consts.end()) {
+			return it->second;
+		}
+		const Word cx = constFloat(x);
+		const Word cy = constFloat(y);
+		const Word cz = constFloat(z);
+		const Word id = alloc();
+		typesConstsVars.op(spv::Op::OpConstantComposite, {vec3Ty, id, cx, cy, cz});
+		vec3Consts[key] = id;
+		return id;
+	}
+
+	Word constVec4(float x, float y, float z, float w)
+	{
+		const auto key = std::make_tuple(std::bit_cast<std::uint32_t>(x == 0.0f ? 0.0f : x),
+				std::bit_cast<std::uint32_t>(y == 0.0f ? 0.0f : y),
+				std::bit_cast<std::uint32_t>(z == 0.0f ? 0.0f : z),
+				std::bit_cast<std::uint32_t>(w == 0.0f ? 0.0f : w));
+		if (const auto it = vec4Consts.find(key); it != vec4Consts.end()) {
+			return it->second;
+		}
+		const Word cx = constFloat(x);
+		const Word cy = constFloat(y);
+		const Word cz = constFloat(z);
+		const Word cw = constFloat(w);
+		const Word id = alloc();
+		typesConstsVars.op(spv::Op::OpConstantComposite, {vec4Ty, id, cx, cy, cz, cw});
+		vec4Consts[key] = id;
+		return id;
+	}
+
+	Word attrType(StageAttr attr) const
+	{
+		switch (attr) {
+		case StageAttr::Uv0:
+		case StageAttr::Uv1:
+			return vec2Ty;
+		case StageAttr::Normal:
+		case StageAttr::WorldPosition:
+		case StageAttr::ObjectPosition:
+			return vec3Ty;
+		case StageAttr::Colour:
+		case StageAttr::Tangent:
+			return vec4Ty;
+		}
+		return vec4Ty;
+	}
+
+	const char* attrName(StageAttr attr) const
+	{
+		switch (attr) {
+		case StageAttr::Normal:
+			return "inNormal";
+		case StageAttr::Colour:
+			return "inColour";
+		case StageAttr::WorldPosition:
+			return "inWorldPos";
+		case StageAttr::Uv0:
+			return "inUv0";
+		case StageAttr::Tangent:
+			return "inTangent";
+		case StageAttr::Uv1:
+			return "inUv1";
+		case StageAttr::ObjectPosition:
+			return "inObjectPos";
+		}
+		return "inAttr";
+	}
+
+	Word loadStageAttr(StageAttr attr)
+	{
+		Word varId = 0;
+		const Word ty = attrType(attr);
+		if (const auto it = stageInputVars.find(attr); it != stageInputVars.end()) {
+			varId = it->second;
+		} else {
+			varId = alloc();
+			const Word pTy = ptrType(spv::StorageClass::Input, ty);
+			typesConstsVars.op(spv::Op::OpVariable, {pTy, varId, Spirv::word(spv::StorageClass::Input)});
+			decorations.op(spv::Op::OpDecorate,
+					{varId, Spirv::word(spv::Decoration::Location), Spirv::word(attr)});
+			names.opWithName(spv::Op::OpName, {}, varId, attrName(attr));
+			stageInputVars[attr] = varId;
+			interfaceVars.push_back(varId);
+		}
+		const Word res = alloc();
+		body.op(spv::Op::OpLoad, {ty, res, varId});
+		return res;
+	}
+
+	Word makeOutputVar(std::uint32_t location, std::string_view name)
+	{
+		const Word varId = alloc();
+		const Word pTy = ptrType(spv::StorageClass::Output, vec4Ty);
+		typesConstsVars.op(spv::Op::OpVariable,
+				{pTy, varId, Spirv::word(spv::StorageClass::Output)});
+		decorations.op(spv::Op::OpDecorate,
+				{varId, Spirv::word(spv::Decoration::Location), location});
+		names.opWithName(spv::Op::OpName, {}, varId, name);
+		interfaceVars.push_back(varId);
+		return varId;
+	}
+
+	void ensureTextureTypes()
+	{
+		if (image2DTy != 0) {
+			return;
+		}
+		image2DTy = alloc();
+		samplerTy = alloc();
+		sampledImage2DTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeImage,
+				{image2DTy, floatTy, Spirv::word(spv::Dim::Dim2D), 0u, 0u, 0u, 1u,
+						Spirv::word(spv::ImageFormat::Unknown)});
+		typesConstsVars.op(spv::Op::OpTypeSampler, {samplerTy});
+		typesConstsVars.op(spv::Op::OpTypeSampledImage, {sampledImage2DTy, image2DTy});
+	}
+
+	void declareResources()
+	{
+		// Gather unique reachable TextureInput, UniformParam and Time nodes.
+		std::set<std::uint32_t> texParams;
+		std::map<std::uint32_t, std::vector<float>> uniformDefaults;
+		bool needsTime = false;
+
+		for (const Node& node : flat.nodes) {
+			if (node.kind == NodeKind::TextureInput) {
+				const std::uint32_t p = paramIndexOf(node);
+				texParams.insert(p);
+				texInputParamByNode[node.id] = p;
+			} else if (node.kind == NodeKind::UniformParam) {
+				const std::uint32_t p = paramIndexOf(node);
+				if (uniformDefaults.find(p) == uniformDefaults.end()) {
+					uniformDefaults[p] = {
+						paramOr(node, 1, 0.0f),
+						paramOr(node, 2, 0.0f),
+						paramOr(node, 3, 0.0f),
+						paramOr(node, 4, 0.0f),
+					};
+				}
+			} else if (node.kind == NodeKind::Time) {
+				needsTime = true;
+			}
+		}
+
+		// Tight sequential texture/sampler slot allocation.
+		if (!texParams.empty()) {
+			ensureTextureTypes();
+			const Word pImg = ptrType(spv::StorageClass::UniformConstant, image2DTy);
+			const Word pSmp = ptrType(spv::StorageClass::UniformConstant, samplerTy);
+			std::uint32_t slot = options.firstTextureSlot;
+			for (const std::uint32_t p : texParams) {
+				const Word imgVar = alloc();
+				const Word smpVar = alloc();
+				typesConstsVars.op(spv::Op::OpVariable,
+						{pImg, imgVar, Spirv::word(spv::StorageClass::UniformConstant)});
+				typesConstsVars.op(spv::Op::OpVariable,
+						{pSmp, smpVar, Spirv::word(spv::StorageClass::UniformConstant)});
+
+				decorations.op(spv::Op::OpDecorate,
+						{imgVar, Spirv::word(spv::Decoration::DescriptorSet),
+								options.textureDescriptorSet});
+				decorations.op(spv::Op::OpDecorate,
+						{imgVar, Spirv::word(spv::Decoration::Binding), slot});
+				decorations.op(spv::Op::OpDecorate,
+						{smpVar, Spirv::word(spv::Decoration::DescriptorSet),
+								options.samplerDescriptorSet});
+				decorations.op(spv::Op::OpDecorate,
+						{smpVar, Spirv::word(spv::Decoration::Binding), slot});
+
+				char imgName[48];
+				char smpName[48];
+				std::snprintf(imgName, sizeof(imgName), "tex_%u", p);
+				std::snprintf(smpName, sizeof(smpName), "smp_%u", p);
+				names.opWithName(spv::Op::OpName, {}, imgVar, imgName);
+				names.opWithName(spv::Op::OpName, {}, smpVar, smpName);
+
+				textureVars[p] = {imgVar, smpVar};
+				layout.textures.push_back(GeneratedTextureBinding{
+						p, options.textureDescriptorSet, slot, options.samplerDescriptorSet, slot});
+				++slot;
+			}
+		}
+
+		// Conditional GraphFrameUniforms for Time.
+		if (needsTime) {
+			layout.usesFrameUniforms = true;
+			const Word structTy = alloc();
+			typesConstsVars.op(spv::Op::OpTypeStruct, {structTy, vec4Ty});
+			decorations.op(spv::Op::OpDecorate, {structTy, Spirv::word(spv::Decoration::Block)});
+			decorations.op(spv::Op::OpMemberDecorate,
+					{structTy, 0u, Spirv::word(spv::Decoration::Offset), 0u});
+			names.opWithName(spv::Op::OpName, {}, structTy, "GraphFrameUniforms");
+			names.opMemberName(structTy, 0u, "timeAndReserved");
+
+			const Word pStruct = ptrType(spv::StorageClass::Uniform, structTy);
+			frameUboVar = alloc();
+			typesConstsVars.op(spv::Op::OpVariable,
+					{pStruct, frameUboVar, Spirv::word(spv::StorageClass::Uniform)});
+			decorations.op(spv::Op::OpDecorate,
+					{frameUboVar, Spirv::word(spv::Decoration::DescriptorSet),
+							options.uniformDescriptorSet});
+			decorations.op(spv::Op::OpDecorate,
+					{frameUboVar, Spirv::word(spv::Decoration::Binding),
+							options.frameUniformBinding});
+			names.opWithName(spv::Op::OpName, {}, frameUboVar, "frameUniforms");
+		}
+
+		// Conditional deduplicated GraphMaterialUniforms for UniformParam.
+		if (!uniformDefaults.empty()) {
+			const Word countConst = constUint(static_cast<std::uint32_t>(uniformDefaults.size()));
+			const Word arrTy = alloc();
+			typesConstsVars.op(spv::Op::OpTypeArray, {arrTy, vec4Ty, countConst});
+			decorations.op(spv::Op::OpDecorate,
+					{arrTy, Spirv::word(spv::Decoration::ArrayStride), 16u});
+
+			const Word structTy = alloc();
+			typesConstsVars.op(spv::Op::OpTypeStruct, {structTy, arrTy});
+			decorations.op(spv::Op::OpDecorate, {structTy, Spirv::word(spv::Decoration::Block)});
+			decorations.op(spv::Op::OpMemberDecorate,
+					{structTy, 0u, Spirv::word(spv::Decoration::Offset), 0u});
+			names.opWithName(spv::Op::OpName, {}, structTy, "GraphMaterialUniforms");
+			names.opMemberName(structTy, 0u, "params");
+
+			const Word pStruct = ptrType(spv::StorageClass::Uniform, structTy);
+			materialUboVar = alloc();
+			typesConstsVars.op(spv::Op::OpVariable,
+					{pStruct, materialUboVar, Spirv::word(spv::StorageClass::Uniform)});
+			decorations.op(spv::Op::OpDecorate,
+					{materialUboVar, Spirv::word(spv::Decoration::DescriptorSet),
+							options.uniformDescriptorSet});
+			decorations.op(spv::Op::OpDecorate,
+					{materialUboVar, Spirv::word(spv::Decoration::Binding),
+							options.materialUniformBinding});
+			names.opWithName(spv::Op::OpName, {}, materialUboVar, "materialUniforms");
+
+			std::uint32_t slot = 0;
+			for (const auto& [p, def] : uniformDefaults) {
+				uniformSlots[p] = slot;
+				layout.uniforms.push_back(GeneratedUniformBinding{p, slot * 16u, def});
+				++slot;
+			}
+			layout.materialUniformBytes = slot * 16u;
+		}
+	}
+
+	// --- Emission helpers ---
+	Word extInst(Word resultTy, GLSLstd450 instr, std::initializer_list<Word> args)
+	{
+		const Word set = ensureGlslStd450();
+		const Word id = alloc();
+		std::vector<Word> ops{resultTy, id, set, static_cast<Word>(instr)};
+		ops.insert(ops.end(), args.begin(), args.end());
+		body.opSpan(spv::Op::OpExtInst, ops);
+		return id;
+	}
+
+	Word binOp(spv::Op opcode, Word resultTy, Word a, Word b)
+	{
+		const Word id = alloc();
+		body.op(opcode, {resultTy, id, a, b});
+		return id;
+	}
+
+	Word unaryOp(spv::Op opcode, Word resultTy, Word a)
+	{
+		const Word id = alloc();
+		body.op(opcode, {resultTy, id, a});
+		return id;
+	}
+
+	Word extract(Word resultTy, Word vec, Word component)
+	{
+		const Word id = alloc();
+		body.op(spv::Op::OpCompositeExtract, {resultTy, id, vec, component});
+		return id;
+	}
+
+	Word construct(Word resultTy, std::initializer_list<Word> components)
+	{
+		const Word id = alloc();
+		std::vector<Word> ops{resultTy, id};
+		ops.insert(ops.end(), components.begin(), components.end());
+		body.opSpan(spv::Op::OpCompositeConstruct, ops);
+		return id;
+	}
+
+	Word splat3(Word s) { return construct(vec3Ty, {s, s, s}); }
+	Word splat4(Word s) { return construct(vec4Ty, {s, s, s, s}); }
+
+	Word selectFloat(Word cond, Word a, Word b)
+	{
+		const Word id = alloc();
+		body.op(spv::Op::OpSelect, {floatTy, id, cond, a, b});
+		return id;
+	}
+
+	Word srgbChannelToLinear(Word c)
+	{
+		const Word safe = extInst(floatTy, GLSLstd450FMax, {c, constFloat(0.0f)});
+		const Word isLow = binOp(spv::Op::OpFOrdLessThanEqual, boolTy, safe, constFloat(0.04045f));
+		const Word lowVal = binOp(spv::Op::OpFDiv, floatTy, safe, constFloat(12.92f));
+		const Word shifted = binOp(spv::Op::OpFDiv, floatTy,
+				binOp(spv::Op::OpFAdd, floatTy, safe, constFloat(0.055f)), constFloat(1.055f));
+		const Word highVal = extInst(floatTy, GLSLstd450Pow, {shifted, constFloat(2.4f)});
+		return selectFloat(isLow, lowVal, highVal);
+	}
+
+	Word linearChannelToSrgb(Word c)
+	{
+		const Word safe = extInst(floatTy, GLSLstd450FMax, {c, constFloat(0.0f)});
+		const Word isLow =
+				binOp(spv::Op::OpFOrdLessThanEqual, boolTy, safe, constFloat(0.0031308f));
+		const Word lowVal = binOp(spv::Op::OpFMul, floatTy, safe, constFloat(12.92f));
+		const Word root =
+				extInst(floatTy, GLSLstd450Pow, {safe, constFloat(1.0f / 2.4f)});
+		const Word highVal = binOp(spv::Op::OpFSub, floatTy,
+				binOp(spv::Op::OpFMul, floatTy, root, constFloat(1.055f)), constFloat(0.055f));
+		return selectFloat(isLow, lowVal, highVal);
+	}
+
+	Word normalizeOr(Word v, Word fallback)
+	{
+		const Word lenSq = binOp(spv::Op::OpDot, floatTy, v, v);
+		const Word valid = binOp(spv::Op::OpFOrdGreaterThan, boolTy, lenSq, constFloat(1e-8f));
+		const Word safeLenSq = extInst(floatTy, GLSLstd450FMax, {lenSq, constFloat(1e-8f)});
+		const Word invLen = binOp(spv::Op::OpFDiv, floatTy, constFloat(1.0f),
+				extInst(floatTy, GLSLstd450Sqrt, {safeLenSq}));
+		const Word normV = binOp(spv::Op::OpVectorTimesScalar, vec3Ty, v, invLen);
+		const Word bvec = construct(bvec3Ty, {valid, valid, valid});
+		const Word id = alloc();
+		body.op(spv::Op::OpSelect, {vec3Ty, id, bvec, normV, fallback});
+		return id;
+	}
+
+	std::optional<Word> inputIfLinked(std::uint32_t nodeId, std::uint8_t port) const
+	{
+		const Link* l = findIncomingLink(flat.links, nodeId, port);
+		if (l == nullptr) {
+			return std::nullopt;
+		}
+		const auto it = valueIds.find(portKey(l->fromNode, l->fromPort));
+		if (it == valueIds.end()) {
+			return std::nullopt;
+		}
+		return it->second;
+	}
+
+	Word inputOr(std::uint32_t nodeId, std::uint8_t port, Word fallback) const
+	{
+		const auto v = inputIfLinked(nodeId, port);
+		return v.has_value() ? *v : fallback;
+	}
+
+	void setOut(std::uint32_t nodeId, std::uint8_t port, Word id)
+	{
+		valueIds[portKey(nodeId, port)] = id;
+	}
+
+	bool emitNode(const Node& node)
+	{
+		const Word id = node.id;
+		switch (node.kind) {
+		case NodeKind::Output:
+		case NodeKind::SurfaceOutput:
+			return true; // Handled after all producers.
+
+		case NodeKind::Constant:
+			setOut(id, 0,
+					constVec4(paramOr(node, 0, 0.0f), paramOr(node, 1, 0.0f),
+							paramOr(node, 2, 0.0f), paramOr(node, 3, 1.0f)));
+			return true;
+		case NodeKind::ConstantFloat:
+			setOut(id, 0, constFloat(paramOr(node, 0, 0.0f)));
+			return true;
+		case NodeKind::ConstantVec2:
+			setOut(id, 0, constVec2(paramOr(node, 0, 0.0f), paramOr(node, 1, 0.0f)));
+			return true;
+		case NodeKind::ConstantVec3:
+			setOut(id, 0,
+					constVec3(paramOr(node, 0, 0.0f), paramOr(node, 1, 0.0f),
+							paramOr(node, 2, 0.0f)));
+			return true;
+		case NodeKind::Time: {
+			const Word pVec4 = ptrType(spv::StorageClass::Uniform, vec4Ty);
+			const Word ptr = alloc();
+			body.op(spv::Op::OpAccessChain, {pVec4, ptr, frameUboVar, constUint(0u)});
+			const Word v = unaryOp(spv::Op::OpLoad, vec4Ty, ptr);
+			setOut(id, 0, extract(floatTy, v, 0u));
+			return true;
+		}
+		case NodeKind::TexCoord:
+			if (usedOutputs.count(portKey(id, 0)) != 0) {
+				setOut(id, 0, loadStageAttr(StageAttr::Uv0));
+			}
+			if (usedOutputs.count(portKey(id, 1)) != 0) {
+				setOut(id, 1, loadStageAttr(StageAttr::Uv1));
+			}
+			return true;
+		case NodeKind::Geometry:
+			if (usedOutputs.count(portKey(id, 0)) != 0) {
+				setOut(id, 0, loadStageAttr(StageAttr::WorldPosition));
+			}
+			if (usedOutputs.count(portKey(id, 1)) != 0) {
+				setOut(id, 1, loadStageAttr(StageAttr::Normal));
+			}
+			if (usedOutputs.count(portKey(id, 2)) != 0) {
+				setOut(id, 2, loadStageAttr(StageAttr::Tangent));
+			}
+			if (usedOutputs.count(portKey(id, 3)) != 0) {
+				setOut(id, 3, loadStageAttr(StageAttr::Colour));
+			}
+			if (usedOutputs.count(portKey(id, 4)) != 0) {
+				setOut(id, 4, loadStageAttr(StageAttr::ObjectPosition));
+			}
+			return true;
+		case NodeKind::UniformParam: {
+			const std::uint32_t p = paramIndexOf(node);
+			const std::uint32_t slot = uniformSlots.at(p);
+			const Word pVec4 = ptrType(spv::StorageClass::Uniform, vec4Ty);
+			const Word ptr = alloc();
+			body.op(spv::Op::OpAccessChain,
+					{pVec4, ptr, materialUboVar, constUint(0u), constUint(slot)});
+			const Word v = unaryOp(spv::Op::OpLoad, vec4Ty, ptr);
+			setOut(id, 0, v);
+			setOut(id, 1, extract(floatTy, v, 0u));
+			return true;
+		}
+		case NodeKind::TextureInput:
+			return true; // Paired at TextureSample sites.
+
+		case NodeKind::TextureSample: {
+			const Link* texLink = findIncomingLink(flat.links, id, 0);
+			if (texLink == nullptr) {
+				error = "TextureSample node has unconnected texture input";
+				return false;
+			}
+			const auto pIt = texInputParamByNode.find(texLink->fromNode);
+			if (pIt == texInputParamByNode.end()) {
+				error = "TextureSample texture input must come from a TextureInput node";
+				return false;
+			}
+			const auto [imgVar, smpVar] = textureVars.at(pIt->second);
+			const Word img = unaryOp(spv::Op::OpLoad, image2DTy, imgVar);
+			const Word smp = unaryOp(spv::Op::OpLoad, samplerTy, smpVar);
+			const Word combined = binOp(spv::Op::OpSampledImage, sampledImage2DTy, img, smp);
+			const Word uv = inputOr(id, 1, loadStageAttr(StageAttr::Uv0));
+			setOut(id, 0, binOp(spv::Op::OpImageSampleImplicitLod, vec4Ty, combined, uv));
+			return true;
+		}
+
+		// --- Vec4 math ---
+		case NodeKind::Add:
+			setOut(id, 0,
+					binOp(spv::Op::OpFAdd, vec4Ty, inputOr(id, 0, constVec4(0, 0, 0, 0)),
+							inputOr(id, 1, constVec4(0, 0, 0, 0))));
+			return true;
+		case NodeKind::Subtract:
+			setOut(id, 0,
+					binOp(spv::Op::OpFSub, vec4Ty, inputOr(id, 0, constVec4(0, 0, 0, 0)),
+							inputOr(id, 1, constVec4(0, 0, 0, 0))));
+			return true;
+		case NodeKind::Multiply:
+			setOut(id, 0,
+					binOp(spv::Op::OpFMul, vec4Ty, inputOr(id, 0, constVec4(1, 1, 1, 1)),
+							inputOr(id, 1, constVec4(1, 1, 1, 1))));
+			return true;
+		case NodeKind::Divide:
+			setOut(id, 0,
+					binOp(spv::Op::OpFDiv, vec4Ty, inputOr(id, 0, constVec4(1, 1, 1, 1)),
+							inputOr(id, 1, constVec4(1, 1, 1, 1))));
+			return true;
+		case NodeKind::Mix:
+			setOut(id, 0,
+					extInst(vec4Ty, GLSLstd450FMix,
+							{inputOr(id, 0, constVec4(0, 0, 0, 0)),
+									inputOr(id, 1, constVec4(1, 1, 1, 1)),
+									splat4(inputOr(id, 2, constFloat(0.5f)))}));
+			return true;
+		case NodeKind::Clamp:
+			setOut(id, 0,
+					extInst(vec4Ty, GLSLstd450FClamp,
+							{inputOr(id, 0, constVec4(0, 0, 0, 0)),
+									splat4(inputOr(id, 1, constFloat(0.0f))),
+									splat4(inputOr(id, 2, constFloat(1.0f)))}));
+			return true;
+
+		// --- Float math ---
+		case NodeKind::FloatAdd:
+			setOut(id, 0,
+					binOp(spv::Op::OpFAdd, floatTy, inputOr(id, 0, constFloat(0.0f)),
+							inputOr(id, 1, constFloat(0.0f))));
+			return true;
+		case NodeKind::FloatSubtract:
+			setOut(id, 0,
+					binOp(spv::Op::OpFSub, floatTy, inputOr(id, 0, constFloat(0.0f)),
+							inputOr(id, 1, constFloat(0.0f))));
+			return true;
+		case NodeKind::FloatMultiply:
+			setOut(id, 0,
+					binOp(spv::Op::OpFMul, floatTy, inputOr(id, 0, constFloat(1.0f)),
+							inputOr(id, 1, constFloat(1.0f))));
+			return true;
+		case NodeKind::FloatDivide:
+			setOut(id, 0,
+					binOp(spv::Op::OpFDiv, floatTy, inputOr(id, 0, constFloat(0.0f)),
+							inputOr(id, 1, constFloat(1.0f))));
+			return true;
+		case NodeKind::FloatMin:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450FMin,
+							{inputOr(id, 0, constFloat(0.0f)),
+									inputOr(id, 1, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatMax:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450FMax,
+							{inputOr(id, 0, constFloat(0.0f)),
+									inputOr(id, 1, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatClamp:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450FClamp,
+							{inputOr(id, 0, constFloat(0.0f)),
+									inputOr(id, 1, constFloat(0.0f)),
+									inputOr(id, 2, constFloat(1.0f))}));
+			return true;
+		case NodeKind::FloatMix:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450FMix,
+							{inputOr(id, 0, constFloat(0.0f)),
+									inputOr(id, 1, constFloat(1.0f)),
+									inputOr(id, 2, constFloat(0.5f))}));
+			return true;
+		case NodeKind::FloatSmoothstep:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450SmoothStep,
+							{inputOr(id, 0, constFloat(0.0f)),
+									inputOr(id, 1, constFloat(1.0f)),
+									inputOr(id, 2, constFloat(0.5f))}));
+			return true;
+		case NodeKind::FloatPower: {
+			const Word safe = extInst(floatTy, GLSLstd450FMax,
+					{inputOr(id, 0, constFloat(1.0f)), constFloat(0.0f)});
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450Pow, {safe, inputOr(id, 1, constFloat(1.0f))}));
+			return true;
+		}
+		case NodeKind::FloatSqrt: {
+			const Word safe = extInst(floatTy, GLSLstd450FMax,
+					{inputOr(id, 0, constFloat(0.0f)), constFloat(0.0f)});
+			setOut(id, 0, extInst(floatTy, GLSLstd450Sqrt, {safe}));
+			return true;
+		}
+		case NodeKind::FloatAbs:
+			setOut(id, 0, extInst(floatTy, GLSLstd450FAbs, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatFloor:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Floor, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatFract:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Fract, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatSin:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Sin, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatCos:
+			setOut(id, 0, extInst(floatTy, GLSLstd450Cos, {inputOr(id, 0, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatStep:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450Step,
+							{inputOr(id, 0, constFloat(0.5f)),
+									inputOr(id, 1, constFloat(0.0f))}));
+			return true;
+		case NodeKind::FloatNegate:
+			setOut(id, 0, unaryOp(spv::Op::OpFNegate, floatTy, inputOr(id, 0, constFloat(0.0f))));
+			return true;
+		case NodeKind::FloatOneMinus:
+			setOut(id, 0,
+					binOp(spv::Op::OpFSub, floatTy, constFloat(1.0f),
+							inputOr(id, 0, constFloat(0.0f))));
+			return true;
+
+		// --- Vec3 math ---
+		case NodeKind::Vec3Add:
+			setOut(id, 0,
+					binOp(spv::Op::OpFAdd, vec3Ty, inputOr(id, 0, constVec3(0, 0, 0)),
+							inputOr(id, 1, constVec3(0, 0, 0))));
+			return true;
+		case NodeKind::Vec3Subtract:
+			setOut(id, 0,
+					binOp(spv::Op::OpFSub, vec3Ty, inputOr(id, 0, constVec3(0, 0, 0)),
+							inputOr(id, 1, constVec3(0, 0, 0))));
+			return true;
+		case NodeKind::Vec3Multiply:
+			setOut(id, 0,
+					binOp(spv::Op::OpFMul, vec3Ty, inputOr(id, 0, constVec3(1, 1, 1)),
+							inputOr(id, 1, constVec3(1, 1, 1))));
+			return true;
+		case NodeKind::Vec3Scale:
+			setOut(id, 0,
+					binOp(spv::Op::OpVectorTimesScalar, vec3Ty,
+							inputOr(id, 0, constVec3(0, 0, 0)),
+							inputOr(id, 1, constFloat(1.0f))));
+			return true;
+		case NodeKind::Vec3Mix:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450FMix,
+							{inputOr(id, 0, constVec3(0, 0, 0)),
+									inputOr(id, 1, constVec3(1, 1, 1)),
+									splat3(inputOr(id, 2, constFloat(0.5f)))}));
+			return true;
+		case NodeKind::Vec3Dot:
+			setOut(id, 0,
+					binOp(spv::Op::OpDot, floatTy, inputOr(id, 0, constVec3(0, 0, 0)),
+							inputOr(id, 1, constVec3(0, 0, 0))));
+			return true;
+		case NodeKind::Vec3Cross:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450Cross,
+							{inputOr(id, 0, constVec3(1, 0, 0)),
+									inputOr(id, 1, constVec3(0, 1, 0))}));
+			return true;
+		case NodeKind::Vec3Normalize:
+			setOut(id, 0,
+					normalizeOr(inputOr(id, 0, constVec3(0, 1, 0)), constVec3(0, 1, 0)));
+			return true;
+		case NodeKind::Vec3Length:
+			setOut(id, 0,
+					extInst(floatTy, GLSLstd450Length, {inputOr(id, 0, constVec3(0, 0, 0))}));
+			return true;
+		case NodeKind::Vec3Reflect:
+			setOut(id, 0,
+					extInst(vec3Ty, GLSLstd450Reflect,
+							{inputOr(id, 0, constVec3(0, -1, 0)),
+									inputOr(id, 1, constVec3(0, 1, 0))}));
+			return true;
+
+		// --- Pack / unpack ---
+		case NodeKind::CombineVec2:
+			setOut(id, 0,
+					construct(vec2Ty,
+							{inputOr(id, 0, constFloat(0)), inputOr(id, 1, constFloat(0))}));
+			return true;
+		case NodeKind::SeparateVec2: {
+			const Word v = inputOr(id, 0, constVec2(0, 0));
+			setOut(id, 0, extract(floatTy, v, 0));
+			setOut(id, 1, extract(floatTy, v, 1));
+			return true;
+		}
+		case NodeKind::CombineVec3:
+			setOut(id, 0,
+					construct(vec3Ty,
+							{inputOr(id, 0, constFloat(0)), inputOr(id, 1, constFloat(0)),
+									inputOr(id, 2, constFloat(0))}));
+			return true;
+		case NodeKind::SeparateVec3: {
+			const Word v = inputOr(id, 0, constVec3(0, 0, 0));
+			setOut(id, 0, extract(floatTy, v, 0));
+			setOut(id, 1, extract(floatTy, v, 1));
+			setOut(id, 2, extract(floatTy, v, 2));
+			return true;
+		}
+		case NodeKind::CombineVec4:
+		case NodeKind::CombineColour:
+			setOut(id, 0,
+					construct(vec4Ty,
+							{inputOr(id, 0, constFloat(0)), inputOr(id, 1, constFloat(0)),
+									inputOr(id, 2, constFloat(0)),
+									inputOr(id, 3, constFloat(1))}));
+			return true;
+		case NodeKind::SeparateVec4:
+		case NodeKind::SeparateColour: {
+			const Word v = inputOr(id, 0, constVec4(0, 0, 0, 1));
+			setOut(id, 0, extract(floatTy, v, 0));
+			setOut(id, 1, extract(floatTy, v, 1));
+			setOut(id, 2, extract(floatTy, v, 2));
+			setOut(id, 3, extract(floatTy, v, 3));
+			return true;
+		}
+
+		// --- Colour transforms ---
+		case NodeKind::SrgbToLinear: {
+			const Word c = inputOr(id, 0, constVec4(0, 0, 0, 1));
+			setOut(id, 0,
+					construct(vec4Ty,
+							{srgbChannelToLinear(extract(floatTy, c, 0)),
+									srgbChannelToLinear(extract(floatTy, c, 1)),
+									srgbChannelToLinear(extract(floatTy, c, 2)),
+									extract(floatTy, c, 3)}));
+			return true;
+		}
+		case NodeKind::LinearToSrgb: {
+			const Word c = inputOr(id, 0, constVec4(0, 0, 0, 1));
+			setOut(id, 0,
+					construct(vec4Ty,
+							{linearChannelToSrgb(extract(floatTy, c, 0)),
+									linearChannelToSrgb(extract(floatTy, c, 1)),
+									linearChannelToSrgb(extract(floatTy, c, 2)),
+									extract(floatTy, c, 3)}));
+			return true;
+		}
+		case NodeKind::Luminance: {
+			const Word c = inputOr(id, 0, constVec4(0, 0, 0, 1));
+			const Word rgb = construct(vec3Ty,
+					{extract(floatTy, c, 0), extract(floatTy, c, 1), extract(floatTy, c, 2)});
+			setOut(id, 0, binOp(spv::Op::OpDot, floatTy, rgb, constVec3(0.2126f, 0.7152f, 0.0722f)));
+			return true;
+		}
+
+		// --- Surface & procedural helpers ---
+		case NodeKind::NormalMap: {
+			const Word sample = inputOr(id, 0, constVec3(0.5f, 0.5f, 1.0f));
+			const Word geomN =
+					normalizeOr(inputOr(id, 1, loadStageAttr(StageAttr::Normal)), constVec3(0, 1, 0));
+			const Word tangent = inputOr(id, 2, loadStageAttr(StageAttr::Tangent));
+			const Word strength = inputOr(id, 3, constFloat(1.0f));
+
+			const Word tXyz = construct(vec3Ty,
+					{extract(floatTy, tangent, 0), extract(floatTy, tangent, 1),
+							extract(floatTy, tangent, 2)});
+			const Word tW = extract(floatTy, tangent, 3);
+			const Word nDotT = binOp(spv::Op::OpDot, floatTy, geomN, tXyz);
+			const Word ortho = binOp(spv::Op::OpFSub, vec3Ty, tXyz,
+					binOp(spv::Op::OpVectorTimesScalar, vec3Ty, geomN, nDotT));
+			const Word t = normalizeOr(ortho, constVec3(1, 0, 0));
+			const Word handedness = selectFloat(
+					binOp(spv::Op::OpFOrdLessThan, boolTy, tW, constFloat(0.0f)),
+					constFloat(-1.0f), constFloat(1.0f));
+			const Word b = binOp(spv::Op::OpVectorTimesScalar, vec3Ty,
+					extInst(vec3Ty, GLSLstd450Cross, {geomN, t}), handedness);
+
+			const Word unpacked = binOp(spv::Op::OpFSub, vec3Ty,
+					binOp(spv::Op::OpVectorTimesScalar, vec3Ty, sample, constFloat(2.0f)),
+					constVec3(1, 1, 1));
+			const Word sx = binOp(spv::Op::OpFMul, floatTy, extract(floatTy, unpacked, 0), strength);
+			const Word sy = binOp(spv::Op::OpFMul, floatTy, extract(floatTy, unpacked, 1), strength);
+			const Word sz = extract(floatTy, unpacked, 2);
+			const Word mapped = binOp(spv::Op::OpFAdd, vec3Ty,
+					binOp(spv::Op::OpFAdd, vec3Ty,
+							binOp(spv::Op::OpVectorTimesScalar, vec3Ty, t, sx),
+							binOp(spv::Op::OpVectorTimesScalar, vec3Ty, b, sy)),
+					binOp(spv::Op::OpVectorTimesScalar, vec3Ty, geomN, sz));
+			setOut(id, 0, normalizeOr(mapped, geomN));
+			return true;
+		}
+		case NodeKind::UvTransform: {
+			const Word uv = inputOr(id, 0, loadStageAttr(StageAttr::Uv0));
+			const Word scale = inputOr(id, 1, constVec2(1, 1));
+			const Word offset = inputOr(id, 2, constVec2(0, 0));
+			const Word rot = inputOr(id, 3, constFloat(0.0f));
+			const Word scaled = binOp(spv::Op::OpFMul, vec2Ty, uv, scale);
+			const Word c = extInst(floatTy, GLSLstd450Cos, {rot});
+			const Word s = extInst(floatTy, GLSLstd450Sin, {rot});
+			const Word u = extract(floatTy, scaled, 0);
+			const Word v = extract(floatTy, scaled, 1);
+			const Word ru = binOp(spv::Op::OpFSub, floatTy,
+					binOp(spv::Op::OpFMul, floatTy, u, c), binOp(spv::Op::OpFMul, floatTy, v, s));
+			const Word rv = binOp(spv::Op::OpFAdd, floatTy,
+					binOp(spv::Op::OpFMul, floatTy, u, s), binOp(spv::Op::OpFMul, floatTy, v, c));
+			setOut(id, 0, binOp(spv::Op::OpFAdd, vec2Ty, construct(vec2Ty, {ru, rv}), offset));
+			return true;
+		}
+		case NodeKind::Fresnel: {
+			const Word n =
+					normalizeOr(inputOr(id, 0, loadStageAttr(StageAttr::Normal)), constVec3(0, 1, 0));
+			const Word v = normalizeOr(inputOr(id, 1, constVec3(0, 0, 1)), constVec3(0, 0, 1));
+			const Word ior = inputOr(id, 2, constFloat(1.5f));
+			const Word r0Num = binOp(spv::Op::OpFSub, floatTy, constFloat(1.0f), ior);
+			const Word r0Den = binOp(spv::Op::OpFAdd, floatTy, constFloat(1.0f), ior);
+			const Word r0Base = binOp(spv::Op::OpFDiv, floatTy, r0Num, r0Den);
+			const Word f0 = binOp(spv::Op::OpFMul, floatTy, r0Base, r0Base);
+			const Word ndv = extInst(floatTy, GLSLstd450FClamp,
+					{binOp(spv::Op::OpDot, floatTy, n, v), constFloat(0.0f), constFloat(1.0f)});
+			const Word om = binOp(spv::Op::OpFSub, floatTy, constFloat(1.0f), ndv);
+			const Word om5 = extInst(floatTy, GLSLstd450Pow, {om, constFloat(5.0f)});
+			const Word fres = binOp(spv::Op::OpFAdd, floatTy, f0,
+					binOp(spv::Op::OpFMul, floatTy,
+							binOp(spv::Op::OpFSub, floatTy, constFloat(1.0f), f0), om5));
+			setOut(id, 0, fres);
+			return true;
+		}
+		case NodeKind::CheckerTexture: {
+			const Word uv = inputOr(id, 0, loadStageAttr(StageAttr::Uv0));
+			const Word scale = inputOr(id, 1, constFloat(8.0f));
+			const Word colA = inputOr(id, 2, constVec4(0.8f, 0.8f, 0.8f, 1.0f));
+			const Word colB = inputOr(id, 3, constVec4(0.2f, 0.2f, 0.2f, 1.0f));
+			const Word scaled = binOp(spv::Op::OpVectorTimesScalar, vec2Ty, uv, scale);
+			const Word fx = extInst(floatTy, GLSLstd450Floor, {extract(floatTy, scaled, 0)});
+			const Word fy = extInst(floatTy, GLSLstd450Floor, {extract(floatTy, scaled, 1)});
+			const Word sum = binOp(spv::Op::OpFAdd, floatTy, fx, fy);
+			const Word parity = binOp(spv::Op::OpFMul, floatTy,
+					extInst(floatTy, GLSLstd450Fract,
+							{binOp(spv::Op::OpFMul, floatTy, sum, constFloat(0.5f))}),
+					constFloat(2.0f));
+			const Word factor = extInst(floatTy, GLSLstd450Step, {constFloat(0.5f), parity});
+			const Word colour = extInst(vec4Ty, GLSLstd450FMix, {colA, colB, splat4(factor)});
+			setOut(id, 0, colour);
+			setOut(id, 1, factor);
+			return true;
+		}
+		case NodeKind::ValueNoise2D: {
+			const Word uv = inputOr(id, 0, loadStageAttr(StageAttr::Uv0));
+			const Word scale = inputOr(id, 1, constFloat(8.0f));
+			const Word p = binOp(spv::Op::OpVectorTimesScalar, vec2Ty, uv, scale);
+			const Word ip = extInst(vec2Ty, GLSLstd450Floor, {p});
+			const Word fp = extInst(vec2Ty, GLSLstd450Fract, {p});
+			// Smoothstep Hermite curve f*f*(3 - 2*f)
+			const Word threeMinusTwoF = binOp(spv::Op::OpFSub, vec2Ty, constVec2(3.0f, 3.0f),
+					binOp(spv::Op::OpVectorTimesScalar, vec2Ty, fp, constFloat(2.0f)));
+			const Word u = binOp(spv::Op::OpFMul, vec2Ty,
+					binOp(spv::Op::OpFMul, vec2Ty, fp, fp), threeMinusTwoF);
+			const auto hash21 = [&](Word x, Word y) {
+				const Word d = binOp(spv::Op::OpDot, floatTy, construct(vec2Ty, {x, y}),
+						constVec2(127.1f, 311.7f));
+				return extInst(floatTy, GLSLstd450Fract,
+						{binOp(spv::Op::OpFMul, floatTy, extInst(floatTy, GLSLstd450Sin, {d}),
+								constFloat(43758.5453f))});
+			};
+			const Word ix = extract(floatTy, ip, 0);
+			const Word iy = extract(floatTy, ip, 1);
+			const Word ix1 = binOp(spv::Op::OpFAdd, floatTy, ix, constFloat(1.0f));
+			const Word iy1 = binOp(spv::Op::OpFAdd, floatTy, iy, constFloat(1.0f));
+			const Word a = hash21(ix, iy);
+			const Word b = hash21(ix1, iy);
+			const Word c = hash21(ix, iy1);
+			const Word d = hash21(ix1, iy1);
+			const Word ux = extract(floatTy, u, 0);
+			const Word uy = extract(floatTy, u, 1);
+			const Word ab = extInst(floatTy, GLSLstd450FMix, {a, b, ux});
+			const Word cd = extInst(floatTy, GLSLstd450FMix, {c, d, ux});
+			setOut(id, 0, extInst(floatTy, GLSLstd450FMix, {ab, cd, uy}));
+			return true;
+		}
+
+		case NodeKind::GroupInput:
+		case NodeKind::GroupOutput:
+		case NodeKind::GroupInstance:
+			error = "unflattened composite group node reached code generation";
+			return false;
+		}
+
+		error = "unsupported node kind in code generation";
+		return false;
+	}
+
+	bool emitSink(const Node& sink)
+	{
+		if (sink.kind == NodeKind::Output) {
+			const Word outColour = makeOutputVar(0u, "outColour");
+			const Word val = inputOr(sink.id, 0, constVec4(0.0f, 0.0f, 0.0f, 1.0f));
+			body.op(spv::Op::OpStore, {outColour, val});
+			layout.outputAttachmentCount = 1u;
+			layout.usesEarlyFragmentTests = true;
+			return true;
+		}
+
+		// SurfaceOutput: Lotte 4-MRT G-buffer matching Lib/Lotte/Shaders/gbuffer.frag.hlsl.
+		const Word outAlbedoMetal = makeOutputVar(0u, "outAlbedoMetal");
+		const Word outNormalRough = makeOutputVar(1u, "outNormalRoughness");
+		const Word outEmissiveAo = makeOutputVar(2u, "outEmissiveAo");
+		const Word outMeta = makeOutputVar(3u, "outMeta");
+
+		const Word base = inputOr(sink.id, 0, constVec4(1.0f, 1.0f, 1.0f, 1.0f));
+		const Word metallicRaw = inputOr(sink.id, 1, constFloat(0.0f));
+		const Word roughnessRaw = inputOr(sink.id, 2, constFloat(0.5f));
+		const Word normalRaw = inputIfLinked(sink.id, 3).has_value()
+				? *inputIfLinked(sink.id, 3)
+				: loadStageAttr(StageAttr::Normal);
+		const Word emissiveRaw = inputOr(sink.id, 4, constVec4(0.0f, 0.0f, 0.0f, 0.0f));
+		const Word occlusionRaw = inputOr(sink.id, 5, constFloat(1.0f));
+		const Word alphaRaw = inputIfLinked(sink.id, 6).has_value()
+				? *inputIfLinked(sink.id, 6)
+				: extract(floatTy, base, 3);
+		const std::optional<Word> cutoffOpt = inputIfLinked(sink.id, 7);
+
+		// Emit structured OpKill ONLY when alphaCutoff is actually wired.
+		if (cutoffOpt.has_value()) {
+			layout.usesEarlyFragmentTests = false;
+			const Word cmp = binOp(spv::Op::OpFOrdLessThan, boolTy, alphaRaw, *cutoffOpt);
+			const Word killBlock = alloc();
+			const Word mergeBlock = alloc();
+			body.op(spv::Op::OpSelectionMerge,
+					{mergeBlock, Spirv::word(spv::SelectionControlMask::MaskNone)});
+			body.op(spv::Op::OpBranchConditional, {cmp, killBlock, mergeBlock});
+			body.op(spv::Op::OpLabel, {killBlock});
+			body.op(spv::Op::OpKill);
+			body.op(spv::Op::OpLabel, {mergeBlock});
+		} else {
+			layout.usesEarlyFragmentTests = true;
+		}
+
+		// Location 0: vec4(saturate(baseColour.rgb), saturate(metallic))
+		const Word r = extInst(floatTy, GLSLstd450FClamp,
+				{extract(floatTy, base, 0), constFloat(0.0f), constFloat(1.0f)});
+		const Word g = extInst(floatTy, GLSLstd450FClamp,
+				{extract(floatTy, base, 1), constFloat(0.0f), constFloat(1.0f)});
+		const Word b = extInst(floatTy, GLSLstd450FClamp,
+				{extract(floatTy, base, 2), constFloat(0.0f), constFloat(1.0f)});
+		const Word m = extInst(floatTy, GLSLstd450FClamp,
+				{metallicRaw, constFloat(0.0f), constFloat(1.0f)});
+		body.op(spv::Op::OpStore, {outAlbedoMetal, construct(vec4Ty, {r, g, b, m})});
+
+		// Location 1: vec4(normalizeOr(normal) * 0.5 + 0.5, clamp(roughness, 0.045, 1.0))
+		const Word n = normalizeOr(normalRaw, constVec3(0.0f, 1.0f, 0.0f));
+		const Word nEnc = binOp(spv::Op::OpFAdd, vec3Ty,
+				binOp(spv::Op::OpVectorTimesScalar, vec3Ty, n, constFloat(0.5f)),
+				constVec3(0.5f, 0.5f, 0.5f));
+		const Word rough = extInst(floatTy, GLSLstd450FClamp,
+				{roughnessRaw, constFloat(kMinRoughness), constFloat(1.0f)});
+		body.op(spv::Op::OpStore,
+				{outNormalRough,
+						construct(vec4Ty,
+								{extract(floatTy, nEnc, 0), extract(floatTy, nEnc, 1),
+										extract(floatTy, nEnc, 2), rough})});
+
+		// Location 2: vec4(max(emissive.rgb, 0.0), saturate(occlusion))
+		const Word er = extInst(floatTy, GLSLstd450FMax,
+				{extract(floatTy, emissiveRaw, 0), constFloat(0.0f)});
+		const Word eg = extInst(floatTy, GLSLstd450FMax,
+				{extract(floatTy, emissiveRaw, 1), constFloat(0.0f)});
+		const Word eb = extInst(floatTy, GLSLstd450FMax,
+				{extract(floatTy, emissiveRaw, 2), constFloat(0.0f)});
+		const Word occ = extInst(floatTy, GLSLstd450FClamp,
+				{occlusionRaw, constFloat(0.0f), constFloat(1.0f)});
+		body.op(spv::Op::OpStore, {outEmissiveAo, construct(vec4Ty, {er, eg, eb, occ})});
+
+		// Location 3: vec4(uv0.xy, 0.0, 0.0)
+		const Word uv0 = loadStageAttr(StageAttr::Uv0);
+		body.op(spv::Op::OpStore,
+				{outMeta,
+						construct(vec4Ty,
+								{extract(floatTy, uv0, 0), extract(floatTy, uv0, 1),
+										constFloat(0.0f), constFloat(0.0f)})});
+
+		layout.outputAttachmentCount = 4u;
+		return true;
+	}
+
+	std::vector<Word> build(bool& okOut)
+	{
+		okOut = false;
+		ensureBaseTypes();
+		declareResources();
+		for (const Link& l : flat.links) {
+			usedOutputs.insert(portKey(l.fromNode, l.fromPort));
+		}
+
+		const Node* sink = nullptr;
+		for (const Node& node : flat.nodes) {
+			if (isSinkKind(node.kind)) {
+				sink = &node;
+				continue;
+			}
+			if (!emitNode(node)) {
+				return {};
+			}
+		}
+		if (sink == nullptr) {
+			error = "flattened graph has no sink node";
+			return {};
+		}
+		if (!emitSink(*sink)) {
+			return {};
+		}
+
+		// Record sorted emitted stage input locations.
+		for (const auto& [attr, varId] : stageInputVars) {
+			(void)varId;
+			layout.stageInputLocations.push_back(static_cast<std::uint32_t>(attr));
+		}
+
+		// Wrap function header and return.
+		const Word fnTy = alloc();
+		typesConstsVars.op(spv::Op::OpTypeFunction, {fnTy, voidTy});
+		const Word mainFn = alloc();
+		const Word entryBlock = alloc();
+		names.opWithName(spv::Op::OpName, {}, mainFn, "main");
+
+		SpirvSection functions;
+		functions.op(spv::Op::OpFunction,
+				{voidTy, mainFn, Spirv::word(spv::FunctionControlMask::MaskNone), fnTy});
+		functions.op(spv::Op::OpLabel, {entryBlock});
+		functions.words.insert(functions.words.end(), body.words.begin(), body.words.end());
+		functions.op(spv::Op::OpReturn);
+		functions.op(spv::Op::OpFunctionEnd);
+
+		// Header sections.
+		capabilities.op(spv::Op::OpCapability, {Spirv::word(spv::Capability::Shader)});
+		memoryModel.op(spv::Op::OpMemoryModel,
+				{Spirv::word(spv::AddressingModel::Logical),
+						Spirv::word(spv::MemoryModel::GLSL450)});
+
+		std::vector<Word> epOps;
+		epOps.push_back(Spirv::word(spv::ExecutionModel::Fragment));
+		epOps.push_back(mainFn);
+		const std::string_view epName = "main";
+		const std::size_t base = epOps.size();
+		epOps.resize(base + (epName.size() + 1 + 3) / 4, 0u);
+		for (std::size_t i = 0; i < epName.size(); ++i) {
+			epOps[base + (i / 4)] |= static_cast<Word>(static_cast<unsigned char>(epName[i]))
+					<< ((i % 4) * 8u);
+		}
+		epOps.insert(epOps.end(), interfaceVars.begin(), interfaceVars.end());
+		entryPoints.opSpan(spv::Op::OpEntryPoint, epOps);
+
+		executionModes.op(spv::Op::OpExecutionMode,
+				{mainFn, Spirv::word(spv::ExecutionMode::OriginUpperLeft)});
+		if (layout.usesEarlyFragmentTests) {
+			executionModes.op(spv::Op::OpExecutionMode,
+					{mainFn, Spirv::word(spv::ExecutionMode::EarlyFragmentTests)});
+		}
+
+		// Assemble final module with five-word SPIR-V 1.0 header.
+		std::vector<Word> out;
+		out.push_back(0x07230203u); // Magic
+		out.push_back(0x00010000u); // SPIR-V 1.0
+		out.push_back(0x00000000u); // Generator
+		out.push_back(nextId);      // Bound
+		out.push_back(0x00000000u); // Schema
+
+		const auto append = [&out](const SpirvSection& s) {
+			out.insert(out.end(), s.words.begin(), s.words.end());
+		};
+		append(capabilities);
+		append(extInstImports);
+		append(memoryModel);
+		append(entryPoints);
+		append(executionModes);
+		append(names);
+		append(decorations);
+		append(typesConstsVars);
+		append(functions);
+
+		okOut = true;
+		return out;
+	}
+};
+
+std::uint64_t hashFlat(const Graph& flat, const CodeGenOptions& options)
+{
+	std::uint64_t h = kFnvOffset;
+	hashU32(h, static_cast<std::uint32_t>(options.stage));
+	hashU32(h, options.textureDescriptorSet);
+	hashU32(h, options.samplerDescriptorSet);
+	hashU32(h, options.uniformDescriptorSet);
+	hashU32(h, options.firstTextureSlot);
+	hashU32(h, options.frameUniformBinding);
+	hashU32(h, options.materialUniformBinding);
+
+	hashU32(h, static_cast<std::uint32_t>(flat.nodes.size()));
+	for (const Node& node : flat.nodes) {
+		hashU32(h, node.id);
+		hashU32(h, static_cast<std::uint32_t>(node.kind));
+		if (node.kind == NodeKind::UniformParam) {
+			// Defaults intentionally excluded so material instances share compiled binaries.
+			hashU32(h, paramIndexOf(node));
+		} else {
+			hashU32(h, static_cast<std::uint32_t>(node.parameters.size()));
+			for (const float f : node.parameters) {
+				hashFloat(h, f);
+			}
+		}
+	}
+
+	std::vector<Link> sortedLinks = flat.links;
+	std::sort(sortedLinks.begin(), sortedLinks.end(), [](const Link& a, const Link& b) {
+		return std::tie(a.toNode, a.toPort, a.fromNode, a.fromPort) <
+				std::tie(b.toNode, b.toPort, b.fromNode, b.fromPort);
+	});
+	hashU32(h, static_cast<std::uint32_t>(sortedLinks.size()));
+	for (const Link& link : sortedLinks) {
+		hashU32(h, link.fromNode);
+		hashU32(h, link.fromPort);
+		hashU32(h, link.toNode);
+		hashU32(h, link.toPort);
+	}
+	return h;
+}
+
+} // namespace
+
+bool flattenGraph(const Graph& graph, Graph& outFlat, std::string* error)
+{
+	outFlat = Graph{};
 
 	const std::vector<GraphProblem> problems = validateGraph(graph);
 	if (!problems.empty()) {
-		char line[128];
-		std::snprintf(line, sizeof(line), "graph is invalid: %s (node %u, link %u)",
-				graphIssueName(problems.front().issue), problems.front().nodeId,
-				problems.front().linkIndex);
-		result.diagnostic = line;
+		if (error != nullptr) {
+			*error = formatProblem(problems.front());
+		}
+		return false;
+	}
+
+	Flattener flattener{graph, 1, {}, {}, {}};
+	std::unordered_map<std::uint8_t, SourceRef> dummyInputs;
+	std::unordered_map<std::uint8_t, SourceRef> dummyOutputs;
+	if (!flattener.expandScope(graph.nodes, graph.links, dummyInputs, 0, dummyOutputs)) {
+		if (error != nullptr) {
+			*error = flattener.error;
+		}
+		return false;
+	}
+
+	// Locate unique sink.
+	std::vector<std::uint32_t> sinks;
+	for (const Node& node : flattener.nodes) {
+		if (isSinkKind(node.kind)) {
+			sinks.push_back(node.id);
+		}
+	}
+	if (sinks.empty()) {
+		if (error != nullptr) {
+			*error = "graph has no Output or SurfaceOutput sink";
+		}
+		return false;
+	}
+	if (sinks.size() > 1) {
+		if (error != nullptr) {
+			*error = "graph has multiple sink nodes";
+		}
+		return false;
+	}
+
+	// Reverse-DFS from sink to prune dead/unreachable nodes.
+	std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> incoming;
+	for (const Link& l : flattener.links) {
+		incoming[l.toNode].push_back(l.fromNode);
+	}
+	std::unordered_set<std::uint32_t> reachable;
+	std::vector<std::uint32_t> stack{sinks.front()};
+	while (!stack.empty()) {
+		const std::uint32_t cur = stack.back();
+		stack.pop_back();
+		if (!reachable.insert(cur).second) {
+			continue;
+		}
+		if (const auto it = incoming.find(cur); it != incoming.end()) {
+			for (const std::uint32_t src : it->second) {
+				stack.push_back(src);
+			}
+		}
+	}
+
+	// Emit reachable nodes in stable topological order (already ordered by expandScope).
+	std::unordered_map<std::uint32_t, std::uint32_t> remap;
+	std::uint32_t compactId = 1;
+	for (const Node& node : flattener.nodes) {
+		if (reachable.count(node.id) == 0) {
+			continue;
+		}
+		Node compact = node;
+		compact.id = compactId++;
+		remap[node.id] = compact.id;
+		outFlat.nodes.push_back(std::move(compact));
+	}
+	for (const Link& l : flattener.links) {
+		if (reachable.count(l.fromNode) == 0 || reachable.count(l.toNode) == 0) {
+			continue;
+		}
+		outFlat.links.push_back(Link{remap.at(l.fromNode), l.fromPort, remap.at(l.toNode), l.toPort});
+	}
+	return true;
+}
+
+std::uint64_t computeTopologyHash(const Graph& graph, const CodeGenOptions& options)
+{
+	Graph flat;
+	if (!flattenGraph(graph, flat, nullptr)) {
+		return hashFlat(graph, options);
+	}
+	return hashFlat(flat, options);
+}
+
+CodeGenResult generate(const Graph& graph, const CodeGenOptions& options)
+{
+	CodeGenResult result;
+
+	if (options.stage != Stage::Fragment) {
+		result.diagnostic = "only Stage::Fragment is supported by graph code generation";
 		return result;
 	}
 
-	// TODO(milestone-v): infer the intermediate types, emit one instruction sequence per
-	// node into a ModuleWriter, fold constants, then hand the words to `spirv-val`.
-	result.ok = false;
-	result.diagnostic =
-			"graph code generation is not implemented yet (docs/graphics/SPIRV_ASM.md \u00a75)";
+	Graph flat;
+	if (!flattenGraph(graph, flat, &result.diagnostic)) {
+		return result;
+	}
+
+	SpirvBuilder builder(flat, options);
+	bool ok = false;
+	std::vector<Word> words = builder.build(ok);
+	if (!ok) {
+		result.diagnostic = builder.error.empty() ? "SPIR-V generation failed" : builder.error;
+		return result;
+	}
+
+	builder.layout.topologyHash = hashFlat(flat, options);
+	result.ok = true;
+	result.words = std::move(words);
+	result.layout = std::move(builder.layout);
 	return result;
 }
 
-}
+} // namespace Spirv::Graph

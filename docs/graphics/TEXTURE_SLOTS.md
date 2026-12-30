@@ -406,8 +406,11 @@ The argument, in one line each:
   3584 embedded modules, and it still only helps the simple materials.
 - The permutation this note keeps is the **graph-assembled** one — assembled when a material
   first needs it, the graph is the material's own data (`SpirvAsm`), and it doubles as an
-  authoring surface. It is not available yet: `Lib/SpirvAsm/Graph/CodeGen` is a stub and the BRDF
-  has to be expressible as graph nodes first.
+  authoring surface. Milestone (v) (`Lib/SpirvAsm/Graph/CodeGen.{hpp,cpp}`) now lowers
+  Blender-style material graphs and nested composite groups directly to Vulkan 1.0 SPIR-V
+  with tight sequential texture/sampler allocation and dead-node pruning (branch
+  `feat/spirv-node-graph`); wiring it into Lotte's runtime pipeline cache is the remaining
+  integration step.
 - So the order of moves: (1) the two glTF-schema merges (ORM, clearcoat) as one slot each — no
   new machinery; (2) the array planner and the slice index block — the biggest slot lever;
   (3) packing by convention (a channel-routing mask, §5) for what arrays cannot take: mixed
@@ -423,9 +426,11 @@ The argument, in one line each:
 
 Each is cheap to measure, and any of them moves the balance between the two paths:
 
-- **`SpirvAsm` code generation lands** (`SPIRV_ASM.md` milestone v) and the graph can express
-  a BRDF lobe: the cost of a graph permutation drops from "re-author the forward shader as a
-  graph" to "add node kinds", and the exit in §9 stops being future work.
+- **`SpirvAsm` code generation has landed** (`SPIRV_ASM.md` milestone v, on branch
+  `feat/spirv-node-graph`): the graph emits `Output` and 4-MRT `SurfaceOutput` modules with
+  tight slot allocation, dead-node pruning and `topologyHash` caching. Next signal: wiring
+  `GeneratedLayout` into Lotte's runtime pipeline cache and measuring real scene variant
+  counts / compile stalls.
 - **The shared budget runs out** — a feature that needs new slots with no legal merge (§5).
   The question then stops being "which channel can it share" and becomes "which materials
   should declare it at all".

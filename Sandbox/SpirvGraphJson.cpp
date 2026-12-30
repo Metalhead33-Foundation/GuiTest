@@ -29,6 +29,9 @@ json nodeToJson(const Spirv::Graph::Node& node)
 	document["id"] = node.id;
 	document["kind"] = Spirv::Graph::nodeKindName(node.kind);
 	document["parameters"] = node.parameters;
+	if (!node.groupName.empty()) {
+		document["groupName"] = node.groupName;
+	}
 	return document;
 }
 
@@ -41,6 +44,81 @@ json linkToJson(const Spirv::Graph::Link& link)
 	document["toNode"] = link.toNode;
 	document["toPort"] = link.toPort;
 	return document;
+}
+
+/** @brief Writes one dynamic port of a composite node group. */
+json dynamicPortToJson(const Spirv::Graph::DynamicPort& port)
+{
+	json document;
+	document["name"] = port.name;
+	document["type"] = Spirv::Graph::portTypeName(port.type);
+	return document;
+}
+
+/** @brief Writes one composite node group definition. */
+json groupToJson(const Spirv::Graph::CompositeNodeDef& group)
+{
+	json document;
+	document["name"] = group.name;
+	document["inputs"] = json::array();
+	document["outputs"] = json::array();
+	document["nodes"] = json::array();
+	document["links"] = json::array();
+	for (const Spirv::Graph::DynamicPort& port : group.inputs) {
+		document["inputs"].push_back(dynamicPortToJson(port));
+	}
+	for (const Spirv::Graph::DynamicPort& port : group.outputs) {
+		document["outputs"].push_back(dynamicPortToJson(port));
+	}
+	for (const Spirv::Graph::Node& node : group.nodes) {
+		document["nodes"].push_back(nodeToJson(node));
+	}
+	for (const Spirv::Graph::Link& link : group.links) {
+		document["links"].push_back(linkToJson(link));
+	}
+	return document;
+}
+
+bool parseNode(const json& entry, Spirv::Graph::Node& out, std::string* error)
+{
+	out.id = entry.at("id").get<std::uint32_t>();
+	const std::string kindStr = entry.at("kind").get<std::string>();
+	const auto kind = Spirv::Graph::parseNodeKind(kindStr);
+	if (!kind.has_value()) {
+		if (error != nullptr) {
+			*error = "unknown node kind: " + kindStr;
+		}
+		return false;
+	}
+	out.kind = *kind;
+	out.parameters = entry.value("parameters", std::vector<float>{});
+	out.groupName = entry.value("groupName", std::string{});
+	return true;
+}
+
+Spirv::Graph::Link parseLink(const json& entry)
+{
+	Spirv::Graph::Link link;
+	link.fromNode = entry.at("fromNode").get<std::uint32_t>();
+	link.fromPort = entry.at("fromPort").get<std::uint8_t>();
+	link.toNode = entry.at("toNode").get<std::uint32_t>();
+	link.toPort = entry.at("toPort").get<std::uint8_t>();
+	return link;
+}
+
+bool parseDynamicPort(const json& entry, Spirv::Graph::DynamicPort& out, std::string* error)
+{
+	out.name = entry.at("name").get<std::string>();
+	const std::string typeStr = entry.at("type").get<std::string>();
+	const auto type = Spirv::Graph::parsePortType(typeStr);
+	if (!type.has_value()) {
+		if (error != nullptr) {
+			*error = "unknown port type: " + typeStr;
+		}
+		return false;
+	}
+	out.type = *type;
+	return true;
 }
 
 }
@@ -56,6 +134,12 @@ std::string toJson(const Spirv::Graph::Graph& graph)
 	}
 	for (const Spirv::Graph::Link& link : graph.links) {
 		document["links"].push_back(linkToJson(link));
+	}
+	if (!graph.groups.empty()) {
+		document["groups"] = json::array();
+		for (const Spirv::Graph::CompositeNodeDef& group : graph.groups) {
+			document["groups"].push_back(groupToJson(group));
+		}
 	}
 	return document.dump(2) + "\n";
 }
@@ -75,27 +159,54 @@ std::optional<Spirv::Graph::Graph> fromJson(std::string_view text, std::string* 
 		}
 
 		Spirv::Graph::Graph graph;
+		if (const auto groupsIt = document.find("groups"); groupsIt != document.end()) {
+			for (const json& entry : *groupsIt) {
+				Spirv::Graph::CompositeNodeDef group;
+				group.name = entry.at("name").get<std::string>();
+				if (const auto inIt = entry.find("inputs"); inIt != entry.end()) {
+					for (const json& portEntry : *inIt) {
+						Spirv::Graph::DynamicPort port;
+						if (!parseDynamicPort(portEntry, port, error)) {
+							return std::nullopt;
+						}
+						group.inputs.push_back(std::move(port));
+					}
+				}
+				if (const auto outIt = entry.find("outputs"); outIt != entry.end()) {
+					for (const json& portEntry : *outIt) {
+						Spirv::Graph::DynamicPort port;
+						if (!parseDynamicPort(portEntry, port, error)) {
+							return std::nullopt;
+						}
+						group.outputs.push_back(std::move(port));
+					}
+				}
+				if (const auto nodesIt = entry.find("nodes"); nodesIt != entry.end()) {
+					for (const json& nodeEntry : *nodesIt) {
+						Spirv::Graph::Node node;
+						if (!parseNode(nodeEntry, node, error)) {
+							return std::nullopt;
+						}
+						group.nodes.push_back(std::move(node));
+					}
+				}
+				if (const auto linksIt = entry.find("links"); linksIt != entry.end()) {
+					for (const json& linkEntry : *linksIt) {
+						group.links.push_back(parseLink(linkEntry));
+					}
+				}
+				graph.groups.push_back(std::move(group));
+			}
+		}
 		for (const json& entry : document.at("nodes")) {
 			Spirv::Graph::Node node;
-			node.id = entry.at("id").get<std::uint32_t>();
-			const auto kind = Spirv::Graph::parseNodeKind(entry.at("kind").get<std::string>());
-			if (!kind.has_value()) {
-				if (error != nullptr) {
-					*error = "unknown node kind: " + entry.at("kind").get<std::string>();
-				}
+			if (!parseNode(entry, node, error)) {
 				return std::nullopt;
 			}
-			node.kind = *kind;
-			node.parameters = entry.value("parameters", std::vector<float>{});
-			graph.nodes.push_back(node);
+			graph.nodes.push_back(std::move(node));
 		}
 		for (const json& entry : document.at("links")) {
-			Spirv::Graph::Link link;
-			link.fromNode = entry.at("fromNode").get<std::uint32_t>();
-			link.fromPort = entry.at("fromPort").get<std::uint8_t>();
-			link.toNode = entry.at("toNode").get<std::uint32_t>();
-			link.toPort = entry.at("toPort").get<std::uint8_t>();
-			graph.links.push_back(link);
+			graph.links.push_back(parseLink(entry));
 		}
 		return graph;
 	} catch (const std::exception& failure) {
