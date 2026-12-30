@@ -39,6 +39,7 @@ Lotte::Gfx::VertexLayout sceneLayout()
 		.with(Lotte::Gfx::VertexChannel::Tangent)
 		.with(Lotte::Gfx::VertexChannel::Colour0)
 		.with(Lotte::Gfx::VertexChannel::TexCoord0)
+		.with(Lotte::Gfx::VertexChannel::TexCoord1)
 		.build();
 }
 
@@ -80,13 +81,16 @@ SceneView& SceneView::operator=(SceneView&&) noexcept = default;
 
 bool SceneView::isValid() const noexcept
 {
-	return pass_.isValid() && meshView_.isValid() && target_.isValid();
+	return pass_.isValid() && meshView_.isValid() && target_.isValid()
+		&& (!deferredEnabled_ || (deferredPass_ && deferredPass_->isValid()
+			&& deferredHdr_ && deferredHdr_->isValid()));
 }
 
 SceneView SceneView::create(Lotte::Gfx::KaldiContext& context, std::uint16_t width,
-							std::uint16_t height)
+							std::uint16_t height, bool deferred)
 {
 	SceneView view;
+	view.deferredEnabled_ = deferred;
 	view.factory_ = &context.resources();
 
 	Lotte::Gfx::RenderTargetDescription description;
@@ -132,6 +136,7 @@ SceneView SceneView::create(Lotte::Gfx::KaldiContext& context, std::uint16_t wid
 				const float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
 				const float rgba[4] { colour.r, colour.g, colour.b, 1.0f };
 				const float uv[2] { 0.0f, 0.0f };
+				const float uv1[2] { 0.0f, 0.0f };
 				const std::uint32_t index = view.mesh_->pushVertex();
 				view.mesh_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Position,
 											 std::span<const float>(corner, 3));
@@ -143,6 +148,8 @@ SceneView SceneView::create(Lotte::Gfx::KaldiContext& context, std::uint16_t wid
 											 std::span<const float>(rgba, 4));
 				view.mesh_->setVertexChannel(index, Lotte::Gfx::VertexChannel::TexCoord0,
 											 std::span<const float>(uv, 2));
+				view.mesh_->setVertexChannel(index, Lotte::Gfx::VertexChannel::TexCoord1,
+											 std::span<const float>(uv1, 2));
 			}
 			view.mesh_->pushIndex(base + 0);
 			view.mesh_->pushIndex(base + 1);
@@ -168,6 +175,22 @@ SceneView SceneView::create(Lotte::Gfx::KaldiContext& context, std::uint16_t wid
 	view.frame_.lightColour = glm::fvec4(1.6f, 1.55f, 1.45f, 0.0f);
 	view.frame_.ambient = glm::fvec4(0.30f, 0.32f, 0.36f, 0.0f);
 	view.frame_.shadowParameters = glm::fvec4(0.0f);
+	if (view.deferredEnabled_) {
+		view.deferredPass_ = std::make_unique<Lotte::Gfx::DeferredPass>(
+			Lotte::Gfx::DeferredPass::create(*view.factory_, width, height));
+		Lotte::Gfx::HdrChainDescription hdrDesc;
+		hdrDesc.width = width;
+		hdrDesc.height = height;
+		hdrDesc.outputFormat = Kld::TextureFormat::RGBA8U;
+		hdrDesc.antialias = Lotte::Gfx::AntialiasMode::None;
+		hdrDesc.aoEnabled = false;
+		view.deferredHdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
+			Lotte::Gfx::HdrChain::create(*view.factory_, hdrDesc));
+		view.deferredGrade_.exposure = 1.0f;
+		view.deferredGrade_.toneMap = Lotte::Gfx::ToneMap::Aces;
+		view.deferredGrade_.outputSrgb = true;
+		view.deferredGrade_.lutEnabled = false;
+	}
 	return view;
 }
 
@@ -179,6 +202,18 @@ void SceneView::resize(std::uint16_t width, std::uint16_t height)
 	description.width = width;
 	description.height = height;
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
+	if (deferredEnabled_) {
+		deferredPass_ = std::make_unique<Lotte::Gfx::DeferredPass>(
+			Lotte::Gfx::DeferredPass::create(*factory_, width, height));
+		Lotte::Gfx::HdrChainDescription hdrDesc;
+		hdrDesc.width = width;
+		hdrDesc.height = height;
+		hdrDesc.outputFormat = Kld::TextureFormat::RGBA8U;
+		hdrDesc.antialias = Lotte::Gfx::AntialiasMode::None;
+		hdrDesc.aoEnabled = false;
+		deferredHdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
+			Lotte::Gfx::HdrChain::create(*factory_, hdrDesc));
+	}
 	++revision_;
 }
 
@@ -195,11 +230,51 @@ void SceneView::render()
 	frame_.viewProjection = camera.viewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
 
+	Lotte::Gfx::MeshDrawRange range;
+	range.indexCount = meshView_.indexCount;
+	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()
+		&& deferredHdr_ && deferredHdr_->isValid()) {
+		Lotte::Gfx::DeferredDraw dd;
+		dd.mesh = meshView_;
+		dd.range = range;
+		dd.cull = Kld::CullMode::NoCulling;
+		dd.surface.baseColour = surface_.baseColour;
+		dd.surface.mrEmissive = glm::fvec4(0.0f, 0.85f, 1.0f, 1.0f);
+		deferredPass_->recordGeometry(std::span<const Lotte::Gfx::DeferredDraw>(&dd, 1u), camera, true);
+		Lotte::Gfx::DeferredLightingSettings lSettings;
+		lSettings.camera = camera;
+		lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
+		lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
+		lSettings.sun.ambient = glm::vec3(frame_.ambient);
+		lSettings.clearColor = glm::vec3(kSkyColour);
+		deferredPass_->recordLighting(lSettings);
+		Lotte::CommandBuffer& commands = factory_->commands();
+		Kld::OpSetRasterizerState raster {};
+		raster.cullMode = Kld::CullMode::NoCulling;
+		raster.frontFace = factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise);
+		raster.polygonMode = Kld::PolygonMode::Fill;
+		commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = raster } });
+		Kld::OpSetDepthStencilState depthOff {};
+		depthOff.depthTestEnabled = false;
+		depthOff.depthWriteEnabled = false;
+		depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
+		commands.push({ Kld::Opcode::SetDepthStencilState, { .opSetDepthStencilState = depthOff } });
+		Kld::OpSetBlendState blendOff {};
+		blendOff.enabled = false;
+		blendOff.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
+		commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendOff } });
+		Lotte::Gfx::HdrSceneInputs inputs;
+		inputs.colour = deferredPass_->litImageHandle();
+		inputs.depth = deferredPass_->depthImageHandle();
+		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		deferredHdr_->resolveWithInputs(inputs, deferredGrade_, target_, 0,
+			glm::inverse(camera.canonicalViewProjection()), eye);
+		return;
+	}
+
 	Lotte::Gfx::RenderPassOptions options;
 	options.clearColor = true;
 	options.clearDepth = true;
-	Lotte::Gfx::MeshDrawRange range;
-	range.indexCount = meshView_.indexCount;
 	pass_.record(target_, frame_, surface_, meshView_, range, Kld::HandleId { 0 }, options);
 }
 

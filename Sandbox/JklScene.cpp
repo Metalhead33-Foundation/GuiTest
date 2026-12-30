@@ -93,9 +93,10 @@ JklScene::~JklScene() = default;
 std::unique_ptr<JklScene> JklScene::create(Lotte::Gfx::KaldiContext& context, Elv::Io::System& io,
 		const std::string& levelArchive, const std::string& levelEntry,
 		const std::vector<std::string>& resourceArchives,
-		std::uint16_t width, std::uint16_t height, bool fancyWater)
+		std::uint16_t width, std::uint16_t height, bool fancyWater, bool deferred)
 {
 	auto view = std::unique_ptr<JklScene>(new JklScene());
+	view->deferredEnabled_ = deferred;
 	view->context_ = &context;
 	view->factory_ = &context.resources();
 
@@ -216,6 +217,11 @@ std::unique_ptr<JklScene> JklScene::create(Lotte::Gfx::KaldiContext& context, El
 		view->error_ = "JKL: HDR chain could not be created";
 		return view;
 	}
+	view->createDeferredResources(width, height);
+	if (view->deferredEnabled_ && (!view->deferredPass_ || !view->deferredPass_->isValid())) {
+		view->error_ = "JKL: deferred pass could not be created";
+		return view;
+	}
 	view->grade_.exposure = 1.0f;
 	view->grade_.toneMap = Lotte::Gfx::ToneMap::Aces;
 	view->grade_.outputSrgb = true;
@@ -318,6 +324,33 @@ void JklScene::createHdrChain(std::uint16_t width, std::uint16_t height)
 		hdrDescription.screenSpaceDisplacement = hdr_->screenSpaceDisplacement();
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(*factory_, hdrDescription));
+}
+
+void JklScene::createDeferredResources(std::uint16_t width, std::uint16_t height)
+{
+	deferredPass_.reset();
+	deferredWboit_.reset();
+	deferredLitImage_ = 0u;
+	if (!deferredEnabled_ || factory_ == nullptr || width == 0 || height == 0)
+		return;
+	deferredPass_ = std::make_unique<Lotte::Gfx::DeferredPass>(
+		Lotte::Gfx::DeferredPass::create(*factory_, width, height));
+	if (!deferredPass_->isValid())
+		return;
+	deferredWboit_ = std::make_unique<Lotte::Gfx::WboitPass>(
+		Lotte::Gfx::WboitPass::create(*factory_, width, height,
+			factory_->conventions(), 1u, deferredPass_->depthImageHandle()));
+	if (deferredWboit_->isValid()) {
+		const Lotte::Gfx::VertexLayout layout = jklLayout();
+		const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+		const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("wboit_accumulate.frag");
+		const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+		deferredWboit_->setEmitPipeline(Lotte::Gfx::Pipeline(
+			{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride()));
+	}
 }
 
 void JklScene::loadSkybox(Elv::Io::System& io)
@@ -566,7 +599,8 @@ glm::vec3 JklScene::toLevelSpace(const glm::vec3& point) noexcept
 
 bool JklScene::isValid() const noexcept
 {
-	return pass_.isValid() && meshView_.isValid() && target_.isValid() && hdr_ && hdr_->isValid();
+	return pass_.isValid() && meshView_.isValid() && target_.isValid() && hdr_ && hdr_->isValid()
+		&& (!deferredEnabled_ || (deferredPass_ && deferredPass_->isValid()));
 }
 
 glm::uvec2 JklScene::size() const noexcept
@@ -583,6 +617,8 @@ void JklScene::resize(glm::uvec2 targetSize)
 	description.height = static_cast<std::uint16_t>(targetSize.y);
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
+		static_cast<std::uint16_t>(targetSize.y));
+	createDeferredResources(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
 	if (fancyWater_)
 		fancyWater_->resize(static_cast<std::uint16_t>(targetSize.x),
@@ -856,55 +892,115 @@ void JklScene::render()
 			else
 				translucentDraws.emplace_back(matSlot, draw.range);
 		}
-		// Pass 1: opaque geometry and color-keyed alpha cutouts.
-		for (const auto& [matSlot, range] : opaqueDraws) {
-			Lotte::Gfx::MaterialTextureHandles textures;
-			Lotte::Material::SurfaceConstants drawSurface = surface_;
-			if (matSlot < batchTextures_.size()) {
-				textures.baseColour = batchTextures_[matSlot].handle;
-				if (batchTextures_[matSlot].hasTransparency) {
-					drawSurface.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
-					drawSurface.surfaceParameters.w = 0.5f;
+		if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+			std::vector<Lotte::Gfx::DeferredDraw> dDraws;
+			dDraws.reserve(opaqueDraws.size());
+			for (const auto& [matSlot, range] : opaqueDraws) {
+				Lotte::Gfx::DeferredDraw dd;
+				dd.mesh = meshView_;
+				dd.range = range;
+				dd.cull = Kld::CullMode::NoCulling;
+				dd.surface.baseColour = surface_.baseColour;
+				dd.surface.mrEmissive = glm::fvec4(0.0f, 0.82f, 1.0f, 1.0f);
+				std::uint32_t dFlags = 0u;
+				if (matSlot < batchTextures_.size()) {
+					dd.baseColourTexture = batchTextures_[matSlot].handle;
+					if (batchTextures_[matSlot].hasTransparency) {
+						dFlags |= 2u;
+						dd.surface.alphaCutoff.x = 0.5f;
+					}
 				}
+				dd.surface.emissiveFlags = glm::fvec4(0.0f, 0.0f, 0.0f, float(dFlags));
+				dDraws.push_back(dd);
+				++recorded;
 			}
-			pass_.record(hdr_->sceneTarget(), frame_, drawSurface, meshView_, range,
-				shadowAtlasHandles, textures, options);
-			++recorded;
-		}
-		// Pass 2: translucent surfaces (water, glass, barriers) without depth writes.
-		if (!translucentDraws.empty()) {
-			depthState.depthWriteEnabled = false;
-			commands.push({ Kld::Opcode::SetDepthStencilState,
-				{ .opSetDepthStencilState = depthState } });
-			blendState.enabled = true;
-			blendState.srcColor = Kld::BlendFactor::SrcAlpha;
-			blendState.dstColor = Kld::BlendFactor::OneMinusSrcAlpha;
-			blendState.colorOp = Kld::BlendOp::Add;
-			blendState.srcAlpha = Kld::BlendFactor::One;
-			blendState.dstAlpha = Kld::BlendFactor::OneMinusSrcAlpha;
-			blendState.alphaOp = Kld::BlendOp::Add;
-			commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
-			for (const auto& [matSlot, range] : translucentDraws) {
+			deferredPass_->recordGeometry(dDraws, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
+			lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
+			lSettings.sun.ambient = glm::vec3(frame_.ambient);
+			if (frame_.environmentParameters.x > 0.5f)
+				lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+			deferredLitImage_ = deferredPass_->litImageHandle();
+			if (deferredWboit_ && deferredWboit_->isValid() && deferredWboit_->hasEmit()
+				&& !translucentDraws.empty()) {
+				std::vector<Lotte::Gfx::WboitEmitDraw> emits;
+				emits.reserve(translucentDraws.size());
+				for (const auto& [matSlot, range] : translucentDraws) {
+					Lotte::Gfx::WboitEmitDraw emit;
+					emit.mesh = meshView_;
+					emit.range = range;
+					emit.surface = surface_;
+					emit.surface.baseColour.a = 0.6f;
+					emit.cull = Kld::CullMode::NoCulling;
+					if (matSlot < batchTextures_.size()) {
+						emit.baseColourTexture = batchTextures_[matSlot].handle;
+						if (batchTextures_[matSlot].hasTransparency) {
+							emit.surface.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
+							emit.surface.surfaceParameters.w = 0.05f;
+						}
+					}
+					emits.push_back(emit);
+					++recorded;
+				}
+				deferredWboit_->recordEmit(frame_, emits);
+				deferredWboit_->record(deferredPass_->litImageHandle());
+				deferredLitImage_ = deferredWboit_->resultImage();
+			}
+		} else {
+			// Pass 1: opaque geometry and color-keyed alpha cutouts.
+			for (const auto& [matSlot, range] : opaqueDraws) {
 				Lotte::Gfx::MaterialTextureHandles textures;
 				Lotte::Material::SurfaceConstants drawSurface = surface_;
-				drawSurface.baseColour.a = 0.6f;
 				if (matSlot < batchTextures_.size()) {
 					textures.baseColour = batchTextures_[matSlot].handle;
 					if (batchTextures_[matSlot].hasTransparency) {
 						drawSurface.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
-						drawSurface.surfaceParameters.w = 0.05f;
+						drawSurface.surfaceParameters.w = 0.5f;
 					}
 				}
 				pass_.record(hdr_->sceneTarget(), frame_, drawSurface, meshView_, range,
 					shadowAtlasHandles, textures, options);
 				++recorded;
 			}
-		}
-		if (fancyWater_ && waterIndices.size() >= 3u) {
-			fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
-				waterPositions_, waterIndices, skyCube_.id(),
-				shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
-			++recorded;
+			// Pass 2: translucent surfaces (water, glass, barriers) without depth writes.
+			if (!translucentDraws.empty()) {
+				depthState.depthWriteEnabled = false;
+				commands.push({ Kld::Opcode::SetDepthStencilState,
+					{ .opSetDepthStencilState = depthState } });
+				blendState.enabled = true;
+				blendState.srcColor = Kld::BlendFactor::SrcAlpha;
+				blendState.dstColor = Kld::BlendFactor::OneMinusSrcAlpha;
+				blendState.colorOp = Kld::BlendOp::Add;
+				blendState.srcAlpha = Kld::BlendFactor::One;
+				blendState.dstAlpha = Kld::BlendFactor::OneMinusSrcAlpha;
+				blendState.alphaOp = Kld::BlendOp::Add;
+				commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
+				for (const auto& [matSlot, range] : translucentDraws) {
+					Lotte::Gfx::MaterialTextureHandles textures;
+					Lotte::Material::SurfaceConstants drawSurface = surface_;
+					drawSurface.baseColour.a = 0.6f;
+					if (matSlot < batchTextures_.size()) {
+						textures.baseColour = batchTextures_[matSlot].handle;
+						if (batchTextures_[matSlot].hasTransparency) {
+							drawSurface.flags.y = Lotte::Material::SurfaceConstants::AlphaTestFlag;
+							drawSurface.surfaceParameters.w = 0.05f;
+						}
+					}
+					pass_.record(hdr_->sceneTarget(), frame_, drawSurface, meshView_, range,
+						shadowAtlasHandles, textures, options);
+					++recorded;
+				}
+			}
+			if (fancyWater_ && waterIndices.size() >= 3u) {
+				fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
+					waterPositions_, waterIndices, skyCube_.id(),
+					shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
+				++recorded;
+			}
 		}
 	}
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
@@ -944,8 +1040,25 @@ void JklScene::render()
 	opaquePost.logicalOpEnabled = false;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = opaquePost } });
 
-	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
-		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+		if (drawList_.indices.empty()) {
+			deferredPass_->recordGeometry({}, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+			deferredLitImage_ = deferredPass_->litImageHandle();
+		}
+		Lotte::Gfx::HdrSceneInputs inputs;
+		inputs.colour = deferredLitImage_ != 0u ? deferredLitImage_ : deferredPass_->litImageHandle();
+		inputs.depth = deferredPass_->depthImageHandle();
+		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	} else {
+		hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	}
 	previousCanonicalViewProjection_ = canonicalViewProjection;
 
 	triangles_ = static_cast<std::uint32_t>(drawList_.indices.size() / 3u);

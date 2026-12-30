@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteDeferredPass.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
@@ -12,26 +13,17 @@ namespace Gfx {
 
 namespace {
 
-/** @brief Canonical 6-attribute vertex layout matching `lambert.vert.hlsl`. */
-struct CanonicalDeferredVertex {
-	glm::fvec3 position;
-	glm::fvec3 normal;
-	glm::fvec4 tangent;
-	glm::fvec4 colour;
-	glm::fvec2 uv;
-	glm::fvec2 uv1;
-};
-
-std::vector<Kld::AttributeDescriptor> canonicalAttributes()
+/** @brief Canonical 6-attribute vertex layout matching `lambert.vert.hlsl` and `MeshData`. */
+VertexLayout canonicalDeferredLayout()
 {
-	return {
-		Kld::AttributeDescriptor { "POSITION", 0, Kld::PrimitiveType::F32x3, offsetof(CanonicalDeferredVertex, position) },
-		Kld::AttributeDescriptor { "NORMAL",   0, Kld::PrimitiveType::F32x3, offsetof(CanonicalDeferredVertex, normal) },
-		Kld::AttributeDescriptor { "TANGENT",  0, Kld::PrimitiveType::F32x4, offsetof(CanonicalDeferredVertex, tangent) },
-		Kld::AttributeDescriptor { "COLOR",    0, Kld::PrimitiveType::F32x4, offsetof(CanonicalDeferredVertex, colour) },
-		Kld::AttributeDescriptor { "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(CanonicalDeferredVertex, uv) },
-		Kld::AttributeDescriptor { "TEXCOORD", 1, Kld::PrimitiveType::F32x2, offsetof(CanonicalDeferredVertex, uv1) },
-	};
+	return VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
 }
 
 Lotte::Texture makeSolid1x1(ResourceFactory& factory, std::uint8_t r, std::uint8_t g,
@@ -262,9 +254,12 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 	// Keep the owning Pipeline and descriptors inside the retained shared_ptr so
 	// OpCreatePipeline's raw pointers stay valid until queue submission.
 	auto gLayout = std::make_shared<GBufferLayout>();
+	const VertexLayout vertexLayout = canonicalDeferredLayout();
+	const std::span<const Kld::AttributeDescriptor> attrs = vertexLayout.attributes();
 	gLayout->shaderProgram = Pipeline(
 		{ std::move(vertBin), std::move(fragBin) },
-		canonicalAttributes(), sizeof(CanonicalDeferredVertex));
+		std::vector<Kld::AttributeDescriptor>(attrs.begin(), attrs.end()),
+		vertexLayout.stride());
 	gLayout->binaries = gLayout->shaderProgram.shaderDescriptors();
 	gLayout->vertexInput = gLayout->shaderProgram.vertexInput();
 	gLayout->binding.uniformBuffers = gLayout->uniformBuffers.data();
@@ -304,6 +299,8 @@ DeferredPass DeferredPass::create(ResourceFactory& factory,
 
 	pass.linearSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 												Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.materialSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
+												  Kld::SamplerWrapping::REPEAT);
 	pass.whiteFallback_ = makeSolid1x1(factory, 255, 255, 255, 255);
 	pass.flatNormalFallback_ = makeSolid1x1(factory, 128, 128, 255, 255);
 	pass.blackFallback_ = makeSolid1x1(factory, 0, 0, 0, 255);
@@ -326,17 +323,23 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, framePtr));
 
-	struct DrawBuffers {
-		Buffer object;
-		Buffer surface;
-		Buffer graphMaterialUniforms;
-		Buffer graphFrameUniforms;
+	struct DrawBindings {
+		Kld::HandleId object = 0;
+		Kld::HandleId surface = 0;
+		Kld::HandleId graphMaterialUniforms = 0;
+		Kld::HandleId graphFrameUniforms = 0;
 		Kld::HandleId pipelineId = 0;
 		bool isGraphMaterial = false;
 	};
-	std::vector<DrawBuffers> perDraw;
+	// Retain all per-draw Buffer handles on the pass until the next recordGeometry() call so
+	// OpDestroyBuffer is not emitted before factory.submit() executes the recorded draws.
+	lastGeometryBuffers_.clear();
+	lastGeometryBuffers_.reserve(draws.size() * 4u);
+	std::vector<DrawBindings> perDraw;
 	perDraw.reserve(draws.size());
 	const Kld::HandleId defaultPipelineId = gbufferPipeline_.id();
+	const Kld::FrontFace frontFace =
+		factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise);
 	for (const DeferredDraw& draw : draws) {
 		auto objData = std::make_shared<ObjectUniforms>();
 		objData->model = draw.model;
@@ -344,11 +347,13 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		const void* objPtr = objData.get();
 		factory_->retain(std::move(objData));
 
-		DrawBuffers buffers;
-		buffers.object = factory_->createBuffer(
+		DrawBindings bindings;
+		Buffer objectBuf = factory_->createBuffer(
 			static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
 			Kld::BUFFER_USAGE_UNIFORM, objPtr);
-		buffers.pipelineId = defaultPipelineId;
+		bindings.object = objectBuf.id();
+		lastGeometryBuffers_.push_back(std::move(objectBuf));
+		bindings.pipelineId = defaultPipelineId;
 
 		if (draw.graphMaterial != nullptr) {
 			const auto& compiledPtr = draw.graphMaterial->compiled;
@@ -364,10 +369,10 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 				throw std::logic_error(
 					"DeferredPass::recordGeometry: DeferredDraw::graphMaterial requires pipelineCache");
 			}
-			buffers.isGraphMaterial = true;
-			buffers.pipelineId = draw.pipelineCache->acquire(
+			bindings.isGraphMaterial = true;
+			bindings.pipelineId = draw.pipelineCache->acquire(
 				*factory_, "LotteDeferredGraphMaterial", compiledPtr->pipeline,
-				draw.graphMaterial->renderState, Kld::FrontFace::CounterClockwise,
+				draw.graphMaterial->renderState, frontFace,
 				compiledPtr->bindings.layout());
 
 			if (compiledPtr->fragmentLayout.materialUniformBytes > 0u) {
@@ -375,25 +380,31 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 					draw.graphMaterial->packMaterialUniforms());
 				const void* packedPtr = packed->data();
 				factory_->retain(std::move(packed));
-				buffers.graphMaterialUniforms = factory_->createBuffer(
+				Buffer matBuf = factory_->createBuffer(
 					compiledPtr->fragmentLayout.materialUniformBytes,
 					Kld::BUFFER_USAGE_UNIFORM, packedPtr);
+				bindings.graphMaterialUniforms = matBuf.id();
+				lastGeometryBuffers_.push_back(std::move(matBuf));
 			}
 			if (compiledPtr->fragmentLayout.usesFrameUniforms) {
 				auto timeData = std::make_shared<glm::fvec4>(
 					draw.graphMaterial->timeSeconds, 0.0f, 0.0f, 0.0f);
 				const void* timePtr = timeData.get();
 				factory_->retain(std::move(timeData));
-				buffers.graphFrameUniforms = factory_->createBuffer(
+				Buffer timeBuf = factory_->createBuffer(
 					16u, Kld::BUFFER_USAGE_UNIFORM, timePtr);
+				bindings.graphFrameUniforms = timeBuf.id();
+				lastGeometryBuffers_.push_back(std::move(timeBuf));
 			}
 		} else {
 			auto surfData = std::make_shared<DeferredSurfaceUniforms>(draw.surface);
 			const void* surfPtr = surfData.get();
 			factory_->retain(std::move(surfData));
-			buffers.surface = factory_->createBuffer(
+			Buffer surfBuf = factory_->createBuffer(
 				static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)),
 				Kld::BUFFER_USAGE_UNIFORM, surfPtr);
+			bindings.surface = surfBuf.id();
+			lastGeometryBuffers_.push_back(std::move(surfBuf));
 			if (draw.customPipeline != nullptr) {
 				if (draw.pipelineCache == nullptr) {
 					throw std::logic_error(
@@ -401,12 +412,12 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 				}
 				Material::RenderState state {};
 				state.cull = draw.cull;
-				buffers.pipelineId = draw.pipelineCache->acquire(
+				bindings.pipelineId = draw.pipelineCache->acquire(
 					*factory_, "LotteDeferredGBufferCustom", *draw.customPipeline, state,
-					Kld::FrontFace::CounterClockwise, &gbufferLayout_->binding);
+					frontFace, &gbufferLayout_->binding);
 			}
 		}
-		perDraw.push_back(std::move(buffers));
+		perDraw.push_back(bindings);
 	}
 
 	RenderPassOptions options;
@@ -439,7 +450,7 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 
 	Kld::HandleId activePipeline = defaultPipelineId;
 	gbufferPipeline_.bind();
-	linearSampler_.bind(1);
+	materialSampler_.bind(1);
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0u, frameBuffer_->id(), 0u,
 			static_cast<std::uint32_t>(sizeof(FrameUniforms)) } } });
@@ -457,7 +468,7 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 			const auto& fragLayout = compiled.fragmentLayout;
 			Kld::OpSetRasterizerState raster {};
 			raster.cullMode = draw.graphMaterial->renderState.cull;
-			raster.frontFace = Kld::FrontFace::CounterClockwise;
+			raster.frontFace = frontFace;
 			raster.polygonMode = Kld::PolygonMode::Fill;
 			KldOopDetail::setRasterizerState(commands, raster);
 
@@ -465,7 +476,7 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 				const Kld::HandleId img =
 					draw.graphMaterial->textureFor(tex.paramIndex, whiteFallback_.id());
 				const Kld::HandleId smp =
-					draw.graphMaterial->samplerFor(tex.paramIndex, linearSampler_.id());
+					draw.graphMaterial->samplerFor(tex.paramIndex, materialSampler_.id());
 				commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { tex.textureBinding, img,
 						Kld::TextureBindingType::Texture2D } } });
@@ -475,16 +486,16 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 			if (fragLayout.materialUniformBytes > 0u) {
 				commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { fragLayout.materialUniformBinding,
-						perDraw[i].graphMaterialUniforms.id(), 0u,
+						perDraw[i].graphMaterialUniforms, 0u,
 						fragLayout.materialUniformBytes } } });
 			}
 			if (fragLayout.usesFrameUniforms) {
 				commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { fragLayout.frameUniformBinding,
-						perDraw[i].graphFrameUniforms.id(), 0u, 16u } } });
+						perDraw[i].graphFrameUniforms, 0u, 16u } } });
 			}
 			commands.push({ Kld::Opcode::BindUniformBuffer,
-				{ .opBindUniformBuffer = { 4u, perDraw[i].object.id(), 0u,
+				{ .opBindUniformBuffer = { 4u, perDraw[i].object, 0u,
 					static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
 			recordBind(commands, draw.mesh);
 			recordDraw(commands, draw.mesh, draw.range);
@@ -493,12 +504,12 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		}
 
 		if (lastWasGraph) {
-			linearSampler_.bind(1);
+			materialSampler_.bind(1);
 			lastWasGraph = false;
 		}
 		Kld::OpSetRasterizerState raster {};
 		raster.cullMode = draw.cull;
-		raster.frontFace = Kld::FrontFace::CounterClockwise;
+		raster.frontFace = frontFace;
 		raster.polygonMode = Kld::PolygonMode::Fill;
 		KldOopDetail::setRasterizerState(commands, raster);
 
@@ -514,10 +525,10 @@ void DeferredPass::recordGeometry(std::span<const DeferredDraw> draws,
 		commands.push({ Kld::Opcode::BindTexture, { .opBindTexture = { 5u, t5, Kld::TextureBindingType::Texture2D } } });
 
 		commands.push({ Kld::Opcode::BindUniformBuffer,
-			{ .opBindUniformBuffer = { 1u, perDraw[i].surface.id(), 0u,
+			{ .opBindUniformBuffer = { 1u, perDraw[i].surface, 0u,
 				static_cast<std::uint32_t>(sizeof(DeferredSurfaceUniforms)) } } });
 		commands.push({ Kld::Opcode::BindUniformBuffer,
-			{ .opBindUniformBuffer = { 4u, perDraw[i].object.id(), 0u,
+			{ .opBindUniformBuffer = { 4u, perDraw[i].object, 0u,
 				static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
 		recordBind(commands, draw.mesh);
 		recordDraw(commands, draw.mesh, draw.range);
@@ -558,9 +569,9 @@ void DeferredPass::recordLighting(const DeferredLightingSettings& settings)
 	uniforms->lightColour = glm::fvec4(settings.sun.directional.colour, 1.0f);
 	uniforms->ambient = glm::fvec4(settings.sun.ambient, 1.0f);
 	const bool yUp = (settings.camera.conventions().yAxis() == Kld::ClipSpaceYAxis::Up);
-	const bool zeroToOne = (settings.camera.depthRange() == Elv::Util::ClipDepthRange::ZeroToOne);
+	// inverseViewProjection is built from canonicalViewProjection(), which always uses [0, 1] depth.
 	uniforms->viewportInfo = glm::fvec4(float(width_), float(height_),
-										yUp ? 1.0f : 0.0f, zeroToOne ? 1.0f : 0.0f);
+										yUp ? 1.0f : 0.0f, 1.0f);
 	uniforms->clusterGrid = useClusters
 		? glm::uvec4(settings.clusterGrid.x, settings.clusterGrid.y, settings.clusterGrid.z,
 					 settings.clusterLists->maxLightsPerCluster())

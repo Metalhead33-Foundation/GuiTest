@@ -5,6 +5,7 @@
 #include <Lotte/GFX/LteGraphMaterial.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteVertexFormat.hpp>
 #include <algorithm>
 #include <cstddef>
 #include <stdexcept>
@@ -14,25 +15,16 @@ namespace Gfx {
 namespace {
 
 /** @brief Canonical 6-attribute vertex layout matching `lambert.vert.hlsl` and `LteDeferredPass`. */
-struct CanonicalGraphVertex {
-	glm::fvec3 position;
-	glm::fvec3 normal;
-	glm::fvec4 tangent;
-	glm::fvec4 colour;
-	glm::fvec2 uv;
-	glm::fvec2 uv1;
-};
-
-std::vector<Kld::AttributeDescriptor> canonicalGraphAttributes()
+VertexLayout canonicalGraphLayout()
 {
-	return {
-		Kld::AttributeDescriptor { "POSITION", 0, Kld::PrimitiveType::F32x3, offsetof(CanonicalGraphVertex, position) },
-		Kld::AttributeDescriptor { "NORMAL",   0, Kld::PrimitiveType::F32x3, offsetof(CanonicalGraphVertex, normal) },
-		Kld::AttributeDescriptor { "TANGENT",  0, Kld::PrimitiveType::F32x4, offsetof(CanonicalGraphVertex, tangent) },
-		Kld::AttributeDescriptor { "COLOR",    0, Kld::PrimitiveType::F32x4, offsetof(CanonicalGraphVertex, colour) },
-		Kld::AttributeDescriptor { "TEXCOORD", 0, Kld::PrimitiveType::F32x2, offsetof(CanonicalGraphVertex, uv) },
-		Kld::AttributeDescriptor { "TEXCOORD", 1, Kld::PrimitiveType::F32x2, offsetof(CanonicalGraphVertex, uv1) },
-	};
+	return VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
 }
 
 std::uint64_t mixHash(std::uint64_t hash, std::uint64_t value) noexcept
@@ -301,9 +293,12 @@ std::shared_ptr<const CompiledGraphMaterial> GraphMaterialCache::compile(
 	}
 
 	ShaderBinary fragBinary(Kld::ShaderStage::Fragment, fragResult.words);
+	const VertexLayout vertexLayout = canonicalGraphLayout();
+	const std::span<const Kld::AttributeDescriptor> attrs = vertexLayout.attributes();
 	compiled->pipeline = Pipeline(
 		{ std::move(vertBinary), std::move(fragBinary) },
-		canonicalGraphAttributes(), sizeof(CanonicalGraphVertex));
+		std::vector<Kld::AttributeDescriptor>(attrs.begin(), attrs.end()),
+		vertexLayout.stride());
 	compiled->bindings = buildGraphBindingLayout(
 		compiled->fragmentLayout,
 		compiled->vertexLayout.has_value() ? &*compiled->vertexLayout : nullptr,

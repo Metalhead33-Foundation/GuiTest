@@ -435,6 +435,7 @@ GltfSceneView::GltfSceneView()
 bool GltfSceneView::isValid() const noexcept
 {
 	return context_ != nullptr && target_.isValid() && hdr_ && hdr_->isValid() && pass_.isValid()
+		&& (!deferredEnabled_ || (deferredPass_ && deferredPass_->isValid()))
 		&& !progress_.failed;
 }
 
@@ -656,9 +657,10 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
 	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
 	std::uint32_t probeBounces, bool lensFlare, bool autoExposure,
-	bool hiZOcclusion, bool profileEnabled)
+	bool hiZOcclusion, bool profileEnabled, bool deferred)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
+	view->deferredEnabled_ = deferred;
 	view->autoExposure_ = autoExposure;
 	view->hiZOcclusion_ = hiZOcclusion;
 	view->profileEnabled_ = profileEnabled;
@@ -774,9 +776,9 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.ao.worldRadius = view->aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 16;
 	hdrDescription.ao.variant = view->ssaoVariant_;
-	hdrDescription.wboitEnabled = wboit;
+	hdrDescription.wboitEnabled = wboit && !view->deferredEnabled_;
 	hdrDescription.wboitLayers = view->wboitLayers_;
-	hdrDescription.outlineEnabled = true;
+	hdrDescription.outlineEnabled = !view->deferredEnabled_;
 	hdrDescription.dofEnabled = dof;
 	hdrDescription.motionBlurEnabled = motionBlur;
 	if (lensFlare) {
@@ -862,6 +864,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	}
 	view->installWboitEmit();
 	view->installOutlineMask();
+	view->createDeferredResources();
 	if (view->instanced_) {
 		// The instanced sibling (`bInstanced`): the same fragment module over
 		// `lambert_instanced.vert.hlsl`, which reads one `InstanceRecord` per `SV_InstanceID`
@@ -3252,6 +3255,36 @@ void GltfSceneView::installWboitEmit()
 		hdr_->wboit().layerCount() > 1 ? "wboit_accumulate_layered.frag" : "wboit_accumulate.frag")));
 }
 
+void GltfSceneView::createDeferredResources()
+{
+	deferredPass_.reset();
+	deferredWboit_.reset();
+	deferredLitImage_ = 0u;
+	if (!deferredEnabled_ || !context_ || target_.width() == 0 || target_.height() == 0)
+		return;
+	deferredPass_ = std::make_unique<Lotte::Gfx::DeferredPass>(
+		Lotte::Gfx::DeferredPass::create(context_->resources(), target_.width(), target_.height()));
+	if (!deferredPass_->isValid()) {
+		fail("the deferred G-buffer/lighting pass could not be created");
+		return;
+	}
+	deferredWboit_ = std::make_unique<Lotte::Gfx::WboitPass>(
+		Lotte::Gfx::WboitPass::create(context_->resources(), target_.width(), target_.height(),
+			context_->resources().conventions(), wboitLayers_, deferredPass_->depthImageHandle()));
+	if (deferredWboit_->isValid()) {
+		const Lotte::Gfx::VertexLayout layout = sceneLayout();
+		const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+		const Lotte::Gfx::EmbeddedShader& fragmentStage = Lotte::Gfx::embeddedShader(
+			deferredWboit_->layerCount() > 1 ? "wboit_accumulate_layered.frag" : "wboit_accumulate.frag");
+		const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+		deferredWboit_->setEmitPipeline(Lotte::Gfx::Pipeline(
+			{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragmentStage.stage, fragmentStage.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride()));
+	}
+}
+
 void GltfSceneView::installOutlineMask()
 {
 	if (!hdr_ || !hdr_->outline().isValid())
@@ -3305,9 +3338,9 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.ao.sampleCount = 16;
 	hdrDescription.ao.variant = ssaoVariant_;
 	if (hdr_) {
-		hdrDescription.wboitEnabled = hdr_->description().wboitEnabled;
+		hdrDescription.wboitEnabled = wboit_ && !deferredEnabled_;
 		hdrDescription.wboitLayers = hdr_->description().wboitLayers;
-		hdrDescription.outlineEnabled = hdr_->description().outlineEnabled;
+		hdrDescription.outlineEnabled = !deferredEnabled_;
 		hdrDescription.outline = hdr_->description().outline;
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
 		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
@@ -3317,7 +3350,9 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 		hdrDescription.lensFlare = hdr_->description().lensFlare;
 		hdrDescription.screenSpaceDisplacement = hdr_->description().screenSpaceDisplacement;
 	} else {
+		hdrDescription.wboitEnabled = wboit_ && !deferredEnabled_;
 		hdrDescription.wboitLayers = wboitLayers_;
+		hdrDescription.outlineEnabled = !deferredEnabled_;
 	}
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
@@ -3326,6 +3361,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	// The new chain owns fresh passes; their pipelines have to be installed again.
 	installWboitEmit();
 	installOutlineMask();
+	createDeferredResources();
 	outlineMaskPopulated_ = false;
 	if (hdr_) {
 		const bool ssdEnabled = hdr_->description().screenSpaceDisplacement.enabled;
@@ -3477,8 +3513,9 @@ void GltfSceneView::render()
 			const double avgDelta = profHostSamples_ > 0u ? (profFrameDeltaMs_ / hostN) : 0.0;
 			const double fps = avgDelta > 1e-4 ? (1000.0 / avgDelta) : 0.0;
 			const std::string_view backend = context_->rendererName();
-			Sandbox::log("Profile [%.*s %ux%u | %.1f FPS (%.2f ms) | tris=%u | draws: sh=%zu pre=%zu opq=%zu(core=%zu) trn=%zu(core=%zu)]",
-				int(backend.size()), backend.data(), unsigned(target_.width()), unsigned(target_.height()),
+			Sandbox::log("Profile [%.*s%s %ux%u | %.1f FPS (%.2f ms) | tris=%u | draws: sh=%zu pre=%zu opq=%zu(core=%zu) trn=%zu(core=%zu)]",
+				int(backend.size()), backend.data(), deferredEnabled_ ? " (Deferred)" : "",
+				unsigned(target_.width()), unsigned(target_.height()),
 				fps, avgDelta, triangles_, profShadowDraws_, profPrepassDraws_,
 				profOpaqueDraws_, profCoreOpaqueDraws_, profTranspDraws_, profCoreTranspDraws_);
 			Sandbox::log("  CPU (avg ms): shadow=%.2f prep=%.2f prepass=%.2f forward=%.2f post=%.2f | record=%.2f endFrame=%.2f",
@@ -3718,7 +3755,7 @@ void GltfSceneView::render()
 	// none. One scene traversal per cascade keeps the culling code in one place.
 	const auto recordShadow = [&] {
 	const auto shadowCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
-	if (!shadowPass_.isValid())
+	if (deferredEnabled_ || !shadowPass_.isValid())
 		return;
 	const Kld::FrontFace shadowFrontFace = context_->resources().conventions().frontFace(
 		Kld::FrontFace::CounterClockwise);
@@ -4166,13 +4203,13 @@ void GltfSceneView::render()
 	clearDepthState.stencilTestEnabled = false;
 	commands.push({ Kld::Opcode::SetDepthStencilState,
 		{ .opSetDepthStencilState = clearDepthState } });
-	{
+	if (!deferredEnabled_) {
 		Lotte::Gfx::RenderPassOptions clearOptions;
 		clearOptions.clearColor = true;
 		clearOptions.clearDepth = true;
 		Lotte::Gfx::RenderPassScope clearPass = hdr_->sceneTarget().beginPass(commands, clearOptions);
 	}
-	if (hasTransmissiveDraws_ && hdr_->transmissionSurfaceTarget().isValid()) {
+	if (!deferredEnabled_ && hasTransmissiveDraws_ && hdr_->transmissionSurfaceTarget().isValid()) {
 		Lotte::Gfx::RenderPassOptions clearOptions;
 		clearOptions.clearColor = true;
 		clearOptions.clearDepth = true;
@@ -4182,7 +4219,7 @@ void GltfSceneView::render()
 	writeProfStamp(3u);
 	// The sky sits between the clear and the opaque geometry. It has no depth test or write, so
 	// the scene's interiors cover it and only openings and the exterior reveal the cube-map.
-	if (skybox_.isValid() && skyCube_.id() != 0) {
+	if (!deferredEnabled_ && skybox_.isValid() && skyCube_.id() != 0) {
 		// The skybox is a compute dispatch into the scene colour image, recorded between the
 		// clear pass and the forward draws - not inside a render pass, because compute work
 		// cannot run inside one.
@@ -4464,8 +4501,8 @@ void GltfSceneView::render()
 
 	// Batched depth prepass: fills the scene depth buffer with colour writes disabled so skybox
 	// pixels stay intact and the opaque PBR uber-shader skips every occluded fragment via early-Z.
-	if (!staticDepthPrepassDraws_.empty() || !depthPrepassDraws_.empty()
-		|| !instDepthPrepassDraws_.empty()) {
+	if (!deferredEnabled_ && (!staticDepthPrepassDraws_.empty() || !depthPrepassDraws_.empty()
+		|| !instDepthPrepassDraws_.empty())) {
 		Kld::OpSetDepthStencilState preDepth {};
 		preDepth.depthTestEnabled = true;
 		preDepth.depthWriteEnabled = true;
@@ -4513,6 +4550,138 @@ void GltfSceneView::render()
 	const auto forwardCpuStart = profileEnabled_ ? ProfClock::now() : ProfClock::time_point {};
 	if (profileEnabled_) {
 		profPrepassMs_ += msBetween(prepassCpuStart, forwardCpuStart);
+	}
+
+	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+		const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
+			if (asset == 0)
+				return 0;
+			const std::optional<Kld::HandleId> handle = gpuStreamer_.handle(asset);
+			return handle ? *handle : 0;
+		};
+		std::vector<Lotte::Gfx::DeferredDraw> deferredDraws;
+		deferredDraws.reserve(opaqueRefs.size());
+		for (const VisibleRef& reference : opaqueRefs) {
+			const MaterialDraw& draw = *draws_[reference.draw];
+			const DrawItem& item = draw.items[reference.item];
+			Lotte::Gfx::DeferredDraw dd;
+			dd.mesh = draw.uploaded->view(*draw.mesh);
+			dd.range = item.range;
+			dd.range.instanceCount = 1u;
+			dd.cull = draw.state.cull;
+			dd.surface.baseColour = draw.surface.baseColour;
+			dd.surface.mrEmissive = glm::fvec4(draw.surface.surfaceParameters.x,
+				draw.surface.surfaceParameters.y, draw.surface.surfaceParameters.z, 1.0f);
+			std::uint32_t dFlags = 0u;
+			if ((draw.surface.flags.x & Lotte::Material::SurfaceConstants::UnlitFlag) != 0u)
+				dFlags |= 1u;
+			if ((draw.surface.flags.y & Lotte::Material::SurfaceConstants::AlphaTestFlag) != 0u)
+				dFlags |= 2u;
+			dd.surface.emissiveFlags = glm::fvec4(
+				glm::vec3(draw.surface.emissive) * draw.surface.emissive.w, float(dFlags));
+			dd.surface.alphaCutoff = glm::fvec4(draw.surface.surfaceParameters.w, 0.0f, 0.0f, 0.0f);
+			dd.baseColourTexture = handleFor(draw.textures.baseColour);
+			dd.metallicRoughnessTexture = handleFor(draw.textures.metallicRoughness);
+			dd.normalTexture = handleFor(draw.textures.normal);
+			dd.occlusionTexture = handleFor(draw.textures.occlusion);
+			dd.emissiveTexture = handleFor(draw.textures.emissive);
+			if (proceduralReady_) {
+				const Lotte::Gfx::MaterialTextureHandles procedural = proceduralTextures_.handles();
+				dd.baseColourTexture = procedural.baseColour;
+				dd.metallicRoughnessTexture = procedural.metallicRoughness;
+				dd.normalTexture = procedural.normal;
+				dd.occlusionTexture = procedural.occlusion;
+				dd.emissiveTexture = procedural.emissive;
+				dd.surface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, dd.surface.baseColour.a);
+				dd.surface.mrEmissive.x = 1.0f;
+				dd.surface.mrEmissive.y = 1.0f;
+				dd.surface.mrEmissive.z = 1.0f;
+			}
+			deferredDraws.push_back(dd);
+		}
+		deferredPass_->recordGeometry(deferredDraws, camera, true);
+
+		Lotte::Gfx::DeferredLightingSettings lSettings;
+		lSettings.camera = camera;
+		lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
+		lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
+		lSettings.sun.ambient = glm::vec3(frame_.ambient);
+		if (frame_.environmentParameters.x > 0.5f) {
+			lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
+		}
+		lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+		std::vector<Lotte::Material::PunctualLight> punctuals;
+		std::vector<Lotte::Gfx::LightBounds> lightBounds;
+		const std::uint32_t lightCount = lights_.count.x;
+		punctuals.reserve(lightCount);
+		lightBounds.reserve(lightCount);
+		for (std::uint32_t i = 0u; i < lightCount; ++i) {
+			Lotte::Material::PunctualLight pl;
+			pl.position = glm::vec3(lights_.positionRange[i]);
+			pl.intensity = lights_.positionRange[i].w;
+			pl.colour = glm::vec3(lights_.colourIntensity[i]);
+			pl.range = lights_.colourIntensity[i].w;
+			pl.kind = lights_.directionKind[i].w > 0.5f
+				? Lotte::Material::LightKind::Spot : Lotte::Material::LightKind::Point;
+			pl.direction = glm::vec3(lights_.directionKind[i]);
+			pl.innerConeRadians = std::acos(std::clamp(lights_.cone[i].x, -1.0f, 1.0f));
+			pl.outerConeRadians = std::acos(std::clamp(lights_.cone[i].y, -1.0f, 1.0f));
+			punctuals.push_back(pl);
+			const float ext = (pl.range > 0.0f ? pl.range : 8.0f) * 1.05f + 0.05f;
+			lightBounds.push_back(Lotte::Gfx::LightBounds {
+				pl.position - glm::vec3(ext), pl.position + glm::vec3(ext) });
+		}
+		lSettings.punctualLights = punctuals;
+		Lotte::Gfx::ClusterLightLists clusterLists;
+		if (!punctuals.empty()) {
+			lSettings.clusterGrid.x = 16;
+			lSettings.clusterGrid.y = 8;
+			lSettings.clusterGrid.z = 24;
+			lSettings.clusterGrid.depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
+			lSettings.clusterGrid.slices = Lotte::Gfx::ClusterSliceDistribution::Logarithmic;
+			lSettings.clusterGrid.nearPlane = nearPlane_;
+			lSettings.clusterGrid.farPlane = farPlane_;
+			clusterLists = Lotte::Gfx::assignLightsToClusters(
+				lSettings.clusterGrid, lightBounds, canonicalViewProjection, 8u);
+			lSettings.clusterLists = &clusterLists;
+		}
+		deferredPass_->recordLighting(lSettings);
+		deferredLitImage_ = deferredPass_->litImageHandle();
+		if (deferredWboit_ && deferredWboit_->isValid() && deferredWboit_->hasEmit()
+			&& !transparentRefs.empty()) {
+			deferredWboit_->setLayerSeed(animFrame_);
+			deferredWboit_->setWeightRange(
+				Lotte::Material::WboitWeightRange { nearPlane_, farPlane_ }, camera_->forward());
+			std::vector<Lotte::Gfx::WboitEmitDraw> emits;
+			emits.reserve(transparentRefs.size());
+			for (const VisibleRef& reference : transparentRefs) {
+				const MaterialDraw& draw = *draws_[reference.draw];
+				const DrawItem& item = draw.items[reference.item];
+				Lotte::Gfx::WboitEmitDraw emit;
+				emit.mesh = draw.uploaded->view(*draw.mesh);
+				emit.range = item.range;
+				emit.range.instanceCount = 1u;
+				emit.surface = draw.surface;
+				emit.baseColourTexture = handleFor(draw.textures.baseColour);
+				emit.metallicRoughnessTexture = handleFor(draw.textures.metallicRoughness);
+				emit.cull = draw.state.cull;
+				emits.push_back(emit);
+			}
+			deferredWboit_->recordEmit(frame_, emits);
+			deferredWboit_->record(deferredPass_->litImageHandle());
+			deferredLitImage_ = deferredWboit_->resultImage();
+		}
+		if (profileEnabled_) {
+			profOpaqueDraws_ = deferredDraws.size();
+			profCoreOpaqueDraws_ = 0u;
+			profTranspDraws_ = transparentRefs.size();
+			profCoreTranspDraws_ = 0u;
+			profForwardMs_ += msBetween(forwardCpuStart, ProfClock::now());
+		}
+		writeProfStamp(6u);
+		writeProfStamp(7u);
+		writeProfStamp(8u);
+		return;
 	}
 
 	// Batched opaque forward passes (Core-PBR draws use lean `lambert_core*.frag`).
@@ -4849,10 +5018,22 @@ void GltfSceneView::render()
 		screenFlares = Lotte::Gfx::resolveScreenFlares(sprites, canonicalViewProjection,
 			glm::fvec2(float(target_.width()), float(target_.height())), nullptr);
 	}
-	hdr_->setTransmissionActive(!transmissiveBatchDraws_.empty());
-	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
-		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
-		screenFlares);
+	hdr_->setTransmissionActive(!deferredEnabled_ && !transmissiveBatchDraws_.empty());
+	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+		Lotte::Gfx::HdrSceneInputs inputs;
+		inputs.colour = deferredLitImage_ != 0u ? deferredLitImage_ : deferredPass_->litImageHandle();
+		inputs.depth = deferredPass_->depthImageHandle();
+		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		inputs.ambient = 0u;
+		inputs.surface = 0u;
+		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
+			screenFlares);
+	} else {
+		hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
+			screenFlares);
+	}
 	if (autoExposure_) {
 		// The HUD readout: one 1x1 read of the state image the adapt dispatch just wrote
 		// (`HdrChain::recordExposureReadback`), decoded into `exposureState_` by the callback.

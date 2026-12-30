@@ -267,11 +267,13 @@ private:
 	Lotte::Pipeline gbufferPipeline_;
 	Lotte::ComputePipeline lightingPipeline_;
 	Lotte::Sampler linearSampler_;
+	Lotte::Sampler materialSampler_;
 	Lotte::Texture whiteFallback_;
 	Lotte::Texture flatNormalFallback_;
 	Lotte::Texture blackFallback_;
 
 	std::shared_ptr<Buffer> frameBuffer_;
+	std::vector<Buffer> lastGeometryBuffers_;
 	std::shared_ptr<Buffer> lightingUniformBuffer_;
 	std::shared_ptr<Buffer> punctualBuffer_;
 	std::shared_ptr<Buffer> clusterCountBuffer_;

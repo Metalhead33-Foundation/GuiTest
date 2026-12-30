@@ -88,9 +88,10 @@ DaggerfallScene::~DaggerfallScene()
 
 std::unique_ptr<DaggerfallScene> DaggerfallScene::create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, const std::string& arena2Root,
-		std::uint16_t width, std::uint16_t height, bool fancyWater)
+		std::uint16_t width, std::uint16_t height, bool fancyWater, bool deferred)
 {
 	auto view = std::unique_ptr<DaggerfallScene>(new DaggerfallScene());
+	view->deferredEnabled_ = deferred;
 	view->context_ = &context;
 	view->factory_ = &context.resources();
 	view->layout_ = terrainLayout();
@@ -183,6 +184,11 @@ std::unique_ptr<DaggerfallScene> DaggerfallScene::create(Lotte::Gfx::KaldiContex
 	view->createHdrChain(width, height);
 	if (!view->hdr_ || !view->hdr_->isValid()) {
 		view->error_ = "Daggerfall: HDR chain could not be created";
+		return view;
+	}
+	view->createDeferredResources(width, height);
+	if (view->deferredEnabled_ && (!view->deferredPass_ || !view->deferredPass_->isValid())) {
+		view->error_ = "Daggerfall: deferred pass could not be created";
 		return view;
 	}
 	view->grade_.exposure = 1.0f;
@@ -315,6 +321,15 @@ void DaggerfallScene::createHdrChain(std::uint16_t width, std::uint16_t height)
 		hdrDescription.screenSpaceDisplacement = hdr_->screenSpaceDisplacement();
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(*factory_, hdrDescription));
+}
+
+void DaggerfallScene::createDeferredResources(std::uint16_t width, std::uint16_t height)
+{
+	deferredPass_.reset();
+	if (!deferredEnabled_ || factory_ == nullptr || width == 0 || height == 0)
+		return;
+	deferredPass_ = std::make_unique<Lotte::Gfx::DeferredPass>(
+		Lotte::Gfx::DeferredPass::create(*factory_, width, height));
 }
 
 void DaggerfallScene::loadSkybox(Elv::Io::System& io)
@@ -532,7 +547,8 @@ void DaggerfallScene::syncStreaming(const glm::vec3& eye)
 
 bool DaggerfallScene::isValid() const noexcept
 {
-	return pass_.isValid() && sharedIndexBuffer_.has_value() && target_.isValid() && hdr_ && hdr_->isValid();
+	return pass_.isValid() && sharedIndexBuffer_.has_value() && target_.isValid() && hdr_ && hdr_->isValid()
+		&& (!deferredEnabled_ || (deferredPass_ && deferredPass_->isValid()));
 }
 
 glm::uvec2 DaggerfallScene::size() const noexcept
@@ -549,6 +565,8 @@ void DaggerfallScene::resize(glm::uvec2 targetSize)
 	description.height = static_cast<std::uint16_t>(targetSize.y);
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
+		static_cast<std::uint16_t>(targetSize.y));
+	createDeferredResources(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
 	if (fancyWater_)
 		fancyWater_->resize(static_cast<std::uint16_t>(targetSize.x),
@@ -825,6 +843,9 @@ void DaggerfallScene::render()
 		options.clearDepth = false;
 		std::vector<glm::vec3> waterPositions;
 		std::vector<std::uint32_t> waterIndices;
+		std::vector<Lotte::Gfx::DeferredDraw> dDraws;
+		if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid())
+			dDraws.reserve(sceneDraws.size());
 		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
 			const auto cellIt = nodeToCell_.find(draw.node);
 			if (cellIt == nodeToCell_.end())
@@ -855,13 +876,36 @@ void DaggerfallScene::render()
 					waterIndices.push_back(base + idx);
 				continue;
 			}
-			Lotte::Gfx::MaterialTextureHandles textures;
-			textures.baseColour = tileHandles[tileIndex] != 0 ? tileHandles[tileIndex] : tileHandles[2];
-			pass_.record(hdr_->sceneTarget(), frame_, surface_, *mv, draw.range,
-				shadowAtlasHandles, textures, options);
+			const Kld::HandleId tex = tileHandles[tileIndex] != 0 ? tileHandles[tileIndex] : tileHandles[2];
+			if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+				Lotte::Gfx::DeferredDraw dd;
+				dd.mesh = *mv;
+				dd.range = draw.range;
+				dd.cull = Kld::CullMode::NoCulling;
+				dd.surface.baseColour = surface_.baseColour;
+				dd.surface.mrEmissive = glm::fvec4(0.0f, 0.9f, 1.0f, 1.0f);
+				dd.baseColourTexture = tex;
+				dDraws.push_back(dd);
+			} else {
+				Lotte::Gfx::MaterialTextureHandles textures;
+				textures.baseColour = tex;
+				pass_.record(hdr_->sceneTarget(), frame_, surface_, *mv, draw.range,
+					shadowAtlasHandles, textures, options);
+			}
 			++recorded;
 		}
-		if (fancyWater_ && waterIndices.size() >= 3u) {
+		if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+			deferredPass_->recordGeometry(dDraws, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
+			lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
+			lSettings.sun.ambient = glm::vec3(frame_.ambient);
+			if (frame_.environmentParameters.x > 0.5f)
+				lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+		} else if (fancyWater_ && waterIndices.size() >= 3u) {
 			fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
 				waterPositions, waterIndices, skyCube_.id(),
 				shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
@@ -905,8 +949,24 @@ void DaggerfallScene::render()
 	opaquePost.logicalOpEnabled = false;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = opaquePost } });
 
-	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
-		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+		if (visibleCells_.empty()) {
+			deferredPass_->recordGeometry({}, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+		}
+		Lotte::Gfx::HdrSceneInputs inputs;
+		inputs.colour = deferredPass_->litImageHandle();
+		inputs.depth = deferredPass_->depthImageHandle();
+		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	} else {
+		hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	}
 	previousCanonicalViewProjection_ = canonicalViewProjection;
 
 	triangles_ = static_cast<std::uint32_t>(recorded * (sharedIndexCount_ / 3u));

@@ -39,6 +39,7 @@
 #include <Gltf/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteDeferredPass.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteClusterPass.hpp>
@@ -265,6 +266,8 @@ public:
 	 *        (`bHiZOcclusion`, default @c false to avoid mid-frame GPU pipeline stalls).
 	 * @param profileEnabled Enable periodic per-pass GPU/CPU timing logs (`--profile` or
 	 *        `bProfile`).
+	 * @param deferred Use the Tier-5 clustered deferred G-buffer + compute lighting path
+	 *        (`sRenderer = "deferred"` or `--renderer=deferred`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -282,7 +285,7 @@ public:
 		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
 		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
 		std::uint32_t probeBounces = 2u, bool lensFlare = false, bool autoExposure = false,
-		bool hiZOcclusion = false, bool profileEnabled = false);
+		bool hiZOcclusion = false, bool profileEnabled = false, bool deferred = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept override { return error_; }
@@ -423,6 +426,10 @@ private:
 	Elv::Io::System* io_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
 	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	bool deferredEnabled_ = false;
+	std::unique_ptr<Lotte::Gfx::DeferredPass> deferredPass_;
+	std::unique_ptr<Lotte::Gfx::WboitPass> deferredWboit_;
+	Kld::HandleId deferredLitImage_ = 0u;
 	Lotte::Gfx::GradeSettings grade_ {};
 	/// @brief Monotonic frame counter driving the animated film-grain seed.
 	std::uint32_t animFrame_ = 0u;
@@ -706,6 +713,8 @@ private:
 	void buildFrameGraph();
 	/// @brief Installs the WBOIT emit pipelines on the current `hdr_` chain (create and resize).
 	void installWboitEmit();
+	/// @brief (Re)creates `deferredPass_` and `deferredWboit_` when @ref deferredEnabled_ is set.
+	void createDeferredResources();
 	/// @brief Installs the outline mask pipelines on the current `hdr_` chain (create and resize).
 	void installOutlineMask();
 	void queueTextures();

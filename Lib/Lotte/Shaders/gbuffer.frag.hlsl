@@ -51,7 +51,7 @@ PsOutput main(PsInput input) {
         discard;
     }
 
-    const float3 albedo = saturate(baseSample.rgb * baseColour.rgb * input.colour.rgb);
+    const float3 albedo = saturate(srgbToLinear(baseSample.rgb) * baseColour.rgb * input.colour.rgb);
     const float4 mrSample = metallicRoughnessMap.Sample(materialSampler, input.uv);
     const float metallic = saturate(mrSample.b * mrEmissive.x);
     const float roughness = clamp(mrSample.g * mrEmissive.y, kMinRoughness, 1.0);
@@ -71,7 +71,7 @@ PsOutput main(PsInput input) {
     const float aoSample = occlusionMap.Sample(materialSampler, input.uv).r;
     const float occlusion = saturate(lerp(1.0, aoSample, saturate(mrEmissive.w)));
     const float3 emissive = max(float3(0.0, 0.0, 0.0),
-                                emissiveMap.Sample(materialSampler, input.uv).rgb * emissiveFlags.rgb);
+                                srgbToLinear(emissiveMap.Sample(materialSampler, input.uv).rgb) * emissiveFlags.rgb);
 
     PsOutput output;
     output.albedoMetal = float4(albedo, metallic);

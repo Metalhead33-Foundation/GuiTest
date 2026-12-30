@@ -11,6 +11,9 @@
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteFrameGraphExecutor.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteWboitPass.hpp>
 #include <Lotte/LteKld.hpp>
@@ -245,6 +248,36 @@ TEST_CASE("DeferredPass records G-buffer, clustered lighting and WBOIT without i
 	CHECK(deferred.depthImageHandle() != 0u);
 	CHECK(deferred.litImageHandle() != 0u);
 
+	// Regression check: DeferredPass must use the engine's canonical VertexLayoutBuilder layout
+	// (UN8x4 Colour0, 60-byte stride), not a hand-rolled F32x4 colour struct (72-byte stride).
+	const VertexLayout expectedLayout = VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	bool sawDeferredPipeline = false;
+	for (const Kld::GfxOp& op : recordedOps(commands)) {
+		if (op.opcode == Kld::Opcode::CreatePipeline
+			&& op.opt.opCreatePipeline.name != nullptr
+			&& std::string_view(op.opt.opCreatePipeline.name) == "LotteDeferredGBuffer") {
+			sawDeferredPipeline = true;
+			REQUIRE(op.opt.opCreatePipeline.vertexInput != nullptr);
+			CHECK(op.opt.opCreatePipeline.vertexInput->stride == expectedLayout.stride());
+			bool foundColor = false;
+			for (const Kld::AttributeDescriptor& attr : op.opt.opCreatePipeline.vertexInput->descriptors) {
+				if (attr.SemanticName == "COLOR" && attr.SemanticIndex == 0) {
+					foundColor = true;
+					CHECK(attr.type == Kld::PrimitiveType::UN8x4);
+				}
+			}
+			CHECK(foundColor);
+		}
+	}
+	CHECK(sawDeferredPipeline);
+
 	WboitPass wboit = WboitPass::create(factory, 128, 64, factory.conventions(),
 										1u, deferred.depthImageHandle());
 	REQUIRE(wboit.isValid());
@@ -300,4 +333,113 @@ TEST_CASE("DeferredPass records G-buffer, clustered lighting and WBOIT without i
 	CHECK(buffersInPass == 0u);
 	CHECK(dispatches == 1u);
 	CHECK(barriers >= 6u); // 4 MRT + depth + post-lighting litTarget
+}
+
+TEST_CASE("DeferredPass feeds HdrChain::resolveWithInputs and retains per-draw UBOs until next frame",
+		  "[deferred][post][batch8c]")
+{
+	using namespace Lotte::Gfx;
+	using namespace Lotte::Material;
+
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DeferredPass deferred = DeferredPass::create(factory, 128, 64);
+	REQUIRE(deferred.isValid());
+
+	HdrChainDescription hdrDesc;
+	hdrDesc.width = 128;
+	hdrDesc.height = 64;
+	hdrDesc.outputFormat = Kld::TextureFormat::RGBA8U;
+	hdrDesc.aoEnabled = true;
+	hdrDesc.screenSpaceDisplacement.enabled = true;
+	hdrDesc.antialias = AntialiasMode::Fxaa;
+	HdrChain hdr = HdrChain::create(factory, hdrDesc);
+	REQUIRE(hdr.isValid());
+
+	RenderTargetDescription outDesc;
+	outDesc.width = 128;
+	outDesc.height = 64;
+	outDesc.colorFormat = Kld::TextureFormat::RGBA8U;
+	outDesc.depth = false;
+	outDesc.sampleable = true;
+	RenderTarget output = RenderTarget::create(factory, outDesc);
+	REQUIRE(output.isValid());
+
+	// Dummy mesh with 1 triangle so recordGeometry allocates per-draw UBOs.
+	const VertexLayout layout = VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	MeshData mesh(layout);
+	mesh.openSubmesh();
+	for (int i = 0; i < 3; ++i) {
+		const std::uint32_t v = mesh.pushVertex();
+		const float p[3] { float(i), 0.0f, 0.0f };
+		const float n[3] { 0.0f, 1.0f, 0.0f };
+		const float t[4] { 1.0f, 0.0f, 0.0f, 1.0f };
+		const float c[4] { 1.0f, 1.0f, 1.0f, 1.0f };
+		const float uv[2] { 0.0f, 0.0f };
+		mesh.setVertexChannel(v, VertexChannel::Position, p);
+		mesh.setVertexChannel(v, VertexChannel::Normal, n);
+		mesh.setVertexChannel(v, VertexChannel::Tangent, t);
+		mesh.setVertexChannel(v, VertexChannel::Colour0, c);
+		mesh.setVertexChannel(v, VertexChannel::TexCoord0, uv);
+		mesh.setVertexChannel(v, VertexChannel::TexCoord1, uv);
+		mesh.pushIndex(v);
+	}
+	mesh.closeSubmesh();
+	UploadedMesh uploaded = uploadMesh(commands, mesh);
+
+	DeferredDraw draw;
+	draw.mesh = uploaded.view(mesh);
+	draw.range.indexCount = 3u;
+
+	Camera camera(factory.conventions());
+	camera.lookAt(glm::vec3(0.0f, 1.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(1.0f, 2.0f, 0.1f, 100.0f);
+
+	clearOps(commands);
+	deferred.recordGeometry(std::span<const DeferredDraw>(&draw, 1u), camera, true);
+	const std::vector<Kld::GfxOp> geomOps = recordedOps(commands);
+	std::size_t destroyedDuringGeom = 0u;
+	for (const Kld::GfxOp& op : geomOps) {
+		if (op.opcode == Kld::Opcode::DestroyBufferObject)
+			++destroyedDuringGeom;
+	}
+	// First recordGeometry must not destroy the per-draw buffers before submission.
+	CHECK(destroyedDuringGeom == 0u);
+
+	DeferredLightingSettings lighting;
+	lighting.camera = camera;
+	lighting.sun.directional.direction = glm::normalize(glm::vec3(0.5f, 1.0f, 0.3f));
+	lighting.sun.directional.colour = glm::vec3(1.5f);
+	lighting.sun.ambient = glm::vec3(0.15f);
+	lighting.clearColor = glm::vec3(0.1f, 0.12f, 0.16f);
+	deferred.recordLighting(lighting);
+
+	HdrSceneInputs inputs;
+	inputs.colour = deferred.litImageHandle();
+	inputs.depth = deferred.depthImageHandle();
+	inputs.normal = deferred.gbuffer().colorImage(1).id();
+	inputs.ambient = 0u;
+	inputs.surface = 0u;
+	clearOps(commands);
+	GradeSettings grade;
+	hdr.resolveWithInputs(inputs, grade, output, 0u, glm::inverse(camera.canonicalViewProjection()),
+						  camera.position());
+	const std::vector<Kld::GfxOp> postOps = recordedOps(commands);
+	std::size_t postDispatches = 0u;
+	for (const Kld::GfxOp& op : postOps) {
+		if (op.opcode == Kld::Opcode::DispatchCompute)
+			++postDispatches;
+	}
+	// Bloom + grade + FXAA run; SSAO and SSD are skipped cleanly because ambient/surface are 0.
+	CHECK(postDispatches >= 2u);
+
+	HdrSceneInputs invalid;
+	CHECK_THROWS_AS(hdr.resolveWithInputs(invalid, grade, output), std::logic_error);
 }

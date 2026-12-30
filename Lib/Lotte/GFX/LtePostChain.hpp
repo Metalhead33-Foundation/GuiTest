@@ -731,6 +731,26 @@ struct HdrChainDescription {
 };
 
 /**
+ * @brief External scene images passed to @ref HdrChain::resolveWithInputs().
+ *
+ * Allows a caller outside the forward @ref HdrChain::sceneTarget() (such as @ref DeferredPass)
+ * to reuse the entire HDR post-processing chain without allocating a duplicate resolve pass.
+ * Optional attachments may be @c 0; stages that require a missing attachment are skipped.
+ */
+struct HdrSceneInputs {
+	/** @brief Linear HDR scene colour image; must be non-zero. */
+	Kld::HandleId colour = 0;
+	/** @brief Scene hardware depth image (`0` skips depth-dependent stages). */
+	Kld::HandleId depth = 0;
+	/** @brief Geometric world-normal image (`0` skips SSD and SSAO). */
+	Kld::HandleId normal = 0;
+	/** @brief Forward ambient-only irradiance image (`0` skips SSD and SSAO). */
+	Kld::HandleId ambient = 0;
+	/** @brief Surface/displacement auxiliary image (`0` skips SSD). */
+	Kld::HandleId surface = 0;
+};
+
+/**
  * @brief The HDR chain: the scene target, bloom, the tonemap composite and the AA resolve.
  *
  * ```cpp
@@ -900,6 +920,32 @@ public:
 	 * into `GradeSettings::exposure`; the histogram never modifies the scene image.
 	 */
 	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0,
+		const glm::mat4& inverseViewProjection = glm::mat4(1.0f),
+		const glm::vec3& cameraPosition = glm::vec3(0.0f),
+		const glm::mat4& previousViewProjection = glm::mat4(1.0f),
+		Kld::HandleId velocityTexture = 0, float deltaSeconds = 0.0f,
+		std::span<const ScreenFlare> screenFlares = {});
+
+	/**
+	 * @brief Runs the post-processing chain over caller-supplied scene images (e.g. @ref DeferredPass).
+	 * @param inputs Linear HDR colour plus optional depth, normal, ambient and surface images.
+	 * @param grade Exposure, curve and CLUT strength.
+	 * @param output Final target; receives display-referred, AA-resolved colour.
+	 * @param lut Optional 3D colour table; `0` binds the grading pass's identity cube.
+	 * @param inverseViewProjection Inverse canonical view-projection (`+y` up, `[0, 1]` depth).
+	 * @param cameraPosition World-space camera position.
+	 * @param previousViewProjection Previous frame's unjittered canonical view-projection.
+	 * @param velocityTexture Optional screen-space velocity image for motion blur.
+	 * @param deltaSeconds Frame time in seconds for optional histogram auto exposure.
+	 * @param screenFlares Resolved screen flares for optional image-space lens flare.
+	 * @throws std::logic_error When the chain, @p output, or `inputs.colour` is invalid.
+	 *
+	 * Stages whose required optional attachment is @c 0 are skipped cleanly (`ssd_` requires
+	 * depth, normal, ambient and surface; `ssao_` requires depth, normal and ambient;
+	 * `transmission_`, `fog_`, `taa_`, `dof_`, `bokeh_` and `velocity_` require depth).
+	 */
+	void resolveWithInputs(const HdrSceneInputs& inputs, const GradeSettings& grade,
+		const RenderTarget& output, Kld::HandleId lut = 0,
 		const glm::mat4& inverseViewProjection = glm::mat4(1.0f),
 		const glm::vec3& cameraPosition = glm::vec3(0.0f),
 		const glm::mat4& previousViewProjection = glm::mat4(1.0f),

@@ -67,9 +67,10 @@ BuildScene::~BuildScene() = default;
 
 std::unique_ptr<BuildScene> BuildScene::create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, const std::string& mapPath, const std::string& grpRoot,
-		std::uint16_t width, std::uint16_t height, bool fancyWater)
+		std::uint16_t width, std::uint16_t height, bool fancyWater, bool deferred)
 {
 	auto view = std::unique_ptr<BuildScene>(new BuildScene());
+	view->deferredEnabled_ = deferred;
 	view->context_ = &context;
 	view->factory_ = &context.resources();
 
@@ -192,6 +193,11 @@ std::unique_ptr<BuildScene> BuildScene::create(Lotte::Gfx::KaldiContext& context
 		view->error_ = "Build: HDR chain could not be created";
 		return view;
 	}
+	view->createDeferredResources(width, height);
+	if (view->deferredEnabled_ && (!view->deferredPass_ || !view->deferredPass_->isValid())) {
+		view->error_ = "Build: deferred pass could not be created";
+		return view;
+	}
 	view->grade_.exposure = 1.0f;
 	view->grade_.toneMap = Lotte::Gfx::ToneMap::Aces;
 	view->grade_.outputSrgb = true;
@@ -291,6 +297,15 @@ void BuildScene::createHdrChain(std::uint16_t width, std::uint16_t height)
 		hdrDescription.screenSpaceDisplacement = hdr_->screenSpaceDisplacement();
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(*factory_, hdrDescription));
+}
+
+void BuildScene::createDeferredResources(std::uint16_t width, std::uint16_t height)
+{
+	deferredPass_.reset();
+	if (!deferredEnabled_ || factory_ == nullptr || width == 0 || height == 0)
+		return;
+	deferredPass_ = std::make_unique<Lotte::Gfx::DeferredPass>(
+		Lotte::Gfx::DeferredPass::create(*factory_, width, height));
 }
 
 void BuildScene::loadSkybox(Elv::Io::System& io)
@@ -509,7 +524,8 @@ void BuildScene::buildVertexBuffer()
 
 bool BuildScene::isValid() const noexcept
 {
-	return pass_.isValid() && meshView_.isValid() && target_.isValid() && hdr_ && hdr_->isValid();
+	return pass_.isValid() && meshView_.isValid() && target_.isValid() && hdr_ && hdr_->isValid()
+		&& (!deferredEnabled_ || (deferredPass_ && deferredPass_->isValid()));
 }
 
 glm::uvec2 BuildScene::size() const noexcept
@@ -526,6 +542,8 @@ void BuildScene::resize(glm::uvec2 targetSize)
 	description.height = static_cast<std::uint16_t>(targetSize.y);
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
+		static_cast<std::uint16_t>(targetSize.y));
+	createDeferredResources(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
 	if (fancyWater_)
 		fancyWater_->resize(static_cast<std::uint16_t>(targetSize.x),
@@ -782,21 +800,50 @@ void BuildScene::render()
 		}
 		const Lotte::Scene::SceneDrawList sceneDraws =
 			Lotte::Scene::cullScene(sceneGraph_, camera, cullSettings);
-		for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
-			Lotte::Gfx::MaterialTextureHandles textures;
-			if (const auto picIt = nodeToPicnum_.find(draw.node); picIt != nodeToPicnum_.end()) {
-				if (const auto texIt = tileTextures_.find(picIt->second); texIt != tileTextures_.end())
-					textures.baseColour = texIt->second.handle;
+		if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+			std::vector<Lotte::Gfx::DeferredDraw> dDraws;
+			dDraws.reserve(sceneDraws.size());
+			for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
+				Lotte::Gfx::DeferredDraw dd;
+				dd.mesh = meshView_;
+				dd.range = draw.range;
+				dd.cull = Kld::CullMode::NoCulling;
+				dd.surface.baseColour = surface_.baseColour;
+				dd.surface.mrEmissive = glm::fvec4(0.0f, 0.82f, 1.0f, 1.0f);
+				if (const auto picIt = nodeToPicnum_.find(draw.node); picIt != nodeToPicnum_.end()) {
+					if (const auto texIt = tileTextures_.find(picIt->second); texIt != tileTextures_.end())
+						dd.baseColourTexture = texIt->second.handle;
+				}
+				dDraws.push_back(dd);
+				++recorded;
 			}
-			pass_.record(hdr_->sceneTarget(), frame_, surface_, meshView_, draw.range,
-				shadowAtlasHandles, textures, options);
-			++recorded;
-		}
-		if (fancyWater_ && waterIndices.size() >= 3u) {
-			fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
-				waterPositions_, waterIndices, skyCube_.id(),
-				shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
-			++recorded;
+			deferredPass_->recordGeometry(dDraws, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
+			lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
+			lSettings.sun.ambient = glm::vec3(frame_.ambient);
+			if (frame_.environmentParameters.x > 0.5f)
+				lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+		} else {
+			for (const Lotte::Scene::SceneDraw& draw : sceneDraws) {
+				Lotte::Gfx::MaterialTextureHandles textures;
+				if (const auto picIt = nodeToPicnum_.find(draw.node); picIt != nodeToPicnum_.end()) {
+					if (const auto texIt = tileTextures_.find(picIt->second); texIt != tileTextures_.end())
+						textures.baseColour = texIt->second.handle;
+				}
+				pass_.record(hdr_->sceneTarget(), frame_, surface_, meshView_, draw.range,
+					shadowAtlasHandles, textures, options);
+				++recorded;
+			}
+			if (fancyWater_ && waterIndices.size() >= 3u) {
+				fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
+					waterPositions_, waterIndices, skyCube_.id(),
+					shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
+				++recorded;
+			}
 		}
 	}
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
@@ -836,8 +883,24 @@ void BuildScene::render()
 	opaquePost.logicalOpEnabled = false;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = opaquePost } });
 
-	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
-		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+		if (drawList_.indices.empty()) {
+			deferredPass_->recordGeometry({}, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+		}
+		Lotte::Gfx::HdrSceneInputs inputs;
+		inputs.colour = deferredPass_->litImageHandle();
+		inputs.depth = deferredPass_->depthImageHandle();
+		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	} else {
+		hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	}
 	previousCanonicalViewProjection_ = canonicalViewProjection;
 
 	triangles_ = static_cast<std::uint32_t>(drawList_.indices.size() / 3u);

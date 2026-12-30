@@ -97,9 +97,10 @@ BspScene::~BspScene() = default;
 
 std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, Elv::Io::System& io,
 		const std::string& levelPath, const std::string& textureRoot, std::uint16_t width,
-		std::uint16_t height, bool fancyWater)
+		std::uint16_t height, bool fancyWater, bool deferred)
 {
 	auto view = std::unique_ptr<BspScene>(new BspScene());
+	view->deferredEnabled_ = deferred;
 	view->context_ = &context;
 	view->factory_ = &context.resources();
 
@@ -149,6 +150,11 @@ std::unique_ptr<BspScene> BspScene::create(Lotte::Gfx::KaldiContext& context, El
 	view->createHdrChain(width, height);
 	if (!view->hdr_ || !view->hdr_->isValid()) {
 		view->error_ = "BSP: HDR chain could not be created";
+		return view;
+	}
+	view->createDeferredResources(width, height);
+	if (view->deferredEnabled_ && (!view->deferredPass_ || !view->deferredPass_->isValid())) {
+		view->error_ = "BSP: deferred pass could not be created";
 		return view;
 	}
 	view->grade_.exposure = 1.0f;
@@ -279,6 +285,33 @@ void BspScene::createHdrChain(std::uint16_t width, std::uint16_t height)
 		hdrDescription.screenSpaceDisplacement = hdr_->screenSpaceDisplacement();
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(*factory_, hdrDescription));
+}
+
+void BspScene::createDeferredResources(std::uint16_t width, std::uint16_t height)
+{
+	deferredPass_.reset();
+	deferredWboit_.reset();
+	deferredLitImage_ = 0u;
+	if (!deferredEnabled_ || factory_ == nullptr || width == 0 || height == 0)
+		return;
+	deferredPass_ = std::make_unique<Lotte::Gfx::DeferredPass>(
+		Lotte::Gfx::DeferredPass::create(*factory_, width, height));
+	if (!deferredPass_->isValid())
+		return;
+	deferredWboit_ = std::make_unique<Lotte::Gfx::WboitPass>(
+		Lotte::Gfx::WboitPass::create(*factory_, width, height,
+			factory_->conventions(), 1u, deferredPass_->depthImageHandle()));
+	if (deferredWboit_->isValid()) {
+		const Lotte::Gfx::VertexLayout layout = bspLayout();
+		const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+		const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("wboit_accumulate.frag");
+		const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+		deferredWboit_->setEmitPipeline(Lotte::Gfx::Pipeline(
+			{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride()));
+	}
 }
 
 void BspScene::loadSkybox(Elv::Io::System& io)
@@ -671,7 +704,8 @@ glm::vec3 BspScene::toLevelSpace(const glm::vec3& point) noexcept
 
 bool BspScene::isValid() const noexcept
 {
-	return pass_.isValid() && meshView_.isValid() && target_.isValid() && hdr_ && hdr_->isValid();
+	return pass_.isValid() && meshView_.isValid() && target_.isValid() && hdr_ && hdr_->isValid()
+		&& (!deferredEnabled_ || (deferredPass_ && deferredPass_->isValid()));
 }
 
 glm::uvec2 BspScene::size() const noexcept
@@ -688,6 +722,8 @@ void BspScene::resize(glm::uvec2 targetSize)
 	description.height = static_cast<std::uint16_t>(targetSize.y);
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
 	createHdrChain(static_cast<std::uint16_t>(targetSize.x),
+		static_cast<std::uint16_t>(targetSize.y));
+	createDeferredResources(static_cast<std::uint16_t>(targetSize.x),
 		static_cast<std::uint16_t>(targetSize.y));
 	if (fancyWater_)
 		fancyWater_->resize(static_cast<std::uint16_t>(targetSize.x),
@@ -1051,61 +1087,123 @@ void BspScene::render()
 			++recorded;
 		};
 
-		// Bucket 1: opaque and alpha-tested world geometry.
-		for (const PendingDraw& item : opaqueDraws)
-			emitDraw(item);
-
-		// Bucket 2: opaque / alpha-tested `polygonOffset` decals pulled toward the camera.
-		if (!opaqueDecalDraws.empty()) {
-			rasterState.depthBiasEnabled = true;
-			rasterState.depthBiasConstantFactor = -2.0f;
-			rasterState.depthBiasSlopeFactor = -1.5f;
-			rasterState.depthBiasClamp = 0.0f;
-			commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = rasterState } });
-			for (const PendingDraw& item : opaqueDecalDraws)
-				emitDraw(item);
-		}
-
-		// Bucket 3: blended decals and translucent surfaces with negative depth bias.
-		if (!blendedDraws.empty()) {
-			bool lastDepthWrite = depthState.depthWriteEnabled;
-			bool lastBiasStrong = rasterState.depthBiasEnabled &&
-				rasterState.depthBiasConstantFactor <= -1.5f;
-			bool lastBiasWeak = rasterState.depthBiasEnabled && !lastBiasStrong;
-			Lotte::Bsp::BspBlendMode lastBlend = Lotte::Bsp::BspBlendMode::Opaque;
-			for (const PendingDraw& item : blendedDraws) {
-				const BatchTexture& mat = batchTextures_[item.slot];
-				if (mat.depthWrite != lastDepthWrite) {
-					depthState.depthWriteEnabled = mat.depthWrite;
-					commands.push({ Kld::Opcode::SetDepthStencilState,
-						{ .opSetDepthStencilState = depthState } });
-					lastDepthWrite = mat.depthWrite;
+		if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+			std::vector<Lotte::Gfx::DeferredDraw> dDraws;
+			dDraws.reserve(opaqueDraws.size() + opaqueDecalDraws.size());
+			const auto pushOpaque = [&](const PendingDraw& item) {
+				Lotte::Gfx::DeferredDraw dd;
+				dd.mesh = meshView_;
+				dd.range = item.range;
+				dd.cull = Kld::CullMode::NoCulling;
+				dd.surface.baseColour = surface_.baseColour;
+				dd.surface.mrEmissive = glm::fvec4(0.0f, 0.85f, 1.0f, 1.0f);
+				std::uint32_t dFlags = 0u;
+				if (item.slot < batchTextures_.size()) {
+					const BatchTexture& mat = batchTextures_[item.slot];
+					dd.baseColourTexture = mat.handle;
+					if (mat.alphaFunc == Lotte::Bsp::BspAlphaFunc::Ge128) {
+						dFlags |= 2u;
+						dd.surface.alphaCutoff.x = 0.5f;
+					} else if (mat.alphaFunc == Lotte::Bsp::BspAlphaFunc::Gt0) {
+						dFlags |= 2u;
+						dd.surface.alphaCutoff.x = 0.01f;
+					}
 				}
-				const bool wantStrong = mat.polygonOffset;
-				if ((wantStrong && !lastBiasStrong) || (!wantStrong && !lastBiasWeak)) {
-					rasterState.depthBiasEnabled = true;
-					rasterState.depthBiasConstantFactor = wantStrong ? -2.0f : -1.0f;
-					rasterState.depthBiasSlopeFactor = wantStrong ? -1.5f : -1.0f;
-					rasterState.depthBiasClamp = 0.0f;
-					commands.push({ Kld::Opcode::SetRasterizerState,
-						{ .opSetRasterizerState = rasterState } });
-					lastBiasStrong = wantStrong;
-					lastBiasWeak = !wantStrong;
+				dd.surface.emissiveFlags = glm::fvec4(0.0f, 0.0f, 0.0f, float(dFlags));
+				dDraws.push_back(dd);
+				++recorded;
+			};
+			for (const PendingDraw& item : opaqueDraws) pushOpaque(item);
+			for (const PendingDraw& item : opaqueDecalDraws) pushOpaque(item);
+			deferredPass_->recordGeometry(dDraws, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.sun.directional.direction = glm::vec3(frame_.lightDirection);
+			lSettings.sun.directional.colour = glm::vec3(frame_.lightColour);
+			lSettings.sun.ambient = glm::vec3(frame_.ambient);
+			if (frame_.environmentParameters.x > 0.5f)
+				lSettings.sun.ambient = glm::max(lSettings.sun.ambient, glm::vec3(0.15f));
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+			deferredLitImage_ = deferredPass_->litImageHandle();
+			if (deferredWboit_ && deferredWboit_->isValid() && deferredWboit_->hasEmit()
+				&& !blendedDraws.empty()) {
+				std::vector<Lotte::Gfx::WboitEmitDraw> emits;
+				emits.reserve(blendedDraws.size());
+				for (const PendingDraw& item : blendedDraws) {
+					Lotte::Gfx::WboitEmitDraw emit;
+					emit.mesh = meshView_;
+					emit.range = item.range;
+					emit.surface = surface_;
+					emit.cull = Kld::CullMode::NoCulling;
+					if (item.slot < batchTextures_.size()) {
+						emit.baseColourTexture = batchTextures_[item.slot].handle;
+						applyAlphaTest(emit.surface, batchTextures_[item.slot].alphaFunc);
+					}
+					emits.push_back(emit);
+					++recorded;
 				}
-				if (mat.blendMode != lastBlend) {
-					configureBlend(blendState, mat.blendMode);
-					commands.push({ Kld::Opcode::SetBlendState,
-						{ .opSetBlendState = blendState } });
-					lastBlend = mat.blendMode;
-				}
-				emitDraw(item);
+				deferredWboit_->recordEmit(frame_, emits);
+				deferredWboit_->record(deferredPass_->litImageHandle());
+				deferredLitImage_ = deferredWboit_->resultImage();
 			}
-		}
-		if (fancyWater_ && waterIndices.size() >= 3u) {
-			fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
-				waterPositions_, waterIndices, skyCube_.id(),
-				shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
-			++recorded;
+		} else {
+			// Bucket 1: opaque and alpha-tested world geometry.
+			for (const PendingDraw& item : opaqueDraws)
+				emitDraw(item);
+
+			// Bucket 2: opaque / alpha-tested `polygonOffset` decals pulled toward the camera.
+			if (!opaqueDecalDraws.empty()) {
+				rasterState.depthBiasEnabled = true;
+				rasterState.depthBiasConstantFactor = -2.0f;
+				rasterState.depthBiasSlopeFactor = -1.5f;
+				rasterState.depthBiasClamp = 0.0f;
+				commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = rasterState } });
+				for (const PendingDraw& item : opaqueDecalDraws)
+					emitDraw(item);
+			}
+
+			// Bucket 3: blended decals and translucent surfaces with negative depth bias.
+			if (!blendedDraws.empty()) {
+				bool lastDepthWrite = depthState.depthWriteEnabled;
+				bool lastBiasStrong = rasterState.depthBiasEnabled &&
+					rasterState.depthBiasConstantFactor <= -1.5f;
+				bool lastBiasWeak = rasterState.depthBiasEnabled && !lastBiasStrong;
+				Lotte::Bsp::BspBlendMode lastBlend = Lotte::Bsp::BspBlendMode::Opaque;
+				for (const PendingDraw& item : blendedDraws) {
+					const BatchTexture& mat = batchTextures_[item.slot];
+					if (mat.depthWrite != lastDepthWrite) {
+						depthState.depthWriteEnabled = mat.depthWrite;
+						commands.push({ Kld::Opcode::SetDepthStencilState,
+							{ .opSetDepthStencilState = depthState } });
+						lastDepthWrite = mat.depthWrite;
+					}
+					const bool wantStrong = mat.polygonOffset;
+					if ((wantStrong && !lastBiasStrong) || (!wantStrong && !lastBiasWeak)) {
+						rasterState.depthBiasEnabled = true;
+						rasterState.depthBiasConstantFactor = wantStrong ? -2.0f : -1.0f;
+						rasterState.depthBiasSlopeFactor = wantStrong ? -1.5f : -1.0f;
+						rasterState.depthBiasClamp = 0.0f;
+						commands.push({ Kld::Opcode::SetRasterizerState,
+							{ .opSetRasterizerState = rasterState } });
+						lastBiasStrong = wantStrong;
+						lastBiasWeak = !wantStrong;
+					}
+					if (mat.blendMode != lastBlend) {
+						configureBlend(blendState, mat.blendMode);
+						commands.push({ Kld::Opcode::SetBlendState,
+							{ .opSetBlendState = blendState } });
+						lastBlend = mat.blendMode;
+					}
+					emitDraw(item);
+				}
+			}
+			if (fancyWater_ && waterIndices.size() >= 3u) {
+				fancyWater_->record(*hdr_, frame_, canonicalViewProjection,
+					waterPositions_, waterIndices, skyCube_.id(),
+					shadowAtlasHandles[0], shadowAtlasHandles[1], shadowAtlasHandles[2]);
+				++recorded;
+			}
 		}
 	}
 	if (hiZConsumer_ && hiZConsumer_->isValid() && !hiZCandidateBounds_.empty()
@@ -1151,8 +1249,25 @@ void BspScene::render()
 	opaquePost.logicalOpEnabled = false;
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = opaquePost } });
 
-	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
-		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	if (deferredEnabled_ && deferredPass_ && deferredPass_->isValid()) {
+		if (drawList_.indices.empty()) {
+			deferredPass_->recordGeometry({}, camera, true);
+			Lotte::Gfx::DeferredLightingSettings lSettings;
+			lSettings.camera = camera;
+			lSettings.clearColor = glm::vec3(0.12f, 0.16f, 0.24f);
+			deferredPass_->recordLighting(lSettings);
+			deferredLitImage_ = deferredPass_->litImageHandle();
+		}
+		Lotte::Gfx::HdrSceneInputs inputs;
+		inputs.colour = deferredLitImage_ != 0u ? deferredLitImage_ : deferredPass_->litImageHandle();
+		inputs.depth = deferredPass_->depthImageHandle();
+		inputs.normal = deferredPass_->gbuffer().colorImage(1).id();
+		hdr_->resolveWithInputs(inputs, grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	} else {
+		hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
+			glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f);
+	}
 	previousCanonicalViewProjection_ = canonicalViewProjection;
 
 	triangles_ = static_cast<std::uint32_t>(drawList_.indices.size() / 3u);

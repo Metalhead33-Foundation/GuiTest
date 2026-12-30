@@ -2,9 +2,8 @@
 // renderer reads them at scene creation; this screen is pure TypeScript and the C++ side
 // only supplies `System.setConfig`.
 //
-// "Deferred" is deliberately visible now so the configuration key exists before the
-// deferred renderer lands. Selecting it stores the value and the renderer logs that it is
-// falling back to forward until the G-buffer path is implemented.
+// Both "Forward+" and "Deferred" (`Lotte::Gfx::DeferredPass`) are wired across all six
+// Sandbox scene views (`--renderer=deferred` overrides `[Graphics] sRenderer`).
 
 import * as GUI from 'GUI';
 import * as CONFIG from 'CONFIG';

@@ -109,6 +109,16 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 		} else if (argument == "--ssd-scale" && read + 1 < argc) {
 			options.screenSpaceDisplacement = true;
 			options.screenSpaceDisplacementScale = std::max(0.0f, std::strtof(argv[++read], nullptr));
+		} else if (argument.rfind("--renderer=", 0) == 0) {
+			std::string value = argument.substr(11);
+			std::transform(value.begin(), value.end(), value.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			options.renderer = std::move(value);
+		} else if (argument == "--renderer" && read + 1 < argc) {
+			std::string value = argv[++read];
+			std::transform(value.begin(), value.end(), value.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			options.renderer = std::move(value);
 		} else if (argument == "--backend" && read + 1 < argc) {
 			std::string value = argv[++read];
 			std::string lower = value;

@@ -1558,6 +1558,35 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		throw std::logic_error("HdrChain: the output target is invalid");
 	}
 
+	// 0. Resolve the multisampled scene target (colour and depth) before any post stage samples
+	//    it. A single-sample scene target records nothing here.
+	scene_.resolve(factory_->commands());
+
+	HdrSceneInputs inputs;
+	inputs.colour = scene_.colorImage().id();
+	inputs.depth = scene_.depthImage().id();
+	inputs.normal = scene_.colorImage(1).id();
+	inputs.ambient = scene_.colorImage(2).id();
+	inputs.surface = scene_.colorImage(3).id();
+	resolveWithInputs(inputs, grade, output, lut, inverseViewProjection, cameraPosition,
+		previousViewProjection, velocityTexture, deltaSeconds, screenFlares);
+}
+
+void HdrChain::resolveWithInputs(const HdrSceneInputs& inputs, const GradeSettings& grade,
+	const RenderTarget& output, Kld::HandleId lut, const glm::mat4& inverseViewProjection,
+	const glm::vec3& cameraPosition, const glm::mat4& previousViewProjection,
+	Kld::HandleId velocityTexture, float deltaSeconds, std::span<const ScreenFlare> screenFlares)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("HdrChain: the chain is invalid");
+	}
+	if (!output.isValid()) {
+		throw std::logic_error("HdrChain: the output target is invalid");
+	}
+	if (inputs.colour == 0u) {
+		throw std::logic_error("HdrChain::resolveWithInputs: scene colour handle is zero");
+	}
+
 	CommandBuffer& commands = factory_->commands();
 	const auto writeStamp = [&](std::uint32_t offset) {
 		if (timestampPool_ != 0u) {
@@ -1567,20 +1596,17 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		}
 	};
 
-	// 0. Resolve the multisampled scene target (colour and depth) before any post stage samples
-	//    it. A single-sample scene target records nothing here.
-	scene_.resolve(commands);
-
 	// 0a. Optional Screen Space Displacement: shifts G-buffer colour, depth, geometric normal,
 	//     and ambient in screen space before SSAO, transmission, fog, TAA, DOF, and velocity.
-	Kld::HandleId sceneColour = scene_.colorImage().id();
-	Kld::HandleId sceneDepth = scene_.depthImage().id();
-	Kld::HandleId sceneNormal = scene_.colorImage(1).id();
-	Kld::HandleId sceneAmbient = scene_.colorImage(2).id();
+	Kld::HandleId sceneColour = inputs.colour;
+	Kld::HandleId sceneDepth = inputs.depth;
+	Kld::HandleId sceneNormal = inputs.normal;
+	Kld::HandleId sceneAmbient = inputs.ambient;
 	if (description_.screenSpaceDisplacement.enabled && ssd_.isValid()
-		&& inverseViewProjection != glm::mat4(1.0f)) {
+		&& inverseViewProjection != glm::mat4(1.0f)
+		&& sceneDepth != 0u && sceneNormal != 0u && sceneAmbient != 0u && inputs.surface != 0u) {
 		ssd_.record(sceneColour, sceneDepth, sceneNormal, sceneAmbient, inverseViewProjection,
-			description_.screenSpaceDisplacement, scene_.colorImage(3).id(), true);
+			description_.screenSpaceDisplacement, inputs.surface, true);
 		sceneColour = ssd_.resultColorImage();
 		sceneDepth = ssd_.resultDepthImage();
 		sceneNormal = ssd_.resultNormalImage();
@@ -1590,7 +1616,8 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	// 0. Optional depth-only AO. Its output is the colour the rest of the chain consumes; the
 	// scene target itself stays untouched because a pass may not sample the image it writes.
 	if (description_.aoEnabled && ssao_.isValid() && ssaoTarget_.isValid()
-		&& inverseViewProjection != glm::mat4(1.0f)) {
+		&& inverseViewProjection != glm::mat4(1.0f)
+		&& sceneDepth != 0u && sceneNormal != 0u && sceneAmbient != 0u) {
 		ssao_.record(sceneColour, sceneDepth, sceneNormal, sceneAmbient, inverseViewProjection,
 			description_.ao, ssaoTarget_.width(), ssaoTarget_.height(),
 			ssaoTarget_.colorImage().id());
@@ -1602,7 +1629,7 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	// colour, depth, geometric normal and the two forward MRT records and writes a separate
 	// resolved scene-colour target (a pass may not sample the image it writes).
 	if (description_.transmissionEnabled && transmissionActive_
-		&& transmission_.isValid() && transmissionTarget_.isValid()) {
+		&& transmission_.isValid() && transmissionTarget_.isValid() && sceneDepth != 0u) {
 		// The Hi-Z chain: a caller that recorded it early (`recordDepthHierarchy`, for a pass
 		// ahead of this resolve) has already published it; otherwise build it from the scene
 		// depth now. Either way the transmission pass reads the farthest channel.
@@ -1637,7 +1664,7 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 
 	// 0b2. Optional bounded fog composite. It writes a separate scene target so the pass never
 	// samples the image it writes; the fogged colour feeds TAA and bloom.
-	if (description_.fog.enabled && fog_.isValid() && fogTarget_.isValid()) {
+	if (description_.fog.enabled && fog_.isValid() && fogTarget_.isValid() && sceneDepth != 0u) {
 		fog_.record(sceneColour, sceneDepth, inverseViewProjection,
 			cameraPosition, description_.fog, fogTarget_.width(), fogTarget_.height(),
 			fogTarget_.colorImage().id());
@@ -1646,16 +1673,16 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 
 	// 0c. Optional temporal resolve. It sits before bloom so hashed-alpha and stochastic
 	// screen-space noise are filtered before the bright pass sees them.
-	if (description_.taa.enabled && taa_.isValid()) {
+	if (description_.taa.enabled && taa_.isValid() && sceneDepth != 0u) {
 		taa_.record(sceneColour, sceneDepth, inverseViewProjection,
 			previousViewProjection);
 		sceneColour = taa_.resultImage();
 	}
-	if (description_.dofEnabled && dof_.isValid()) {
+	if (description_.dofEnabled && dof_.isValid() && sceneDepth != 0u) {
 		dof_.record(sceneColour, sceneDepth);
 		sceneColour = dof_.resultImage();
 	}
-	if (description_.bokehEnabled && bokeh_.isValid()) {
+	if (description_.bokehEnabled && bokeh_.isValid() && sceneDepth != 0u) {
 		bokeh_.record(sceneColour, sceneDepth);
 		sceneColour = bokeh_.resultImage();
 	}
@@ -1665,7 +1692,7 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//      rather than reprojecting through it.
 	Kld::HandleId velocityImage = velocityTexture;
 	if (description_.motionBlurEnabled && velocityImage == 0 && velocity_.isValid()
-			&& previousViewProjection != glm::mat4(1.0f)) {
+			&& previousViewProjection != glm::mat4(1.0f) && sceneDepth != 0u) {
 		velocity_.record(sceneDepth, inverseViewProjection, previousViewProjection);
 		velocityImage = velocity_.resultImage();
 	}
