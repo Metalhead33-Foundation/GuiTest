@@ -104,18 +104,20 @@ TEST_CASE("the WGSL compute asset cross-compiles with its workgroup size", "[sha
 	CHECK(glsl.find("buffer ") != std::string::npos);
 }
 
-TEST_CASE("the cluster-light compute shader cross-compiles with its atomics", "[shader][wgsl]")
+TEST_CASE("the cluster-light compute shader cross-compiles in gather form without atomics",
+		  "[shader][wgsl]")
 {
-	// The GPU half of `Lotte/GFX/LteLightClusters.cpp`. It is the only asset in the tree that
-	// uses storage-buffer atomics, so a regression in how Kaldi's slot model maps onto
-	// GLSL/GLSL-ES would show up here rather than as a silently wrong light list.
+	// The GPU half of `Lotte/GFX/LteLightClusters.cpp`: one invocation per cluster gathers
+	// overlapping lights and writes `counts`, `dropped` and `indices` unconditionally without
+	// storage-buffer atomics or CPU zero-clear uploads.
 	const std::string glsl =
 		crossCompile(Kld::ShaderStage::Compute, loadShader("light_cluster.comp.spv"));
 	CHECK(glsl.find("local_size_x = 64") != std::string::npos);
-	CHECK(glsl.find("atomicAdd") != std::string::npos);
-	// Compare-exchange is how the shader keeps a cluster's count below its capacity.
-	CHECK(glsl.find("atomicCompSwap") != std::string::npos);
+	CHECK(glsl.find("gl_GlobalInvocationID") != std::string::npos);
+	CHECK(glsl.find("std430") != std::string::npos);
 	CHECK(glsl.find("buffer ") != std::string::npos);
+	CHECK(glsl.find("atomicAdd") == std::string::npos);
+	CHECK(glsl.find("atomicCompSwap") == std::string::npos);
 }
 
 #endif // KALDI_TEST_HAS_WGSL_SHADERS

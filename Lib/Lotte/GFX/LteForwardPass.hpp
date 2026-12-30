@@ -501,6 +501,21 @@ struct PortalChildPass;
 		const PortalChildPass& pass) noexcept;
 
 /**
+ * @brief True when a draw uses only the Core-PBR feature subset implemented by
+ *        `lambert_core.frag` / `lambert_core_opaque.frag`.
+ * @param frame Frame constants (probes, cascades, shadow filter mode, hashed-alpha).
+ * @param surface Core surface constants.
+ * @param materialSurface Extended material constants.
+ * @param textures Bound texture handles for the draw.
+ * @param ssdEnabled True when Screen Space Displacement is active.
+ * @return True iff the lean Core-PBR shader produces identical output for this draw.
+ */
+[[nodiscard]] MH_LOTTE_API bool isCorePbrEligible(
+	const FrameUniforms& frame, const Material::SurfaceConstants& surface,
+	const MaterialSurfaceUniforms& materialSurface, const MaterialTextureHandles& textures,
+	bool ssdEnabled) noexcept;
+
+/**
  * @brief Records the forward pass: one pipeline, one mesh range, one draw.
  *
  * Move-only (the buffer and pipeline proxies own Kaldi handles and record their own destroy

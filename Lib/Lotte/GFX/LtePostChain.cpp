@@ -1436,7 +1436,10 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		ao.depth = false;
 		ao.sampleable = true;
 		chain.ssaoTarget_ = RenderTarget::create(factory, ao);
-		chain.ssao_ = SsaoPass::create(factory, chain.conventions_);
+		chain.ssao_ = description.aoHalfResolution
+			? SsaoPass::createHalfResolution(factory, description.width, description.height,
+				chain.conventions_)
+			: SsaoPass::create(factory, chain.conventions_);
 	}
 	if (description.transmissionEnabled) {
 		RenderTargetDescription transmissionSurface;

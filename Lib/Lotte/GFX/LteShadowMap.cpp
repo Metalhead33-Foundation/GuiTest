@@ -59,7 +59,8 @@ DirectionalShadowMap::DirectionalShadowMap(const DirectionalShadowMapDescription
 	configure(description);
 }
 
-void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& description)
+void DirectionalShadowMap::configureCamera(
+	const DirectionalShadowMapDescription& description) noexcept
 {
 	desc = description;
 	tier_ = description.qualityTier;
@@ -68,7 +69,6 @@ void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& desc
 	desc.radius = std::max(desc.radius, 0.001f);
 	desc.distance = std::max(desc.distance, desc.nearPlane);
 	desc.farPlane = std::max(desc.farPlane, desc.nearPlane + 0.001f);
-	depth.assign(std::size_t(desc.resolution) * std::size_t(desc.resolution), 1.0f);
 
 	const glm::fvec3 direction = glm::length(description.lightDirection) > 1e-6f
 		? glm::normalize(description.lightDirection)
@@ -88,6 +88,12 @@ void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& desc
 	viewProjection = glm::orthoRH_ZO(-desc.radius, desc.radius, -desc.radius, desc.radius,
 								  desc.nearPlane, desc.farPlane) *
 					 glm::lookAt(eye, desc.centre, up);
+}
+
+void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& description)
+{
+	configureCamera(description);
+	depth.assign(std::size_t(desc.resolution) * std::size_t(desc.resolution), 1.0f);
 }
 
 void DirectionalShadowMap::clear()
@@ -1091,6 +1097,7 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 	MeshView lastMesh {};
 	std::optional<Kld::CullMode> lastCull;
 	Kld::FrontFace lastFrontFace = Kld::FrontFace::CounterClockwise;
+	std::optional<Kld::CompareOp> lastDepthCompare;
 	Kld::HandleId lastInstances = 0u;
 	std::uint32_t lastMorphOffset = std::numeric_limits<std::uint32_t>::max();
 	Kld::HandleId lastMorphBuffer = 0u;
@@ -1131,6 +1138,17 @@ void ShadowPass::recordBatch(const RenderTarget& target, std::span<const BatchTi
 								{ .opSetRasterizerState = raster } });
 				lastCull = *draw.cullMode;
 				lastFrontFace = draw.frontFace;
+			}
+			if (draw.depthCompare.has_value()
+				&& (!lastDepthCompare.has_value() || *lastDepthCompare != *draw.depthCompare)) {
+				Kld::OpSetDepthStencilState depth {};
+				depth.depthTestEnabled = true;
+				depth.depthWriteEnabled = true;
+				depth.depthCompare = *draw.depthCompare;
+				depth.stencilTestEnabled = false;
+				commands.push({ Kld::Opcode::SetDepthStencilState,
+								{ .opSetDepthStencilState = depth } });
+				lastDepthCompare = *draw.depthCompare;
 			}
 			if (!hasMesh
 				|| lastMesh.vertexBuffer != draw.mesh.vertexBuffer

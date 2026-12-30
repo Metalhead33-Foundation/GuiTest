@@ -1,4 +1,4 @@
-// Cluster light assignment, scatter form: one invocation per light.
+// Cluster light assignment, gather form: one invocation per cluster, zero atomics.
 //
 // This is the GPU half of the clustered light assignment; the CPU reference is
 // `Lotte/GFX/LteLightClusters.cpp` and the reasoning is in `docs/graphics/CLUSTERED_LIGHTS.md`.
@@ -10,9 +10,11 @@
 //  3. a range start is floored, a range end is ceiled, and the range is half-open;
 //  4. a cluster's count never exceeds the capacity: the excess is counted in `dropped`.
 //
-// Point 4 costs a compare-exchange instead of a plain `atomicAdd`, because a plain add would
-// let `counts` grow past the list and a shader that trusted the count would read past it -
-// exactly the bug a ring buffer has.
+// Every invocation tests its single cluster against all active lights (read uniformly across the
+// warp from L1 cache) and writes `counts`, `dropped` and `indices` unconditionally - no atomics,
+// no workgroup barriers, and no CPU zero-clear uploads required. (Avoids `var<workgroup>` arrays
+// because naga 30 emits `ArrayStride` decorations on workgroup arrays, which `spirv-val` rejects
+// under Vulkan 1.0.)
 //
 // Slots follow Kaldi's convention: group 3 is the storage-buffer set and the binding is the
 // portable slot number the recorder uses.
@@ -40,8 +42,8 @@ struct ClipBounds {
 
 @group(3) @binding(0) var<storage, read> lights: array<LightBox>;
 @group(3) @binding(1) var<storage, read> settings: ClusterSettings;
-@group(3) @binding(2) var<storage, read_write> counts: array<atomic<u32>>;
-@group(3) @binding(3) var<storage, read_write> dropped: array<atomic<u32>>;
+@group(3) @binding(2) var<storage, read_write> counts: array<u32>;
+@group(3) @binding(3) var<storage, read_write> dropped: array<u32>;
 @group(3) @binding(4) var<storage, read_write> indices: array<u32>;
 
 fn clipToUnit(value: f32) -> f32 {
@@ -117,64 +119,67 @@ fn projectBounds(light: LightBox) -> ClipBounds {
     return result;
 }
 
-fn reserveSlot(cluster: u32, capacity: u32) -> i32 {
-    // Lock-free reservation: atomicAdd avoids CAS spin loops across colliding lights.
-    let slot = atomicAdd(&counts[cluster], 1u);
-    if (slot >= capacity) {
-        _ = atomicAdd(&dropped[cluster], 1u);
-        _ = atomicMin(&counts[cluster], capacity);
-        return -1;
-    }
-    return i32(slot);
-}
-
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let lightIndex = id.x;
-    if (lightIndex >= settings.lightCount) {
+    let cluster = id.x;
+    let gridX = settings.grid.x;
+    let gridY = settings.grid.y;
+    let gridZ = settings.grid.z;
+    let totalClusters = gridX * gridY * gridZ;
+    if (cluster >= totalClusters) {
         return;
     }
 
-    let clip = projectBounds(lights[lightIndex]);
-    var rangeBegin: vec3<u32>;
-    var rangeEnd: vec3<u32>;
-    if (clip.unbounded != 0u) {
-        rangeBegin = vec3<u32>(0u);
-        rangeEnd = settings.grid.xyz;
-    } else {
-        let xBegin = clipToUnit(clip.minimum.x) * f32(settings.grid.x);
-        let xEnd = clipToUnit(clip.maximum.x) * f32(settings.grid.x);
-        let yBegin = clipToUnit(clip.minimum.y) * f32(settings.grid.y);
-        let yEnd = clipToUnit(clip.maximum.y) * f32(settings.grid.y);
-        let zBegin = clipDepthToSlice(clip.minimum.z);
-        let zEnd = clipDepthToSlice(clip.maximum.z);
-        rangeBegin = vec3<u32>(clampIndex(floor(xBegin), settings.grid.x),
-                               clampIndex(floor(yBegin), settings.grid.y),
-                               clampIndex(floor(zBegin), settings.grid.z));
-        rangeEnd = vec3<u32>(clampIndex(ceil(xEnd), settings.grid.x),
-                             clampIndex(ceil(yEnd), settings.grid.y),
-                             clampIndex(ceil(zEnd), settings.grid.z));
-    }
-
-    if (rangeBegin.x >= rangeEnd.x || rangeBegin.y >= rangeEnd.y || rangeBegin.z >= rangeEnd.z) {
-        return;
-    }
+    // The linearisation the CPU pass uses: X fastest, then Y, then Z.
+    let xy = gridX * gridY;
+    let cz = cluster / xy;
+    let rem = cluster - cz * xy;
+    let cy = rem / gridX;
+    let cx = rem - cy * gridX;
 
     let capacity = settings.grid.w;
-    for (var z = rangeBegin.z; z < rangeEnd.z; z = z + 1u) {
-        for (var y = rangeBegin.y; y < rangeEnd.y; y = y + 1u) {
-            for (var x = rangeBegin.x; x < rangeEnd.x; x = x + 1u) {
-                // The linearisation the CPU pass uses: X fastest, then Y, then Z.
-                let cluster = (z * settings.grid.y + y) * settings.grid.x + x;
-                if (capacity == 0u) {
-                    _ = atomicAdd(&dropped[cluster], 1u);
-                    continue;
-                }
-                let slot = reserveSlot(cluster, capacity);
-                if (slot >= 0) {
-                    indices[cluster * capacity + u32(slot)] = lightIndex;
-                }
+    let listBase = cluster * capacity;
+    let lightCount = settings.lightCount;
+    var count = 0u;
+    var drop = 0u;
+
+    for (var lightIndex = 0u; lightIndex < lightCount; lightIndex = lightIndex + 1u) {
+        let clip = projectBounds(lights[lightIndex]);
+        var rangeBegin: vec3<u32>;
+        var rangeEnd: vec3<u32>;
+        if (clip.unbounded != 0u) {
+            rangeBegin = vec3<u32>(0u);
+            rangeEnd = vec3<u32>(gridX, gridY, gridZ);
+        } else {
+            let xBegin = clipToUnit(clip.minimum.x) * f32(gridX);
+            let xEnd = clipToUnit(clip.maximum.x) * f32(gridX);
+            let yBegin = clipToUnit(clip.minimum.y) * f32(gridY);
+            let yEnd = clipToUnit(clip.maximum.y) * f32(gridY);
+            let zBegin = clipDepthToSlice(clip.minimum.z);
+            let zEnd = clipDepthToSlice(clip.maximum.z);
+            rangeBegin = vec3<u32>(
+                clampIndex(floor(xBegin), gridX),
+                clampIndex(floor(yBegin), gridY),
+                clampIndex(floor(zBegin), gridZ));
+            rangeEnd = vec3<u32>(
+                clampIndex(ceil(xEnd), gridX),
+                clampIndex(ceil(yEnd), gridY),
+                clampIndex(ceil(zEnd), gridZ));
+        }
+
+        if (rangeBegin.x < rangeEnd.x && rangeBegin.y < rangeEnd.y && rangeBegin.z < rangeEnd.z
+            && cx >= rangeBegin.x && cx < rangeEnd.x
+            && cy >= rangeBegin.y && cy < rangeEnd.y
+            && cz >= rangeBegin.z && cz < rangeEnd.z) {
+            if (count < capacity) {
+                indices[listBase + count] = lightIndex;
+                count = count + 1u;
+            } else {
+                drop = drop + 1u;
             }
         }
     }
+
+    counts[cluster] = count;
+    dropped[cluster] = drop;
 }

@@ -175,6 +175,8 @@ public:
 	/** @brief Creates a configured map. */
 	explicit DirectionalShadowMap(const DirectionalShadowMapDescription& description);
 
+	/** @brief Rebuilds the light camera without allocating or clearing the CPU depth buffer. */
+	void configureCamera(const DirectionalShadowMapDescription& description) noexcept;
 	/** @brief Rebuilds the light camera and clears the depth buffer to 1. */
 	void configure(const DirectionalShadowMapDescription& description);
 	/** @brief The current description. */
@@ -807,6 +809,8 @@ public:
 		std::optional<Kld::CullMode> cullMode;
 		/** @brief Winding paired with @ref cullMode when overridden. */
 		Kld::FrontFace frontFace = Kld::FrontFace::CounterClockwise;
+		/** @brief Optional per-draw depth compare override (used for per-tile depth clears). */
+		std::optional<Kld::CompareOp> depthCompare;
 	};
 
 	/** @brief One viewport/scissor tile and its light matrix within a batched shadow pass. */

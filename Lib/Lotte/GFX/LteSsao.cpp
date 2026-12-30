@@ -54,6 +54,54 @@ struct Layout {
 	Kld::PipelineBindingLayout binding {};
 };
 
+struct HalfLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 176, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+			Kld::ShaderStage::Compute, 1 },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+struct UpsampleLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 5> sampled { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 176, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+			Kld::ShaderStage::Compute, 1 },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
 } // namespace
 
 SsaoPass::SsaoPass() = default;
@@ -86,6 +134,65 @@ SsaoPass SsaoPass::create(ResourceFactory& factory, ClipSpaceConventions convent
 	pass.uniformRing_[0] = std::make_shared<Uniforms>();
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformRing_[0].get(), pass.uniformRing_[0]);
+	return pass;
+}
+
+SsaoPass SsaoPass::createHalfResolution(ResourceFactory& factory, std::uint16_t width,
+	std::uint16_t height, ClipSpaceConventions conventions)
+{
+	SsaoPass pass;
+	pass.factory_ = &factory;
+	pass.conventions_ = conventions;
+	pass.halfResolution_ = true;
+
+	const std::uint16_t halfW = std::max<std::uint16_t>(1u, static_cast<std::uint16_t>((width + 1u) / 2u));
+	const std::uint16_t halfH = std::max<std::uint16_t>(1u, static_cast<std::uint16_t>((height + 1u) / 2u));
+	RenderTargetDescription halfDesc;
+	halfDesc.width = halfW;
+	halfDesc.height = halfH;
+	halfDesc.colorFormat = Kld::TextureFormat::RGBA16F;
+	halfDesc.depth = false;
+	halfDesc.sampleable = true;
+	pass.halfTarget_ = RenderTarget::create(factory, halfDesc);
+
+	const EmbeddedShader& halfShader = embeddedShader("ssao_half.comp");
+	auto halfLayout = std::make_shared<HalfLayout>();
+	halfLayout->shader = halfShader.descriptor();
+	halfLayout->binding.sampledTextures = halfLayout->sampled.data();
+	halfLayout->binding.sampledTextureCount = static_cast<std::uint32_t>(halfLayout->sampled.size());
+	halfLayout->binding.samplers = halfLayout->samplers.data();
+	halfLayout->binding.samplerCount = static_cast<std::uint32_t>(halfLayout->samplers.size());
+	halfLayout->binding.uniformBuffers = halfLayout->uniforms.data();
+	halfLayout->binding.uniformBufferCount = static_cast<std::uint32_t>(halfLayout->uniforms.size());
+	halfLayout->binding.storageImages = halfLayout->images.data();
+	halfLayout->binding.storageImageCount = static_cast<std::uint32_t>(halfLayout->images.size());
+	factory.retain(halfLayout);
+	pass.halfPipeline_ = factory.createComputePipeline("LotteSsaoHalfPass", &halfLayout->shader,
+		&halfLayout->binding);
+
+	const EmbeddedShader& upShader = embeddedShader("ssao_upsample.comp");
+	auto upLayout = std::make_shared<UpsampleLayout>();
+	upLayout->shader = upShader.descriptor();
+	upLayout->binding.sampledTextures = upLayout->sampled.data();
+	upLayout->binding.sampledTextureCount = static_cast<std::uint32_t>(upLayout->sampled.size());
+	upLayout->binding.samplers = upLayout->samplers.data();
+	upLayout->binding.samplerCount = static_cast<std::uint32_t>(upLayout->samplers.size());
+	upLayout->binding.uniformBuffers = upLayout->uniforms.data();
+	upLayout->binding.uniformBufferCount = static_cast<std::uint32_t>(upLayout->uniforms.size());
+	upLayout->binding.storageImages = upLayout->images.data();
+	upLayout->binding.storageImageCount = static_cast<std::uint32_t>(upLayout->images.size());
+	factory.retain(upLayout);
+	pass.upsamplePipeline_ = factory.createComputePipeline("LotteSsaoUpsamplePass",
+		&upLayout->shader, &upLayout->binding);
+
+	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::NEAREST,
+		Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.uniformRing_[0] = std::make_shared<Uniforms>();
+	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, pass.uniformRing_[0].get(), pass.uniformRing_[0]);
+	pass.halfUniformRing_[0] = std::make_shared<Uniforms>();
+	pass.halfUniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, pass.halfUniformRing_[0].get(), pass.halfUniformRing_[0]);
 	return pass;
 }
 
@@ -136,6 +243,72 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 		{ .opUpdateBufferObject = { uniforms_.id(), 0u,
 									static_cast<std::uint32_t>(sizeof(Uniforms)),
 									data.get() } } });
+
+	if (halfResolution_) {
+		std::shared_ptr<Uniforms>& halfData = halfUniformRing_[slot];
+		if (!halfData || halfData.use_count() > 1) {
+			halfData = std::make_shared<Uniforms>();
+		}
+		*halfData = *data;
+		const std::uint16_t halfW = halfTarget_.width();
+		const std::uint16_t halfH = halfTarget_.height();
+		halfData->parameters.x = std::max(settings.radius * 0.5f, 1.0f);
+		halfData->texelSize.x = halfW > 0 ? 1.0f / float(halfW) : 0.0f;
+		halfData->texelSize.y = halfH > 0 ? 1.0f / float(halfH) : 0.0f;
+		factory_->retain(halfData);
+		commands.push({ Kld::Opcode::UpdateBufferObject,
+			{ .opUpdateBufferObject = { halfUniforms_.id(), 0u,
+										static_cast<std::uint32_t>(sizeof(Uniforms)),
+										halfData.get() } } });
+
+		commands.push({ Kld::Opcode::BindComputePipeline,
+			{ .opBindComputePipeline = { halfPipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 0, sceneDepth, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 1, sceneNormal, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 0, halfUniforms_.id(), 0,
+									  static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+		recordBindStorageImage(commands, halfTarget_.colorImage().id(), 0,
+			Kld::StorageAccess::WriteOnly);
+		commands.push({ Kld::Opcode::DispatchCompute,
+			{ .opDispatchCompute = { std::max((std::uint32_t(halfW) + 7u) / 8u, 1u),
+									 std::max((std::uint32_t(halfH) + 7u) / 8u, 1u), 1u } } });
+		recordImageBarrier(commands, halfTarget_.colorImage().id(), Kld::ResourceState::ShaderWrite,
+			Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::ACCESS_SHADER_WRITE,
+			Kld::ACCESS_SHADER_READ);
+
+		commands.push({ Kld::Opcode::BindComputePipeline,
+			{ .opBindComputePipeline = { upsamplePipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 0, sceneColor, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 1, sceneDepth, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 2, sceneNormal, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 3, sceneAmbient, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 4, halfTarget_.colorImage().id(),
+								 Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+									  static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+		recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+		commands.push({ Kld::Opcode::DispatchCompute,
+			{ .opDispatchCompute = { std::max((std::uint32_t(width) + 7u) / 8u, 1u),
+									 std::max((std::uint32_t(height) + 7u) / 8u, 1u), 1u } } });
+		recordImageBarrier(commands, destination, Kld::ResourceState::ShaderWrite,
+			Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+			Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+		return;
+	}
+
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,

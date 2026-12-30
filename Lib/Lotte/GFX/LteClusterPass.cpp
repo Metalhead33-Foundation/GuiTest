@@ -71,20 +71,17 @@ void ClusterPass::record(CommandBuffer& commands, const ClusterComputeSettings& 
 	}
 	settingsData_ = settings;
 	settingsData_.lightCount = std::min<std::uint32_t>(settingsData_.lightCount, MaxLights);
-	lightData_.assign(MaxLights, ClusterLightBox {});
 	const std::size_t count = std::min<std::size_t>(lights.size(), lightData_.size());
 	std::copy_n(lights.begin(), count, lightData_.begin());
-	// Counters are the one piece of state the compute shader cannot reset itself; zero them
-	// before the dispatch so the fragment stage never observes last frame's lists.
-	std::fill(countsData_.begin(), countsData_.end(), 0u);
-	std::fill(droppedData_.begin(), droppedData_.end(), 0u);
+	if (count < lightData_.size()) {
+		std::fill(lightData_.begin() + static_cast<std::ptrdiff_t>(count), lightData_.end(),
+			ClusterLightBox {});
+	}
 	settings_.update(0, static_cast<std::uint32_t>(sizeof(settingsData_)), &settingsData_);
-	lights_.update(0, static_cast<std::uint32_t>(sizeof(ClusterLightBox) * MaxLights),
-		lightData_.data());
-	counts_.update(0, static_cast<std::uint32_t>(sizeof(std::uint32_t) * ClusterCount),
-		countsData_.data());
-	dropped_.update(0, static_cast<std::uint32_t>(sizeof(std::uint32_t) * ClusterCount),
-		droppedData_.data());
+	if (count > 0u) {
+		lights_.update(0, static_cast<std::uint32_t>(sizeof(ClusterLightBox) * count),
+			lightData_.data());
+	}
 
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { pipeline_.id() } } });
@@ -103,7 +100,9 @@ void ClusterPass::record(CommandBuffer& commands, const ClusterComputeSettings& 
 		Kld::StorageAccess::ReadWrite);
 	bind(4, indices_, static_cast<std::uint32_t>(sizeof(std::uint32_t) * ClusterCount * Capacity),
 		Kld::StorageAccess::ReadWrite);
-	const std::uint32_t groups = (settingsData_.lightCount + 63u) / 64u;
+	const std::uint32_t totalClusters = std::min<std::uint32_t>(
+		settingsData_.grid.x * settingsData_.grid.y * settingsData_.grid.z, ClusterCount);
+	const std::uint32_t groups = (totalClusters + 63u) / 64u;
 	commands.push({ Kld::Opcode::DispatchCompute,
 		{ .opDispatchCompute = { std::max(groups, 1u), 1u, 1u } } });
 }

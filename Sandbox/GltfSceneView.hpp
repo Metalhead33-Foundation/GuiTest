@@ -388,10 +388,18 @@ private:
 		apply(pass_);
 		if (opaquePass_.isValid())
 			apply(opaquePass_);
+		if (corePass_.isValid())
+			apply(corePass_);
+		if (coreOpaquePass_.isValid())
+			apply(coreOpaquePass_);
 		if (instancedPass_.isValid())
 			apply(instancedPass_);
 		if (instancedOpaquePass_.isValid())
 			apply(instancedOpaquePass_);
+		if (coreInstancedPass_.isValid())
+			apply(coreInstancedPass_);
+		if (coreInstancedOpaquePass_.isValid())
+			apply(coreInstancedOpaquePass_);
 	}
 	/** @brief Adapter metadata for one glTF node; the hierarchy itself is a `SceneTransform`. */
 	struct NodeRecord {
@@ -422,10 +430,18 @@ private:
 	Lotte::Gfx::ForwardPass pass_;
 	/// @brief Early-Z solid opaque variant (`lambert_opaque.frag`: no SV_Depth write, no discard).
 	Lotte::Gfx::ForwardPass opaquePass_;
+	/// @brief Lean Core-PBR non-morph variant (`lambert.vert` + `lambert_core.frag`).
+	Lotte::Gfx::ForwardPass corePass_;
+	/// @brief Lean Core-PBR non-morph Early-Z variant (`lambert.vert` + `lambert_core_opaque.frag`).
+	Lotte::Gfx::ForwardPass coreOpaquePass_;
 	/// @brief The instanced sibling of @ref pass_ (`bInstanced`); invalid when the stage is off.
 	Lotte::Gfx::ForwardPass instancedPass_;
 	/// @brief Instanced Early-Z solid opaque variant (`lambert_opaque.frag`).
 	Lotte::Gfx::ForwardPass instancedOpaquePass_;
+	/// @brief Instanced lean Core-PBR variant (`lambert_instanced.vert` + `lambert_core.frag`).
+	Lotte::Gfx::ForwardPass coreInstancedPass_;
+	/// @brief Instanced lean Core-PBR Early-Z variant (`lambert_instanced.vert` + `lambert_core_opaque.frag`).
+	Lotte::Gfx::ForwardPass coreInstancedOpaquePass_;
 	bool instanced_ = false;
 	/// @brief The SSAO estimator every `HdrChain` (re)creation hands to `SsaoSettings::variant`.
 	Lotte::Gfx::SsaoVariant ssaoVariant_ = Lotte::Gfx::SsaoVariant::DepthDifference;
@@ -439,6 +455,8 @@ private:
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
 	Lotte::Gfx::ShadowPass shadowPass_;
+	/// @brief Non-morphed shadow/prepass sibling (`shadow.vert` + `shadow.frag`).
+	Lotte::Gfx::ShadowPass staticShadowPass_;
 	/// @brief `bInstanced`: the shadow stage's instanced sibling (`shadow_instanced.vert`).
 	Lotte::Gfx::ShadowPass instancedShadowPass_;
 	/// @brief Sentinel for "nothing selected" in @ref selectedDraw_ / @ref selectedItem_.
@@ -590,6 +608,12 @@ private:
 	std::uint32_t occludedItems_ = 0u;
 	/// @brief True when static spot/point shadow atlases need to be re-rendered.
 	bool staticShadowsDirty_ = true;
+	/// @brief Per-cascade cached light matrices so unchanged cascade tiles skip re-rendering.
+	std::array<glm::mat4, 3> cachedCascadeVp_ {};
+	std::array<bool, 3> cachedCascadeValid_ { false, false, false };
+	std::optional<Lotte::Gfx::MeshData> depthClearData_;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> depthClearMesh_;
+	Lotte::Gfx::MeshDrawRange depthClearRange_ {};
 	/// @brief Opt-in gate for Hi-Z depth pyramid build + synchronous verdict readback.
 	bool hiZOcclusion_ = false;
 	/// @brief True when any uploaded draw uses the transmission/refraction target.
@@ -632,17 +656,26 @@ private:
 	std::vector<VisibleRef> transparentRefs_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchTile> shadowBatchTiles_;
 	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> shadowBatchTileDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchTile> staticShadowBatchTiles_;
+	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> staticShadowBatchTileDraws_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchTile> instShadowBatchTiles_;
 	std::vector<std::vector<Lotte::Gfx::ShadowPass::BatchDraw>> instShadowBatchTileDraws_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> depthPrepassDraws_;
+	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> staticDepthPrepassDraws_;
 	std::vector<Lotte::Gfx::ShadowPass::BatchDraw> instDepthPrepassDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> earlyZOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreEarlyZOpaqueBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instEarlyZOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreInstEarlyZOpaqueBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> opaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreOpaqueBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instOpaqueBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreInstOpaqueBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> transmissiveBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> transparentBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreTransparentBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instTransparentBatchDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreInstTransparentBatchDraws_;
 	std::size_t buildCursor_ = 0;
 	bool geometryUploaded_ = false;
 

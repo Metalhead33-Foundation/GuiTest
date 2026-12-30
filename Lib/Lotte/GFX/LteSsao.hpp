@@ -20,6 +20,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <glm/glm.hpp>
@@ -43,7 +44,24 @@ public:
 	/** @brief Creates the shader pipeline, sampler and uniform block. */
 	[[nodiscard]] static SsaoPass create(ResourceFactory& factory,
 		ClipSpaceConventions conventions = {});
-	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	/**
+	 * @brief Creates a half-resolution SSAO pass with a depth-aware bilateral upsample.
+	 * @param factory Resource factory owning the pipelines and half-res target.
+	 * @param width Full-resolution target width in pixels.
+	 * @param height Full-resolution target height in pixels.
+	 * @param conventions Backend clip-space conventions.
+	 * @return The configured half-resolution pass.
+	 */
+	[[nodiscard]] static SsaoPass createHalfResolution(ResourceFactory& factory,
+		std::uint16_t width, std::uint16_t height, ClipSpaceConventions conventions = {});
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return halfResolution_
+			? (halfPipeline_.id() != 0 && upsamplePipeline_.id() != 0 && halfTarget_.isValid())
+			: (pipeline_.id() != 0);
+	}
+	/** @brief True when the pass runs at half resolution with bilateral upsampling. */
+	[[nodiscard]] bool isHalfResolution() const noexcept { return halfResolution_; }
 
 	/**
 	 * @brief Records the AO-modulated scene colour.
@@ -66,6 +84,12 @@ private:
 	struct Uniforms;
 	ResourceFactory* factory_ = nullptr;
 	Lotte::ComputePipeline pipeline_;
+	Lotte::ComputePipeline halfPipeline_;
+	Lotte::ComputePipeline upsamplePipeline_;
+	RenderTarget halfTarget_;
+	Buffer halfUniforms_;
+	std::array<std::shared_ptr<Uniforms>, 3u> halfUniformRing_ {};
+	bool halfResolution_ = false;
 	Sampler sampler_;
 	Buffer uniforms_;
 	static constexpr std::size_t kUniformRingSize = 3u;

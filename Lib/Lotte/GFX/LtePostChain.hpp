@@ -672,6 +672,8 @@ struct HdrChainDescription {
 	SsaoSettings ao;
 	/// @brief Enables @ref ao; kept separate because `SsaoSettings` is the shared reference shape.
 	bool aoEnabled = false;
+	/// @brief When true, evaluates SSAO at half resolution with a depth-aware bilateral upsample.
+	bool aoHalfResolution = false;
 	/// @brief Optional Screen Space Displacement stage running before SSAO/transmission/fog.
 	ScreenSpaceDisplacementSettings screenSpaceDisplacement;
 	/// @brief Optional bounded screen-space transmission/refraction resolve before bloom.

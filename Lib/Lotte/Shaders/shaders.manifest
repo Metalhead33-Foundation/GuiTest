@@ -48,6 +48,8 @@ lambert_morph_skinned_dq.vert hlsl      vertex     main   lambert_morph_skinned_
 lambert_morph_skinned_tex.vert hlsl      vertex     main   lambert_morph_skinned_tex.vert.hlsl
 lambert.frag        hlsl      fragment   main   lambert.frag.hlsl
 lambert_opaque.frag hlsl      fragment   main   lambert_opaque.frag.hlsl
+lambert_core.frag   hlsl      fragment   main   lambert_core.frag.hlsl
+lambert_core_opaque.frag hlsl fragment   main   lambert_core_opaque.frag.hlsl
 shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
 shadow_skinned.vert hlsl      vertex     main   shadow_skinned.vert.hlsl
 shadow_skinned_dq_tex.vert hlsl      vertex     main   shadow_skinned_dq_tex.vert.hlsl
@@ -144,6 +146,8 @@ icon_clear4.comp hlsl compute main icon_clear4.comp.hlsl
 
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
 ssao.comp           hlsl      compute    main   ssao.comp.hlsl
+ssao_half.comp      hlsl      compute    main   ssao_half.comp.hlsl
+ssao_upsample.comp  hlsl      compute    main   ssao_upsample.comp.hlsl
 skybox.comp         hlsl      compute    main   skybox.comp.hlsl
 decal_mesh.vert     hlsl      vertex     main   decal_mesh.vert.hlsl
 decal_mesh.frag     hlsl      fragment   main   decal_mesh.frag.hlsl

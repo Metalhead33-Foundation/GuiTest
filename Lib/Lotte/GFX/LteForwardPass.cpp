@@ -1049,6 +1049,52 @@ void populateShaderFlags(MaterialSurfaceUniforms& m, const MaterialTextureHandle
 	m.surface.z = static_cast<float>(flags);
 }
 
+} // namespace
+
+bool isCorePbrEligible(const FrameUniforms& frame, const Material::SurfaceConstants& /*surface*/,
+					   const MaterialSurfaceUniforms& m, const MaterialTextureHandles& textures,
+					   bool ssdEnabled) noexcept
+{
+	if (ssdEnabled) {
+		return false;
+	}
+	// Frame-level features handled only by the full uber-shader (incl. legacy multi-texture cascades).
+	if ((frame.probeBoundsMin.w > 0.5f && frame.probeCounts.x > 0.5f)
+		|| frame.probeCounts.w > 0.5f
+		|| frame.shadowQuality.w >= 0.5f
+		|| frame.alphaTestParameters.x > 0.5f
+		|| (frame.shadowParameters.x >= 0.5f && frame.shadowAtlas.x < 0.5f
+			&& frame.shadowCascadeSplits.z >= 1.5f)) {
+		return false;
+	}
+	// Extended material lobes / parallax / portal / detail / macro.
+	if (m.clearcoat.x > 0.0f
+		|| m.sheen.x > 0.0f || m.sheen.y > 0.0f || m.sheen.z > 0.0f
+		|| m.transmission.x > 0.0f || m.transmission.y > 0.0f || m.transmission.w > 0.0f
+		|| m.anisotropy.x > 0.0f
+		|| m.scatter.w > 0.0f
+		|| (m.detail.z >= 0.5f && (m.detail.x > 0.0f || m.detail.w > 0.0f))
+		|| m.macro.x > 0.0f
+		|| m.portal.x > 0.5f
+		|| m.surface.w > 0.0f
+		|| textures.specular != 0u
+		|| textures.specularColour != 0u) {
+		return false;
+	}
+	// Core texture slots 0..4 must use identity UV0 (non-identity transforms / UV1 use full path).
+	for (std::size_t i = 0u; i < 5u; ++i) {
+		const glm::fvec4& r0 = m.uvRow0[i];
+		const glm::fvec4& r1 = m.uvRow1[i];
+		if (r0.x != 1.0f || r0.y != 0.0f || r0.z != 0.0f || r0.w != 0.0f
+			|| r1.x != 0.0f || r1.y != 1.0f || r1.z != 0.0f || r1.w != 0.0f) {
+			return false;
+		}
+	}
+	return true;
+}
+
+namespace {
+
 bool sameRenderState(const Material::RenderState& a, const Material::RenderState& b) noexcept
 {
 	return std::memcmp(&a, &b, sizeof(Material::RenderState)) == 0;
