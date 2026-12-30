@@ -7,10 +7,10 @@ compiler, no shading language, no build step. It is the foundation of the
 node-graph-to-SPIR-V experiment, and it is the one producer in this tree that no
 shading-language compiler touches.
 
-**Status: implemented (experiment, milestones i-iv).** Originated on the
-`spirv-asm-experiment` branch; \ref doc_spirv_asm records the design, the done criteria,
-and the questions deliberately left open (including code generation, which is a stub that
-refuses). `libSpirvAsm.a` is linked by `UnitTests` and by nothing that ships.
+**Status: implemented (experiment, milestones i-v + Lotte integration).** Originated on the
+`spirv-asm-experiment` branch and completed on `feat/spirv-node-graph`; \ref doc_spirv_asm
+records the design and verification. `Lotte` links `SpirvAsm` (`GFX/LteGraphMaterial.hpp`)
+and `UnitTests` exercises both stages and the `DeferredPass` integration.
 
 ## Implemented
 
@@ -18,9 +18,10 @@ refuses). `libSpirvAsm.a` is linked by `UnitTests` and by nothing that ships.
 |---|---|
 | `ModuleWriter.hpp/.cpp` | The word-level writer: instruction packing, id allocation, the module header. Nothing above it knows what a shader is |
 | `BuiltinModules.hpp/.cpp` | Milestones (i)-(iii): the do-nothing compute module, the storage-buffer vertex module and the constant-colour fragment module, one comment per opcode |
-| `Graph/Graph.hpp` | The node model: `PortType`, `NodeKind`, `Node`, `Link`, `Graph`. Data only |
-| `Graph/NodeRegistry.hpp/.cpp` | The node catalogue, its name tables (`nodeKindName`/`parseNodeKind`, ...) and `validateGraph()` |
-| `Graph/CodeGen.hpp/.cpp` | The graph-to-SPIR-V boundary - an interface and a stub that refuses with a reason |
+| `Graph/Graph.hpp` | The node model: `PortType` (including `TextureCube`, `Texture2DArray`, `StorageBuffer`), material-graph `NodeKind` catalogue (including `RepeatLoop`, `SampleCubeLod`, `SampleTexture2DArrayLod`, read-only SSBO loads), `DynamicPort`, `CompositeNodeDef`, `Node`, `Link`, `Graph`. Data only |
+| `Graph/NodeRegistry.hpp/.cpp` | The node catalogue, its name tables (`nodeKindName`/`parseNodeKind`, ...), `findGroup()` and `validateGraph()` (including cycle, group-cycle and `RepeatLoop` signature checks) |
+| `Graph/BuiltinGroups.hpp/.cpp` | 51 reusable composite node groups: 21 Lotte groups (including `CascadedPcf2x2` and `RectAreaLight`) mirroring `pbr_shading.hlsl`, `ibl_common.hlsl`, `procedural_noise.hlsl`, `shadow_visibility.hlsl` and clustered punctual lights, plus 30 standard math/colour/procedural/vector/shading groups (noise, FBM, Voronoi, magic, gradients, blend modes, blackbody, wavelength, mapping, axis-angle rotation, toon diffuse), `buildLambertCoreGraph()` (with `IblMode` specialization) and `buildGbufferSurfaceGraph()` |
+| `Graph/CodeGen.hpp/.cpp` | Milestone (v): `flattenGraph()`, `computeTopologyHash()` and Vulkan 1.0 SPIR-V emission (extension-free `BufferBlock` read-only SSBOs, `OpLoopMerge`/`OpPhi` structured loops, tight texture/sampler/SSBO slot allocation) returning `GeneratedLayout` |
 
 ## The rule this module lives under
 
@@ -48,8 +49,12 @@ else.
 
 ## TODOs and known gaps
 
-- [ ] Milestone (v): implement `Graph/CodeGen.cpp` to lower validated node graphs to
-      SPIR-V instead of refusing with a stub error (see \ref doc_spirv_asm).
+- [x] Milestone (v): implement `Graph/CodeGen.cpp` to flatten composite groups, prune dead
+      nodes, allocate tight texture/sampler bindings, compute `topologyHash` and emit
+      validated Vulkan 1.0 SPIR-V (see \ref doc_spirv_asm).
+- [x] Integrate `GeneratedLayout` with Lotte's runtime pipeline cache and material system
+      (`Lib/Lotte/GFX/LteGraphMaterial.{hpp,cpp}`, `DeferredPass::recordGeometry()`).
+- [x] Lower vertex-stage graphs (`Stage::Vertex`, `OpImageSampleExplicitLod`, `VertexOutput`).
 
 ## References
 

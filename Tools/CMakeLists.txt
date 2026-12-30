@@ -3,3 +3,8 @@
 add_subdirectory(AssetConverter)
 add_subdirectory(AssetPacker)
 add_subdirectory(VoiceAnalyser)
+
+find_package(Qt6 COMPONENTS Widgets QUIET)
+if(Qt6Widgets_FOUND)
+    add_subdirectory(ShaderGraphEditor)
+endif()

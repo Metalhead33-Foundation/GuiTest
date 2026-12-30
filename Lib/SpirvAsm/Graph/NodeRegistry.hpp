@@ -29,10 +29,14 @@ inline constexpr std::uint32_t kNoLink = 0xFFFFFFFFu;
 
 /** @brief What `validateGraph()` can find wrong with a graph. */
 enum class GraphIssue : std::uint8_t {
-	DuplicateNodeId, ///< Two nodes share an id.
-	UnknownNode,     ///< A link names a node that is not in the graph.
-	PortOutOfRange,  ///< A link names a port the node kind does not have.
-	TypeMismatch,    ///< A link joins two ports of different `PortType`.
+	DuplicateNodeId,    ///< Two nodes share an id.
+	UnknownNode,        ///< A link names a node that is not in the graph.
+	PortOutOfRange,     ///< A link names a port the node kind (or group) does not have.
+	TypeMismatch,       ///< A link joins two ports of incompatible `PortType`.
+	CycleDetected,      ///< A directed cycle exists among links inside a graph or group.
+	UnknownGroup,       ///< A `GroupInstance` references a `CompositeNodeDef` that does not exist.
+	GroupCycle,         ///< Composite groups call each other recursively.
+	DuplicateGroupName, ///< Two `CompositeNodeDef` entries share the same name.
 };
 
 /**
@@ -81,14 +85,22 @@ struct GraphProblem {
 [[nodiscard]] const char* graphIssueName(GraphIssue issue);
 
 /**
- * @brief Checks a graph's internal consistency.
+ * @brief Finds a composite node group by name.
+ * @param graph The owning root graph.
+ * @param name Group name to search for (exact, case-sensitive).
+ * @return Pointer to the definition, or nullptr when absent.
+ */
+[[nodiscard]] const CompositeNodeDef* findGroup(const Graph& graph, std::string_view name);
+
+/**
+ * @brief Checks a graph's internal consistency, including composite node groups.
  * @param graph The graph to check, whether hand-built or parsed.
  * @return Every problem found, in the order they were detected; empty means valid.
  *
- * Checks id uniqueness, that links name existing nodes, that port indices exist on
- * the named kinds, and that a link joins ports of the same `PortType`. It does not
- * check that the graph is *renderable*: an unconnected input is legal until a
- * generator says what an unconnected input means.
+ * Checks id uniqueness, duplicate group names, recursive group cycles, link DAG
+ * cycles, that links name existing nodes, that port indices exist on the named
+ * kinds (resolving dynamic ports for `GroupInput`, `GroupOutput` and
+ * `GroupInstance`), and that connected port types are compatible.
  */
 [[nodiscard]] std::vector<GraphProblem> validateGraph(const Graph& graph);
 

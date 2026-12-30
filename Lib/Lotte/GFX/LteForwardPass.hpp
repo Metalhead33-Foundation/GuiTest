@@ -145,6 +145,7 @@ namespace Gfx {
 
 class GraphicsPipelineCache;
 class MaterialPipelineCache;
+struct GraphMaterialInstance;
 
 /**
  * @brief The five material texture handles one draw binds.
@@ -1201,6 +1202,35 @@ public:
 					 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 					 const RenderPassOptions& options = {});
 
+	/** @brief One node-graph material draw submitted inside @ref recordGraphBatch. */
+	struct GraphBatchDraw {
+		MeshView mesh {};
+		MeshDrawRange range {};
+		Material::RenderState state {};
+		Kld::FrontFace frontFace = Kld::FrontFace::CounterClockwise;
+		MaterialPipelineCache* pipelineCache = nullptr;
+		const GraphMaterialInstance* graphMaterial = nullptr;
+		Kld::HandleId instanceBuffer = 0u;
+		std::uint32_t instanceCount = 0u;
+	};
+
+	/**
+	 * @brief Records a batch of 5-MRT `ForwardOutput` node-graph material draws inside one pass.
+	 *
+	 * Binds strictly the textures, samplers, SSBOs and `GraphMaterialUniforms` surviving dead-node
+	 * pruning in each draw's reflected `GeneratedLayout`.
+	 */
+	void recordGraphBatch(const RenderTarget& target, const FrameUniforms& frame,
+						  std::span<const GraphBatchDraw> draws,
+						  const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+						  const RenderPassOptions& options = {});
+
+	/** @brief Returns the cached backend sampler handle matching @p description. */
+	[[nodiscard]] Kld::HandleId resolveSampler(const Material::SamplerDescription& description)
+	{
+		return samplerHandle(description);
+	}
+
 	/**
 	 * @brief Pre-resolved batch ready to record inside an already-open `RenderPassScope`.
 	 *
@@ -1453,6 +1483,11 @@ private:
 	std::array<Buffer, kBatchRingSize> batchMorphUniformBuffers_ {};
 	std::array<std::uint32_t, kBatchRingSize> batchMorphUniformCapacities_ {};
 	std::array<std::shared_ptr<std::vector<std::byte>>, kBatchRingSize> batchMorphStaging_ {};
+	Buffer graphLightsBuffer_;
+	std::uint64_t lastGraphLightsVersion_ = 0u;
+	std::array<Buffer, kBatchRingSize> batchGraphMatBuffers_ {};
+	std::array<std::uint32_t, kBatchRingSize> batchGraphMatCapacities_ {};
+	std::array<std::shared_ptr<std::vector<std::byte>>, kBatchRingSize> batchGraphMatStaging_ {};
 	std::size_t batchRingSlot_ = 0u;
 	struct BatchScratch;
 	std::unique_ptr<BatchScratch> batchScratch_;

@@ -39,6 +39,8 @@
 #include <Gltf/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteDeferredPass.hpp>
+#include <Lotte/GFX/LteGraphMaterial.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteClusterPass.hpp>
@@ -265,6 +267,10 @@ public:
 	 *        (`bHiZOcclusion`, default @c false to avoid mid-frame GPU pipeline stalls).
 	 * @param profileEnabled Enable periodic per-pass GPU/CPU timing logs (`--profile` or
 	 *        `bProfile`).
+	 * @param deferred Use the Tier-5 clustered deferred G-buffer + compute lighting path
+	 *        (`sRenderer = "deferred"` or `--renderer=deferred`).
+	 * @param graphMaterials Opt-in: compile Core-PBR Early-Z opaque draws through `SpirvAsm`
+	 *        (`--graph-materials` or `bGraphMaterials=1`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -282,7 +288,8 @@ public:
 		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
 		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
 		std::uint32_t probeBounces = 2u, bool lensFlare = false, bool autoExposure = false,
-		bool hiZOcclusion = false, bool profileEnabled = false);
+		bool hiZOcclusion = false, bool profileEnabled = false, bool deferred = false,
+		bool graphMaterials = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept override { return error_; }
@@ -423,6 +430,10 @@ private:
 	Elv::Io::System* io_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
 	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	bool deferredEnabled_ = false;
+	std::unique_ptr<Lotte::Gfx::DeferredPass> deferredPass_;
+	std::unique_ptr<Lotte::Gfx::WboitPass> deferredWboit_;
+	Kld::HandleId deferredLitImage_ = 0u;
 	Lotte::Gfx::GradeSettings grade_ {};
 	/// @brief Monotonic frame counter driving the animated film-grain seed.
 	std::uint32_t animFrame_ = 0u;
@@ -618,6 +629,8 @@ private:
 	bool hiZOcclusion_ = false;
 	/// @brief True when any uploaded draw uses the transmission/refraction target.
 	bool hasTransmissiveDraws_ = false;
+	/// @brief True when the last Deferred frame queued at least one transmissive surface draw.
+	bool deferredHasTransmissiveDraws_ = false;
 	/// @brief True when the outline mask holds a drawn selection and needs clearing on deselect.
 	bool outlineMaskPopulated_ = true;
 	/// @brief Per-pass GPU + CPU profiler state (disabled unless `--profile`, `bProfile`, or `F4`).
@@ -678,6 +691,19 @@ private:
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreTransparentBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> instTransparentBatchDraws_;
 	std::vector<Lotte::Gfx::ForwardPass::BatchDraw> coreInstTransparentBatchDraws_;
+	/// @brief Opt-in `SpirvAsm` Core-PBR forward material state (`--graph-materials` / `bGraphMaterials`).
+	bool graphMaterialsEnabled_ = false;
+	Lotte::Gfx::GraphMaterialCache graphMaterialCache_;
+	std::unordered_map<std::uint32_t, std::shared_ptr<const Lotte::Gfx::CompiledGraphMaterial>>
+		graphArchetypes_;
+	std::vector<Lotte::Gfx::GraphMaterialInstance> graphStaticInstances_;
+	std::vector<Lotte::Gfx::GraphMaterialInstance> graphInstInstances_;
+	std::size_t graphStaticCount_ = 0u;
+	std::size_t graphInstCount_ = 0u;
+	std::vector<std::size_t> graphStaticInstIndices_;
+	std::vector<std::size_t> graphInstInstIndices_;
+	std::vector<Lotte::Gfx::ForwardPass::GraphBatchDraw> graphStaticDraws_;
+	std::vector<Lotte::Gfx::ForwardPass::GraphBatchDraw> graphInstDraws_;
 	std::size_t buildCursor_ = 0;
 	bool geometryUploaded_ = false;
 
@@ -706,6 +732,8 @@ private:
 	void buildFrameGraph();
 	/// @brief Installs the WBOIT emit pipelines on the current `hdr_` chain (create and resize).
 	void installWboitEmit();
+	/// @brief (Re)creates `deferredPass_` and `deferredWboit_` when @ref deferredEnabled_ is set.
+	void createDeferredResources();
 	/// @brief Installs the outline mask pipelines on the current `hdr_` chain (create and resize).
 	void installOutlineMask();
 	void queueTextures();

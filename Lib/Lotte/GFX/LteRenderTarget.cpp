@@ -94,6 +94,14 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 		throw std::invalid_argument(
 			"RenderTarget: an external depth image cannot be attached to a multisampled target");
 	}
+	if (multisampled) {
+		for (const Kld::HandleId externalColor : description.externalColors) {
+			if (externalColor != 0) {
+				throw std::invalid_argument(
+					"RenderTarget: external colour images cannot be attached to a multisampled target");
+			}
+		}
+	}
 	if (multisampled && description.mipLevels > 1) {
 		throw std::invalid_argument(
 			"RenderTarget: a multisampled target cannot have mip levels");
@@ -119,13 +127,26 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 		description.storage ? std::uint32_t(Kld::IMAGE_USAGE_STORAGE) : 0u;
 	const std::uint32_t colorUsage =
 		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled | storage;
+	const auto externalColorAt = [&](std::size_t index) -> Kld::HandleId {
+		return index < description.externalColors.size()
+			? description.externalColors[index] : Kld::HandleId(0);
+	};
 	target.colors_.reserve(1u + description.extraColorFormats.size());
-	target.colors_.push_back(factory.createImage2D(
-		description.colorFormat, description.width, description.height, description.mipLevels,
-		colorUsage));
-	for (const Kld::TextureFormat format : description.extraColorFormats) {
+	if (externalColorAt(0) != 0) {
+		target.colors_.emplace_back();
+	} else {
 		target.colors_.push_back(factory.createImage2D(
-			format, description.width, description.height, 1, colorUsage));
+			description.colorFormat, description.width, description.height, description.mipLevels,
+			colorUsage));
+	}
+	for (std::size_t extraIndex = 0; extraIndex < description.extraColorFormats.size(); ++extraIndex) {
+		const Kld::TextureFormat format = description.extraColorFormats[extraIndex];
+		if (externalColorAt(1u + extraIndex) != 0) {
+			target.colors_.emplace_back();
+		} else {
+			target.colors_.push_back(factory.createImage2D(
+				format, description.width, description.height, 1, colorUsage));
+		}
 	}
 	if (multisampled) {
 		target.multisampledColors_.reserve(target.colors_.size());
@@ -138,11 +159,12 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 				std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT)));
 		}
 	}
-	const std::vector<Image>& renderColors =
-		multisampled ? target.multisampledColors_ : target.colors_;
-	for (std::size_t index = 0; index < renderColors.size(); ++index) {
+	for (std::size_t index = 0; index < target.colors_.size(); ++index) {
+		const Kld::HandleId handle = multisampled
+			? target.multisampledColors_[index].id()
+			: (target.colors_[index].id() != 0 ? target.colors_[index].id() : externalColorAt(index));
 		target.attachments_->push_back(Kld::FramebufferAttachment {
-			renderColors[index].id(), Kld::FramebufferAttachmentRole::Color,
+			handle, Kld::FramebufferAttachmentRole::Color,
 			static_cast<std::uint32_t>(index)
 		});
 	}
@@ -300,7 +322,11 @@ void RenderTarget::bindStorage(CommandBuffer& commands, std::uint32_t slot,
 	if (!description_.storage) {
 		throw std::logic_error("RenderTarget: the target was created without storage usage");
 	}
-	recordBindStorageImage(commands, colors_[colorIndex].id(), slot, access);
+	const Kld::HandleId handle = colorImageHandle(colorIndex);
+	if (handle == 0) {
+		throw std::logic_error("RenderTarget: the colour attachment handle is zero");
+	}
+	recordBindStorageImage(commands, handle, slot, access);
 }
 
 void RenderTarget::resolve(CommandBuffer& commands) const

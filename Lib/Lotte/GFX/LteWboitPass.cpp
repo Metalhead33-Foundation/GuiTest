@@ -74,7 +74,7 @@ struct LayeredLayout {
 struct EmitLayout {
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
-	std::array<Kld::UniformBufferBindingLayout, 4> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 5> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 			Kld::ShaderStage::Vertex },
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
@@ -85,6 +85,9 @@ struct EmitLayout {
 		// `WboitPass::EmitInfo` (static_asserted 48 bytes): layer count, layer, seed, then the
 		// weight range and the view direction.
 		Kld::UniformBufferBindingLayout { 2, 48u, Kld::ShaderStage::Fragment },
+		// `ObjectUniforms` (80 bytes): vertex-stage transform and tint required by `lambert.vert`.
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+			Kld::ShaderStage::Vertex },
 	} };
 	std::array<Kld::SampledTextureBindingLayout, 3> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
@@ -277,6 +280,10 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	pass.uniformData_->layerCount = float(layers);
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
+	pass.emitObjectData_ = std::make_shared<ObjectUniforms>();
+	pass.emitObjectBuffer_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(ObjectUniforms)), Kld::BUFFER_USAGE_UNIFORM,
+		pass.emitObjectData_.get(), pass.emitObjectData_);
 	return pass;
 }
 
@@ -552,6 +559,9 @@ void WboitPass::recordEmitDraws(const RenderTarget& target, Kld::HandleId pipeli
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, emitFrameBuffer_.id(), 0,
 			static_cast<std::uint32_t>(sizeof(FrameUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 4, emitObjectBuffer_.id(), 0,
+			static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
 	const Kld::HandleId info = emitInfo < emitInfoBuffers_.size()
 		? emitInfoBuffers_[emitInfo].id() : Kld::HandleId(0);
 	commands.push({ Kld::Opcode::BindUniformBuffer,

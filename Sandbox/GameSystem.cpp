@@ -1895,7 +1895,10 @@ void GameSystem::ensureNestedPreview()
 		}
 		nestedScene = icon;
 	} else {
-		Sandbox::SceneView scene = Sandbox::SceneView::create(*kaldi, 320u, 200u);
+		const std::string nestedRenderer = !headless.renderer.empty()
+			? headless.renderer : std::string(config.getString("Graphics", "sRenderer", "forward"));
+		Sandbox::SceneView scene = Sandbox::SceneView::create(*kaldi, 320u, 200u,
+			nestedRenderer == "deferred");
 		if (!scene.isValid()) {
 			Sandbox::log("Nested surface: %s", scene.error().c_str());
 			return;
@@ -2009,10 +2012,12 @@ bool GameSystem::startScene(const std::string& sceneName)
 	sceneTitle_ = scene.name;
 	sceneVoice_ = scene.voice;
 	try {
-		const std::string renderer { config.getString("Graphics", "sRenderer", "forward") };
-		if (renderer != "forward") {
-			Sandbox::log("Renderer '%s' requested; deferred shading is not implemented yet, using forward",
-				renderer.c_str());
+		const std::string renderer = !headless.renderer.empty()
+			? headless.renderer
+			: std::string(config.getString("Graphics", "sRenderer", "forward"));
+		const bool useDeferred = (renderer == "deferred");
+		if (renderer != "forward" && renderer != "deferred") {
+			Sandbox::log("Unknown [Graphics] sRenderer '%s'; using forward", renderer.c_str());
 		}
 		const std::uint32_t textureLimit = config.getUInteger("Graphics", "uTextureSize", 1024);
 		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::None;
@@ -2101,27 +2106,29 @@ bool GameSystem::startScene(const std::string& sceneName)
 			// draws it. None of the glTF-side settings apply - there is no glTF document to read,
 			// and the level loads synchronously, so the loading cover is gone on the next frame.
 			sceneView = Sandbox::BspScene::create(*kaldi, iosys, scene.bspPath, scene.bspRoot,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater, useDeferred);
 		} else if (scene.jkl) {
 			// A Sith-engine 3D sector-portal level (`Plugins/Jkl`, `Sandbox/JklScene`).
 			sceneView = Sandbox::JklScene::create(*kaldi, iosys, scene.jklArchive, scene.jklEntry,
 				scene.jklResourceArchives,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater, useDeferred);
 		} else if (scene.build) {
 			// A Build Engine 2.5D sector-portal level (`Plugins/Build`, `Sandbox/BuildScene`).
 			sceneView = Sandbox::BuildScene::create(*kaldi, iosys, scene.buildPath, scene.buildRoot,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater, useDeferred);
 		} else if (scene.daggerfall) {
 			// Daggerfall `WOODS.WLD` streaming 2D cell-grid world (`Plugins/Daggerfall`).
 			sceneView = Sandbox::DaggerfallScene::create(*kaldi, iosys, scene.daggerfallRoot,
-				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater);
+				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), fancyWater, useDeferred);
 		} else {
+			const bool graphMaterials =
+				headless.graphMaterials || config.getBool("Graphics", "bGraphMaterials", false);
 			sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 				std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 				antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
 				proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
 				ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare,
-				autoExposure, hiZOcclusion, profileEnabled);
+				autoExposure, hiZOcclusion, profileEnabled, useDeferred, graphMaterials);
 		}
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());

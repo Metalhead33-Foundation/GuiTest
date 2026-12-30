@@ -214,7 +214,8 @@ glm::fvec3(0.0f, 0.0f, -1.0f));
 	CHECK(countOps(ops, Kld::Opcode::SetViewport) == 1u);
 	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 1u);
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 3u);
+	// Four uniform buffers: frame (b0), surface (b1), emit info (b2), and object transform (b4).
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 4u);
 	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
 	std::vector<Kld::OpSetBlendState> blends;
 	std::vector<Kld::OpSetDepthStencilState> depths;
@@ -390,7 +391,7 @@ CHECK(countOps(ops, Kld::Opcode::SetBlendState) == 2u);
 CHECK(countOps(ops, Kld::Opcode::SetDepthStencilState) == 2u);
 CHECK(countOps(ops, Kld::Opcode::BindSampler) == 2u);
 CHECK(countOps(ops, Kld::Opcode::BindTexture) == 4u);
-CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 6u);
+CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 8u);
 CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 2u);
 
 // One emit info block per layer carries (layerCount, currentLayer, seed) on slot 2.

@@ -33,6 +33,7 @@ fixed ([`../DOCUMENTATION.md`](../DOCUMENTATION.md) §3): **Implemented**, **Par
 | \subpage mod_voiceanalyser | Implemented (four paths) | The lip-sync analyser: a recorded voice line (MP3/WAV/OGG through libsndfile) to a canonical `.lvis` viseme track; the spectral (FFT formants) path by default, the lpc (LPC formants) and amplitude envelope paths, and Rhubarb Lip Sync run as an external tool. Speech timings and a chart per voice are the page's TODO list. |
 | \subpage mod_scriptinggen | Implemented | Offline `mh.scripting/1` descriptor-driven binding generator (`Tools/ScriptingGen`): validates descriptors into a typed IR and emits direct-QuickJS C++ wrappers, TypeScript `.d.ts` declarations, lowered `wasmjit.binding/2` JSON schemas and WasmJIT host-glue scaffolds. |
 | \subpage mod_shadergen | Implemented (experiment) | The offline shader compiler: a console tool that turns a manifest of HLSL/WGSL sources into `dxc`/`naga` SPIR-V, validates and optimizes it, and generates the byte arrays Lotte links. |
+| \subpage mod_shadergrapheditor | Implemented | Standalone Qt6 GUI node-graph editor for `SpirvAsm` material graphs (`lotte-spirv-graph/1` JSON): palette, inspector, live SPIR-V validation, GLSL preview, templates and `.spv` export. |
 
 **The graphics backends**
 

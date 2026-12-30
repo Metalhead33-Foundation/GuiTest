@@ -24,6 +24,7 @@
 #include <Build/LteBuildMap.hpp>
 #include <Lotte/GFX/LteColorGrading.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteDeferredPass.hpp>
 #include <Lotte/GFX/LteHiZTrace.hpp>
 #include <Lotte/GFX/LteIblPrefilter.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
@@ -75,11 +76,13 @@ public:
 	 * @param grpRoot Virtual root directory holding `PALETTE.DAT` and `TILES*.ART` (e.g. `/duke/`).
 	 * @param width,height Initial target size.
 	 * @param fancyWater Opt-in replacement of water surfaces with dynamic tessellated FFT ocean.
+	 * @param deferred Use the Tier-5 clustered deferred path instead of Forward+.
 	 * @return The view; @ref isValid is false and @ref error explains why on failure.
 	 */
 	[[nodiscard]] static std::unique_ptr<BuildScene> create(Lotte::Gfx::KaldiContext& context,
 			Elv::Io::System& io, const std::string& mapPath, const std::string& grpRoot,
-			std::uint16_t width, std::uint16_t height, bool fancyWater = false);
+			std::uint16_t width, std::uint16_t height, bool fancyWater = false,
+			bool deferred = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] glm::uvec2 size() const noexcept override;
@@ -135,11 +138,14 @@ private:
 	void recordEnvironmentIbl();
 	void buildVertexBuffer();
 	void createHdrChain(std::uint16_t width, std::uint16_t height);
+	void createDeferredResources(std::uint16_t width, std::uint16_t height);
 
 	Lotte::Gfx::KaldiContext* context_ = nullptr;
 	Lotte::Gfx::ResourceFactory* factory_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
 	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	bool deferredEnabled_ = false;
+	std::unique_ptr<Lotte::Gfx::DeferredPass> deferredPass_;
 	Lotte::Gfx::GradeSettings grade_;
 	Kld::TextureFormat outputFormat_ = Kld::TextureFormat::RGBA8U;
 	Lotte::Gfx::ForwardPass pass_;

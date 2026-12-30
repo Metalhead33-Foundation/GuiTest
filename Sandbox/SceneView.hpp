@@ -22,6 +22,8 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteDeferredPass.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
@@ -98,10 +100,11 @@ public:
 	 * @brief Builds the floor and every resource the scene needs.
 	 * @param context The Kaldi context the frame renders through.
 	 * @param width,height Target size in pixels.
+	 * @param deferred Use the Tier-5 deferred pass + HDR resolve instead of Forward+.
 	 * @return The view; @ref error says why it is invalid.
 	 */
 	[[nodiscard]] static SceneView create(Lotte::Gfx::KaldiContext& context, std::uint16_t width,
-										  std::uint16_t height);
+										  std::uint16_t height, bool deferred = false);
 
 	/// @brief True when the pass, the mesh and the target exist.
 	[[nodiscard]] bool isValid() const noexcept override;
@@ -154,6 +157,10 @@ private:
 	Lotte::Gfx::ResourceFactory* factory_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
 	Lotte::Gfx::ForwardPass pass_;
+	bool deferredEnabled_ = false;
+	std::unique_ptr<Lotte::Gfx::DeferredPass> deferredPass_;
+	std::unique_ptr<Lotte::Gfx::HdrChain> deferredHdr_;
+	Lotte::Gfx::GradeSettings deferredGrade_;
 	std::unique_ptr<Lotte::Gfx::MeshData> mesh_;
 	Lotte::Gfx::UploadedMesh uploaded_;
 	Lotte::Gfx::MeshView meshView_;

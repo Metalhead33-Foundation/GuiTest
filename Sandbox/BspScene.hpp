@@ -44,6 +44,7 @@
 #include <Bsp/LteBspShader.hpp>
 #include <Lotte/GFX/LteColorGrading.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteDeferredPass.hpp>
 #include <Lotte/GFX/LteHiZTrace.hpp>
 #include <Lotte/GFX/LteIblPrefilter.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
@@ -99,11 +100,13 @@ public:
 	 *        `/rtcw/textures/wall01.tga` (or `.jpg`, `.png`).
 	 * @param width,height Initial target size.
 	 * @param fancyWater Opt-in replacement of water surfaces with dynamic tessellated FFT ocean.
+	 * @param deferred Use the Tier-5 clustered deferred path instead of Forward+.
 	 * @return The view; @ref isValid is false and @ref error says why when loading failed.
 	 */
 	[[nodiscard]] static std::unique_ptr<BspScene> create(Lotte::Gfx::KaldiContext& context,
 			Elv::Io::System& io, const std::string& levelPath, const std::string& textureRoot,
-			std::uint16_t width, std::uint16_t height, bool fancyWater = false);
+			std::uint16_t width, std::uint16_t height, bool fancyWater = false,
+			bool deferred = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] glm::uvec2 size() const noexcept override;
@@ -172,6 +175,7 @@ private:
 	void recordEnvironmentIbl();
 	void buildVertexBuffer();
 	void createHdrChain(std::uint16_t width, std::uint16_t height);
+	void createDeferredResources(std::uint16_t width, std::uint16_t height);
 	/// @brief Rotates the world-space frustum and eye into the level's Z-up space.
 	[[nodiscard]] static Elv::Util::Frustum toLevelSpace(const Elv::Util::Frustum& worldFrustum) noexcept;
 	/// @brief Rotates one engine-space point into the level's Z-up space.
@@ -181,6 +185,10 @@ private:
 	Lotte::Gfx::ResourceFactory* factory_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
 	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	bool deferredEnabled_ = false;
+	std::unique_ptr<Lotte::Gfx::DeferredPass> deferredPass_;
+	std::unique_ptr<Lotte::Gfx::WboitPass> deferredWboit_;
+	Kld::HandleId deferredLitImage_ = 0u;
 	Lotte::Gfx::GradeSettings grade_;
 	Kld::TextureFormat outputFormat_ = Kld::TextureFormat::RGBA8U;
 	Lotte::Gfx::ForwardPass pass_;

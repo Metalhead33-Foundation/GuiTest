@@ -223,7 +223,7 @@ Settings are read on startup and saved on exit (`writeConfiguration()`). All ass
 | `Graphics` | `sCursor` | `"/gfx/wodmouse.png"` | Primary cursor image (secondary is always `/gfx/hourglass2.png`) |
 | `Graphics` | `sFont` | `"vinque.wodf"` | PhysFS path to `WODF` font face |
 | `Graphics` | `bShaderCache` | `true` | Disk cache for GL/GLES driver-linked program binaries |
-| `Graphics` | `sRenderer` | `"forward"` | `forward` or `deferred` (`Lotte::Gfx::DeferredPass` exists in `Lib/Lotte` but is not wired in `Sandbox` yet; falls back to forward) |
+| `Graphics` | `sRenderer` | `"forward"` | `forward` (Forward+) or `deferred` (`Lotte::Gfx::DeferredPass`, wired across all six scene views; `--renderer=deferred` overrides) |
 | `Graphics` | `uTextureSize` | `1024` | Decoded texture cap (`512`, `1024`, `2048`) |
 | `Graphics` | `sAntiAliasing` | `"off"` | `off`, `fxaa`, `smaa`, or `taa` |
 | `Graphics` | `bHashedAlpha` | `false` | Alpha-to-coverage / hashed-alpha mode |
